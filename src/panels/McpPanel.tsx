@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Cloud, Copy, Play, Square } from 'lucide-react';
-import type { McpStatus } from '../types/project';
+import type { CodockProject, McpStatus } from '../types/project';
 
 interface McpPanelProps {
+  project: CodockProject;
   workspaceDir: string;
   onNotify: (msg: string) => void;
 }
@@ -18,12 +19,12 @@ const INITIAL_STATUS: McpStatus = {
   lastError: null,
 };
 
-export const McpPanel: React.FC<McpPanelProps> = ({ workspaceDir, onNotify }) => {
+export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNotify }) => {
   const [status, setStatus] = useState<McpStatus>(INITIAL_STATUS);
   const [withTunnel, setWithTunnel] = useState(true);
   const [busy, setBusy] = useState(false);
   const [logs, setLogs] = useState<string[]>([
-    '[MCP] 대기 중 — 서버를 켜면 외부 AI(Gemini/Claude/Cursor)에서 Codock UI·코드를 직접 제어할 수 있습니다.',
+    '[MCP] 대기 중 — 내장된 cloudflared로 클릭 한 번에 외부 AI(Gemini/Claude/Cursor)를 연결할 수 있습니다.',
   ]);
 
   useEffect(() => {
@@ -47,7 +48,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ workspaceDir, onNotify }) =>
         const next = await api.stop();
         setStatus(next);
       } else {
-        const next = await api.start(workspaceDir || '.', withTunnel);
+        const next = await api.start(workspaceDir, withTunnel, project);
         setStatus(next);
         onNotify(next.tunnelUrl ? 'MCP + Cloudflare 터널 연결 완료' : '로컬 MCP 서버 시작 완료');
       }
@@ -113,7 +114,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ workspaceDir, onNotify }) =>
             onChange={(e) => setWithTunnel(e.target.checked)}
           />
           <Cloud size={13} color="#22D3EE" />
-          <span>Cloudflare Tunnel (cloudflared) 함께 열기</span>
+          <span>내장 Cloudflare Tunnel (cloudflared) 함께 열기</span>
         </label>
 
         {status.lastError && (
@@ -141,7 +142,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ workspaceDir, onNotify }) =>
           </div>
 
           <div>
-            <div className="field-label">세션 Bearer Token (보안 키)</div>
+            <div className="field-label">세션 Bearer Token</div>
             <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
               <div className="mono-box" style={{ flex: 1 }}>
                 {status.token}
@@ -158,7 +159,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ workspaceDir, onNotify }) =>
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span className="field-label">MCP 클라이언트 설정 JSON</span>
+              <span className="field-label">MCP 설정 JSON</span>
               <button
                 type="button"
                 className="btn btn-sm"

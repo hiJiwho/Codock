@@ -1,16 +1,40 @@
 import { ChildProcess, spawn } from 'child_process';
+import fs from 'fs';
+import path from 'path';
 
 export interface TunnelState {
   running: boolean;
   url: string | null;
   error: string | null;
+  bundled: boolean;
 }
 
 const TRY_CF_REGEX = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
 
 /**
+ * Resolves the bundled `cloudflared` binary inside the packaged Electron app (`resources/bin/`)
+ * or local dev `vendor/bin/`, falling back to system PATH.
+ */
+export function resolveCloudflaredBinary(): { bin: string; bundled: boolean } {
+  const exeName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+  const candidates = [
+    process.env.CLOUDFLARED_BIN || '',
+    path.join(process.resourcesPath || '', 'bin', exeName),
+    path.resolve(__dirname, '..', '..', '..', 'vendor', 'bin', exeName),
+    path.resolve(process.cwd(), 'vendor', 'bin', exeName),
+  ].filter(Boolean);
+
+  for (const c of candidates) {
+    if (fs.existsSync(c)) {
+      return { bin: c, bundled: true };
+    }
+  }
+  return { bin: 'cloudflared', bundled: false };
+}
+
+/**
  * Manages a Cloudflare Quick Tunnel (`cloudflared tunnel --url http://127.0.0.1:<port>`)
- * so external AI clients (Gemini, Claude, Cursor, etc.) can securely reach Codock's local MCP server.
+ * using Codock's bundled cloudflared binary so external AI services can reach MCP with zero setup.
  */
 export class CloudflareTunnelManager {
   private proc: ChildProcess | null = null;
@@ -18,10 +42,12 @@ export class CloudflareTunnelManager {
   private error: string | null = null;
 
   getState(): TunnelState {
+    const { bundled } = resolveCloudflaredBinary();
     return {
       running: this.proc !== null && !this.proc.killed,
       url: this.url,
       error: this.error,
+      bundled,
     };
   }
 
@@ -30,8 +56,11 @@ export class CloudflareTunnelManager {
     this.error = null;
     this.url = null;
 
+    const { bin, bundled } = resolveCloudflaredBinary();
     const targetUrl = `http://127.0.0.1:${localPort}`;
-    onLog?.(`[Tunnel] cloudflared 터널 시작 중 -> ${targetUrl}`);
+    onLog?.(
+      `[Tunnel] ${bundled ? '내장된 cloudflared' : '시스템 cloudflared'} 터널 시작 중 -> ${targetUrl}`
+    );
 
     return new Promise((resolve) => {
       let settled = false;
@@ -42,7 +71,6 @@ export class CloudflareTunnelManager {
         }
       };
 
-      const bin = process.env.CLOUDFLARED_BIN || 'cloudflared';
       let child: ChildProcess;
       try {
         child = spawn(bin, ['tunnel', '--no-autoupdate', '--url', targetUrl], {
@@ -74,7 +102,7 @@ export class CloudflareTunnelManager {
       child.on('error', (err: NodeJS.ErrnoException) => {
         if (err.code === 'ENOENT') {
           this.error =
-            'cloudflared가 설치되어 있지 않습니다. (brew install cloudflared / winget install Cloudflare.cloudflared)';
+            'cloudflared 바이너리를 찾을 수 없습니다. (Release ZIP에 내장되어 있거나 PATH에 설치되어 있어야 합니다.)';
         } else {
           this.error = `cloudflared 오류: ${err.message}`;
         }
@@ -93,14 +121,13 @@ export class CloudflareTunnelManager {
         finish();
       });
 
-      // Fallback timeout so UI never hangs if network is offline
       setTimeout(() => {
         if (!settled) {
-          this.error = 'cloudflared URL 응답 대기 시간(12초) 초과 — 로컬 MCP URL을 사용하세요.';
+          this.error = 'cloudflared URL 응답 대기 시간(15초) 초과 — 로컬 MCP URL을 사용하세요.';
           onLog?.(`[Tunnel] ${this.error}`);
           finish();
         }
-      }, 12000);
+      }, 15000);
     });
   }
 

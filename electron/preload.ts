@@ -4,22 +4,28 @@ contextBridge.exposeInMainWorld('codockElectron', {
   isElectron: true,
   platform: process.platform,
   workspace: {
+    getDefaultDir: () => ipcRenderer.invoke('workspace:getDefaultDir'),
     pickFolder: () => ipcRenderer.invoke('workspace:pickFolder'),
     loadProject: (dir: string) => ipcRenderer.invoke('workspace:loadProject', dir),
     saveProject: (dir: string, project: unknown) =>
       ipcRenderer.invoke('workspace:saveProject', dir, project),
+    openPath: (targetPath: string) => ipcRenderer.invoke('shell:openPath', targetPath),
   },
   export: {
     webBdm: (project: unknown, outDir?: string) =>
       ipcRenderer.invoke('export:webBdm', project, outDir),
     flutterBdm: (project: unknown, outDir?: string) =>
       ipcRenderer.invoke('export:flutterBdm', project, outDir),
-    electronApp: (project: unknown, platforms: string[], outDir?: string) =>
-      ipcRenderer.invoke('export:electronApp', project, platforms, outDir),
+    electronApp: (
+      project: unknown,
+      platforms: string[],
+      autoDownloadRuntime = false,
+      outDir?: string
+    ) => ipcRenderer.invoke('export:electronApp', project, platforms, autoDownloadRuntime, outDir),
   },
   mcp: {
-    start: (workspaceDir: string, withTunnel: boolean) =>
-      ipcRenderer.invoke('mcp:start', workspaceDir, withTunnel),
+    start: (workspaceDir: string, withTunnel: boolean, currentProject?: unknown) =>
+      ipcRenderer.invoke('mcp:start', workspaceDir, withTunnel, currentProject),
     stop: () => ipcRenderer.invoke('mcp:stop'),
     status: () => ipcRenderer.invoke('mcp:status'),
     onLog: (cb: (msg: string) => void) => {

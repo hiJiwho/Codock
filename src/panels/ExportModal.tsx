@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import JSZip from 'jszip';
-import { Download, Globe, Layers, Monitor, X } from 'lucide-react';
+import { Download, FolderOpen, Globe, Layers, Monitor, X } from 'lucide-react';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
 
 interface ExportModalProps {
@@ -16,11 +16,8 @@ const ALL_PLATFORMS: Array<{ id: ElectronPlatform; label: string }> = [
 ];
 
 export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNotify }) => {
-  const [selectedPlatforms, setSelectedPlatforms] = useState<ElectronPlatform[]>([
-    'win32-x64',
-    'darwin-arm64',
-    'linux-x64',
-  ]);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<ElectronPlatform[]>(['win32-x64']);
+  const [autoDownloadRuntime, setAutoDownloadRuntime] = useState(true);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<ExportResult[]>([]);
 
@@ -47,7 +44,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
         setResults([res]);
         onNotify(res.message);
       } else {
-        // Browser fallback when running Codock as a web module
         const zip = new JSZip();
         zip.file(
           'manifest.json',
@@ -69,13 +65,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
         zip.file('app.ts', project.tsCode);
         const blob = await zip.generateAsync({ type: 'blob' });
         downloadBlob(blob, `${project.meta.id}.web.BDM`);
-        setResults([
-          {
-            ok: true,
-            target: 'web-bdm',
-            message: `${project.meta.id}.web.BDM 브라우저 다운로드 완료`,
-          },
-        ]);
+        setResults([{ ok: true, target: 'web-bdm', message: `${project.meta.id}.web.BDM 다운로드 완료` }]);
       }
     } finally {
       setBusy(false);
@@ -108,16 +98,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
           )
         );
         zip.file('ui_ir.json', project.uiJson);
-        zip.file('lib/main.dart', project.dartCode || '// Electron 앱에서 빌드하면 자동 Dart 변환이 포함됩니다.');
+        zip.file('lib/main.dart', project.dartCode || '// Electron 모드에서 자동 Dart 변환이 포함됩니다.');
         const blob = await zip.generateAsync({ type: 'blob' });
         downloadBlob(blob, `${project.meta.id}.flutter.BDM`);
-        setResults([
-          {
-            ok: true,
-            target: 'flutter-bdm',
-            message: `${project.meta.id}.flutter.BDM 브라우저 다운로드 완료`,
-          },
-        ]);
+        setResults([{ ok: true, target: 'flutter-bdm', message: `${project.meta.id}.flutter.BDM 다운로드 완료` }]);
       }
     } finally {
       setBusy(false);
@@ -129,7 +113,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
     setBusy(true);
     try {
       if (window.codockElectron) {
-        const resList = await window.codockElectron.export.electronApp(project, selectedPlatforms);
+        const resList = await window.codockElectron.export.electronApp(
+          project,
+          selectedPlatforms,
+          autoDownloadRuntime
+        );
         setResults(resList);
         onNotify(`Electron ${resList.length}개 플랫폼 빌드 완료`);
       } else {
@@ -137,7 +125,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
           {
             ok: false,
             target: 'electron',
-            message: '크로스 플랫폼 Electron 빌드는 Codock 데스크톱(Electron) 모드에서 실행할 수 있습니다.',
+            message: '크로스 플랫폼 Electron 빌드는 Codock 데스크톱 앱에서 실행할 수 있습니다.',
           },
         ]);
       }
@@ -153,7 +141,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
           <div>
             <h2 style={{ fontSize: 16, fontWeight: 800 }}>Codock 3-Target Export</h2>
             <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-              하나의 Craft.js + TS 프로젝트에서 Bo-dock 모듈과 크로스 플랫폼 앱을 즉시 빌드합니다.
+              Craft.js + TypeScript 프로젝트에서 Bo-dock 모듈 및 멀티 OS 앱을 즉시 빌드합니다.
             </p>
           </div>
           <button type="button" className="btn btn-sm" onClick={onClose}>
@@ -202,7 +190,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
               <div>
                 <strong>Electron 독립 앱 (Win / Mac / Linux)</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  사전 캐시 런타임 주입 또는 크로스 플랫폼 앱 번들 생성
+                  {busy ? '빌드 / 런타임 다운로드 중...' : '원하는 OS를 선택해 즉시 패키징'}
                 </div>
               </div>
             </div>
@@ -228,17 +216,36 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
               </label>
             ))}
           </div>
+
+          <label className="checkbox-pill" style={{ width: 'fit-content' }}>
+            <input
+              type="checkbox"
+              checked={autoDownloadRuntime}
+              onChange={(e) => setAutoDownloadRuntime(e.target.checked)}
+            />
+            <span>Electron 런타임 자동 다운로드 (체크 시 바로 실행 가능한 앱 폴더 생성)</span>
+          </label>
         </div>
 
         {results.length > 0 && (
-          <div className="mono-box" style={{ maxHeight: 160, overflowY: 'auto' }}>
+          <div className="mono-box" style={{ maxHeight: 170, overflowY: 'auto' }}>
             {results.map((r, i) => (
-              <div key={i} style={{ marginBottom: 6 }}>
-                <div style={{ color: r.ok ? '#10B981' : '#FCA5A5', fontWeight: 700 }}>
-                  {r.ok ? '✓' : '✕'} {r.message}
+              <div key={i} style={{ marginBottom: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: r.ok ? '#10B981' : '#FCA5A5', fontWeight: 700 }}>
+                    {r.ok ? '✓' : '✕'} {r.message}
+                  </span>
+                  {r.outputPath && window.codockElectron && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void window.codockElectron?.workspace.openPath(r.outputPath!)}
+                    >
+                      <FolderOpen size={12} /> 폴더 열기
+                    </button>
+                  )}
                 </div>
                 {r.outputPath && <div style={{ color: '#94A3B8' }}>경로: {r.outputPath}</div>}
-                {r.sha256 && <div style={{ color: '#64748B' }}>SHA-256: {r.sha256.slice(0, 24)}...</div>}
                 {r.warnings?.map((w, j) => (
                   <div key={j} style={{ color: '#F59E0B' }}>
                     ⚠ {w}

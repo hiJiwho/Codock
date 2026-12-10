@@ -1,6 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import path from 'path';
 import os from 'os';
+import fs from 'fs';
 import {
   CodockMcpServer,
   loadProjectFromDir,
@@ -16,21 +17,39 @@ let mainWindow: BrowserWindow | null = null;
 const mcpServer = new CodockMcpServer();
 const cliBridge = new AntigravityCliBridge();
 
+function getDefaultWorkspaceDir(): string {
+  const dir = path.join(os.homedir(), 'CodockProjects', 'default-workspace');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function resolveSafeWorkspaceDir(dir?: string): string {
+  if (!dir || dir === '.' || dir.trim() === '') {
+    return getDefaultWorkspaceDir();
+  }
+  const resolved = path.resolve(dir);
+  fs.mkdirSync(resolved, { recursive: true });
+  return resolved;
+}
+
 function getDefaultOutDir(project: StoredCodockProject): string {
-  if (project.workspaceDir) {
+  if (project.workspaceDir && project.workspaceDir !== '.') {
     return path.join(project.workspaceDir, 'dist-export');
   }
   return path.join(os.homedir(), 'CodockExports', project.meta.id || 'codock-app');
 }
 
 function createMainWindow(): void {
+  Menu.setApplicationMenu(null);
+
   mainWindow = new BrowserWindow({
-    width: 1440,
+    width: 1480,
     height: 920,
-    minWidth: 1080,
-    minHeight: 700,
+    minWidth: 1024,
+    minHeight: 680,
     title: 'Codock Studio — Bo-dock SDK & Builder',
     backgroundColor: '#0A0D14',
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -61,6 +80,10 @@ function registerIpcHandlers(): void {
   });
 
   // Workspace
+  ipcMain.handle('workspace:getDefaultDir', async () => {
+    return getDefaultWorkspaceDir();
+  });
+
   ipcMain.handle('workspace:pickFolder', async () => {
     const res = await dialog.showOpenDialog({
       properties: ['openDirectory', 'createDirectory'],
@@ -71,12 +94,23 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('workspace:loadProject', async (_, dir: string) => {
-    return loadProjectFromDir(dir);
+    return loadProjectFromDir(resolveSafeWorkspaceDir(dir));
   });
 
   ipcMain.handle('workspace:saveProject', async (_, dir: string, project: StoredCodockProject) => {
-    const savedPath = saveProjectToDir(dir, project);
-    return { ok: true, path: savedPath };
+    const safeDir = resolveSafeWorkspaceDir(dir);
+    const savedPath = saveProjectToDir(safeDir, project);
+    return { ok: true, path: savedPath, dir: safeDir };
+  });
+
+  ipcMain.handle('shell:openPath', async (_, targetPath: string) => {
+    if (!targetPath) return;
+    const stat = fs.existsSync(targetPath) ? fs.statSync(targetPath) : null;
+    if (stat?.isFile()) {
+      shell.showItemInFolder(targetPath);
+    } else if (stat?.isDirectory()) {
+      await shell.openPath(targetPath);
+    }
   });
 
   // Exporters (3 targets)
@@ -90,15 +124,33 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'export:electronApp',
-    async (_, project: StoredCodockProject, platforms: ElectronTargetPlatform[], outDir?: string) => {
-      return exportElectronApp(project, platforms, outDir || getDefaultOutDir(project));
+    async (
+      _,
+      project: StoredCodockProject,
+      platforms: ElectronTargetPlatform[],
+      autoDownloadRuntime = false,
+      outDir?: string
+    ) => {
+      return exportElectronApp(
+        project,
+        platforms,
+        outDir || getDefaultOutDir(project),
+        autoDownloadRuntime
+      );
     }
   );
 
   // MCP + Cloudflare Tunnel
-  ipcMain.handle('mcp:start', async (_, workspaceDir: string, withTunnel: boolean) => {
-    return mcpServer.start(workspaceDir, withTunnel);
-  });
+  ipcMain.handle(
+    'mcp:start',
+    async (_, workspaceDir: string, withTunnel: boolean, currentProject?: StoredCodockProject) => {
+      const safeDir = resolveSafeWorkspaceDir(workspaceDir);
+      if (currentProject) {
+        saveProjectToDir(safeDir, currentProject);
+      }
+      return mcpServer.start(safeDir, withTunnel);
+    }
+  );
 
   ipcMain.handle('mcp:stop', async () => {
     return mcpServer.stop();
@@ -110,7 +162,7 @@ function registerIpcHandlers(): void {
 
   // Embedded Antigravity / Gemini / Shell CLI
   ipcMain.handle('cli:start', async (_, command: string, args: string[], cwd: string) => {
-    return cliBridge.startSession(command, args, cwd);
+    return cliBridge.startSession(command, args, resolveSafeWorkspaceDir(cwd));
   });
 
   ipcMain.handle('cli:sendInput', async (_, sessionId: string, input: string) => {

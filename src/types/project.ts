@@ -61,9 +61,14 @@ export interface CodockElectronAPI {
   isElectron: true;
   platform: string;
   workspace: {
+    getDefaultDir(): Promise<string>;
     pickFolder(): Promise<string | null>;
     loadProject(dir: string): Promise<CodockProject | null>;
-    saveProject(dir: string, project: CodockProject): Promise<{ ok: boolean; path: string }>;
+    saveProject(
+      dir: string,
+      project: CodockProject
+    ): Promise<{ ok: boolean; path: string; dir: string }>;
+    openPath(targetPath: string): Promise<void>;
   };
   export: {
     webBdm(project: CodockProject, outDir?: string): Promise<ExportResult>;
@@ -71,11 +76,12 @@ export interface CodockElectronAPI {
     electronApp(
       project: CodockProject,
       platforms: ElectronPlatform[],
+      autoDownloadRuntime?: boolean,
       outDir?: string
     ): Promise<ExportResult[]>;
   };
   mcp: {
-    start(workspaceDir: string, withTunnel: boolean): Promise<McpStatus>;
+    start(workspaceDir: string, withTunnel: boolean, currentProject?: CodockProject): Promise<McpStatus>;
     stop(): Promise<McpStatus>;
     status(): Promise<McpStatus>;
     onLog(cb: (msg: string) => void): () => void;

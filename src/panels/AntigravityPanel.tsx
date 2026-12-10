@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Send, Square, Terminal } from 'lucide-react';
+import { Send, Sparkles, Square, Terminal } from 'lucide-react';
 import type { CliOutputEvent } from '../types/project';
 
 interface AntigravityPanelProps {
@@ -9,12 +9,13 @@ interface AntigravityPanelProps {
 
 export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir, onNotify }) => {
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [input, setInput] = useState('');
+  const [promptText, setPromptText] = useState('');
+  const [stdinInput, setStdinInput] = useState('');
   const [lines, setLines] = useState<CliOutputEvent[]>([
     {
       sessionId: 'init',
       stream: 'system',
-      data: 'Antigravity / Gemini / Shell 임베드 CLI 터미널 준비 완료.\n위 버튼으로 CLI 세션을 바로 실행하세요.\n',
+      data: '내장 Gemini CLI / Antigravity / UTF-8 Shell 준비 완료.\n아래에서 AI 프롬프트를 바로 실행하거나 터미널 세션을 시작하세요.\n',
       timestamp: Date.now(),
     },
   ]);
@@ -42,14 +43,25 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
   const launch = async (command: string, args: string[] = []) => {
     const cli = window.codockElectron?.cli;
     if (!cli) {
-      onNotify('임베드 Antigravity CLI는 Electron 데스크톱 앱에서 실행됩니다.');
+      onNotify('임베드 CLI는 Electron 데스크톱 앱에서 실행됩니다.');
       return;
     }
     if (sessionId) {
       await cli.kill(sessionId);
     }
-    const res = await cli.start(command, args, workspaceDir || '.');
+    const res = await cli.start(command, args, workspaceDir);
     setSessionId(res.sessionId);
+  };
+
+  const runAiPrompt = async (tool: 'antigravity' | 'gemini') => {
+    const text = promptText.trim();
+    if (!text) {
+      onNotify('실행할 AI 프롬프트를 먼저 입력하세요.');
+      return;
+    }
+    const args = tool === 'gemini' ? ['-p', text] : [text];
+    await launch(tool, args);
+    setPromptText('');
   };
 
   const stopSession = async () => {
@@ -60,9 +72,9 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
 
   const sendLine = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || !sessionId || !window.codockElectron?.cli) return;
-    const text = input;
-    setInput('');
+    if (!stdinInput.trim() || !sessionId || !window.codockElectron?.cli) return;
+    const text = stdinInput;
+    setStdinInput('');
     setLines((prev) => [
       ...prev,
       { sessionId, stream: 'system', data: `> ${text}\n`, timestamp: Date.now() },
@@ -74,7 +86,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     <div className="dock-content">
       <div className="status-card">
         <div className="panel-heading">
-          <span>임베드 Antigravity CLI</span>
+          <span>내장 CLI & AI 에이전트</span>
           {sessionId && (
             <button type="button" className="btn btn-danger btn-sm" onClick={stopSession}>
               <Square size={11} /> 종료
@@ -83,20 +95,51 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
         </div>
 
         <div className="pill-row">
-          <button type="button" className="btn btn-cyan btn-sm" onClick={() => launch('antigravity')}>
+          <button type="button" className="btn btn-cyan btn-sm" onClick={() => void launch('antigravity')}>
             <Terminal size={12} /> Antigravity {tools.antigravity ? '●' : ''}
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => launch('gemini')}>
+          <button type="button" className="btn btn-sm" onClick={() => void launch('gemini')}>
             Gemini CLI {tools.gemini ? '●' : ''}
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => launch('shell')}>
-            Shell
+          <button type="button" className="btn btn-sm" onClick={() => void launch('shell')}>
+            Shell (UTF-8)
           </button>
         </div>
 
         <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-          감지됨: antigravity({tools.antigravity ? 'O' : 'X'}) · gemini({tools.gemini ? 'O' : 'X'}) ·
-          cloudflared({tools.cloudflared ? 'O' : 'X'}) · dart({tools.dart ? 'O' : 'X'})
+          상태: cloudflared({tools.cloudflared ? '내장/준비됨' : '미감지'}) · gemini(
+          {tools.gemini ? '내장/준비됨' : '미감지'}) · antigravity({tools.antigravity ? '감지됨' : '미설치'})
+        </div>
+      </div>
+
+      <div className="status-card">
+        <div className="panel-heading">
+          <span>AI 프롬프트 원샷 실행</span>
+          <Sparkles size={12} color="#22D3EE" />
+        </div>
+        <textarea
+          className="field-input"
+          rows={2}
+          placeholder="예: codock.project.json을 읽고 급식 조회 버튼을 추가해줘"
+          value={promptText}
+          onChange={(e) => setPromptText(e.target.value)}
+          style={{ resize: 'none' }}
+        />
+        <div className="pill-row">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => void runAiPrompt('gemini')}
+          >
+            Gemini로 실행
+          </button>
+          <button
+            type="button"
+            className="btn btn-cyan btn-sm"
+            onClick={() => void runAiPrompt('antigravity')}
+          >
+            Antigravity로 실행
+          </button>
         </div>
       </div>
 
@@ -113,10 +156,10 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
         <input
           type="text"
           className="field-input"
-          placeholder={sessionId ? 'CLI에 명령 또는 프롬프트 입력...' : '먼저 위에서 CLI를 실행하세요'}
-          value={input}
+          placeholder={sessionId ? '실행 중인 터미널에 입력...' : '먼저 위에서 Shell/CLI를 실행하세요'}
+          value={stdinInput}
           disabled={!sessionId}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => setStdinInput(e.target.value)}
         />
         <button type="submit" className="btn btn-primary btn-sm" disabled={!sessionId}>
           <Send size={13} />

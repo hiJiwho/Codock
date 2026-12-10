@@ -1,6 +1,9 @@
 import { ChildProcess, spawn, execFile } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { resolveCloudflaredBinary } from '../mcp/tunnelManager';
 
 export interface CliOutputPayload {
   sessionId: string;
@@ -16,16 +19,61 @@ export interface DetectedTools {
   dart: boolean;
 }
 
+const ANSI_REGEX =
+  // eslint-disable-next-line no-control-regex
+  /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+
+function cleanAnsi(text: string): string {
+  return text.replace(ANSI_REGEX, '').replace(/\r\n/g, '\n');
+}
+
 function commandExists(cmd: string): Promise<boolean> {
   const lookup = process.platform === 'win32' ? 'where' : 'which';
   return new Promise((resolve) => {
-    execFile(lookup, [cmd], { timeout: 2000 }, (err) => resolve(!err));
+    execFile(lookup, [cmd], { timeout: 2500 }, (err) => resolve(!err));
   });
+}
+
+function resolveAntigravityBinary(): string | null {
+  const home = os.homedir();
+  const isWin = process.platform === 'win32';
+  const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const candidates = isWin
+    ? [
+        path.join(process.resourcesPath || '', 'bin', 'antigravity.exe'),
+        path.join(process.resourcesPath || '', 'bin', 'antigravity.cmd'),
+        path.join(localAppData, 'Programs', 'Antigravity', 'bin', 'antigravity.cmd'),
+        path.join(localAppData, 'Programs', 'Antigravity', 'Antigravity.exe'),
+        path.join(home, '.antigravity', 'bin', 'antigravity.cmd'),
+      ]
+    : [
+        path.join(process.resourcesPath || '', 'bin', 'antigravity'),
+        path.join(home, '.antigravity', 'bin', 'antigravity'),
+        '/usr/local/bin/antigravity',
+        '/opt/homebrew/bin/antigravity',
+      ];
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
+function resolveBundledGeminiCli(): string | null {
+  const isWin = process.platform === 'win32';
+  const candidates = [
+    path.join(process.resourcesPath || '', 'gemini-cli', 'node_modules', '.bin', isWin ? 'gemini.cmd' : 'gemini'),
+    path.resolve(__dirname, '..', '..', '..', 'vendor', 'gemini-cli', 'node_modules', '.bin', isWin ? 'gemini.cmd' : 'gemini'),
+  ];
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  return null;
 }
 
 /**
  * Embedded Antigravity / Gemini / Shell CLI session manager.
- * Spawns CLI processes directly inside Codock's Electron backend and streams stdout/stderr to the UI.
+ * - Auto-resolves bundled `cloudflared`, bundled `@google/gemini-cli`, and installed `antigravity` CLI.
+ * - Forces UTF-8 on Windows (`chcp 65001`) and strips ANSI control codes.
  */
 export class AntigravityCliBridge {
   private sessions = new Map<string, ChildProcess>();
@@ -36,35 +84,70 @@ export class AntigravityCliBridge {
   }
 
   async detectTools(): Promise<DetectedTools> {
-    const [antigravity, gemini, cloudflared, dart] = await Promise.all([
+    const cf = resolveCloudflaredBinary();
+    const [antiPath, geminiPath, cfPath, dart] = await Promise.all([
       commandExists('antigravity'),
       commandExists('gemini'),
-      commandExists('cloudflared'),
+      cf.bundled ? Promise.resolve(true) : commandExists('cloudflared'),
       commandExists('dart'),
     ]);
-    return { antigravity, gemini, cloudflared, dart };
+    return {
+      antigravity: antiPath || resolveAntigravityBinary() !== null,
+      gemini: geminiPath || resolveBundledGeminiCli() !== null,
+      cloudflared: cf.bundled || cfPath,
+      dart,
+    };
   }
 
   startSession(command: string, args: string[], cwd: string): { sessionId: string } {
     const sessionId = `cli_${crypto.randomBytes(6).toString('hex')}`;
     const safeCwd = cwd && fs.existsSync(cwd) ? cwd : process.cwd();
+    const isWin = process.platform === 'win32';
 
-    this.emit(sessionId, 'system', `$ ${command} ${args.join(' ')}\n`);
+    let actualCmd = command;
+    let actualArgs = args;
+    let useShell = isWin;
 
-    const useShell = process.platform === 'win32' || command === 'shell';
-    const actualCmd =
+    if (command === 'antigravity') {
+      const found = resolveAntigravityBinary();
+      if (found) actualCmd = found;
+    } else if (command === 'gemini') {
+      const bundled = resolveBundledGeminiCli();
+      if (bundled) actualCmd = bundled;
+    } else if (command === 'shell') {
+      if (isWin) {
+        actualCmd = process.env.COMSPEC || 'cmd.exe';
+        actualArgs = ['/K', 'chcp 65001 >nul'];
+        useShell = false;
+      } else {
+        actualCmd = process.env.SHELL || '/bin/bash';
+        actualArgs = [];
+        useShell = false;
+      }
+    }
+
+    const displayCmd =
       command === 'shell'
-        ? process.platform === 'win32'
-          ? process.env.COMSPEC || 'cmd.exe'
+        ? isWin
+          ? 'cmd.exe (UTF-8)'
           : process.env.SHELL || '/bin/bash'
-        : command;
+        : `${command} ${args.join(' ')}`.trim();
+
+    this.emit(sessionId, 'system', `$ ${displayCmd}\n[작업 폴더: ${safeCwd}]\n`);
 
     let child: ChildProcess;
     try {
-      child = spawn(actualCmd, command === 'shell' ? [] : args, {
+      child = spawn(actualCmd, actualArgs, {
         cwd: safeCwd,
-        shell: useShell && command !== 'shell',
-        env: { ...process.env, FORCE_COLOR: '0' },
+        shell: useShell,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          FORCE_COLOR: '0',
+          NO_COLOR: '1',
+          LANG: 'ko_KR.UTF-8',
+          PYTHONIOENCODING: 'utf-8',
+        },
         stdio: ['pipe', 'pipe', 'pipe'],
       });
     } catch (err) {
@@ -79,11 +162,11 @@ export class AntigravityCliBridge {
     this.sessions.set(sessionId, child);
 
     child.stdout?.on('data', (chunk: Buffer) => {
-      this.emit(sessionId, 'stdout', chunk.toString('utf8'));
+      this.emit(sessionId, 'stdout', cleanAnsi(chunk.toString('utf8')));
     });
 
     child.stderr?.on('data', (chunk: Buffer) => {
-      this.emit(sessionId, 'stderr', chunk.toString('utf8'));
+      this.emit(sessionId, 'stderr', cleanAnsi(chunk.toString('utf8')));
     });
 
     child.on('error', (err: NodeJS.ErrnoException) => {
@@ -91,7 +174,7 @@ export class AntigravityCliBridge {
         this.emit(
           sessionId,
           'stderr',
-          `'${actualCmd}' 명령을 찾을 수 없습니다. PATH에 설치되어 있는지 확인하세요.\n`
+          `'${command}' CLI가 아직 설치되지 않았습니다. (내장 Gemini CLI를 사용하거나 Antigravity 앱 설치 후 다시 시도하세요.)\n`
         );
       } else {
         this.emit(sessionId, 'stderr', `실행 오류: ${err.message}\n`);
@@ -114,7 +197,7 @@ export class AntigravityCliBridge {
   sendInput(sessionId: string, input: string): void {
     const child = this.sessions.get(sessionId);
     if (!child || !child.stdin || child.killed) {
-      this.emit(sessionId, 'stderr', '[세션이 실행 중이 아닙니다]\n');
+      this.emit(sessionId, 'stderr', '[실행 중인 세션이 없습니다. 먼저 CLI를 시작하세요.]\n');
       return;
     }
     const line = input.endsWith('\n') ? input : `${input}\n`;

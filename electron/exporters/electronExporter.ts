@@ -15,7 +15,7 @@ function getRuntimeCacheDir(): string {
 }
 
 function buildStandaloneMainJs(appName: string): string {
-  return `const { app, BrowserWindow, ipcMain } = require('electron');
+  return `const { app, BrowserWindow, ipcMain, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -29,11 +29,13 @@ function writeKv(obj) {
 }
 
 function createWindow() {
+  Menu.setApplicationMenu(null);
   const win = new BrowserWindow({
     width: 1120,
     height: 760,
     title: ${JSON.stringify(appName)},
     backgroundColor: '#0A0D14',
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -64,20 +66,51 @@ contextBridge.exposeInMainWorld('codockDesktop', {
 `;
 }
 
+async function ensureCachedRuntime(platform: ElectronTargetPlatform): Promise<string> {
+  const cachePlatformDir = path.join(getRuntimeCacheDir(), platform);
+  if (fs.existsSync(cachePlatformDir) && fs.readdirSync(cachePlatformDir).length > 0) {
+    return cachePlatformDir;
+  }
+
+  const downloadUrl = `https://github.com/electron/electron/releases/download/v${DEFAULT_ELECTRON_VERSION}/electron-v${DEFAULT_ELECTRON_VERSION}-${platform}.zip`;
+  const resp = await fetch(downloadUrl);
+  if (!resp.ok) {
+    throw new Error(`Electron 런타임 다운로드 실패 (${resp.status}): ${downloadUrl}`);
+  }
+  const arrayBuf = await resp.arrayBuffer();
+  const zip = await JSZip.loadAsync(Buffer.from(arrayBuf));
+
+  fs.mkdirSync(cachePlatformDir, { recursive: true });
+  for (const [relPath, entry] of Object.entries(zip.files)) {
+    const dest = path.join(cachePlatformDir, relPath);
+    if (entry.dir) {
+      fs.mkdirSync(dest, { recursive: true });
+    } else {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const content = await entry.async('nodebuffer');
+      fs.writeFileSync(dest, content);
+      if (process.platform !== 'win32' && entry.unixPermissions) {
+        try {
+          fs.chmodSync(dest, Number(entry.unixPermissions) & 0o777);
+        } catch {
+          // ignore chmod error
+        }
+      }
+    }
+  }
+  return cachePlatformDir;
+}
+
 /**
  * Cross-platform Electron Exporter (Windows / macOS / Linux).
- *
- * Strategy:
- * 1. Generates the self-contained Electron app payload (`package.json`, `main.js`, `preload.js`, `index.html`, `styles.css`, `app.js`).
- * 2. If a cached prebuilt Electron runtime exists in `~/.codock/electron-cache/v35.2.0/<platform>/`,
- *    clones it and injects `resources/app/` for instant 1~2s native executable output.
- * 3. Otherwise, packages a ready-to-run cross-platform bundle ZIP + `build-electron.sh` / `build-electron.ps1`
- *    helper pointing to the exact Electron release binary for that target OS.
+ * Supports both instant cached native binary packaging (with optional on-demand runtime download)
+ * and lightweight cross-platform app bundle ZIP output.
  */
 export async function exportElectronApp(
   project: ExporterProjectInput,
   platforms: ElectronTargetPlatform[],
-  outDir: string
+  outDir: string,
+  autoDownloadRuntime = false
 ): Promise<ExporterResult[]> {
   const { html, css, js } = buildWebBundleFiles({
     id: project.meta.id,
@@ -106,9 +139,21 @@ export async function exportElectronApp(
   const results: ExporterResult[] = [];
 
   for (const platform of platforms) {
-    const cachePlatformDir = path.join(getRuntimeCacheDir(), platform);
-    const hasCachedRuntime = fs.existsSync(cachePlatformDir);
+    let cachePlatformDir = path.join(getRuntimeCacheDir(), platform);
+    let hasCachedRuntime =
+      fs.existsSync(cachePlatformDir) && fs.readdirSync(cachePlatformDir).length > 0;
     const warnings: string[] = [];
+
+    if (!hasCachedRuntime && autoDownloadRuntime) {
+      try {
+        cachePlatformDir = await ensureCachedRuntime(platform);
+        hasCachedRuntime = true;
+      } catch (err) {
+        warnings.push(
+          `런타임 자동 다운로드 실패(${err instanceof Error ? err.message : String(err)}) — 번들 ZIP으로 대체 출력합니다.`
+        );
+      }
+    }
 
     if (hasCachedRuntime) {
       const targetDir = path.join(outDir, `${project.meta.id}-${platform}`);
@@ -132,12 +177,11 @@ export async function exportElectronApp(
         ok: true,
         target: 'electron',
         outputPath: targetDir,
-        message: `[${platform}] 캐시된 Electron 런타임으로 즉시 빌드 완료`,
+        message: `[${platform}] 실행 가능한 Electron 앱 폴더 빌드 완료`,
       });
       continue;
     }
 
-    // No cached Electron binary yet -> emit ready-to-assemble cross-platform ZIP + runtime fetch script
     const zip = new JSZip();
     const appFolder = zip.folder('app')!;
     appFolder.file('package.json', appPkgJson);
@@ -151,9 +195,9 @@ export async function exportElectronApp(
     zip.file(
       'README_PACKAGING.md',
       `# ${project.meta.name} (${platform})\n\n` +
-        `1. Download Electron runtime once: ${downloadUrl}\n` +
-        `2. Extract to \`~/.codock/electron-cache/v${DEFAULT_ELECTRON_VERSION}/${platform}/\`\n` +
-        `3. Re-run Export in Codock Studio for 1-second native binary packaging.\n`
+        `Codock Export 창에서 "Electron 런타임 자동 다운로드" 옵션을 켜면 바로 실행 가능한 앱 폴더를 생성할 수 있습니다.\n` +
+        `수동 캐시 경로: ${cachePlatformDir}\n` +
+        `런타임 URL: ${downloadUrl}\n`
     );
 
     const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
@@ -162,7 +206,7 @@ export async function exportElectronApp(
     const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
 
     warnings.push(
-      `Electron ${platform} 런타임 캐시가 없어 앱 번들 ZIP으로 출력했습니다. (${cachePlatformDir}에 1회 캐시하면 즉시 실행 파일로 패키징됩니다.)`
+      `Electron ${platform} 런타임 캐시가 없어 앱 번들 ZIP으로 출력했습니다. Export 창에서 '런타임 자동 다운로드'를 체크하면 즉시 실행 가능한 앱으로 패키징됩니다.`
     );
 
     results.push({
@@ -171,7 +215,7 @@ export async function exportElectronApp(
       outputPath: zipPath,
       sha256,
       bytes: buf.length,
-      message: `[${platform}] Electron 앱 번들 생성 완료 (${(buf.length / 1024).toFixed(1)} KB)`,
+      message: `[${platform}] Electron 앱 번들 ZIP 생성 완료 (${(buf.length / 1024).toFixed(1)} KB)`,
       warnings,
     });
   }
