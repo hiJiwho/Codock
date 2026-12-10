@@ -1,24 +1,28 @@
 import React from 'react';
 import { useNode } from '@craftjs/core';
 
-/* 1. PageContainer (Canvas Root) */
-export interface PageContainerProps {
+function useCraftNode() {
+  return useNode((node) => ({
+    selected: node.events.selected,
+    hovered: node.events.hovered,
+  }));
+}
+
+function nodeClass(selected: boolean, hovered: boolean): string {
+  return selected ? 'craft-node-selected' : hovered ? 'craft-node-hover' : '';
+}
+
+/* 1. PageContainer */
+export const PageContainer: React.FC<{
   background?: string;
   padding?: number;
   gap?: number;
   children?: React.ReactNode;
-}
-
-export const PageContainer: React.FC<PageContainerProps> & { craft?: unknown } = ({
-  background = '#0A0D14',
-  padding = 20,
-  gap = 12,
-  children,
-}) => {
+}> & { craft?: unknown } = ({ background = '#0A0D14', padding = 24, gap = 14, children }) => {
   const {
     connectors: { connect, drag },
     selected,
-  } = useNode((node) => ({ selected: node.events.selected }));
+  } = useCraftNode();
 
   return (
     <div
@@ -32,7 +36,7 @@ export const PageContainer: React.FC<PageContainerProps> & { craft?: unknown } =
         display: 'flex',
         flexDirection: 'column',
         gap: `${gap}px`,
-        minHeight: '520px',
+        minHeight: '560px',
         width: '100%',
       }}
     >
@@ -40,211 +44,262 @@ export const PageContainer: React.FC<PageContainerProps> & { craft?: unknown } =
     </div>
   );
 };
-
 PageContainer.craft = {
-  displayName: 'PageContainer',
-  props: { background: '#0A0D14', padding: 20, gap: 12 },
+  displayName: '페이지 (Root)',
+  props: { background: '#0A0D14', padding: 24, gap: 14 },
   rules: { canDrag: () => false },
 };
 
-/* 2. RowBox */
-export interface RowBoxProps {
-  compId?: string;
-  gap?: number;
-  align?: string;
-  children?: React.ReactNode;
-}
-
-export const RowBox: React.FC<RowBoxProps> & { craft?: unknown } = ({
-  gap = 12,
-  align = 'center',
-  children,
-}) => {
-  const {
-    connectors: { connect, drag },
-    selected,
-    hovered,
-  } = useNode((node) => ({ selected: node.events.selected, hovered: node.events.hovered }));
-
-  return (
-    <div
-      ref={(ref) => {
-        if (ref) connect(drag(ref));
-      }}
-      className={selected ? 'craft-node-selected' : hovered ? 'craft-node-hover' : ''}
-      style={{
-        display: 'flex',
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: `${gap}px`,
-        alignItems: align,
-        minHeight: '44px',
-        padding: '6px',
-        borderRadius: '8px',
-        border: '1px dashed rgba(148,163,184,0.2)',
-      }}
-    >
-      {children}
-    </div>
-  );
-};
-
-RowBox.craft = {
-  displayName: 'RowBox',
-  props: { compId: 'row_1', gap: 12, align: 'center' },
-};
-
-/* 3. ColumnBox */
-export interface ColumnBoxProps {
-  compId?: string;
-  gap?: number;
-  children?: React.ReactNode;
-}
-
-export const ColumnBox: React.FC<ColumnBoxProps> & { craft?: unknown } = ({
-  gap = 10,
-  children,
-}) => {
-  const {
-    connectors: { connect, drag },
-    selected,
-    hovered,
-  } = useNode((node) => ({ selected: node.events.selected, hovered: node.events.hovered }));
-
-  return (
-    <div
-      ref={(ref) => {
-        if (ref) connect(drag(ref));
-      }}
-      className={selected ? 'craft-node-selected' : hovered ? 'craft-node-hover' : ''}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        flex: 1,
-        minWidth: '140px',
-        gap: `${gap}px`,
-        minHeight: '56px',
-        padding: '8px',
-        borderRadius: '8px',
-        border: '1px dashed rgba(148,163,184,0.2)',
-      }}
-    >
-      {children}
-    </div>
-  );
-};
-
-ColumnBox.craft = {
-  displayName: 'ColumnBox',
-  props: { compId: 'col_1', gap: 10 },
-};
-
-/* 4. CardBox */
-export interface CardBoxProps {
+/* 2. CardBox */
+export const CardBox: React.FC<{
   compId?: string;
   title?: string;
   padding?: number;
+  background?: string;
+  radius?: number;
   children?: React.ReactNode;
-}
-
-export const CardBox: React.FC<CardBoxProps> & { craft?: unknown } = ({
+}> & { craft?: unknown } = ({
   title = '카드 제목',
-  padding = 16,
+  padding = 18,
+  background = '#111827',
+  radius = 14,
   children,
 }) => {
   const {
     connectors: { connect, drag },
     selected,
     hovered,
-  } = useNode((node) => ({ selected: node.events.selected, hovered: node.events.hovered }));
+  } = useCraftNode();
 
   return (
     <section
       ref={(ref) => {
         if (ref) connect(drag(ref));
       }}
-      className={selected ? 'craft-node-selected' : hovered ? 'craft-node-hover' : ''}
+      className={nodeClass(selected, hovered)}
       style={{
-        background: '#111827',
+        background,
         border: '1px solid #1F2937',
-        borderRadius: '12px',
+        borderRadius: `${radius}px`,
         padding: `${padding}px`,
         display: 'flex',
         flexDirection: 'column',
         gap: '10px',
         minHeight: '72px',
+        boxShadow: '0 8px 24px rgba(0,0,0,0.22)',
       }}
     >
-      {title && <h3 style={{ fontSize: '15px', fontWeight: 700, color: '#22D3EE' }}>{title}</h3>}
+      {title && <h3 style={{ fontSize: '15.5px', fontWeight: 700, color: '#22D3EE' }}>{title}</h3>}
       {children}
     </section>
   );
 };
-
 CardBox.craft = {
-  displayName: 'CardBox',
-  props: { compId: 'card_1', title: '카드 제목', padding: 16 },
+  displayName: '카드',
+  props: { compId: 'card_1', title: '카드 제목', padding: 18, background: '#111827', radius: 14 },
 };
 
-/* 5. CodockText */
-export interface CodockTextProps {
+/* 3. RowBox */
+export const RowBox: React.FC<{
   compId?: string;
-  text?: string;
-  fontSize?: number;
-  bold?: boolean;
-  color?: string;
-}
+  gap?: number;
+  align?: string;
+  justify?: string;
+  children?: React.ReactNode;
+}> & { craft?: unknown } = ({ gap = 12, align = 'center', justify = 'flex-start', children }) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
 
-export const CodockText: React.FC<CodockTextProps> & { craft?: unknown } = ({
-  text = '텍스트를 입력하세요',
-  fontSize = 15,
-  bold = false,
-  color = '#F1F5F9',
+  return (
+    <div
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      className={nodeClass(selected, hovered)}
+      style={{
+        display: 'flex',
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: `${gap}px`,
+        alignItems: align,
+        justifyContent: justify,
+        minHeight: '40px',
+        padding: '4px',
+        borderRadius: '8px',
+      }}
+    >
+      {children}
+    </div>
+  );
+};
+RowBox.craft = {
+  displayName: '가로 행',
+  props: { compId: 'row_1', gap: 12, align: 'center', justify: 'flex-start' },
+};
+
+/* 4. ColumnBox */
+export const ColumnBox: React.FC<{
+  compId?: string;
+  gap?: number;
+  children?: React.ReactNode;
+}> & { craft?: unknown } = ({ gap = 10, children }) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
+
+  return (
+    <div
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      className={nodeClass(selected, hovered)}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        flex: 1,
+        minWidth: '140px',
+        gap: `${gap}px`,
+        minHeight: '52px',
+        padding: '4px',
+        borderRadius: '8px',
+      }}
+    >
+      {children}
+    </div>
+  );
+};
+ColumnBox.craft = {
+  displayName: '세로 열',
+  props: { compId: 'col_1', gap: 10 },
+};
+
+/* 5. DividerBox */
+export const DividerBox: React.FC<{ compId?: string; color?: string }> & { craft?: unknown } = ({
+  color = '#1F2937',
 }) => {
   const {
     connectors: { connect, drag },
     selected,
     hovered,
-  } = useNode((node) => ({ selected: node.events.selected, hovered: node.events.hovered }));
+  } = useCraftNode();
+
+  return (
+    <div
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      className={nodeClass(selected, hovered)}
+      style={{ padding: '6px 0', width: '100%' }}
+    >
+      <hr style={{ border: 'none', borderTop: `1px solid ${color}` }} />
+    </div>
+  );
+};
+DividerBox.craft = {
+  displayName: '구분선',
+  props: { compId: 'divider_1', color: '#1F2937' },
+};
+
+/* 6. SpacerBox */
+export const SpacerBox: React.FC<{ compId?: string; height?: number }> & { craft?: unknown } = ({
+  height = 16,
+}) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
+
+  return (
+    <div
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      className={nodeClass(selected, hovered)}
+      style={{
+        height: `${height}px`,
+        width: '100%',
+        background: selected || hovered ? 'rgba(34,211,238,0.08)' : 'transparent',
+        borderRadius: '4px',
+      }}
+    />
+  );
+};
+SpacerBox.craft = {
+  displayName: '여백',
+  props: { compId: 'spacer_1', height: 16 },
+};
+
+/* 7. CodockText */
+export const CodockText: React.FC<{
+  compId?: string;
+  text?: string;
+  fontSize?: number;
+  bold?: boolean;
+  color?: string;
+  align?: string;
+}> & { craft?: unknown } = ({
+  text = '텍스트를 입력하세요',
+  fontSize = 15,
+  bold = false,
+  color = '#F1F5F9',
+  align = 'left',
+}) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
 
   return (
     <p
       ref={(ref) => {
         if (ref) connect(drag(ref));
       }}
-      className={selected ? 'craft-node-selected' : hovered ? 'craft-node-hover' : ''}
-      style={{ fontSize: `${fontSize}px`, fontWeight: bold ? 700 : 400, color, lineHeight: 1.5 }}
+      className={nodeClass(selected, hovered)}
+      style={{
+        fontSize: `${fontSize}px`,
+        fontWeight: bold ? 700 : 400,
+        color,
+        textAlign: align as 'left' | 'center' | 'right',
+        lineHeight: 1.55,
+      }}
     >
       {text}
     </p>
   );
 };
-
 CodockText.craft = {
-  displayName: 'CodockText',
-  props: { compId: 'txt_1', text: '텍스트를 입력하세요', fontSize: 15, bold: false, color: '#F1F5F9' },
+  displayName: '텍스트',
+  props: { compId: 'txt_1', text: '텍스트를 입력하세요', fontSize: 15, bold: false, color: '#F1F5F9', align: 'left' },
 };
 
-/* 6. CodockButton */
-export interface CodockButtonProps {
+/* 8. CodockButton */
+export const CodockButton: React.FC<{
   compId?: string;
   label?: string;
-  variant?: 'primary' | 'secondary' | 'danger';
-}
-
-export const CodockButton: React.FC<CodockButtonProps> & { craft?: unknown } = ({
-  label = '실행 버튼',
-  variant = 'primary',
-}) => {
+  variant?: 'primary' | 'secondary' | 'success' | 'danger';
+  fullWidth?: boolean;
+}> & { craft?: unknown } = ({ label = '실행 버튼', variant = 'primary', fullWidth = false }) => {
   const {
     connectors: { connect, drag },
     selected,
     hovered,
-  } = useNode((node) => ({ selected: node.events.selected, hovered: node.events.hovered }));
+  } = useCraftNode();
 
   const bg =
-    variant === 'danger' ? '#EF4444' : variant === 'secondary' ? '#1E293B' : '#3B82F6';
-  const border = variant === 'secondary' ? '1px solid #334155' : 'none';
+    variant === 'danger'
+      ? '#EF4444'
+      : variant === 'success'
+        ? '#10B981'
+        : variant === 'secondary'
+          ? '#1E293B'
+          : '#3B82F6';
 
   return (
     <button
@@ -252,97 +307,45 @@ export const CodockButton: React.FC<CodockButtonProps> & { craft?: unknown } = (
       ref={(ref) => {
         if (ref) connect(drag(ref));
       }}
-      className={selected ? 'craft-node-selected' : hovered ? 'craft-node-hover' : ''}
+      className={nodeClass(selected, hovered)}
       style={{
         padding: '10px 18px',
         borderRadius: '8px',
         background: bg,
-        border,
+        border: variant === 'secondary' ? '1px solid #334155' : 'none',
         color: '#FFFFFF',
         fontWeight: 600,
         cursor: 'pointer',
-        width: 'fit-content',
+        width: fullWidth ? '100%' : 'fit-content',
       }}
     >
       {label}
     </button>
   );
 };
-
 CodockButton.craft = {
-  displayName: 'CodockButton',
-  props: { compId: 'btn_1', label: '실행 버튼', variant: 'primary' },
+  displayName: '버튼',
+  props: { compId: 'btn_1', label: '실행 버튼', variant: 'primary', fullWidth: false },
 };
 
-/* 7. CodockInput */
-export interface CodockInputProps {
-  compId?: string;
-  placeholder?: string;
-  inputType?: string;
-  defaultValue?: string;
-}
-
-export const CodockInput: React.FC<CodockInputProps> & { craft?: unknown } = ({
-  placeholder = '여기에 입력...',
-  inputType = 'text',
-  defaultValue = '',
-}) => {
-  const {
-    connectors: { connect, drag },
-    selected,
-    hovered,
-  } = useNode((node) => ({ selected: node.events.selected, hovered: node.events.hovered }));
-
-  return (
-    <input
-      ref={(ref) => {
-        if (ref) connect(drag(ref));
-      }}
-      type={inputType}
-      readOnly
-      value={defaultValue}
-      placeholder={placeholder}
-      className={selected ? 'craft-node-selected' : hovered ? 'craft-node-hover' : ''}
-      style={{
-        background: '#0F172A',
-        color: '#F8FAFC',
-        border: '1px solid #334155',
-        borderRadius: '8px',
-        padding: '10px 12px',
-        width: '100%',
-      }}
-    />
-  );
-};
-
-CodockInput.craft = {
-  displayName: 'CodockInput',
-  props: { compId: 'input_1', placeholder: '여기에 입력...', inputType: 'text', defaultValue: '' },
-};
-
-/* 8. CodockBadge */
-export interface CodockBadgeProps {
+/* 9. CodockBadge */
+export const CodockBadge: React.FC<{
   compId?: string;
   text?: string;
   color?: string;
-}
-
-export const CodockBadge: React.FC<CodockBadgeProps> & { craft?: unknown } = ({
-  text = 'BO-DOCK',
-  color = '#3B82F6',
-}) => {
+}> & { craft?: unknown } = ({ text = 'CODOCK', color = '#3B82F6' }) => {
   const {
     connectors: { connect, drag },
     selected,
     hovered,
-  } = useNode((node) => ({ selected: node.events.selected, hovered: node.events.hovered }));
+  } = useCraftNode();
 
   return (
     <span
       ref={(ref) => {
         if (ref) connect(drag(ref));
       }}
-      className={selected ? 'craft-node-selected' : hovered ? 'craft-node-hover' : ''}
+      className={nodeClass(selected, hovered)}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -359,39 +362,379 @@ export const CodockBadge: React.FC<CodockBadgeProps> & { craft?: unknown } = ({
     </span>
   );
 };
-
 CodockBadge.craft = {
-  displayName: 'CodockBadge',
-  props: { compId: 'badge_1', text: 'BO-DOCK', color: '#3B82F6' },
+  displayName: '배지',
+  props: { compId: 'badge_1', text: 'CODOCK', color: '#3B82F6' },
+};
+
+/* 10. CodockAlert */
+export const CodockAlert: React.FC<{
+  compId?: string;
+  text?: string;
+  tone?: 'info' | 'success' | 'warn' | 'danger';
+}> & { craft?: unknown } = ({ text = '중요 안내 메시지입니다.', tone = 'info' }) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
+
+  const styles: Record<string, { bg: string; border: string; color: string }> = {
+    info: { bg: 'rgba(59,130,246,0.12)', border: 'rgba(59,130,246,0.4)', color: '#93C5FD' },
+    success: { bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.4)', color: '#6EE7B7' },
+    warn: { bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.4)', color: '#FCD34D' },
+    danger: { bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.4)', color: '#FCA5A5' },
+  };
+  const st = styles[tone] || styles.info;
+
+  return (
+    <div
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      className={nodeClass(selected, hovered)}
+      style={{
+        padding: '12px 14px',
+        borderRadius: '10px',
+        background: st.bg,
+        border: `1px solid ${st.border}`,
+        color: st.color,
+        fontSize: '13.5px',
+        fontWeight: 500,
+      }}
+    >
+      {text}
+    </div>
+  );
+};
+CodockAlert.craft = {
+  displayName: '알림 배너',
+  props: { compId: 'alert_1', text: '중요 안내 메시지입니다.', tone: 'info' },
+};
+
+/* 11. CodockImage */
+export const CodockImage: React.FC<{
+  compId?: string;
+  src?: string;
+  alt?: string;
+  height?: number;
+  radius?: number;
+}> & { craft?: unknown } = ({
+  src = 'https://placehold.co/600x240/111827/22D3EE?text=Codock+Image',
+  alt = 'image',
+  height = 180,
+  radius = 10,
+}) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
+
+  return (
+    <img
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      src={src}
+      alt={alt}
+      className={nodeClass(selected, hovered)}
+      style={{
+        width: '100%',
+        height: `${height}px`,
+        objectFit: 'cover',
+        borderRadius: `${radius}px`,
+        border: '1px solid #1F2937',
+        display: 'block',
+      }}
+    />
+  );
+};
+CodockImage.craft = {
+  displayName: '이미지',
+  props: {
+    compId: 'img_1',
+    src: 'https://placehold.co/600x240/111827/22D3EE?text=Codock+Image',
+    alt: 'image',
+    height: 180,
+    radius: 10,
+  },
+};
+
+/* 12. CodockInput */
+export const CodockInput: React.FC<{
+  compId?: string;
+  placeholder?: string;
+  inputType?: string;
+  defaultValue?: string;
+}> & { craft?: unknown } = ({ placeholder = '여기에 입력...', inputType = 'text', defaultValue = '' }) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
+
+  return (
+    <input
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      type={inputType}
+      readOnly
+      value={defaultValue}
+      placeholder={placeholder}
+      className={nodeClass(selected, hovered)}
+      style={{
+        background: '#0F172A',
+        color: '#F8FAFC',
+        border: '1px solid #334155',
+        borderRadius: '8px',
+        padding: '10px 12px',
+        width: '100%',
+      }}
+    />
+  );
+};
+CodockInput.craft = {
+  displayName: '입력창',
+  props: { compId: 'input_1', placeholder: '여기에 입력...', inputType: 'text', defaultValue: '' },
+};
+
+/* 13. CodockTextarea */
+export const CodockTextarea: React.FC<{
+  compId?: string;
+  placeholder?: string;
+  rows?: number;
+  defaultValue?: string;
+}> & { craft?: unknown } = ({ placeholder = '긴 내용을 입력하세요...', rows = 3, defaultValue = '' }) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
+
+  return (
+    <textarea
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      readOnly
+      rows={rows}
+      value={defaultValue}
+      placeholder={placeholder}
+      className={nodeClass(selected, hovered)}
+      style={{
+        background: '#0F172A',
+        color: '#F8FAFC',
+        border: '1px solid #334155',
+        borderRadius: '8px',
+        padding: '10px 12px',
+        width: '100%',
+        resize: 'none',
+      }}
+    />
+  );
+};
+CodockTextarea.craft = {
+  displayName: '메모장',
+  props: { compId: 'memo_1', placeholder: '긴 내용을 입력하세요...', rows: 3, defaultValue: '' },
+};
+
+/* 14. CodockSwitch */
+export const CodockSwitch: React.FC<{
+  compId?: string;
+  label?: string;
+  checked?: boolean;
+}> & { craft?: unknown } = ({ label = '알림 켜기', checked = true }) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
+
+  return (
+    <label
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      className={nodeClass(selected, hovered)}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', padding: '4px 0' }}
+    >
+      <input type="checkbox" readOnly checked={checked} style={{ width: 16, height: 16, accentColor: '#3B82F6' }} />
+      <span>{label}</span>
+    </label>
+  );
+};
+CodockSwitch.craft = {
+  displayName: '토글 스위치',
+  props: { compId: 'switch_1', label: '알림 켜기', checked: true },
+};
+
+/* 15. CodockSelect */
+export const CodockSelect: React.FC<{
+  compId?: string;
+  options?: string;
+}> & { craft?: unknown } = ({ options = '1교시,2교시,3교시,4교시' }) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
+
+  const items = options.split(',').map((s) => s.trim()).filter(Boolean);
+  return (
+    <select
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      className={nodeClass(selected, hovered)}
+      style={{
+        background: '#0F172A',
+        color: '#F8FAFC',
+        border: '1px solid #334155',
+        borderRadius: '8px',
+        padding: '10px 12px',
+        width: '100%',
+      }}
+    >
+      {items.map((o) => (
+        <option key={o}>{o}</option>
+      ))}
+    </select>
+  );
+};
+CodockSelect.craft = {
+  displayName: '드롭다운',
+  props: { compId: 'select_1', options: '1교시,2교시,3교시,4교시' },
+};
+
+/* 16. CodockStat (KPI Card) */
+export const CodockStat: React.FC<{
+  compId?: string;
+  label?: string;
+  value?: string;
+  color?: string;
+}> & { craft?: unknown } = ({ label = '오늘의 출석', value = '28명', color = '#22D3EE' }) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
+
+  return (
+    <div
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      className={nodeClass(selected, hovered)}
+      style={{
+        background: '#0F172A',
+        border: '1px solid #1E293B',
+        borderRadius: '12px',
+        padding: '14px 16px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '4px',
+        flex: 1,
+        minWidth: '140px',
+      }}
+    >
+      <span style={{ fontSize: '12px', color: '#94A3B8', fontWeight: 600 }}>{label}</span>
+      <strong style={{ fontSize: '26px', fontWeight: 800, color }}>{value}</strong>
+    </div>
+  );
+};
+CodockStat.craft = {
+  displayName: 'KPI 수치',
+  props: { compId: 'stat_1', label: '오늘의 출석', value: '28명', color: '#22D3EE' },
+};
+
+/* 17. CodockProgress */
+export const CodockProgress: React.FC<{
+  compId?: string;
+  label?: string;
+  value?: number;
+  color?: string;
+}> & { craft?: unknown } = ({ label = '진행률', value = 65, color = '#3B82F6' }) => {
+  const {
+    connectors: { connect, drag },
+    selected,
+    hovered,
+  } = useCraftNode();
+
+  const pct = Math.max(0, Math.min(100, value));
+  return (
+    <div
+      ref={(ref) => {
+        if (ref) connect(drag(ref));
+      }}
+      className={nodeClass(selected, hovered)}
+      style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '100%' }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', fontWeight: 600 }}>
+        <span>{label}</span>
+        <span style={{ color: '#22D3EE' }}>{pct}%</span>
+      </div>
+      <div style={{ height: '10px', background: '#1E293B', borderRadius: '999px', overflow: 'hidden' }}>
+        <div style={{ width: `${pct}%`, height: '100%', background: color, borderRadius: '999px' }} />
+      </div>
+    </div>
+  );
+};
+CodockProgress.craft = {
+  displayName: '진행률 바',
+  props: { compId: 'progress_1', label: '진행률', value: 65, color: '#3B82F6' },
 };
 
 export const CODOCK_CRAFT_RESOLVER = {
   PageContainer,
+  CardBox,
   RowBox,
   ColumnBox,
-  CardBox,
+  DividerBox,
+  SpacerBox,
   CodockText,
   CodockButton,
-  CodockInput,
   CodockBadge,
+  CodockAlert,
+  CodockImage,
+  CodockInput,
+  CodockTextarea,
+  CodockSwitch,
+  CodockSelect,
+  CodockStat,
+  CodockProgress,
 };
+
+export const EMPTY_CANVAS_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { background: '#0A0D14', padding: 24, gap: 14 },
+    displayName: '페이지 (Root)',
+    custom: {},
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+});
 
 export const STARTER_UI_JSON = JSON.stringify({
   ROOT: {
     type: { resolvedName: 'PageContainer' },
     isCanvas: true,
-    props: { background: '#0A0D14', padding: 24, gap: 14 },
-    displayName: 'PageContainer',
+    props: { background: '#0A0D14', padding: 24, gap: 16 },
+    displayName: '페이지 (Root)',
     custom: {},
     hidden: false,
-    nodes: ['node_header', 'node_card'],
+    nodes: ['node_header', 'node_stats', 'node_card'],
     linkedNodes: {},
   },
   node_header: {
     type: { resolvedName: 'RowBox' },
     isCanvas: true,
-    props: { compId: 'header_row', gap: 10, align: 'center' },
-    displayName: 'RowBox',
+    props: { compId: 'header_row', gap: 10, align: 'center', justify: 'flex-start' },
+    displayName: '가로 행',
     custom: {},
     parent: 'ROOT',
     hidden: false,
@@ -401,8 +744,8 @@ export const STARTER_UI_JSON = JSON.stringify({
   node_badge: {
     type: { resolvedName: 'CodockBadge' },
     isCanvas: false,
-    props: { compId: 'badge_status', text: 'BO-DOCK MODULE', color: '#3B82F6' },
-    displayName: 'CodockBadge',
+    props: { compId: 'badge_status', text: 'CODOCK APP', color: '#3B82F6' },
+    displayName: '배지',
     custom: {},
     parent: 'node_header',
     hidden: false,
@@ -412,10 +755,43 @@ export const STARTER_UI_JSON = JSON.stringify({
   node_title: {
     type: { resolvedName: 'CodockText' },
     isCanvas: false,
-    props: { compId: 'txt_title', text: '학급 알림장 & 카운터', fontSize: 22, bold: true, color: '#F8FAFC' },
-    displayName: 'CodockText',
+    props: { compId: 'txt_title', text: '빠른 메모 & 카운터', fontSize: 22, bold: true, color: '#F8FAFC', align: 'left' },
+    displayName: '텍스트',
     custom: {},
     parent: 'node_header',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  node_stats: {
+    type: { resolvedName: 'RowBox' },
+    isCanvas: true,
+    props: { compId: 'row_stats', gap: 12, align: 'stretch', justify: 'flex-start' },
+    displayName: '가로 행',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: ['node_stat_1', 'node_stat_2'],
+    linkedNodes: {},
+  },
+  node_stat_1: {
+    type: { resolvedName: 'CodockStat' },
+    isCanvas: false,
+    props: { compId: 'stat_count', label: '저장 횟수', value: '0회', color: '#22D3EE' },
+    displayName: 'KPI 수치',
+    custom: {},
+    parent: 'node_stats',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  node_stat_2: {
+    type: { resolvedName: 'CodockStat' },
+    isCanvas: false,
+    props: { compId: 'stat_time', label: '마지막 업데이트', value: '대기 중', color: '#10B981' },
+    displayName: 'KPI 수치',
+    custom: {},
+    parent: 'node_stats',
     hidden: false,
     nodes: [],
     linkedNodes: {},
@@ -423,32 +799,54 @@ export const STARTER_UI_JSON = JSON.stringify({
   node_card: {
     type: { resolvedName: 'CardBox' },
     isCanvas: true,
-    props: { compId: 'card_main', title: '빠른 공지 작성', padding: 18 },
-    displayName: 'CardBox',
+    props: { compId: 'card_main', title: '빠른 메모 작성', padding: 18, background: '#111827', radius: 14 },
+    displayName: '카드',
     custom: {},
     parent: 'ROOT',
     hidden: false,
-    nodes: ['node_input', 'node_btn', 'node_status'],
+    nodes: ['node_input', 'node_btn_row', 'node_status'],
     linkedNodes: {},
   },
   node_input: {
     type: { resolvedName: 'CodockInput' },
     isCanvas: false,
-    props: { compId: 'input_notice', placeholder: '오늘의 공지사항을 입력하세요...', inputType: 'text', defaultValue: '' },
-    displayName: 'CodockInput',
+    props: { compId: 'input_notice', placeholder: '메모 내용을 입력하세요...', inputType: 'text', defaultValue: '' },
+    displayName: '입력창',
     custom: {},
     parent: 'node_card',
     hidden: false,
     nodes: [],
     linkedNodes: {},
   },
+  node_btn_row: {
+    type: { resolvedName: 'RowBox' },
+    isCanvas: true,
+    props: { compId: 'row_btns', gap: 10, align: 'center', justify: 'flex-start' },
+    displayName: '가로 행',
+    custom: {},
+    parent: 'node_card',
+    hidden: false,
+    nodes: ['node_btn', 'node_btn_copy'],
+    linkedNodes: {},
+  },
   node_btn: {
     type: { resolvedName: 'CodockButton' },
     isCanvas: false,
-    props: { compId: 'btn_save', label: '공지 저장하기', variant: 'primary' },
-    displayName: 'CodockButton',
+    props: { compId: 'btn_save', label: '저장하기', variant: 'primary', fullWidth: false },
+    displayName: '버튼',
     custom: {},
-    parent: 'node_card',
+    parent: 'node_btn_row',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  node_btn_copy: {
+    type: { resolvedName: 'CodockButton' },
+    isCanvas: false,
+    props: { compId: 'btn_copy', label: '클립보드 복사', variant: 'secondary', fullWidth: false },
+    displayName: '버튼',
+    custom: {},
+    parent: 'node_btn_row',
     hidden: false,
     nodes: [],
     linkedNodes: {},
@@ -456,8 +854,8 @@ export const STARTER_UI_JSON = JSON.stringify({
   node_status: {
     type: { resolvedName: 'CodockText' },
     isCanvas: false,
-    props: { compId: 'txt_result', text: '저장된 공지가 여기에 표시됩니다.', fontSize: 14, bold: false, color: '#94A3B8' },
-    displayName: 'CodockText',
+    props: { compId: 'txt_result', text: '저장된 내용이 여기에 표시됩니다.', fontSize: 14, bold: false, color: '#94A3B8', align: 'left' },
+    displayName: '텍스트',
     custom: {},
     parent: 'node_card',
     hidden: false,
