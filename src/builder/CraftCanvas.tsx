@@ -5,10 +5,12 @@ import {
   Columns,
   LayoutGrid,
   MousePointerClick,
+  Redo2,
   Tag,
   TextCursorInput,
   Trash2,
   Type,
+  Undo2,
 } from 'lucide-react';
 import {
   CODOCK_CRAFT_RESOLVER,
@@ -28,7 +30,10 @@ interface CraftCanvasProps {
 }
 
 const Palette: React.FC = () => {
-  const { connectors } = useEditor();
+  const { connectors, actions, canUndo, canRedo } = useEditor((_, query) => ({
+    canUndo: query.history.canUndo(),
+    canRedo: query.history.canRedo(),
+  }));
 
   const items: Array<{ label: string; icon: React.ReactNode; el: React.ReactElement }> = [
     { label: '카드 (Card)', icon: <LayoutGrid size={15} />, el: <Element is={CardBox} canvas /> },
@@ -42,7 +47,29 @@ const Palette: React.FC = () => {
 
   return (
     <aside className="craft-sidebar">
-      <div className="panel-heading">컴포넌트 팔레트</div>
+      <div className="panel-heading">
+        <span>컴포넌트 팔레트</span>
+        <div style={{ display: 'flex', gap: 4 }}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!canUndo}
+            onClick={() => actions.history.undo()}
+            title="실행 취소"
+          >
+            <Undo2 size={12} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!canRedo}
+            onClick={() => actions.history.redo()}
+            title="다시 실행"
+          >
+            <Redo2 size={12} />
+          </button>
+        </div>
+      </div>
       <p style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.4 }}>
         캔버스로 드래그해서 Bo-dock / Electron 공용 UI를 조립하세요.
       </p>
@@ -187,7 +214,7 @@ const ExternalSyncBridge: React.FC<{
         lastEmittedRef.current = uiJson;
         actions.deserialize(uiJson);
       } catch {
-        // Ignore invalid intermediate JSON while user is typing
+        // Ignore invalid intermediate JSON
       }
     }
   }, [uiJson, actions, lastEmittedRef]);
