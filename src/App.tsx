@@ -6,6 +6,8 @@ import {
   Download,
   FolderOpen,
   Layout,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
   Radio,
   Save,
@@ -49,8 +51,8 @@ const INITIAL_PROJECT: CodockProject = {
   meta: {
     id: 'class-notice',
     name: '학급 알림장',
-    version: '0.1.0.0',
-    author: 'Codock User',
+    version: '0.2.0.0',
+    author: 'hiJiwho',
     description: 'Craft.js + TS로 만든 Bo-dock 공용 알림장 모듈',
     category: 'classroom',
     widgetEnabled: true,
@@ -65,7 +67,9 @@ const INITIAL_PROJECT: CodockProject = {
 
 export const App: React.FC = () => {
   const [project, setProject] = useState<CodockProject>(INITIAL_PROJECT);
-  const [mode, setMode] = useState<EditorMode>('split');
+  // Start in spacious Visual UI Builder mode (never squished!)
+  const [mode, setMode] = useState<EditorMode>('visual');
+  const [aiDockOpen, setAiDockOpen] = useState(false);
   const [aiTab, setAiTab] = useState<'mcp' | 'antigravity'>('mcp');
   const [showExport, setShowExport] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -74,6 +78,15 @@ export const App: React.FC = () => {
   const notify = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+  }, []);
+
+  // Auto-initialize writable default workspace in Electron (`~/CodockProjects/default-workspace`)
+  useEffect(() => {
+    const ws = window.codockElectron?.workspace;
+    if (!ws) return;
+    void ws.getDefaultDir().then((dir) => {
+      setProject((prev) => (prev.workspaceDir ? prev : { ...prev, workspaceDir: dir }));
+    });
   }, []);
 
   // Live-sync changes mutated by external AI over MCP
@@ -108,13 +121,9 @@ export const App: React.FC = () => {
       notify('브라우저 로컬 스토리지에 저장했습니다.');
       return;
     }
-    let dir = project.workspaceDir;
-    if (!dir) {
-      dir = (await ws.pickFolder()) ?? undefined;
-      if (!dir) return;
-    }
+    const dir = project.workspaceDir || (await ws.getDefaultDir());
     const res = await ws.saveProject(dir, { ...project, workspaceDir: dir });
-    setProject((prev) => ({ ...prev, workspaceDir: dir }));
+    setProject((prev) => ({ ...prev, workspaceDir: res.dir }));
     notify(`저장 완료: ${res.path}`);
   }, [project, notify]);
 
@@ -153,9 +162,6 @@ export const App: React.FC = () => {
             }
             title="프로젝트 이름"
           />
-          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-            v{project.meta.version} · {window.codockElectron ? 'Electron' : 'Web Module'}
-          </span>
         </div>
 
         <nav className="mode-tabs">
@@ -178,7 +184,7 @@ export const App: React.FC = () => {
             className={`mode-tab ${mode === 'code' ? 'active' : ''}`}
             onClick={() => setMode('code')}
           >
-            <Code2 size={14} /> TS / Dart
+            <Code2 size={14} /> 코드
           </button>
           <button
             type="button"
@@ -213,6 +219,15 @@ export const App: React.FC = () => {
           </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowExport(true)}>
             <Download size={14} /> Export
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${aiDockOpen ? 'btn-cyan' : ''}`}
+            onClick={() => setAiDockOpen((v) => !v)}
+            title="MCP + Cloudflare 터널 / 임베드 CLI 패널 열기·닫기"
+          >
+            {aiDockOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
+            <span>AI · MCP</span>
           </button>
         </div>
       </header>
@@ -252,6 +267,7 @@ export const App: React.FC = () => {
               <div className="split-grid">
                 <div className="split-pane">
                   <CraftCanvas
+                    compact
                     uiJson={project.uiJson}
                     onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
                   />
@@ -274,30 +290,36 @@ export const App: React.FC = () => {
           </div>
         </main>
 
-        <aside className="ai-dock">
-          <div className="ai-dock-tabs">
-            <button
-              type="button"
-              className={`ai-dock-tab ${aiTab === 'mcp' ? 'active' : ''}`}
-              onClick={() => setAiTab('mcp')}
-            >
-              <Radio size={14} /> MCP + 터널
-            </button>
-            <button
-              type="button"
-              className={`ai-dock-tab ${aiTab === 'antigravity' ? 'active' : ''}`}
-              onClick={() => setAiTab('antigravity')}
-            >
-              <Terminal size={14} /> Antigravity CLI
-            </button>
-          </div>
+        {aiDockOpen && (
+          <aside className="ai-dock">
+            <div className="ai-dock-tabs">
+              <button
+                type="button"
+                className={`ai-dock-tab ${aiTab === 'mcp' ? 'active' : ''}`}
+                onClick={() => setAiTab('mcp')}
+              >
+                <Radio size={14} /> MCP + 클플
+              </button>
+              <button
+                type="button"
+                className={`ai-dock-tab ${aiTab === 'antigravity' ? 'active' : ''}`}
+                onClick={() => setAiTab('antigravity')}
+              >
+                <Terminal size={14} /> Antigravity · CLI
+              </button>
+            </div>
 
-          {aiTab === 'mcp' ? (
-            <McpPanel workspaceDir={project.workspaceDir || '.'} onNotify={notify} />
-          ) : (
-            <AntigravityPanel workspaceDir={project.workspaceDir || '.'} onNotify={notify} />
-          )}
-        </aside>
+            {aiTab === 'mcp' ? (
+              <McpPanel
+                project={project}
+                workspaceDir={project.workspaceDir || ''}
+                onNotify={notify}
+              />
+            ) : (
+              <AntigravityPanel workspaceDir={project.workspaceDir || ''} onNotify={notify} />
+            )}
+          </aside>
+        )}
       </div>
 
       {showSettings && (

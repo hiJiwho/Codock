@@ -49,17 +49,20 @@ jobs:
           - os: windows-latest
             os_label: Windows-x64
             script: dist:win
+            cf_target: win
             artifact_glob: |
-              release/*.exe
+              release/*.zip
           - os: macos-latest
             os_label: macOS-arm64
             script: dist:mac
+            cf_target: mac
             artifact_glob: |
               release/*.dmg
               release/*.zip
           - os: ubuntu-latest
             os_label: Linux-x64
             script: dist:linux
+            cf_target: linux
             artifact_glob: |
               release/*.AppImage
               release/*.tar.gz
@@ -73,6 +76,23 @@ jobs:
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+
+      - name: Bundle cloudflared & @google/gemini-cli
+        shell: bash
+        run: |
+          mkdir -p vendor/bin vendor/gemini-cli
+          if [ "${{ matrix.cf_target }}" = "win" ]; then
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe -o vendor/bin/cloudflared.exe
+          elif [ "${{ matrix.cf_target }}" = "mac" ]; then
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz -o /tmp/cf.tgz
+            tar -xzf /tmp/cf.tgz -C vendor/bin
+            chmod +x vendor/bin/cloudflared
+          else
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o vendor/bin/cloudflared
+            chmod +x vendor/bin/cloudflared
+          fi
+          (cd vendor/gemini-cli && npm init -y >/dev/null 2>&1 && npm install --no-audit --no-fund @google/gemini-cli)
+          ls -lh vendor/bin/
 
       - name: Build & Package Electron App
         env:

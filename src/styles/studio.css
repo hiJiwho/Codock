@@ -1,9 +1,9 @@
 :root {
-  --bg-root: #0A0D14;
-  --bg-panel: #0F141F;
+  --bg-root: #080B12;
+  --bg-panel: #0E131F;
   --bg-surface: #151C2C;
   --bg-hover: #1E293B;
-  --border: #1F2937;
+  --border: #1E293B;
   --border-strong: #334155;
   --text-primary: #F1F5F9;
   --text-secondary: #94A3B8;
@@ -14,7 +14,6 @@
   --green: #10B981;
   --amber: #F59E0B;
   --red: #EF4444;
-  --radius: 8px;
 }
 
 * {
@@ -48,31 +47,32 @@ button, input, select, textarea {
 }
 
 .studio-topbar {
-  height: 50px;
+  height: 52px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 14px;
-  gap: 12px;
+  gap: 10px;
   flex-shrink: 0;
 }
 
 .brand-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .brand-logo {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   font-weight: 800;
   font-size: 15px;
   letter-spacing: -0.02em;
-  color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .brand-badge {
@@ -88,10 +88,10 @@ button, input, select, textarea {
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 4px 10px;
+  padding: 4px 9px;
   color: var(--text-primary);
   font-weight: 600;
-  width: 170px;
+  width: 145px;
 }
 
 .project-name-input:focus {
@@ -111,14 +111,15 @@ button, input, select, textarea {
 .mode-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  padding: 5px 12px;
+  padding: 5px 11px;
   border-radius: 6px;
   cursor: pointer;
   font-weight: 600;
+  white-space: nowrap;
   transition: all 0.15s;
 }
 
@@ -135,20 +136,22 @@ button, input, select, textarea {
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 11px;
   border-radius: 7px;
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--text-primary);
   cursor: pointer;
   font-weight: 600;
+  white-space: nowrap;
   transition: all 0.15s;
 }
 
@@ -179,7 +182,7 @@ button, input, select, textarea {
 }
 
 .btn-cyan:hover:not(:disabled) {
-  background: rgba(34, 211, 238, 0.2);
+  background: rgba(34, 211, 238, 0.22);
 }
 
 .btn-danger {
@@ -219,8 +222,9 @@ button, input, select, textarea {
 .split-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(380px, 1.05fr) minmax(360px, 0.95fr);
   min-height: 0;
+  width: 100%;
 }
 
 .split-pane {
@@ -235,9 +239,24 @@ button, input, select, textarea {
 .craft-layout {
   flex: 1;
   display: grid;
-  grid-template-columns: 210px 1fr 260px;
+  grid-template-columns: 230px minmax(360px, 1fr) 268px;
   min-height: 0;
   width: 100%;
+}
+
+.craft-layout.compact {
+  grid-template-columns: 1fr;
+}
+
+.craft-compact-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex-shrink: 0;
 }
 
 .craft-sidebar, .craft-inspector {
@@ -259,7 +278,7 @@ button, input, select, textarea {
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: var(--text-muted);
   display: flex;
   align-items: center;
@@ -269,6 +288,7 @@ button, input, select, textarea {
 .palette-item {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
   border-radius: 7px;
@@ -281,25 +301,63 @@ button, input, select, textarea {
 
 .palette-item:hover {
   border-color: var(--accent);
-  background: rgba(59, 130, 246, 0.1);
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+}
+
+.layer-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-align: left;
+  width: 100%;
+}
+
+.layer-item:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.layer-item.active {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.5);
+  color: var(--cyan);
+  font-weight: 600;
 }
 
 .craft-stage {
-  background: radial-gradient(circle at 20% 20%, #111827 0%, #0A0D14 70%);
-  padding: 20px;
+  background:
+    radial-gradient(rgba(148, 163, 184, 0.1) 1px, transparent 1px),
+    #080B12;
+  background-size: 20px 20px;
+  padding: 24px;
   overflow: auto;
   display: flex;
   justify-content: center;
   align-items: flex-start;
+  min-width: 0;
 }
 
 .craft-canvas-frame {
   width: 100%;
-  max-width: 780px;
-  min-height: 520px;
+  max-width: 820px;
+  min-height: 540px;
   border-radius: 14px;
   border: 1px solid var(--border-strong);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
   overflow: hidden;
 }
 
@@ -309,7 +367,7 @@ button, input, select, textarea {
 }
 
 .craft-node-hover {
-  outline: 1px dashed rgba(59, 130, 246, 0.7);
+  outline: 1px dashed rgba(59, 130, 246, 0.8);
 }
 
 /* Inspector Forms */
@@ -320,7 +378,7 @@ button, input, select, textarea {
 }
 
 .field-label {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   font-weight: 600;
 }
@@ -337,6 +395,22 @@ button, input, select, textarea {
 .field-input:focus, .field-select:focus {
   outline: none;
   border-color: var(--accent);
+}
+
+.color-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.color-swatch {
+  width: 32px;
+  height: 30px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  padding: 2px;
 }
 
 /* Code Editor */
@@ -379,9 +453,9 @@ button, input, select, textarea {
   color: var(--cyan);
 }
 
-/* Right AI Dock (MCP + Embedded Antigravity CLI) */
+/* Right AI Dock (Collapsible MCP + Embedded Antigravity CLI) */
 .ai-dock {
-  width: 370px;
+  width: 360px;
   background: var(--bg-panel);
   border-left: 1px solid var(--border);
   display: flex;
@@ -413,7 +487,7 @@ button, input, select, textarea {
 .ai-dock-tab.active {
   color: var(--cyan);
   border-bottom-color: var(--cyan);
-  background: rgba(34, 211, 238, 0.05);
+  background: rgba(34, 211, 238, 0.06);
 }
 
 .dock-content {
@@ -447,7 +521,7 @@ button, input, select, textarea {
 .status-dot.off { background: var(--text-muted); }
 
 .mono-box {
-  background: #06090F;
+  background: #05080F;
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 8px;
@@ -460,7 +534,7 @@ button, input, select, textarea {
 
 .terminal-output {
   flex: 1;
-  min-height: 220px;
+  min-height: 200px;
   background: #05070C;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -495,7 +569,7 @@ button, input, select, textarea {
 }
 
 .modal-card {
-  width: 560px;
+  width: 580px;
   max-width: 92vw;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
@@ -520,7 +594,7 @@ button, input, select, textarea {
 .pill-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .checkbox-pill {
