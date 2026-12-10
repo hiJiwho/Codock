@@ -12,8 +12,10 @@ import { AntigravityCliBridge } from './cli/antigravityBridge';
 import { exportWebBdm } from './exporters/webBdmExporter';
 import { exportFlutterBdm } from './exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from './exporters/electronExporter';
+import { buildWebBundleFiles } from './exporters/irTranspiler';
 
 let mainWindow: BrowserWindow | null = null;
+let previewWindow: BrowserWindow | null = null;
 const mcpServer = new CodockMcpServer();
 const cliBridge = new AntigravityCliBridge();
 
@@ -48,7 +50,7 @@ function createMainWindow(): void {
     minWidth: 1024,
     minHeight: 680,
     title: 'Codock Studio — Bo-dock SDK & Builder',
-    backgroundColor: '#0A0D14',
+    backgroundColor: '#080B12',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -66,7 +68,50 @@ function createMainWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    if (previewWindow && !previewWindow.isDestroyed()) {
+      previewWindow.close();
+    }
   });
+}
+
+function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
+  const previewDir = path.join(os.tmpdir(), 'codock-live-preview', project.meta.id || 'app');
+  fs.mkdirSync(previewDir, { recursive: true });
+
+  const { html, css, js } = buildWebBundleFiles({
+    id: project.meta.id,
+    name: project.meta.name,
+    uiJson: project.uiJson,
+    tsCode: project.tsCode,
+  });
+
+  fs.writeFileSync(path.join(previewDir, 'index.html'), html, 'utf8');
+  fs.writeFileSync(path.join(previewDir, 'styles.css'), css, 'utf8');
+  fs.writeFileSync(path.join(previewDir, 'app.js'), js, 'utf8');
+
+  if (!previewWindow || previewWindow.isDestroyed()) {
+    previewWindow = new BrowserWindow({
+      width: 960,
+      height: 680,
+      title: `실행 중 — ${project.meta.name}`,
+      backgroundColor: '#0A0D14',
+      autoHideMenuBar: true,
+      parent: mainWindow ?? undefined,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    previewWindow.on('closed', () => {
+      previewWindow = null;
+    });
+  } else {
+    previewWindow.setTitle(`실행 중 — ${project.meta.name}`);
+    previewWindow.focus();
+  }
+
+  void previewWindow.loadFile(path.join(previewDir, 'index.html'));
+  return { ok: true };
 }
 
 function registerIpcHandlers(): void {
@@ -77,6 +122,11 @@ function registerIpcHandlers(): void {
 
   cliBridge.setOutputHandler((ev) => {
     mainWindow?.webContents.send('cli:output', ev);
+  });
+
+  // Native Preview Popup Window
+  ipcMain.handle('preview:open', async (_, project: StoredCodockProject) => {
+    return openPreviewPopup(project);
   });
 
   // Workspace
@@ -160,7 +210,7 @@ function registerIpcHandlers(): void {
     return mcpServer.getStatus();
   });
 
-  // Embedded Antigravity / Gemini / Shell CLI
+  // Embedded Antigravity CLI & Shell
   ipcMain.handle('cli:start', async (_, command: string, args: string[], cwd: string) => {
     return cliBridge.startSession(command, args, resolveSafeWorkspaceDir(cwd));
   });

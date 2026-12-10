@@ -193,9 +193,20 @@ const codock = (() => {
     runtime: hasBodock ? 'bodock-web' : (hasDesktop ? 'electron' : 'browser-mock'),
     toast(msg, level = 'info') {
       if (hasBodock && window.BodockSDK.toast) return window.BodockSDK.toast(msg, level);
-      if (hasDesktop && window.codockDesktop.toast) return window.codockDesktop.toast(msg, level);
-      console.log('[Codock:' + level + ']', msg);
+      if (hasDesktop && window.codockDesktop.toast) window.codockDesktop.toast(msg, level);
+      let el = document.getElementById('__codock_toast');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = '__codock_toast';
+        el.style.cssText = 'position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1E293B;border:1px solid #22D3EE;color:#fff;padding:8px 16px;border-radius:999px;font-size:13px;font-weight:600;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.45);';
+        document.body.appendChild(el);
+      }
+      el.textContent = '[' + String(level).toUpperCase() + '] ' + String(msg);
+      el.style.opacity = '1';
+      clearTimeout(window.__codockToastTimer);
+      window.__codockToastTimer = setTimeout(() => { el.style.opacity = '0'; }, 2800);
     },
+    delay(ms) { return new Promise((r) => setTimeout(r, Number(ms) || 0)); },
     kv: {
       async get(k) {
         if (hasBodock && window.BodockSDK.kv) return window.BodockSDK.kv.get(k);
@@ -207,6 +218,11 @@ const codock = (() => {
         if (hasDesktop && window.codockDesktop.kvSet) return window.codockDesktop.kvSet(k, v);
         localStorage.setItem(KV_PREFIX + k, String(v));
       },
+      async remove(k) {
+        if (hasBodock && window.BodockSDK.kv?.remove) return window.BodockSDK.kv.remove(k);
+        if (hasDesktop && window.codockDesktop.kvRemove) return window.codockDesktop.kvRemove(k);
+        localStorage.removeItem(KV_PREFIX + k);
+      },
     },
     ui: {
       getText: (id) => document.getElementById(id)?.textContent ?? '',
@@ -215,6 +231,39 @@ const codock = (() => {
       setValue: (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); },
       setVisible: (id, v) => { const el = document.getElementById(id); if (el) el.style.display = v ? '' : 'none'; },
       onClick: (id, fn) => { document.getElementById(id)?.addEventListener('click', () => fn()); },
+    },
+    os: {
+      async clipboardSet(text) {
+        if (hasBodock && window.BodockSDK.clipboard?.set) return window.BodockSDK.clipboard.set(String(text));
+        if (navigator.clipboard) await navigator.clipboard.writeText(String(text));
+      },
+      async clipboardGet() {
+        if (hasBodock && window.BodockSDK.clipboard?.get) return window.BodockSDK.clipboard.get();
+        if (navigator.clipboard) return await navigator.clipboard.readText();
+        return '';
+      },
+      openUrl(url) {
+        if (hasBodock && window.BodockSDK.os?.openUrl) return window.BodockSDK.os.openUrl(String(url));
+        window.open(String(url), '_blank', 'noopener');
+      },
+    },
+    module: {
+      open(moduleId) {
+        if (hasBodock && window.BodockSDK.openModuleApp) return window.BodockSDK.openModuleApp(String(moduleId));
+        codock.toast('Bo-dock 모듈 실행 요청: ' + moduleId, 'info');
+      },
+    },
+    event: {
+      emit(topic, payload) {
+        if (hasBodock && window.BodockSDK.emitEvent) return window.BodockSDK.emitEvent(String(topic), String(payload));
+        window.dispatchEvent(new CustomEvent('bodock:' + topic, { detail: payload }));
+      },
+    },
+    net: {
+      async fetchText(url) {
+        const res = await fetch(String(url));
+        return await res.text();
+      },
     },
     neis: {
       async getTodayMeals() {

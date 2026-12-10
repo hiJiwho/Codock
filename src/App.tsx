@@ -5,6 +5,7 @@ import {
   Columns2,
   Download,
   FolderOpen,
+  Home,
   Layout,
   PanelRightClose,
   PanelRightOpen,
@@ -21,11 +22,12 @@ import { CodeEditor } from './editor/CodeEditor';
 import { ExportModal } from './panels/ExportModal';
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
-import { PreviewPane } from './panels/PreviewPane';
+import { HomeScreen } from './panels/HomeScreen';
 import { ProjectSettingsModal } from './panels/ProjectSettingsModal';
-import type { CodockProject, EditorMode } from './types/project';
+import { buildLivePreviewHtml } from './utils/liveTranspiler';
+import type { CodockProject, CodingPreference, EditorMode, ProjectKind } from './types/project';
 
-const STARTER_TS_CODE = `// Codock TypeScript — Bo-dock Web / Electron 공용 로직
+const STARTER_TS_CODE = `// Codock TypeScript — Bo-dock / Electron 공용 로직
 async function initApp(): Promise<void> {
   const saved = await codock.kv.get('latest_notice');
   if (saved) {
@@ -41,20 +43,28 @@ codock.ui.onClick('btn_save', async (): Promise<void> => {
   }
   await codock.kv.set('latest_notice', notice);
   codock.ui.setText('txt_result', '저장됨: ' + notice);
-  codock.toast('Bo-dock 저장소에 공지를 저장했습니다!', 'success');
+  codock.toast('저장소에 공지를 저장했습니다!', 'success');
 });
 
 void initApp();
 `;
 
+const KIND_LABELS: Record<ProjectKind, string> = {
+  'electron-app': '그냥 앱 (Electron)',
+  'bodock-flutter': 'Bo-dock 플러터',
+  'bodock-web': 'Bo-dock 웹',
+};
+
 const INITIAL_PROJECT: CodockProject = {
   meta: {
     id: 'class-notice',
     name: '학급 알림장',
-    version: '0.2.0.0',
+    version: '0.3.0.0',
     author: 'hiJiwho',
-    description: 'Craft.js + TS로 만든 Bo-dock 공용 알림장 모듈',
+    description: 'Craft.js + TS/Blockly로 만든 Codock 프로젝트',
     category: 'classroom',
+    projectKind: 'electron-app',
+    codingPreference: 'blocks',
     widgetEnabled: true,
     defaultSpanX: 2,
     defaultSpanY: 2,
@@ -66,8 +76,8 @@ const INITIAL_PROJECT: CodockProject = {
 };
 
 export const App: React.FC = () => {
+  const [screen, setScreen] = useState<'home' | 'studio'>('home');
   const [project, setProject] = useState<CodockProject>(INITIAL_PROJECT);
-  // Start in spacious Visual UI Builder mode (never squished!)
   const [mode, setMode] = useState<EditorMode>('visual');
   const [aiDockOpen, setAiDockOpen] = useState(false);
   const [aiTab, setAiTab] = useState<'mcp' | 'antigravity'>('mcp');
@@ -80,7 +90,7 @@ export const App: React.FC = () => {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
   }, []);
 
-  // Auto-initialize writable default workspace in Electron (`~/CodockProjects/default-workspace`)
+  // Auto-initialize writable default workspace in Electron
   useEffect(() => {
     const ws = window.codockElectron?.workspace;
     if (!ws) return;
@@ -99,6 +109,29 @@ export const App: React.FC = () => {
     });
   }, [notify]);
 
+  const handleCreateProject = (opts: {
+    name: string;
+    id: string;
+    kind: ProjectKind;
+    coding: CodingPreference;
+  }) => {
+    setProject((prev) => ({
+      ...INITIAL_PROJECT,
+      workspaceDir: prev.workspaceDir,
+      meta: {
+        ...INITIAL_PROJECT.meta,
+        id: opts.id,
+        name: opts.name,
+        projectKind: opts.kind,
+        codingPreference: opts.coding,
+      },
+    }));
+    // Always start with Step 1: UI Design
+    setMode('visual');
+    setScreen('studio');
+    notify(`${KIND_LABELS[opts.kind]} 프로젝트 생성 완료 — 먼저 UI를 설계한 뒤 ${opts.coding === 'blocks' ? '블록' : 'TS'}으로 코딩하세요.`);
+  };
+
   const handleOpenFolder = async () => {
     const ws = window.codockElectron?.workspace;
     if (!ws) {
@@ -110,6 +143,8 @@ export const App: React.FC = () => {
     const loaded = await ws.loadProject(dir);
     if (loaded) {
       setProject(loaded);
+      setScreen('studio');
+      setMode('visual');
       notify(`워크스페이스 열림: ${dir}`);
     }
   };
@@ -127,25 +162,67 @@ export const App: React.FC = () => {
     notify(`저장 완료: ${res.path}`);
   }, [project, notify]);
 
+  // Run in a NEW POPUP WINDOW (Native Electron BrowserWindow or browser popup)
+  const handleRunPopup = async () => {
+    if (window.codockElectron?.preview) {
+      await window.codockElectron.preview.open(project);
+      notify(`새 팝업 창에서 '${project.meta.name}' 실행됨`);
+      return;
+    }
+    const html = buildLivePreviewHtml(
+      project.meta.id,
+      project.meta.name,
+      project.uiJson,
+      project.tsCode
+    );
+    const popup = window.open('', 'codock_live_popup', 'width=960,height=680,resizable=yes');
+    if (popup) {
+      popup.document.open();
+      popup.document.write(html);
+      popup.document.close();
+      popup.focus();
+    } else {
+      notify('브라우저 팝업 차단을 해제한 뒤 다시 실행해주세요.');
+    }
+  };
+
   // Ctrl+S / Cmd+S keyboard shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void handleSave();
+        if (screen === 'studio') void handleSave();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSave]);
+  }, [handleSave, screen]);
+
+  if (screen === 'home') {
+    return (
+      <>
+        <HomeScreen onCreateProject={handleCreateProject} onOpenFolder={() => void handleOpenFolder()} />
+        {toast && <div className="toast-bar">{toast}</div>}
+      </>
+    );
+  }
+
+  const kindLabel = KIND_LABELS[project.meta.projectKind || 'electron-app'];
 
   return (
     <div className="studio-shell">
       <header className="studio-topbar">
         <div className="brand-group">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setScreen('home')}
+            title="홈 화면으로 돌아가기"
+          >
+            <Home size={14} />
+          </button>
           <div className="brand-logo">
             <span className="brand-badge">CODOCK</span>
-            <span>Studio</span>
           </div>
           <input
             type="text"
@@ -162,6 +239,20 @@ export const App: React.FC = () => {
             }
             title="프로젝트 이름"
           />
+          <span
+            style={{
+              fontSize: 11,
+              padding: '2px 8px',
+              borderRadius: 999,
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--border-strong)',
+              color: 'var(--cyan)',
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {kindLabel}
+          </span>
         </div>
 
         <nav className="mode-tabs">
@@ -170,21 +261,21 @@ export const App: React.FC = () => {
             className={`mode-tab ${mode === 'visual' ? 'active' : ''}`}
             onClick={() => setMode('visual')}
           >
-            <Layout size={14} /> UI 빌더
+            <Layout size={14} /> 1. UI 설계
           </button>
           <button
             type="button"
             className={`mode-tab ${mode === 'blocks' ? 'active' : ''}`}
             onClick={() => setMode('blocks')}
           >
-            <Blocks size={14} /> 블록
+            <Blocks size={14} /> 2. 블록 코딩
           </button>
           <button
             type="button"
             className={`mode-tab ${mode === 'code' ? 'active' : ''}`}
             onClick={() => setMode('code')}
           >
-            <Code2 size={14} /> 코드
+            <Code2 size={14} /> 2. TS 코드
           </button>
           <button
             type="button"
@@ -193,29 +284,30 @@ export const App: React.FC = () => {
           >
             <Columns2 size={14} /> 분할
           </button>
-          <button
-            type="button"
-            className={`mode-tab ${mode === 'preview' ? 'active' : ''}`}
-            onClick={() => setMode('preview')}
-          >
-            <Play size={14} /> 실행
-          </button>
         </nav>
 
         <div className="topbar-actions">
+          <button
+            type="button"
+            className="btn btn-cyan btn-sm"
+            onClick={() => void handleRunPopup()}
+            title="새 팝업 창으로 앱 실행"
+          >
+            <Play size={14} /> 실행 (팝업)
+          </button>
           <button
             type="button"
             className="btn btn-sm"
             onClick={() => setShowSettings(true)}
             title="Bo-dock 매니페스트 설정"
           >
-            <Settings size={14} /> 설정
+            <Settings size={14} />
           </button>
-          <button type="button" className="btn btn-sm" onClick={handleOpenFolder}>
-            <FolderOpen size={14} /> 폴더
+          <button type="button" className="btn btn-sm" onClick={() => void handleOpenFolder()} title="폴더 열기">
+            <FolderOpen size={14} />
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => void handleSave()}>
-            <Save size={14} /> 저장
+          <button type="button" className="btn btn-sm" onClick={() => void handleSave()} title="저장 (Ctrl+S)">
+            <Save size={14} />
           </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowExport(true)}>
             <Download size={14} /> Export
@@ -224,7 +316,7 @@ export const App: React.FC = () => {
             type="button"
             className={`btn btn-sm ${aiDockOpen ? 'btn-cyan' : ''}`}
             onClick={() => setAiDockOpen((v) => !v)}
-            title="MCP + Cloudflare 터널 / 임베드 CLI 패널 열기·닫기"
+            title="MCP + Cloudflare 터널 / 임베드 Antigravity CLI"
           >
             {aiDockOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
             <span>AI · MCP</span>
@@ -285,8 +377,6 @@ export const App: React.FC = () => {
                 </div>
               </div>
             )}
-
-            {mode === 'preview' && <PreviewPane project={project} />}
           </div>
         </main>
 
@@ -305,7 +395,7 @@ export const App: React.FC = () => {
                 className={`ai-dock-tab ${aiTab === 'antigravity' ? 'active' : ''}`}
                 onClick={() => setAiTab('antigravity')}
               >
-                <Terminal size={14} /> Antigravity · CLI
+                <Terminal size={14} /> Antigravity CLI
               </button>
             </div>
 
