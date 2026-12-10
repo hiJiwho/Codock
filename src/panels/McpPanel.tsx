@@ -1,0 +1,187 @@
+import React, { useEffect, useState } from 'react';
+import { Cloud, Copy, Play, Square } from 'lucide-react';
+import type { McpStatus } from '../types/project';
+
+interface McpPanelProps {
+  workspaceDir: string;
+  onNotify: (msg: string) => void;
+}
+
+const INITIAL_STATUS: McpStatus = {
+  running: false,
+  port: null,
+  localUrl: null,
+  tunnelUrl: null,
+  tunnelRunning: false,
+  token: null,
+  workspaceDir: null,
+  lastError: null,
+};
+
+export const McpPanel: React.FC<McpPanelProps> = ({ workspaceDir, onNotify }) => {
+  const [status, setStatus] = useState<McpStatus>(INITIAL_STATUS);
+  const [withTunnel, setWithTunnel] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [logs, setLogs] = useState<string[]>([
+    '[MCP] 대기 중 — 서버를 켜면 외부 AI(Gemini/Claude/Cursor)에서 Codock UI·코드를 직접 제어할 수 있습니다.',
+  ]);
+
+  useEffect(() => {
+    const api = window.codockElectron?.mcp;
+    if (!api) return;
+    void api.status().then(setStatus);
+    return api.onLog((msg) => {
+      setLogs((prev) => [...prev.slice(-80), msg]);
+    });
+  }, []);
+
+  const toggleServer = async () => {
+    const api = window.codockElectron?.mcp;
+    if (!api) {
+      onNotify('MCP 서버와 Cloudflare 터널은 Electron 데스크톱 앱에서 실행됩니다.');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (status.running) {
+        const next = await api.stop();
+        setStatus(next);
+      } else {
+        const next = await api.start(workspaceDir || '.', withTunnel);
+        setStatus(next);
+        onNotify(next.tunnelUrl ? 'MCP + Cloudflare 터널 연결 완료' : '로컬 MCP 서버 시작 완료');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyText = (text: string, label: string) => {
+    void navigator.clipboard.writeText(text);
+    onNotify(`${label} 복사됨`);
+  };
+
+  const activeEndpoint = status.tunnelUrl || status.localUrl || '';
+  const clientConfigSnippet = activeEndpoint
+    ? JSON.stringify(
+        {
+          mcpServers: {
+            codock: {
+              url: activeEndpoint,
+              headers: {
+                Authorization: `Bearer ${status.token}`,
+              },
+            },
+          },
+        },
+        null,
+        2
+      )
+    : '';
+
+  return (
+    <div className="dock-content">
+      <div className="status-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+            <span className={`status-dot ${status.running ? 'on' : 'off'}`} />
+            <span>MCP 서버 {status.running ? '실행 중' : '정지됨'}</span>
+          </div>
+          <button
+            type="button"
+            className={`btn btn-sm ${status.running ? 'btn-danger' : 'btn-primary'}`}
+            disabled={busy}
+            onClick={toggleServer}
+          >
+            {status.running ? (
+              <>
+                <Square size={12} /> 중지
+              </>
+            ) : (
+              <>
+                <Play size={12} /> 시작
+              </>
+            )}
+          </button>
+        </div>
+
+        <label className="checkbox-pill" style={{ width: 'fit-content' }}>
+          <input
+            type="checkbox"
+            checked={withTunnel}
+            disabled={status.running}
+            onChange={(e) => setWithTunnel(e.target.checked)}
+          />
+          <Cloud size={13} color="#22D3EE" />
+          <span>Cloudflare Tunnel (cloudflared) 함께 열기</span>
+        </label>
+
+        {status.lastError && (
+          <div style={{ fontSize: 11.5, color: '#F59E0B', lineHeight: 1.4 }}>{status.lastError}</div>
+        )}
+      </div>
+
+      {status.running && (
+        <div className="status-card">
+          <div className="panel-heading">외부 AI 연결 정보</div>
+          <div>
+            <div className="field-label">엔드포인트 URL</div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+              <div className="mono-box" style={{ flex: 1 }}>
+                {activeEndpoint}
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => copyText(activeEndpoint, 'MCP URL')}
+              >
+                <Copy size={12} />
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div className="field-label">세션 Bearer Token (보안 키)</div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+              <div className="mono-box" style={{ flex: 1 }}>
+                {status.token}
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => copyText(status.token || '', 'Bearer Token')}
+              >
+                <Copy size={12} />
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="field-label">MCP 클라이언트 설정 JSON</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => copyText(clientConfigSnippet, 'MCP 설정 JSON')}
+              >
+                <Copy size={11} /> 복사
+              </button>
+            </div>
+            <pre className="mono-box" style={{ marginTop: 4, maxHeight: 120, overflow: 'auto' }}>
+              {clientConfigSnippet}
+            </pre>
+          </div>
+        </div>
+      )}
+
+      <div className="panel-heading">MCP 실시간 로그</div>
+      <div className="terminal-output" style={{ minHeight: 140 }}>
+        {logs.map((line, idx) => (
+          <div key={idx} className="term-system">
+            {line}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};

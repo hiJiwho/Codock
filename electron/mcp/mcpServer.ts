@@ -1,0 +1,428 @@
+import http, { IncomingMessage, ServerResponse } from 'http';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import type { AddressInfo } from 'net';
+import { CloudflareTunnelManager } from './tunnelManager';
+import { exportWebBdm, type ExporterProjectInput } from '../exporters/webBdmExporter';
+import { exportFlutterBdm } from '../exporters/flutterBdmExporter';
+import { exportElectronApp, type ElectronTargetPlatform } from '../exporters/electronExporter';
+
+export interface McpServerStatus {
+  running: boolean;
+  port: number | null;
+  localUrl: string | null;
+  tunnelUrl: string | null;
+  tunnelRunning: boolean;
+  token: string | null;
+  workspaceDir: string | null;
+  lastError?: string | null;
+}
+
+export interface StoredCodockProject extends ExporterProjectInput {
+  blocksXml: string;
+  dartCode: string;
+  workspaceDir?: string;
+}
+
+const PROJECT_FILE = 'codock.project.json';
+
+function createDefaultProject(workspaceDir: string): StoredCodockProject {
+  const folderName = path.basename(workspaceDir) || 'my-bodock-app';
+  const safeId = folderName.toLowerCase().replace(/[^a-z0-9._-]/g, '-') || 'my-bodock-app';
+  return {
+    meta: {
+      id: safeId,
+      name: folderName,
+      version: '0.1.0.0',
+      author: 'Codock User',
+      description: 'Created with Codock Studio',
+      category: 'tools',
+      widgetEnabled: true,
+      defaultSpanX: 2,
+      defaultSpanY: 2,
+    },
+    uiJson: JSON.stringify({
+      ROOT: {
+        type: { resolvedName: 'PageContainer' },
+        isCanvas: true,
+        props: { title: folderName, padding: 20 },
+        nodes: [],
+      },
+    }),
+    blocksXml: '',
+    tsCode: `// Codock TypeScript Logic\ncodock.toast('${folderName} 준비 완료!', 'info');\n`,
+    dartCode: '',
+    workspaceDir,
+  };
+}
+
+export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
+  const filePath = path.join(workspaceDir, PROJECT_FILE);
+  if (fs.existsSync(filePath)) {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as StoredCodockProject;
+    return { ...parsed, workspaceDir };
+  }
+  return createDefaultProject(workspaceDir);
+}
+
+export function saveProjectToDir(workspaceDir: string, project: StoredCodockProject): string {
+  fs.mkdirSync(workspaceDir, { recursive: true });
+  const filePath = path.join(workspaceDir, PROJECT_FILE);
+  const toSave = { ...project, workspaceDir: undefined };
+  fs.writeFileSync(filePath, JSON.stringify(toSave, null, 2), 'utf8');
+  return filePath;
+}
+
+const MCP_TOOLS = [
+  {
+    name: 'get_project_info',
+    description: '현재 Codock 프로젝트의 메타데이터(id, name, version, widget 설정 등)와 파일 경로를 반환합니다.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'read_ui_tree',
+    description: 'Craft.js UI 빌더의 직렬화된 JSON 노드 트리를 읽어옵니다.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'update_ui_tree',
+    description: 'Craft.js JSON 노드 트리를 업데이트하고 스튜디오 UI에 즉시 반영합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        uiJson: { type: 'string', description: '유효한 Craft.js serialized JSON 문자열' },
+      },
+      required: ['uiJson'],
+    },
+  },
+  {
+    name: 'read_code',
+    description: '프로젝트의 TypeScript(ts) 또는 Flutter dart_eval(dart) 소스 코드를 읽어옵니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        language: { type: 'string', enum: ['ts', 'dart'], default: 'ts' },
+      },
+    },
+  },
+  {
+    name: 'write_code',
+    description: '프로젝트의 TypeScript(ts) 또는 Flutter(dart) 코드를 수정하고 스튜디오에 반영합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        language: { type: 'string', enum: ['ts', 'dart'], default: 'ts' },
+        code: { type: 'string', description: '새 소스 코드 전문' },
+      },
+      required: ['code'],
+    },
+  },
+  {
+    name: 'update_manifest',
+    description: 'Bo-dock 모듈 메타데이터(name, version, description, category, widgetEnabled 등)를 업데이트합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        version: { type: 'string' },
+        description: { type: 'string' },
+        category: { type: 'string' },
+        author: { type: 'string' },
+        widgetEnabled: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'export_bdm',
+    description: '현재 프로젝트를 Bo-dock 모듈(.web.BDM 또는 .flutter.BDM)으로 패키징합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['web', 'flutter'], default: 'web' },
+      },
+      required: ['kind'],
+    },
+  },
+  {
+    name: 'export_electron',
+    description: '현재 프로젝트를 크로스 플랫폼 Electron 앱(win32-x64, darwin-arm64, linux-x64)으로 익스포트합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        platforms: {
+          type: 'array',
+          items: { type: 'string', enum: ['win32-x64', 'darwin-arm64', 'linux-x64'] },
+          default: ['win32-x64', 'darwin-arm64', 'linux-x64'],
+        },
+      },
+    },
+  },
+];
+
+/**
+ * Codock Built-in MCP Server (Streamable HTTP / JSON-RPC 2.0) + Cloudflare Tunnel bridge.
+ * Protected with per-session Bearer Token and strictly scoped to the active workspace directory.
+ */
+export class CodockMcpServer {
+  private server: http.Server | null = null;
+  private tunnel = new CloudflareTunnelManager();
+  private port: number | null = null;
+  private token: string | null = null;
+  private workspaceDir: string | null = null;
+  private lastError: string | null = null;
+  private onLog?: (msg: string) => void;
+  private onProjectMutated?: (project: StoredCodockProject) => void;
+
+  setCallbacks(opts: {
+    onLog?: (msg: string) => void;
+    onProjectMutated?: (project: StoredCodockProject) => void;
+  }): void {
+    this.onLog = opts.onLog;
+    this.onProjectMutated = opts.onProjectMutated;
+  }
+
+  getStatus(): McpServerStatus {
+    const tState = this.tunnel.getState();
+    return {
+      running: this.server !== null,
+      port: this.port,
+      localUrl: this.port ? `http://127.0.0.1:${this.port}/mcp` : null,
+      tunnelUrl: tState.url ? `${tState.url}/mcp` : null,
+      tunnelRunning: tState.running,
+      token: this.token,
+      workspaceDir: this.workspaceDir,
+      lastError: tState.error || this.lastError,
+    };
+  }
+
+  async start(workspaceDir: string, withTunnel: boolean, preferredPort = 0): Promise<McpServerStatus> {
+    await this.stop();
+    this.workspaceDir = path.resolve(workspaceDir);
+    fs.mkdirSync(this.workspaceDir, { recursive: true });
+    this.token = `cdk_${crypto.randomBytes(18).toString('hex')}`;
+    this.lastError = null;
+
+    this.server = http.createServer((req, res) => {
+      void this.handleHttp(req, res);
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      this.server!.once('error', reject);
+      this.server!.listen(preferredPort, '127.0.0.1', () => resolve());
+    });
+
+    const addr = this.server.address() as AddressInfo;
+    this.port = addr.port;
+    this.onLog?.(`[MCP] 로컬 서버 시작됨: http://127.0.0.1:${this.port}/mcp`);
+
+    if (withTunnel && this.port) {
+      await this.tunnel.start(this.port, this.onLog);
+    }
+
+    return this.getStatus();
+  }
+
+  async stop(): Promise<McpServerStatus> {
+    this.tunnel.stop(this.onLog);
+    if (this.server) {
+      await new Promise<void>((resolve) => this.server!.close(() => resolve()));
+      this.server = null;
+      this.port = null;
+      this.onLog?.('[MCP] 로컬 서버를 종료했습니다.');
+    }
+    return this.getStatus();
+  }
+
+  private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (req.url === '/health' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, service: 'codock-mcp', version: '0.1.0' }));
+      return;
+    }
+
+    if (req.url !== '/mcp') {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Not Found' }));
+      return;
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const expected = `Bearer ${this.token}`;
+    if (!this.token || authHeader !== expected) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unauthorized: Bearer token required' }));
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      res.writeHead(405, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Use POST for MCP JSON-RPC requests' }));
+      return;
+    }
+
+    let rawBody = '';
+    for await (const chunk of req) {
+      rawBody += chunk.toString('utf8');
+      if (rawBody.length > 5 * 1024 * 1024) {
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Payload too large' }));
+        return;
+      }
+    }
+
+    let rpc: { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
+    try {
+      rpc = JSON.parse(rawBody);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
+      return;
+    }
+
+    const id = rpc.id ?? null;
+    try {
+      const result = await this.dispatchRpc(rpc.method || '', rpc.params || {});
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.onLog?.(`[MCP] 오류 (${rpc.method}): ${msg}`);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: msg } }));
+    }
+  }
+
+  private async dispatchRpc(method: string, params: Record<string, unknown>): Promise<unknown> {
+    if (method === 'initialize') {
+      return {
+        protocolVersion: '2025-03-26',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'codock-studio-mcp', version: '0.1.0' },
+      };
+    }
+
+    if (method === 'notifications/initialized') {
+      return {};
+    }
+
+    if (method === 'tools/list') {
+      return { tools: MCP_TOOLS };
+    }
+
+    if (method === 'tools/call') {
+      const toolName = String(params.name || '');
+      const args = (params.arguments || {}) as Record<string, unknown>;
+      return this.executeTool(toolName, args);
+    }
+
+    throw new Error(`Unsupported MCP method: ${method}`);
+  }
+
+  private async executeTool(name: string, args: Record<string, unknown>): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
+    if (!this.workspaceDir) {
+      throw new Error('Workspace directory is not initialized.');
+    }
+
+    this.onLog?.(`[MCP] Tool 호출: ${name}`);
+    const project = loadProjectFromDir(this.workspaceDir);
+    const outDir = path.join(this.workspaceDir, 'dist-export');
+
+    const wrap = (data: unknown) => ({
+      content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data, null, 2) }],
+    });
+
+    switch (name) {
+      case 'get_project_info':
+        return wrap({ workspaceDir: this.workspaceDir, meta: project.meta });
+
+      case 'read_ui_tree':
+        return wrap(project.uiJson);
+
+      case 'update_ui_tree': {
+        const uiJson = String(args.uiJson || '');
+        JSON.parse(uiJson); // validate JSON
+        project.uiJson = uiJson;
+        saveProjectToDir(this.workspaceDir, project);
+        this.onProjectMutated?.(project);
+        return wrap({ ok: true, message: 'UI 트리를 업데이트했습니다.' });
+      }
+
+      case 'read_code': {
+        const lang = args.language === 'dart' ? 'dart' : 'ts';
+        return wrap(lang === 'dart' ? project.dartCode : project.tsCode);
+      }
+
+      case 'write_code': {
+        const lang = args.language === 'dart' ? 'dart' : 'ts';
+        const code = String(args.code ?? '');
+        if (lang === 'dart') project.dartCode = code;
+        else project.tsCode = code;
+        saveProjectToDir(this.workspaceDir, project);
+        this.onProjectMutated?.(project);
+        return wrap({ ok: true, language: lang, bytes: Buffer.byteLength(code, 'utf8') });
+      }
+
+      case 'update_manifest': {
+        const m = project.meta;
+        if (typeof args.name === 'string') m.name = args.name;
+        if (typeof args.version === 'string') m.version = args.version;
+        if (typeof args.description === 'string') m.description = args.description;
+        if (typeof args.category === 'string') m.category = args.category;
+        if (typeof args.author === 'string') m.author = args.author;
+        if (typeof args.widgetEnabled === 'boolean') m.widgetEnabled = args.widgetEnabled;
+        saveProjectToDir(this.workspaceDir, project);
+        this.onProjectMutated?.(project);
+        return wrap({ ok: true, meta: m });
+      }
+
+      case 'export_bdm': {
+        const kind = args.kind === 'flutter' ? 'flutter' : 'web';
+        const result =
+          kind === 'flutter'
+            ? await exportFlutterBdm(project, outDir)
+            : await exportWebBdm(project, outDir);
+        return wrap(result);
+      }
+
+      case 'export_electron': {
+        const platforms = Array.isArray(args.platforms)
+          ? (args.platforms as ElectronTargetPlatform[])
+          : (['win32-x64', 'darwin-arm64', 'linux-x64'] as ElectronTargetPlatform[]);
+        const results = await exportElectronApp(project, platforms, outDir);
+        return wrap(results);
+      }
+
+      default:
+        throw new Error(`Unknown tool: ${name}`);
+    }
+  }
+}
+
+// Standalone CLI execution (`npm run mcp -- --workspace ./my-app --tunnel`)
+if (require.main === module) {
+  const argv = process.argv.slice(2);
+  const wsIdx = argv.indexOf('--workspace');
+  const workspaceDir = wsIdx >= 0 && argv[wsIdx + 1] ? argv[wsIdx + 1] : process.cwd();
+  const withTunnel = argv.includes('--tunnel');
+  const portIdx = argv.indexOf('--port');
+  const port = portIdx >= 0 && argv[portIdx + 1] ? Number(argv[portIdx + 1]) : 47821;
+
+  const mcp = new CodockMcpServer();
+  mcp.setCallbacks({ onLog: (msg) => console.log(msg) });
+  void mcp.start(workspaceDir, withTunnel, port).then((status) => {
+    console.log('\n=== Codock MCP Server Ready ===');
+    console.log(JSON.stringify(status, null, 2));
+  });
+}

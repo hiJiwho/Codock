@@ -1,0 +1,97 @@
+export type EditorMode = 'visual' | 'blocks' | 'code' | 'split';
+export type CodeLanguage = 'typescript' | 'dart' | 'json';
+export type ElectronPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
+export type ExportTarget = 'web-bdm' | 'flutter-bdm' | 'electron';
+
+export interface CodockProjectMeta {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  category: string;
+  widgetEnabled: boolean;
+  defaultSpanX: number;
+  defaultSpanY: number;
+}
+
+export interface CodockProject {
+  meta: CodockProjectMeta;
+  /** Serialized Craft.js JSON node tree */
+  uiJson: string;
+  /** Serialized Blockly XML state */
+  blocksXml: string;
+  /** Primary TypeScript logic (auto-generated from blocks or edited directly in Monaco) */
+  tsCode: string;
+  /** Optional Flutter/dart_eval Dart code override (auto-generated from Craft JSON + TS when empty) */
+  dartCode: string;
+  /** Workspace directory path when opened in Electron */
+  workspaceDir?: string;
+}
+
+export interface McpStatus {
+  running: boolean;
+  port: number | null;
+  localUrl: string | null;
+  tunnelUrl: string | null;
+  tunnelRunning: boolean;
+  token: string | null;
+  workspaceDir: string | null;
+  lastError?: string | null;
+}
+
+export interface CliOutputEvent {
+  sessionId: string;
+  stream: 'stdout' | 'stderr' | 'system';
+  data: string;
+  timestamp: number;
+}
+
+export interface ExportResult {
+  ok: boolean;
+  target: ExportTarget;
+  outputPath?: string;
+  sha256?: string;
+  bytes?: number;
+  message: string;
+  warnings?: string[];
+}
+
+export interface CodockElectronAPI {
+  isElectron: true;
+  platform: string;
+  workspace: {
+    pickFolder(): Promise<string | null>;
+    loadProject(dir: string): Promise<CodockProject | null>;
+    saveProject(dir: string, project: CodockProject): Promise<{ ok: boolean; path: string }>;
+  };
+  export: {
+    webBdm(project: CodockProject, outDir?: string): Promise<ExportResult>;
+    flutterBdm(project: CodockProject, outDir?: string): Promise<ExportResult>;
+    electronApp(
+      project: CodockProject,
+      platforms: ElectronPlatform[],
+      outDir?: string
+    ): Promise<ExportResult[]>;
+  };
+  mcp: {
+    start(workspaceDir: string, withTunnel: boolean): Promise<McpStatus>;
+    stop(): Promise<McpStatus>;
+    status(): Promise<McpStatus>;
+    onLog(cb: (msg: string) => void): () => void;
+    onProjectMutated(cb: (project: CodockProject) => void): () => void;
+  };
+  cli: {
+    start(command: string, args: string[], cwd: string): Promise<{ sessionId: string }>;
+    sendInput(sessionId: string, input: string): Promise<void>;
+    kill(sessionId: string): Promise<void>;
+    detectTools(): Promise<{ antigravity: boolean; gemini: boolean; cloudflared: boolean; dart: boolean }>;
+    onOutput(cb: (ev: CliOutputEvent) => void): () => void;
+  };
+}
+
+declare global {
+  interface Window {
+    codockElectron?: CodockElectronAPI;
+  }
+}

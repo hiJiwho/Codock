@@ -1,0 +1,77 @@
+{
+  "name": "codock-studio",
+  "version": "0.1.0",
+  "description": "Codock — Bo-dock Official Integrated SDK, Craft.js + TS Visual/Code Studio, MCP (Cloudflare Tunnel) & Embedded Antigravity CLI",
+  "private": true,
+  "author": "hiJiwho",
+  "main": "dist-electron/electron/main.js",
+  "bin": {
+    "codock": "./sdk/codock-cli.mjs"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build:web": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "npm run build:web && npm run build:electron",
+    "start:electron": "npm run build && electron .",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "mcp": "node dist-electron/electron/mcp/mcpServer.js",
+    "pack:bdm": "npm run build:web && node scripts/pack-self-bdm.mjs",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
+    "dist:mac": "npm run build && electron-builder --mac --arm64 --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --x64 --publish never"
+  },
+  "build": {
+    "appId": "com.bodock.codock",
+    "productName": "Codock Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "sdk/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        { "target": "portable", "arch": ["x64"] },
+        { "target": "nsis", "arch": ["x64"] }
+      ]
+    },
+    "mac": {
+      "target": [
+        { "target": "zip", "arch": ["arm64"] },
+        { "target": "dmg", "arch": ["arm64"] }
+      ],
+      "identity": null
+    },
+    "linux": {
+      "target": [
+        { "target": "AppImage", "arch": ["x64"] },
+        { "target": "tar.gz", "arch": ["x64"] }
+      ],
+      "category": "Development"
+    }
+  },
+  "dependencies": {
+    "@craftjs/core": "^0.2.12",
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@monaco-editor/react": "^4.7.0",
+    "blockly": "^12.0.0",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.511.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.4.1",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}
