@@ -49,6 +49,13 @@ ipcMain.handle('codock:kvGet', (_, k) => readKv()[k] ?? null);
 ipcMain.handle('codock:kvSet', (_, k, v) => { const d = readKv(); d[k] = String(v); writeKv(d); });
 ipcMain.handle('codock:kvRemove', (_, k) => { const d = readKv(); delete d[k]; writeKv(d); });
 ipcMain.handle('codock:toast', (_, msg, level) => { console.log('[App:' + level + ']', msg); });
+ipcMain.handle('codock:nodeReadFile', (_, p) => fs.readFileSync(String(p), 'utf8'));
+ipcMain.handle('codock:nodeWriteFile', (_, p, c) => { fs.mkdirSync(path.dirname(String(p)), { recursive: true }); fs.writeFileSync(String(p), String(c), 'utf8'); });
+ipcMain.handle('codock:nodeExec', (_, cmd) => new Promise((resolve) => {
+  require('child_process').exec(String(cmd), (err, stdout, stderr) => {
+    resolve({ stdout: stdout || '', stderr: stderr || (err ? err.message : ''), code: err ? (err.code || 1) : 0 });
+  });
+}));
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
@@ -62,6 +69,10 @@ contextBridge.exposeInMainWorld('codockDesktop', {
   kvGet: (k) => ipcRenderer.invoke('codock:kvGet', k),
   kvSet: (k, v) => ipcRenderer.invoke('codock:kvSet', k, v),
   kvRemove: (k) => ipcRenderer.invoke('codock:kvRemove', k),
+  nodeReadFile: (p) => ipcRenderer.invoke('codock:nodeReadFile', p),
+  nodeWriteFile: (p, c) => ipcRenderer.invoke('codock:nodeWriteFile', p, c),
+  nodeExec: (cmd) => ipcRenderer.invoke('codock:nodeExec', cmd),
+  platform: process.platform,
 });
 `;
 }

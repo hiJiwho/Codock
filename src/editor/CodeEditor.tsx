@@ -1,30 +1,90 @@
-import React, { useMemo, useState } from 'react';
-import Editor from '@monaco-editor/react';
+import React, { useEffect, useMemo, useState } from 'react';
+import Editor, { type Monaco } from '@monaco-editor/react';
 import { RotateCcw } from 'lucide-react';
 import { buildLiveFlutterDartPreview } from '../utils/liveTranspiler';
-import type { CodeLanguage } from '../types/project';
+import { CODOCK_MONACO_DTS } from './codockMonacoTypes';
+import type { CodeLanguage, ProjectKind } from '../types/project';
+import type { UiComponentEntry } from '../utils/uiTreeUtils';
 
 interface CodeEditorProps {
+  projectKind?: ProjectKind;
   projectName: string;
   tsCode: string;
   dartCode: string;
   uiJson: string;
+  customHtml?: string;
+  customCss?: string;
+  compIds?: UiComponentEntry[];
   onChangeTs: (val: string) => void;
   onChangeDart: (val: string) => void;
   onChangeUiJson: (val: string) => void;
+  onChangeHtml?: (val: string) => void;
+  onChangeCss?: (val: string) => void;
 }
 
+const DEFAULT_HTML_TEMPLATE = `<!-- 직접 HTML UI 편집 모드 (비주얼 빌더 대신 이 HTML이 렌더링됩니다) -->
+<main class="codock-pro-app">
+  <section class="hero-card">
+    <h1 id="txt_title">Codock HTML Pro UI</h1>
+    <p id="txt_result">여기에 결과를 표시합니다.</p>
+    <div class="row">
+      <input id="input_notice" type="text" placeholder="내용을 입력하세요..." />
+      <button id="btn_save">저장</button>
+    </div>
+  </section>
+</main>
+`;
+
+const DEFAULT_CSS_TEMPLATE = `/* 직접 CSS 스타일 편집 */
+.codock-pro-app {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+.hero-card {
+  background: #111827;
+  border: 1px solid #1E293B;
+  border-radius: 16px;
+  padding: 20px;
+  color: #F8FAFC;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+`;
+
 export const CodeEditor: React.FC<CodeEditorProps> = ({
+  projectKind = 'electron-app',
   projectName,
   tsCode,
   dartCode,
   uiJson,
+  customHtml = '',
+  customCss = '',
+  compIds = [],
   onChangeTs,
   onChangeDart,
   onChangeUiJson,
+  onChangeHtml,
+  onChangeCss,
 }) => {
-  const [lang, setLang] = useState<CodeLanguage>('typescript');
+  const isFlutter = projectKind === 'bodock-flutter';
+  const supportsDirectHtml = projectKind === 'electron-app' || projectKind === 'bodock-web';
+
+  const [lang, setLang] = useState<CodeLanguage>(isFlutter ? 'dart' : 'typescript');
   const [useFallback, setUseFallback] = useState(false);
+
+  // Automatically switch primary language when projectKind changes
+  useEffect(() => {
+    if (isFlutter && (lang === 'html' || lang === 'css' || lang === 'typescript')) {
+      setLang('dart');
+    } else if (!isFlutter && lang === 'dart') {
+      setLang('typescript');
+    }
+  }, [isFlutter]);
 
   const autoDart = useMemo(
     () => buildLiveFlutterDartPreview(projectName, uiJson),
@@ -32,34 +92,88 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   );
 
   const isCustomDart = dartCode.trim().length > 0;
+  const isCustomHtml = customHtml.trim().length > 0;
+  const isCustomCss = customCss.trim().length > 0;
+
   const value =
-    lang === 'typescript' ? tsCode : lang === 'dart' ? (isCustomDart ? dartCode : autoDart) : uiJson;
+    lang === 'typescript'
+      ? tsCode
+      : lang === 'dart'
+        ? isCustomDart
+          ? dartCode
+          : autoDart
+        : lang === 'html'
+          ? isCustomHtml
+            ? customHtml
+            : DEFAULT_HTML_TEMPLATE
+          : lang === 'css'
+            ? isCustomCss
+              ? customCss
+              : DEFAULT_CSS_TEMPLATE
+            : uiJson;
 
   const handleChange = (val: string | undefined) => {
     const next = val ?? '';
     if (lang === 'typescript') onChangeTs(next);
     else if (lang === 'dart') onChangeDart(next);
+    else if (lang === 'html') onChangeHtml?.(next);
+    else if (lang === 'css') onChangeCss?.(next);
     else onChangeUiJson(next);
   };
 
+  const monacoLanguage =
+    lang === 'typescript'
+      ? 'typescript'
+      : lang === 'dart'
+        ? 'dart'
+        : lang === 'html'
+          ? 'html'
+          : lang === 'css'
+            ? 'css'
+            : 'json';
+
   return (
     <div className="code-pane">
-      <div className="code-tabs">
+      <div className="code-tabs" style={{ flexWrap: 'wrap', gap: 6 }}>
         <div className="code-tab-group">
-          <button
-            type="button"
-            className={`code-tab ${lang === 'typescript' ? 'active' : ''}`}
-            onClick={() => setLang('typescript')}
-          >
-            app.ts
-          </button>
-          <button
-            type="button"
-            className={`code-tab ${lang === 'dart' ? 'active' : ''}`}
-            onClick={() => setLang('dart')}
-          >
-            main.dart {isCustomDart ? '(커스텀)' : '(자동)'}
-          </button>
+          {!isFlutter && (
+            <button
+              type="button"
+              className={`code-tab ${lang === 'typescript' ? 'active' : ''}`}
+              onClick={() => setLang('typescript')}
+            >
+              app.ts
+            </button>
+          )}
+          {isFlutter && (
+            <button
+              type="button"
+              className={`code-tab ${lang === 'dart' ? 'active' : ''}`}
+              onClick={() => setLang('dart')}
+            >
+              main.dart {isCustomDart ? '(커스텀)' : '(자동)'}
+            </button>
+          )}
+          {supportsDirectHtml && (
+            <>
+              <button
+                type="button"
+                className={`code-tab ${lang === 'html' ? 'active' : ''}`}
+                onClick={() => setLang('html')}
+                title="비주얼 빌더 대신 직접 HTML로 UI 작성"
+              >
+                index.html {isCustomHtml ? '(직접 편집)' : '(자동)'}
+              </button>
+              <button
+                type="button"
+                className={`code-tab ${lang === 'css' ? 'active' : ''}`}
+                onClick={() => setLang('css')}
+                title="직접 CSS 스타일 작성"
+              >
+                styles.css {isCustomCss ? '(직접 편집)' : '(자동)'}
+              </button>
+            </>
+          )}
           <button
             type="button"
             className={`code-tab ${lang === 'json' ? 'active' : ''}`}
@@ -79,6 +193,26 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               <RotateCcw size={12} /> 자동 동기화
             </button>
           )}
+          {lang === 'html' && isCustomHtml && onChangeHtml && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onChangeHtml('')}
+              title="비주얼 빌더 자동 HTML로 되돌리기"
+            >
+              <RotateCcw size={12} /> 빌더 HTML 복귀
+            </button>
+          )}
+          {lang === 'css' && isCustomCss && onChangeCss && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onChangeCss('')}
+              title="기본 CSS로 되돌리기"
+            >
+              <RotateCcw size={12} /> 기본 CSS 복귀
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-sm"
@@ -89,6 +223,34 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           </button>
         </div>
       </div>
+
+      {compIds.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            padding: '4px 10px',
+            background: '#0B1120',
+            borderBottom: '1px solid #1E293B',
+            overflowX: 'auto',
+          }}
+        >
+          <span style={{ fontSize: 11, color: '#94A3B8', whiteSpace: 'nowrap' }}>UI ID:</span>
+          {compIds.map((c) => (
+            <button
+              key={c.compId}
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '1px 6px', fontSize: 11, whiteSpace: 'nowrap' }}
+              onClick={() => void navigator.clipboard.writeText(c.compId)}
+              title={`${c.type} (${c.label}) — 클릭해서 복사`}
+            >
+              #{c.compId}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
         {useFallback ? (
@@ -115,9 +277,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <Editor
             height="100%"
             theme="vs-dark"
-            language={lang === 'typescript' ? 'typescript' : lang === 'dart' ? 'dart' : 'json'}
+            language={monacoLanguage}
             value={value}
             onChange={handleChange}
+            beforeMount={(monaco: Monaco) => {
+              monaco.languages.typescript.typescriptDefaults.addExtraLib(
+                CODOCK_MONACO_DTS,
+                'ts:filename/codock-sdk.d.ts'
+              );
+            }}
             loading={
               <div style={{ padding: 20, color: '#94A3B8', fontSize: 12 }}>
                 Monaco 에디터 로딩 중... (오프라인이면 우측 상단 '경량 모드'를 눌러 바로 편집할 수 있습니다)

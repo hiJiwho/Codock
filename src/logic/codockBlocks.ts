@@ -315,6 +315,132 @@ export function registerCodockBlocks(): void {
       output: 'String',
       colour: '#8B5CF6',
     },
+    /* --- 6. Bo-dock SDK v2.0 확장 --- */
+    {
+      type: 'codock_bodock_school_profile',
+      message0: '[Bo-dock] 학교/학급 프로필 가져오기',
+      output: null,
+      colour: '#8B5CF6',
+    },
+    {
+      type: 'codock_bodock_meal_offset',
+      message0: '[Bo-dock NEIS] 급식 조회 (기준일 %1)',
+      args0: [
+        {
+          type: 'field_dropdown',
+          name: 'OFFSET',
+          options: [
+            ['오늘 (0)', '0'],
+            ['내일 (+1)', '1'],
+            ['어제 (-1)', '-1'],
+          ],
+        },
+      ],
+      output: null,
+      colour: '#8B5CF6',
+    },
+    {
+      type: 'codock_bodock_schedule',
+      message0: '[Bo-dock NEIS] 이번 달 학사일정 가져오기',
+      output: null,
+      colour: '#8B5CF6',
+    },
+    {
+      type: 'codock_bodock_theme_mode',
+      message0: '[Bo-dock] 현재 테마 모드 (dark/light)',
+      output: 'String',
+      colour: '#8B5CF6',
+    },
+    {
+      type: 'codock_bodock_widget_size',
+      message0: '[Bo-dock 위젯] 현재 크기 클래스 (micro~large)',
+      output: 'String',
+      colour: '#8B5CF6',
+    },
+    {
+      type: 'codock_bodock_widget_open_app',
+      message0: '[Bo-dock 위젯] 메인 앱 열기',
+      previousStatement: null,
+      nextStatement: null,
+      colour: '#8B5CF6',
+    },
+    {
+      type: 'codock_bodock_widget_refresh',
+      message0: '[Bo-dock 위젯] 새로고침 요청',
+      previousStatement: null,
+      nextStatement: null,
+      colour: '#8B5CF6',
+    },
+    /* --- 7. Electron 전용 Node.js & NPM 모듈 --- */
+    {
+      type: 'codock_node_read_file',
+      message0: '[Node.js] 로컬 파일 읽기 경로 %1',
+      args0: [{ type: 'input_value', name: 'PATH' }],
+      output: 'String',
+      colour: '#0EA5E9',
+    },
+    {
+      type: 'codock_node_write_file',
+      message0: '[Node.js] 로컬 파일 쓰기 경로 %1 내용 %2',
+      args0: [
+        { type: 'input_value', name: 'PATH' },
+        { type: 'input_value', name: 'CONTENT' },
+      ],
+      previousStatement: null,
+      nextStatement: null,
+      colour: '#0EA5E9',
+    },
+    {
+      type: 'codock_node_exec',
+      message0: '[Node.js] 쉘 명령 실행 %1',
+      args0: [{ type: 'input_value', name: 'CMD' }],
+      output: 'String',
+      colour: '#0EA5E9',
+    },
+    {
+      type: 'codock_node_platform',
+      message0: '[Node.js] 현재 OS 플랫폼 (win32/darwin/linux)',
+      output: 'String',
+      colour: '#0EA5E9',
+    },
+    {
+      type: 'codock_npm_import',
+      message0: '[NPM 모듈 추가] 패키지 %1 버전 %2 별칭 %3',
+      args0: [
+        { type: 'field_input', name: 'PKG', text: 'dayjs' },
+        { type: 'field_input', name: 'VER', text: '^1.11.0' },
+        { type: 'field_input', name: 'ALIAS', text: 'dayjs' },
+      ],
+      previousStatement: null,
+      nextStatement: null,
+      colour: '#0EA5E9',
+    },
+    /* --- 8. 고급 UI & 예외 처리 --- */
+    {
+      type: 'codock_ui_set_style',
+      message0: 'UI %1 CSS 속성 %2 값을 %3 (으)로 설정',
+      args0: [
+        { type: 'field_input', name: 'COMP_ID', text: 'card_main' },
+        { type: 'field_input', name: 'PROP', text: 'background-color' },
+        { type: 'input_value', name: 'VALUE' },
+      ],
+      previousStatement: null,
+      nextStatement: null,
+      colour: '#06B6D4',
+    },
+    {
+      type: 'codock_try_catch',
+      message0: '시도 (try) %1 %2 오류 발생 시 (catch) %3 %4',
+      args0: [
+        { type: 'input_dummy' },
+        { type: 'input_statement', name: 'TRY' },
+        { type: 'input_dummy' },
+        { type: 'input_statement', name: 'CATCH' },
+      ],
+      previousStatement: null,
+      nextStatement: null,
+      colour: '#6366F1',
+    },
   ]);
 
   /* Code Generators */
@@ -401,9 +527,68 @@ export function registerCodockBlocks(): void {
     Order.FUNCTION_CALL,
   ];
   javascriptGenerator.forBlock['codock_neis_timetable'] = () => [
-    `(await codock.neis.getTimetable()).join(', ')`,
+    `(await codock.timetable.getToday()).periods.map((p) => p.subject).join(', ')`,
     Order.FUNCTION_CALL,
   ];
+  javascriptGenerator.forBlock['codock_bodock_school_profile'] = () => [
+    `(await codock.school.getProfile())`,
+    Order.AWAIT,
+  ];
+  javascriptGenerator.forBlock['codock_bodock_meal_offset'] = (block) => {
+    const offset = Number(block.getFieldValue('OFFSET') || '0');
+    return [`(await codock.neis.getMeal({ offsetDays: ${offset} }))`, Order.AWAIT];
+  };
+  javascriptGenerator.forBlock['codock_bodock_schedule'] = () => [
+    `(await codock.neis.getSchedule()).events`,
+    Order.AWAIT,
+  ];
+  javascriptGenerator.forBlock['codock_bodock_theme_mode'] = () => [
+    `(await codock.theme.get()).mode`,
+    Order.AWAIT,
+  ];
+  javascriptGenerator.forBlock['codock_bodock_widget_size'] = () => [
+    `codock.widget.getSize().sizeClass`,
+    Order.MEMBER,
+  ];
+  javascriptGenerator.forBlock['codock_bodock_widget_open_app'] = () =>
+    `await codock.widget.openApp();\n`;
+  javascriptGenerator.forBlock['codock_bodock_widget_refresh'] = () =>
+    `await codock.widget.requestRefresh();\n`;
+
+  javascriptGenerator.forBlock['codock_node_read_file'] = (block, gen) => {
+    const p = gen.valueToCode(block, 'PATH', Order.NONE) || `'./data.txt'`;
+    return [`(await codock.node.readFile(String(${p})))`, Order.AWAIT];
+  };
+  javascriptGenerator.forBlock['codock_node_write_file'] = (block, gen) => {
+    const p = gen.valueToCode(block, 'PATH', Order.NONE) || `'./data.txt'`;
+    const c = gen.valueToCode(block, 'CONTENT', Order.NONE) || `''`;
+    return `await codock.node.writeFile(String(${p}), String(${c}));\n`;
+  };
+  javascriptGenerator.forBlock['codock_node_exec'] = (block, gen) => {
+    const cmd = gen.valueToCode(block, 'CMD', Order.NONE) || `'echo hello'`;
+    return [`(await codock.node.exec(String(${cmd}))).stdout`, Order.AWAIT];
+  };
+  javascriptGenerator.forBlock['codock_node_platform'] = () => [
+    `codock.node.platform()`,
+    Order.FUNCTION_CALL,
+  ];
+  javascriptGenerator.forBlock['codock_npm_import'] = (block) => {
+    const pkg = String(block.getFieldValue('PKG') || 'dayjs').trim();
+    const ver = String(block.getFieldValue('VER') || 'latest').trim();
+    const alias = String(block.getFieldValue('ALIAS') || 'mod').trim();
+    return `// @codock-npm: ${pkg}@${ver}\n// Electron 빌드 시 dependencies에 자동 포함됩니다: ${alias}\n`;
+  };
+  javascriptGenerator.forBlock['codock_ui_set_style'] = (block, gen) => {
+    const id = block.getFieldValue('COMP_ID');
+    const prop = block.getFieldValue('PROP');
+    const val = gen.valueToCode(block, 'VALUE', Order.NONE) || `''`;
+    return `codock.ui.setStyle(${JSON.stringify(id)}, ${JSON.stringify(prop)}, String(${val}));\n`;
+  };
+  javascriptGenerator.forBlock['codock_try_catch'] = (block, gen) => {
+    const tryBody = gen.statementToCode(block, 'TRY');
+    const catchBody = gen.statementToCode(block, 'CATCH');
+    return `try {\n${tryBody}} catch (err) {\n${catchBody}}\n`;
+  };
 }
 
 export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
@@ -470,27 +655,49 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
         ? [
             {
               kind: 'category',
-              name: 'Bo-dock 전용 SDK',
+              name: 'Bo-dock SDK v2.0',
               colour: '#8B5CF6',
               contents: [
+                { kind: 'block', type: 'codock_bodock_school_profile' },
+                { kind: 'block', type: 'codock_bodock_meal_offset' },
+                { kind: 'block', type: 'codock_neis_meals' },
+                { kind: 'block', type: 'codock_neis_timetable' },
+                { kind: 'block', type: 'codock_bodock_schedule' },
+                { kind: 'block', type: 'codock_bodock_theme_mode' },
+                { kind: 'block', type: 'codock_bodock_widget_size' },
+                { kind: 'block', type: 'codock_bodock_widget_open_app' },
+                { kind: 'block', type: 'codock_bodock_widget_refresh' },
                 { kind: 'block', type: 'codock_open_module' },
                 { kind: 'block', type: 'codock_emit_event' },
                 { kind: 'block', type: 'codock_on_event' },
-                { kind: 'block', type: 'codock_neis_meals' },
-                { kind: 'block', type: 'codock_neis_timetable' },
               ],
             },
           ]
-        : []),
+        : [
+            {
+              kind: 'category',
+              name: 'Node.js · NPM (Electron)',
+              colour: '#0EA5E9',
+              contents: [
+                { kind: 'block', type: 'codock_node_read_file' },
+                { kind: 'block', type: 'codock_node_write_file' },
+                { kind: 'block', type: 'codock_node_exec' },
+                { kind: 'block', type: 'codock_node_platform' },
+                { kind: 'block', type: 'codock_npm_import' },
+              ],
+            },
+          ]),
       {
         kind: 'category',
-        name: '제어 · 반복',
+        name: '제어 · 반복 · 예외',
         colour: '#6366F1',
         contents: [
           { kind: 'block', type: 'controls_if' },
           { kind: 'block', type: 'controls_repeat_ext' },
           { kind: 'block', type: 'controls_whileUntil' },
           { kind: 'block', type: 'controls_for' },
+          { kind: 'block', type: 'codock_try_catch' },
+          { kind: 'block', type: 'codock_ui_set_style' },
         ],
       },
       {

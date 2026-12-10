@@ -1,0 +1,86 @@
+export interface UiComponentEntry {
+  compId: string;
+  type: string;
+  label: string;
+}
+
+/**
+ * Extracts all component IDs (`compId`) from a serialized Craft.js JSON string.
+ */
+export function extractCompIdsFromUiJson(uiJson: string): UiComponentEntry[] {
+  if (!uiJson) return [];
+  try {
+    const parsed = JSON.parse(uiJson) as Record<
+      string,
+      {
+        type?: { resolvedName?: string } | string;
+        displayName?: string;
+        props?: Record<string, unknown>;
+      }
+    >;
+    const seen = new Set<string>();
+    const list: UiComponentEntry[] = [];
+    for (const node of Object.values(parsed)) {
+      const compId = typeof node.props?.compId === 'string' ? node.props.compId.trim() : '';
+      if (!compId || seen.has(compId)) continue;
+      seen.add(compId);
+      const typeName =
+        typeof node.type === 'string'
+          ? node.type
+          : node.type?.resolvedName || node.displayName || 'Component';
+      const label = String(
+        node.props?.label || node.props?.title || node.props?.text || compId
+      ).slice(0, 24);
+      list.push({ compId, type: typeName, label });
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+export const STARTER_WIDGET_UI_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { title: '홈 위젯', padding: 12, gap: 8, background: '#0F172A' },
+    displayName: 'PageContainer',
+    custom: {},
+    hidden: false,
+    nodes: ['w_card_1'],
+    linkedNodes: {},
+  },
+  w_card_1: {
+    type: { resolvedName: 'CardBox' },
+    isCanvas: true,
+    props: { compId: 'widget_card', title: '오늘의 요약 위젯', padding: 12, radius: 14 },
+    displayName: 'CardBox',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: ['w_txt_1', 'w_btn_1'],
+    linkedNodes: {},
+  },
+  w_txt_1: {
+    type: { resolvedName: 'CodockText' },
+    isCanvas: false,
+    props: { compId: 'widget_status', text: '위젯 데이터를 불러오는 중...', fontSize: 13, bold: false, color: '#E2E8F0' },
+    displayName: 'CodockText',
+    custom: {},
+    parent: 'w_card_1',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  w_btn_1: {
+    type: { resolvedName: 'CodockButton' },
+    isCanvas: false,
+    props: { compId: 'widget_open_btn', label: '앱 열기', variant: 'primary', fullWidth: true },
+    displayName: 'CodockButton',
+    custom: {},
+    parent: 'w_card_1',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+});

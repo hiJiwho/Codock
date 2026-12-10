@@ -1,18 +1,197 @@
 /**
- * Codock Unified Runtime SDK v1.0.0
+ * Codock Unified Runtime SDK v2.0.0
+ * Fully aligned with Bo-dock Third-Party Module SDK v2.0.0 (webview.sys.BDM).
+ *
  * Works seamlessly across:
  *   1. Bo-dock .web.BDM (delegates to window.BodockSDK / webview.sys.BDM)
- *   2. Electron standalone apps (delegates to window.codockDesktop)
- *   3. Local browser preview (automatic localStorage mock fallback)
+ *   2. Electron standalone apps (delegates to window.codockDesktop + Node.js bridge)
+ *   3. Local browser preview (automatic localStorage & realistic classroom mock fallback)
  */
 
+import type { BodockMode, BodockWidgetSizeClass } from './bdm-manifest';
+
+export interface SchoolProfile {
+  schoolId: string;
+  schoolName: string;
+  grade: number;
+  classNo: number;
+  mode: BodockMode | string;
+  role?: string;
+  schoolKind?: string;
+  atptCode?: string;
+  sdSchulCode?: string;
+  roomId?: string;
+}
+
+export interface MealOptions {
+  /** Day offset from today (0 = today, 1 = tomorrow, -1 = yesterday). */
+  offsetDays?: number;
+  /** Optional explicit YYYYMMDD date string. */
+  ymd?: string;
+}
+
+export interface MealResult {
+  ymd: string;
+  requestedYmd: string;
+  isExactDate: boolean;
+  dateLabel: string;
+  offsetDays: number;
+  schoolName: string;
+  dishes: string[];
+  calories: string;
+  allergies?: string[];
+  origin: 'neis' | 'cache' | 'fallback' | 'mock' | string;
+  updatedAt?: number;
+}
+
+export interface MonthMealsOptions {
+  year?: number;
+  month?: number;
+}
+
+export interface MonthMealsResult {
+  year: number;
+  month: number;
+  schoolName: string;
+  days: MealResult[];
+  origin: 'neis' | 'cache' | 'mock' | string;
+  updatedAt?: number;
+}
+
+export interface ScheduleOptions {
+  year?: number;
+  month?: number;
+}
+
+export interface AcademicEvent {
+  ymd: string;
+  title: string;
+  gradeScopes?: number[];
+  isHoliday?: boolean;
+}
+
+export interface ScheduleResult {
+  year: number;
+  month: number;
+  schoolName: string;
+  events: AcademicEvent[];
+  origin: 'neis' | 'cache' | 'mock' | string;
+  updatedAt?: number;
+}
+
+export interface TimetablePeriod {
+  period: number;
+  subject: string;
+  teacher?: string;
+  room?: string;
+  changed?: boolean;
+}
+
+export interface TimetableOptions {
+  offset?: number;
+  grade?: number;
+  classNo?: number;
+  weekday?: number;
+}
+
+export interface TimetableDayResult {
+  grade: number;
+  classNo: number;
+  weekday: number;
+  isWeekend: boolean;
+  schoolName: string;
+  periods: TimetablePeriod[];
+  origin: 'comcigan' | 'neis' | 'cache' | 'mock' | string;
+  updatedAt?: number;
+}
+
+export interface TimetableWeekResult extends TimetableDayResult {
+  offset: number;
+  days: TimetablePeriod[][];
+}
+
+export interface BodockTheme {
+  mode: 'dark' | 'light';
+  accentColor: string;
+  backgroundColor: string;
+  surfaceColor: string;
+  cardColor: string;
+  textColor: string;
+  mutedTextColor: string;
+  borderColor: string;
+}
+
+export interface BodockWidgetSize {
+  spanX: number;
+  spanY: number;
+  sizeClass: BodockWidgetSizeClass;
+}
+
+export interface NativeBodockSDK {
+  readonly version: string;
+  readonly isNative: boolean;
+  school?: {
+    getProfile(): Promise<SchoolProfile>;
+  };
+  neis?: {
+    getMeal?(options?: MealOptions): Promise<MealResult>;
+    getMonthMeals?(options?: MonthMealsOptions): Promise<MonthMealsResult>;
+    getSchedule?(options?: ScheduleOptions): Promise<ScheduleResult>;
+    getTodayMeals?(): Promise<string[]>;
+  };
+  timetable?: {
+    getToday(options?: TimetableOptions): Promise<TimetableDayResult>;
+    getWeek(options?: TimetableOptions): Promise<TimetableWeekResult>;
+  };
+  kv?: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set<T = unknown>(key: string, value: T): Promise<void>;
+    remove(key: string): Promise<void>;
+  };
+  storage?: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set<T = unknown>(key: string, value: T): Promise<void>;
+    remove(key: string): Promise<void>;
+    clear(): Promise<void>;
+  };
+  toast?: {
+    show(message: string): Promise<void>;
+  } | ((message: string, level?: string) => void);
+  theme?: {
+    get(): Promise<BodockTheme>;
+  };
+  widget?: {
+    readonly id: string;
+    readonly isWidgetMode: boolean;
+    getSize(): BodockWidgetSize;
+    onResize(listener: (size: BodockWidgetSize) => void): () => void;
+    openApp(params?: Record<string, unknown>): Promise<void>;
+    requestRefresh(): Promise<void>;
+  };
+  ui?: {
+    toast(message: string): Promise<void>;
+    close(): Promise<void>;
+  };
+}
+
 export interface CodockRuntimeAPI {
+  readonly version: '2.0.0';
   readonly runtime: 'bodock-web' | 'electron' | 'browser-mock';
   toast(message: string, level?: 'info' | 'success' | 'warn' | 'error'): void;
+  now(format?: 'time' | 'date' | 'datetime' | 'iso'): string;
   kv: {
-    get(key: string): Promise<string | null>;
-    set(key: string, value: string): Promise<void>;
+    get<T = string>(key: string): Promise<T | null>;
+    set<T = unknown>(key: string, value: T): Promise<void>;
     remove(key: string): Promise<void>;
+  };
+  storage: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set<T = unknown>(key: string, value: T): Promise<void>;
+    remove(key: string): Promise<void>;
+    clear(): Promise<void>;
+  };
+  theme: {
+    get(): Promise<BodockTheme>;
   };
   ui: {
     getText(id: string): string;
@@ -20,37 +199,85 @@ export interface CodockRuntimeAPI {
     getValue(id: string): string;
     setValue(id: string, value: string): void;
     setVisible(id: string, visible: boolean): void;
+    setStyle(id: string, prop: string, value: string): void;
+    addClass(id: string, className: string): void;
+    removeClass(id: string, className: string): void;
     onClick(id: string, handler: () => void | Promise<void>): void;
+    onChange(id: string, handler: (value: string) => void | Promise<void>): void;
   };
   net: {
     fetchJson<T = unknown>(url: string, init?: RequestInit): Promise<T>;
+    fetchText(url: string, init?: RequestInit): Promise<string>;
+  };
+  os: {
+    clipboardSet(text: string): Promise<void>;
+    clipboardGet(): Promise<string>;
+  };
+  /** Electron-only Node.js bridge (gracefully falls back in browser preview). */
+  node: {
+    readFile(filePath: string): Promise<string>;
+    writeFile(filePath: string, content: string): Promise<void>;
+    exec(command: string): Promise<{ stdout: string; stderr: string; code: number }>;
+    platform(): string;
+  };
+  school: {
+    getProfile(): Promise<SchoolProfile>;
   };
   neis: {
+    getMeal(options?: MealOptions): Promise<MealResult>;
     getTodayMeals(): Promise<string[]>;
+    getMonthMeals(options?: MonthMealsOptions): Promise<MonthMealsResult>;
+    getSchedule(options?: ScheduleOptions): Promise<ScheduleResult>;
+  };
+  timetable: {
+    getToday(options?: TimetableOptions): Promise<TimetableDayResult>;
+    getWeek(options?: TimetableOptions): Promise<TimetableWeekResult>;
+  };
+  widget: {
+    readonly id: string;
+    readonly isWidgetMode: boolean;
+    getSize(): BodockWidgetSize;
+    onResize(listener: (size: BodockWidgetSize) => void): () => void;
+    openApp(params?: Record<string, unknown>): Promise<void>;
+    requestRefresh(): Promise<void>;
   };
 }
 
 declare global {
   interface Window {
-    BodockSDK?: {
-      toast?: (msg: string, level?: string) => void;
-      kv?: {
-        get: (k: string) => Promise<string | null>;
-        set: (k: string, v: string) => Promise<void>;
-        remove: (k: string) => Promise<void>;
-      };
-      neis?: {
-        getTodayMeals?: () => Promise<string[]>;
-      };
-    };
+    BodockSDK?: NativeBodockSDK;
     codockDesktop?: {
       toast?: (msg: string, level?: string) => void;
       kvGet?: (k: string) => Promise<string | null>;
       kvSet?: (k: string, v: string) => Promise<void>;
       kvRemove?: (k: string) => Promise<void>;
+      nodeReadFile?: (p: string) => Promise<string>;
+      nodeWriteFile?: (p: string, content: string) => Promise<void>;
+      nodeExec?: (cmd: string) => Promise<{ stdout: string; stderr: string; code: number }>;
+      platform?: string;
     };
   }
 }
+
+function formatYmd(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}${m}${day}`;
+}
+
+const DEFAULT_DARK_THEME: BodockTheme = {
+  mode: 'dark',
+  accentColor: '#3B82F6',
+  backgroundColor: '#0A0D14',
+  surfaceColor: '#111827',
+  cardColor: '#1E293B',
+  textColor: '#F8FAFC',
+  mutedTextColor: '#94A3B8',
+  borderColor: '#334155',
+};
 
 export function createCodockSDK(): CodockRuntimeAPI {
   const hasBodock = typeof window !== 'undefined' && !!window.BodockSDK;
@@ -62,12 +289,45 @@ export function createCodockSDK(): CodockRuntimeAPI {
       : 'browser-mock';
 
   const KV_PREFIX = 'codock_kv_';
+  const STORAGE_PREFIX = 'codock_storage_';
+
+  const searchParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const widgetId = window.BodockSDK?.widget?.id ?? searchParams?.get('widget') ?? 'default';
+  const isWidgetMode =
+    window.BodockSDK?.widget?.isWidgetMode ??
+    (searchParams?.get('mode') === 'widget' || searchParams?.get('bodock_mode') === 'widget');
+
+  const getMealImpl = async (options?: MealOptions): Promise<MealResult> => {
+    if (hasBodock && window.BodockSDK?.neis?.getMeal) {
+      return window.BodockSDK.neis.getMeal(options);
+    }
+    const offset = options?.offsetDays ?? 0;
+    const ymd = options?.ymd ?? formatYmd(offset);
+    return {
+      ymd,
+      requestedYmd: ymd,
+      isExactDate: true,
+      dateLabel: `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`,
+      offsetDays: offset,
+      schoolName: '보독샘플고등학교',
+      dishes: ['친환경쌀밥', '소고기미역국', '수제등심돈까스', '배추김치', '샤인머스캣'],
+      calories: '785.4 Kcal',
+      origin: 'mock',
+      updatedAt: Date.now(),
+    };
+  };
 
   return {
+    version: '2.0.0',
     runtime,
     toast(message, level = 'info') {
       if (hasBodock && window.BodockSDK?.toast) {
-        window.BodockSDK.toast(message, level);
+        if (typeof window.BodockSDK.toast === 'function') {
+          window.BodockSDK.toast(message, level);
+        } else {
+          void window.BodockSDK.toast.show(message);
+        }
         return;
       }
       if (hasElectron && window.codockDesktop?.toast) {
@@ -76,21 +336,71 @@ export function createCodockSDK(): CodockRuntimeAPI {
       }
       console.log(`[Codock:${level}] ${message}`);
     },
+    now(format = 'time') {
+      const d = new Date();
+      if (format === 'iso') return d.toISOString();
+      if (format === 'date') return d.toLocaleDateString('ko-KR');
+      if (format === 'datetime') return d.toLocaleString('ko-KR');
+      return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    },
     kv: {
-      async get(key) {
-        if (hasBodock && window.BodockSDK?.kv) return window.BodockSDK.kv.get(key);
-        if (hasElectron && window.codockDesktop?.kvGet) return window.codockDesktop.kvGet(key);
-        return localStorage.getItem(KV_PREFIX + key);
+      async get<T = string>(key: string): Promise<T | null> {
+        if (hasBodock && window.BodockSDK?.kv) return window.BodockSDK.kv.get<T>(key);
+        if (hasElectron && window.codockDesktop?.kvGet) {
+          return (await window.codockDesktop.kvGet(key)) as T | null;
+        }
+        const raw = localStorage.getItem(KV_PREFIX + key);
+        if (raw === null) return null;
+        try {
+          return JSON.parse(raw) as T;
+        } catch {
+          return raw as unknown as T;
+        }
       },
-      async set(key, value) {
+      async set<T = unknown>(key: string, value: T): Promise<void> {
         if (hasBodock && window.BodockSDK?.kv) return window.BodockSDK.kv.set(key, value);
-        if (hasElectron && window.codockDesktop?.kvSet) return window.codockDesktop.kvSet(key, value);
-        localStorage.setItem(KV_PREFIX + key, value);
+        const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+        if (hasElectron && window.codockDesktop?.kvSet) {
+          return window.codockDesktop.kvSet(key, serialized);
+        }
+        localStorage.setItem(KV_PREFIX + key, serialized);
       },
-      async remove(key) {
+      async remove(key: string): Promise<void> {
         if (hasBodock && window.BodockSDK?.kv) return window.BodockSDK.kv.remove(key);
         if (hasElectron && window.codockDesktop?.kvRemove) return window.codockDesktop.kvRemove(key);
         localStorage.removeItem(KV_PREFIX + key);
+      },
+    },
+    storage: {
+      async get<T = unknown>(key: string): Promise<T | null> {
+        if (hasBodock && window.BodockSDK?.storage) return window.BodockSDK.storage.get<T>(key);
+        const raw = localStorage.getItem(STORAGE_PREFIX + key);
+        if (raw === null) return null;
+        try {
+          return JSON.parse(raw) as T;
+        } catch {
+          return raw as unknown as T;
+        }
+      },
+      async set<T = unknown>(key: string, value: T): Promise<void> {
+        if (hasBodock && window.BodockSDK?.storage) return window.BodockSDK.storage.set(key, value);
+        localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+      },
+      async remove(key: string): Promise<void> {
+        if (hasBodock && window.BodockSDK?.storage) return window.BodockSDK.storage.remove(key);
+        localStorage.removeItem(STORAGE_PREFIX + key);
+      },
+      async clear(): Promise<void> {
+        if (hasBodock && window.BodockSDK?.storage) return window.BodockSDK.storage.clear();
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith(STORAGE_PREFIX))
+          .forEach((k) => localStorage.removeItem(k));
+      },
+    },
+    theme: {
+      async get(): Promise<BodockTheme> {
+        if (hasBodock && window.BodockSDK?.theme) return window.BodockSDK.theme.get();
+        return DEFAULT_DARK_THEME;
       },
     },
     ui: {
@@ -113,9 +423,25 @@ export function createCodockSDK(): CodockRuntimeAPI {
         const el = document.getElementById(id);
         if (el) el.style.display = visible ? '' : 'none';
       },
+      setStyle(id, prop, value) {
+        const el = document.getElementById(id);
+        if (el) el.style.setProperty(prop, value);
+      },
+      addClass(id, className) {
+        document.getElementById(id)?.classList.add(className);
+      },
+      removeClass(id, className) {
+        document.getElementById(id)?.classList.remove(className);
+      },
       onClick(id, handler) {
         document.getElementById(id)?.addEventListener('click', () => {
           void handler();
+        });
+      },
+      onChange(id, handler) {
+        const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+        el?.addEventListener('input', () => {
+          void handler(el.value);
         });
       },
     },
@@ -125,13 +451,156 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return (await res.json()) as T;
       },
+      async fetchText(url: string, init?: RequestInit): Promise<string> {
+        const res = await fetch(url, init);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.text();
+      },
+    },
+    os: {
+      async clipboardSet(text: string): Promise<void> {
+        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+          await navigator.clipboard.writeText(text);
+        }
+      },
+      async clipboardGet(): Promise<string> {
+        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+          return navigator.clipboard.readText();
+        }
+        return '';
+      },
+    },
+    node: {
+      async readFile(filePath: string): Promise<string> {
+        if (hasElectron && window.codockDesktop?.nodeReadFile) {
+          return window.codockDesktop.nodeReadFile(filePath);
+        }
+        throw new Error('codock.node.readFile은 Electron 데스크톱 앱에서만 사용할 수 있습니다.');
+      },
+      async writeFile(filePath: string, content: string): Promise<void> {
+        if (hasElectron && window.codockDesktop?.nodeWriteFile) {
+          return window.codockDesktop.nodeWriteFile(filePath, content);
+        }
+        throw new Error('codock.node.writeFile은 Electron 데스크톱 앱에서만 사용할 수 있습니다.');
+      },
+      async exec(command: string): Promise<{ stdout: string; stderr: string; code: number }> {
+        if (hasElectron && window.codockDesktop?.nodeExec) {
+          return window.codockDesktop.nodeExec(command);
+        }
+        throw new Error('codock.node.exec는 Electron 데스크톱 앱에서만 사용할 수 있습니다.');
+      },
+      platform(): string {
+        if (hasElectron && window.codockDesktop?.platform) return window.codockDesktop.platform;
+        return typeof navigator !== 'undefined' ? navigator.platform : 'web';
+      },
+    },
+    school: {
+      async getProfile(): Promise<SchoolProfile> {
+        if (hasBodock && window.BodockSDK?.school) return window.BodockSDK.school.getProfile();
+        return {
+          schoolId: 'mock-school-01',
+          schoolName: '보독샘플고등학교',
+          grade: 2,
+          classNo: 3,
+          mode: 'classroom',
+          role: 'teacher',
+          schoolKind: '고등학교',
+        };
+      },
     },
     neis: {
-      async getTodayMeals() {
+      getMeal: getMealImpl,
+      async getTodayMeals(): Promise<string[]> {
         if (hasBodock && window.BodockSDK?.neis?.getTodayMeals) {
           return window.BodockSDK.neis.getTodayMeals();
         }
-        return ['친환경쌀밥', '미역국', '돈까스', '배추김치 (Mock)'];
+        const meal = await getMealImpl({ offsetDays: 0 });
+        return meal.dishes;
+      },
+      async getMonthMeals(options?: MonthMealsOptions): Promise<MonthMealsResult> {
+        if (hasBodock && window.BodockSDK?.neis?.getMonthMeals) {
+          return window.BodockSDK.neis.getMonthMeals(options);
+        }
+        const now = new Date();
+        const today = await getMealImpl({ offsetDays: 0 });
+        return {
+          year: options?.year ?? now.getFullYear(),
+          month: options?.month ?? now.getMonth() + 1,
+          schoolName: today.schoolName,
+          days: [today],
+          origin: 'mock',
+          updatedAt: Date.now(),
+        };
+      },
+      async getSchedule(options?: ScheduleOptions): Promise<ScheduleResult> {
+        if (hasBodock && window.BodockSDK?.neis?.getSchedule) {
+          return window.BodockSDK.neis.getSchedule(options);
+        }
+        const now = new Date();
+        return {
+          year: options?.year ?? now.getFullYear(),
+          month: options?.month ?? now.getMonth() + 1,
+          schoolName: '보독샘플고등학교',
+          events: [
+            { ymd: formatYmd(0), title: '학급 자치회 (Mock)', isHoliday: false },
+            { ymd: formatYmd(3), title: '수행평가 마감 (Mock)', isHoliday: false },
+          ],
+          origin: 'mock',
+          updatedAt: Date.now(),
+        };
+      },
+    },
+    timetable: {
+      async getToday(options?: TimetableOptions): Promise<TimetableDayResult> {
+        if (hasBodock && window.BodockSDK?.timetable) {
+          return window.BodockSDK.timetable.getToday(options);
+        }
+        return {
+          grade: options?.grade ?? 2,
+          classNo: options?.classNo ?? 3,
+          weekday: options?.weekday ?? Math.min(Math.max(new Date().getDay(), 1), 5),
+          isWeekend: false,
+          schoolName: '보독샘플고등학교',
+          periods: [
+            { period: 1, subject: '국어', teacher: '김교사' },
+            { period: 2, subject: '수학', teacher: '이교사' },
+            { period: 3, subject: '영어', teacher: '박교사' },
+            { period: 4, subject: '정보', teacher: '최교사' },
+          ],
+          origin: 'mock',
+          updatedAt: Date.now(),
+        };
+      },
+      async getWeek(options?: TimetableOptions): Promise<TimetableWeekResult> {
+        if (hasBodock && window.BodockSDK?.timetable) {
+          return window.BodockSDK.timetable.getWeek(options);
+        }
+        const today = await this.getToday(options);
+        return {
+          ...today,
+          offset: options?.offset ?? 0,
+          days: [today.periods, today.periods, today.periods, today.periods, today.periods],
+        };
+      },
+    },
+    widget: {
+      id: widgetId,
+      isWidgetMode,
+      getSize(): BodockWidgetSize {
+        if (hasBodock && window.BodockSDK?.widget) return window.BodockSDK.widget.getSize();
+        return { spanX: 2, spanY: 2, sizeClass: 'medium' };
+      },
+      onResize(listener: (size: BodockWidgetSize) => void): () => void {
+        if (hasBodock && window.BodockSDK?.widget) return window.BodockSDK.widget.onResize(listener);
+        return () => undefined;
+      },
+      async openApp(params?: Record<string, unknown>): Promise<void> {
+        if (hasBodock && window.BodockSDK?.widget) return window.BodockSDK.widget.openApp(params);
+        console.log('[Codock:widget.openApp]', params ?? {});
+      },
+      async requestRefresh(): Promise<void> {
+        if (hasBodock && window.BodockSDK?.widget) return window.BodockSDK.widget.requestRefresh();
+        console.log('[Codock:widget.requestRefresh]');
       },
     },
   };

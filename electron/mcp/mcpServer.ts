@@ -7,6 +7,7 @@ import { CloudflareTunnelManager } from './tunnelManager';
 import { exportWebBdm, type ExporterProjectInput } from '../exporters/webBdmExporter';
 import { exportFlutterBdm } from '../exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from '../exporters/electronExporter';
+import { inferPermissionsFromCode, validateForStorePr } from '../../sdk/bdm-manifest';
 
 export interface McpServerStatus {
   running: boolean;
@@ -99,25 +100,56 @@ const MCP_TOOLS = [
   },
   {
     name: 'read_code',
-    description: '프로젝트의 TypeScript(ts) 또는 Flutter dart_eval(dart) 소스 코드를 읽어옵니다.',
+    description: '프로젝트의 TypeScript(ts), Dart(dart), HTML(html), CSS(css) 소스 코드를 읽어옵니다.',
     inputSchema: {
       type: 'object',
       properties: {
-        language: { type: 'string', enum: ['ts', 'dart'], default: 'ts' },
+        language: { type: 'string', enum: ['ts', 'dart', 'html', 'css'], default: 'ts' },
       },
     },
   },
   {
     name: 'write_code',
-    description: '프로젝트의 TypeScript(ts) 또는 Flutter(dart) 코드를 수정하고 스튜디오에 반영합니다.',
+    description: '프로젝트의 TypeScript(ts), Dart(dart), HTML(html), CSS(css) 코드를 수정하고 스튜디오에 반영합니다.',
     inputSchema: {
       type: 'object',
       properties: {
-        language: { type: 'string', enum: ['ts', 'dart'], default: 'ts' },
+        language: { type: 'string', enum: ['ts', 'dart', 'html', 'css'], default: 'ts' },
         code: { type: 'string', description: '새 소스 코드 전문' },
       },
       required: ['code'],
     },
+  },
+  {
+    name: 'read_widget_ui_tree',
+    description: '홈 위젯 전용 Craft.js 직렬화 JSON 노드 트리를 읽어옵니다.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'update_widget_ui_tree',
+    description: '홈 위젯 전용 Craft.js JSON 노드 트리를 업데이트하고 스튜디오에 즉시 반영합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        widgetUiJson: { type: 'string', description: '유효한 Craft.js serialized JSON 문자열' },
+      },
+      required: ['widgetUiJson'],
+    },
+  },
+  {
+    name: 'list_components',
+    description: '현재 메인 화면 및 위젯 캔버스에 배치된 컴포넌트 compId 목록을 반환합니다.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_api_reference',
+    description: 'Codock UI API, Bo-dock SDK v2.0 API, Electron Node.js API 및 MCP 명세서를 반환합니다.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'validate_store_pr',
+    description: '현재 프로젝트가 Bo-dock Store PR 규칙(Schema v3, 권한 정책)을 통과하는지 사전 검증합니다.',
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'update_manifest',
@@ -360,18 +392,77 @@ export class CodockMcpServer {
       }
 
       case 'read_code': {
-        const lang = args.language === 'dart' ? 'dart' : 'ts';
-        return wrap(lang === 'dart' ? project.dartCode : project.tsCode);
+        const lang = String(args.language || 'ts');
+        if (lang === 'dart') return wrap(project.dartCode);
+        if (lang === 'html') return wrap(project.customHtml ?? '');
+        if (lang === 'css') return wrap(project.customCss ?? '');
+        return wrap(project.tsCode);
       }
 
       case 'write_code': {
-        const lang = args.language === 'dart' ? 'dart' : 'ts';
+        const lang = String(args.language || 'ts');
         const code = String(args.code ?? '');
         if (lang === 'dart') project.dartCode = code;
+        else if (lang === 'html') project.customHtml = code;
+        else if (lang === 'css') project.customCss = code;
         else project.tsCode = code;
         saveProjectToDir(this.workspaceDir, project);
         this.onProjectMutated?.(project);
         return wrap({ ok: true, language: lang, bytes: Buffer.byteLength(code, 'utf8') });
+      }
+
+      case 'read_widget_ui_tree':
+        return wrap(project.widgetUiJson ?? '');
+
+      case 'update_widget_ui_tree': {
+        const widgetUiJson = String(args.widgetUiJson || '');
+        JSON.parse(widgetUiJson);
+        project.widgetUiJson = widgetUiJson;
+        saveProjectToDir(this.workspaceDir, project);
+        this.onProjectMutated?.(project);
+        return wrap({ ok: true, message: '홈 위젯 UI 트리를 업데이트했습니다.' });
+      }
+
+      case 'list_components': {
+        const collect = (raw?: string) => {
+          if (!raw) return [];
+          try {
+            const parsed = JSON.parse(raw) as Record<string, { props?: Record<string, unknown>; displayName?: string }>;
+            return Object.values(parsed)
+              .filter((n) => typeof n.props?.compId === 'string' && n.props.compId)
+              .map((n) => ({ compId: String(n.props!.compId), type: n.displayName || 'Component' }));
+          } catch {
+            return [];
+          }
+        };
+        return wrap({
+          main: collect(project.uiJson),
+          widget: collect(project.widgetUiJson),
+        });
+      }
+
+      case 'get_api_reference': {
+        const refPath = path.resolve(__dirname, '..', '..', '..', 'docs', 'CODOCK_API_REFERENCE.md');
+        if (fs.existsSync(refPath)) {
+          return wrap(fs.readFileSync(refPath, 'utf8'));
+        }
+        return wrap('CODOCK_API_REFERENCE.md 파일을 찾을 수 없습니다.');
+      }
+
+      case 'validate_store_pr': {
+        const perms = inferPermissionsFromCode(`${project.tsCode}\n${project.dartCode}`);
+        const isFlutter = (project.meta as { projectKind?: string }).projectKind === 'bodock-flutter';
+        const validation = validateForStorePr({
+          schemaVersion: 3,
+          id: project.meta.id,
+          name: project.meta.name,
+          version: project.meta.version,
+          tier: isFlutter ? 'second' : 'third',
+          kind: isFlutter ? 'flutter' : 'web',
+          entry: isFlutter ? 'module.evc' : 'index.html',
+          permissions: perms,
+        });
+        return wrap({ permissions: perms, ...validation });
       }
 
       case 'update_manifest': {

@@ -1,0 +1,138 @@
+/**
+ * Ambient TypeScript definitions injected into Monaco Editor
+ * so users get full autocomplete for `codock.*` and Bo-dock SDK v2.0 APIs.
+ */
+export const CODOCK_MONACO_DTS = `
+interface SchoolProfile {
+  schoolId: string;
+  schoolName: string;
+  grade: number;
+  classNo: number;
+  mode: 'classroom' | 'teacher' | 'student' | string;
+  role?: string;
+  schoolKind?: string;
+}
+
+interface MealOptions {
+  offsetDays?: number;
+  ymd?: string;
+}
+
+interface MealResult {
+  ymd: string;
+  dateLabel: string;
+  schoolName: string;
+  dishes: string[];
+  calories: string;
+  origin: string;
+}
+
+interface TimetablePeriod {
+  period: number;
+  subject: string;
+  teacher?: string;
+  room?: string;
+  changed?: boolean;
+}
+
+interface TimetableDayResult {
+  grade: number;
+  classNo: number;
+  weekday: number;
+  isWeekend: boolean;
+  schoolName: string;
+  periods: TimetablePeriod[];
+}
+
+interface TimetableWeekResult extends TimetableDayResult {
+  offset: number;
+  days: TimetablePeriod[][];
+}
+
+interface BodockTheme {
+  mode: 'dark' | 'light';
+  accentColor: string;
+  backgroundColor: string;
+  surfaceColor: string;
+  cardColor: string;
+  textColor: string;
+  mutedTextColor: string;
+  borderColor: string;
+}
+
+interface BodockWidgetSize {
+  spanX: number;
+  spanY: number;
+  sizeClass: 'micro' | 'small' | 'medium' | 'large';
+}
+
+interface CodockRuntimeAPI {
+  readonly version: '2.0.0';
+  readonly runtime: 'bodock-web' | 'electron' | 'browser-mock';
+  toast(message: string, level?: 'info' | 'success' | 'warn' | 'error'): void;
+  now(format?: 'time' | 'date' | 'datetime' | 'iso'): string;
+  kv: {
+    get<T = string>(key: string): Promise<T | null>;
+    set<T = unknown>(key: string, value: T): Promise<void>;
+    remove(key: string): Promise<void>;
+  };
+  storage: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set<T = unknown>(key: string, value: T): Promise<void>;
+    remove(key: string): Promise<void>;
+    clear(): Promise<void>;
+  };
+  theme: {
+    get(): Promise<BodockTheme>;
+  };
+  ui: {
+    getText(id: string): string;
+    setText(id: string, text: string): void;
+    getValue(id: string): string;
+    setValue(id: string, value: string): void;
+    setVisible(id: string, visible: boolean): void;
+    setStyle(id: string, prop: string, value: string): void;
+    addClass(id: string, className: string): void;
+    removeClass(id: string, className: string): void;
+    onClick(id: string, handler: () => void | Promise<void>): void;
+    onChange(id: string, handler: (value: string) => void | Promise<void>): void;
+  };
+  net: {
+    fetchJson<T = unknown>(url: string, init?: RequestInit): Promise<T>;
+    fetchText(url: string, init?: RequestInit): Promise<string>;
+  };
+  os: {
+    clipboardSet(text: string): Promise<void>;
+    clipboardGet(): Promise<string>;
+  };
+  node: {
+    readFile(filePath: string): Promise<string>;
+    writeFile(filePath: string, content: string): Promise<void>;
+    exec(command: string): Promise<{ stdout: string; stderr: string; code: number }>;
+    platform(): string;
+  };
+  school: {
+    getProfile(): Promise<SchoolProfile>;
+  };
+  neis: {
+    getMeal(options?: MealOptions): Promise<MealResult>;
+    getTodayMeals(): Promise<string[]>;
+    getMonthMeals(options?: { year?: number; month?: number }): Promise<{ days: MealResult[] }>;
+    getSchedule(options?: { year?: number; month?: number }): Promise<{ events: Array<{ ymd: string; title: string; isHoliday?: boolean }> }>;
+  };
+  timetable: {
+    getToday(options?: { offset?: number; grade?: number; classNo?: number; weekday?: number }): Promise<TimetableDayResult>;
+    getWeek(options?: { offset?: number; grade?: number; classNo?: number }): Promise<TimetableWeekResult>;
+  };
+  widget: {
+    readonly id: string;
+    readonly isWidgetMode: boolean;
+    getSize(): BodockWidgetSize;
+    onResize(listener: (size: BodockWidgetSize) => void): () => void;
+    openApp(params?: Record<string, unknown>): Promise<void>;
+    requestRefresh(): Promise<void>;
+  };
+}
+
+declare const codock: CodockRuntimeAPI;
+`;

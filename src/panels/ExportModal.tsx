@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import JSZip from 'jszip';
-import { Download, FolderOpen, Globe, Layers, Monitor, X } from 'lucide-react';
+import { Copy, Download, FolderOpen, GitPullRequest, Globe, Layers, Monitor, X } from 'lucide-react';
+import { inferPermissionsFromCode, validateForStorePr } from '../../sdk/bdm-manifest';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
 
 interface ExportModalProps {
@@ -20,6 +21,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
   const [autoDownloadRuntime, setAutoDownloadRuntime] = useState(true);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<ExportResult[]>([]);
+
+  const isFlutterTarget = project.meta.projectKind === 'bodock-flutter';
+  const storeValidation = useMemo(() => {
+    const perms = inferPermissionsFromCode(`${project.tsCode}\n${project.dartCode}`);
+    return {
+      perms,
+      result: validateForStorePr({
+        schemaVersion: 3,
+        id: project.meta.id,
+        name: project.meta.name,
+        version: project.meta.version,
+        tier: isFlutterTarget ? 'second' : 'third',
+        kind: isFlutterTarget ? 'flutter' : 'web',
+        entry: isFlutterTarget ? 'module.evc' : 'index.html',
+        permissions: perms,
+      }),
+    };
+  }, [project.meta, project.tsCode, project.dartCode, isFlutterTarget]);
+
+  const copyStorePrCmd = () => {
+    const ext = isFlutterTarget ? 'flutter.BDM' : 'web.BDM';
+    const cmd = `gh pr create --repo hiJiwho/Bodock-store --title "feat(store): add ${project.meta.id} (${project.meta.version})" --body "Submitted via Codock Studio (${ext})"`;
+    void navigator.clipboard.writeText(cmd);
+    onNotify('Bo-dock Store PR 생성 명령어를 클립보드에 복사했습니다.');
+  };
 
   const togglePlatform = (p: ElectronPlatform) => {
     setSelectedPlatforms((prev) =>
@@ -225,6 +251,40 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
             />
             <span>Electron 런타임 자동 다운로드 (체크 시 바로 실행 가능한 앱 폴더 생성)</span>
           </label>
+        </div>
+
+        <div className="export-option-card" style={{ borderColor: storeValidation.result.valid ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.5)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <GitPullRequest size={16} color={storeValidation.result.valid ? '#10B981' : '#EF4444'} />
+              <div>
+                <strong>Bo-dock Store PR 사전 검증 (Schema v3)</strong>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  예상 심사: <strong>{storeValidation.result.reviewPolicy}</strong> · 감지 권한:{' '}
+                  {storeValidation.perms.length > 0 ? storeValidation.perms.join(', ') : '없음 (안전)'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!storeValidation.result.valid}
+              onClick={copyStorePrCmd}
+              title="hiJiwho/Bodock-store PR 생성 명령어 복사"
+            >
+              <Copy size={12} /> Store PR 명령어
+            </button>
+          </div>
+          {storeValidation.result.errors.map((err, idx) => (
+            <div key={idx} style={{ fontSize: 11.5, color: '#FCA5A5', marginTop: 4 }}>
+              ✕ {err}
+            </div>
+          ))}
+          {storeValidation.result.warnings.map((w, idx) => (
+            <div key={idx} style={{ fontSize: 11.5, color: '#F59E0B', marginTop: 4 }}>
+              ⚠ {w}
+            </div>
+          ))}
         </div>
 
         {results.length > 0 && (

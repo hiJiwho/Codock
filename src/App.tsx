@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Blocks,
   Code2,
@@ -25,6 +25,7 @@ import { AntigravityPanel } from './panels/AntigravityPanel';
 import { HomeScreen } from './panels/HomeScreen';
 import { ProjectSettingsModal } from './panels/ProjectSettingsModal';
 import { buildLivePreviewHtml } from './utils/liveTranspiler';
+import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
 import type { CodockProject, CodingPreference, EditorMode, ProjectKind } from './types/project';
 
 const STARTER_TS_CODE = `// Codock TypeScript — 일반 앱 / Bo-dock 공용 로직
@@ -81,6 +82,10 @@ const INITIAL_PROJECT: CodockProject = {
     defaultSpanY: 2,
   },
   uiJson: STARTER_UI_JSON,
+  widgetUiJson: STARTER_WIDGET_UI_JSON,
+  customHtml: '',
+  customCss: '',
+  npmDependencies: {},
   blocksXml: '',
   tsCode: STARTER_TS_CODE,
   dartCode: '',
@@ -180,12 +185,14 @@ export const App: React.FC = () => {
       notify(`새 팝업 창에서 '${project.meta.name}' 실행됨`);
       return;
     }
-    const html = buildLivePreviewHtml(
-      project.meta.id,
-      project.meta.name,
-      project.uiJson,
-      project.tsCode
-    );
+    const html = project.customHtml?.trim()
+      ? `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${project.meta.name}</title><style>${project.customCss || ''}</style></head><body>${project.customHtml}</body></html>`
+      : buildLivePreviewHtml(
+          project.meta.id,
+          project.meta.name,
+          project.uiJson,
+          project.tsCode
+        );
     const popup = window.open('', 'codock_live_popup', 'width=960,height=680,resizable=yes');
     if (popup) {
       popup.document.open();
@@ -196,6 +203,24 @@ export const App: React.FC = () => {
       notify('브라우저 팝업 차단을 해제한 뒤 다시 실행해주세요.');
     }
   };
+
+  const handleJumpToCode = useCallback(
+    (compId: string, eventType: 'click' | 'change') => {
+      const fnName = eventType === 'click' ? 'onClick' : 'onChange';
+      const marker = `codock.ui.${fnName}('${compId}'`;
+      setProject((p) => {
+        if (p.tsCode.includes(marker)) return p;
+        const snippet =
+          eventType === 'click'
+            ? `\ncodock.ui.onClick('${compId}', async (): Promise<void> => {\n  codock.toast('${compId} 클릭됨!', 'info');\n});\n`
+            : `\ncodock.ui.onChange('${compId}', async (val: string): Promise<void> => {\n  console.log('${compId} 변경:', val);\n});\n`;
+        return { ...p, tsCode: p.tsCode + snippet };
+      });
+      setMode('split');
+      notify(`'${compId}'의 ${eventType === 'click' ? '클릭' : '변경'} 이벤트 핸들러로 이동했습니다.`);
+    },
+    [notify]
+  );
 
   // Ctrl+S / Cmd+S keyboard shortcut
   useEffect(() => {
@@ -217,6 +242,11 @@ export const App: React.FC = () => {
       </>
     );
   }
+
+  const compIds = useMemo(
+    () => extractCompIdsFromUiJson(project.uiJson),
+    [project.uiJson]
+  );
 
   const kindLabel = KIND_LABELS[project.meta.projectKind || 'electron-app'];
 
@@ -341,7 +371,11 @@ export const App: React.FC = () => {
             {mode === 'visual' && (
               <CraftCanvas
                 uiJson={project.uiJson}
+                widgetUiJson={project.widgetUiJson}
+                projectKind={project.meta.projectKind || 'electron-app'}
                 onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
+                onChangeWidgetUiJson={(widgetUiJson) => setProject((p) => ({ ...p, widgetUiJson }))}
+                onJumpToCode={handleJumpToCode}
               />
             )}
 
@@ -349,6 +383,7 @@ export const App: React.FC = () => {
               <BlocklyWorkspace
                 projectKind={project.meta.projectKind || 'electron-app'}
                 blocksXml={project.blocksXml}
+                compIds={compIds}
                 onSyncFromBlocks={(blocksXml, tsCode) =>
                   setProject((p) => ({ ...p, blocksXml, tsCode }))
                 }
@@ -357,13 +392,19 @@ export const App: React.FC = () => {
 
             {mode === 'code' && (
               <CodeEditor
+                projectKind={project.meta.projectKind || 'electron-app'}
                 projectName={project.meta.name}
                 tsCode={project.tsCode}
                 dartCode={project.dartCode}
                 uiJson={project.uiJson}
+                customHtml={project.customHtml}
+                customCss={project.customCss}
+                compIds={compIds}
                 onChangeTs={(tsCode) => setProject((p) => ({ ...p, tsCode }))}
                 onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
                 onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
+                onChangeHtml={(customHtml) => setProject((p) => ({ ...p, customHtml }))}
+                onChangeCss={(customCss) => setProject((p) => ({ ...p, customCss }))}
               />
             )}
 
@@ -373,18 +414,28 @@ export const App: React.FC = () => {
                   <CraftCanvas
                     compact
                     uiJson={project.uiJson}
+                    widgetUiJson={project.widgetUiJson}
+                    projectKind={project.meta.projectKind || 'electron-app'}
                     onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
+                    onChangeWidgetUiJson={(widgetUiJson) => setProject((p) => ({ ...p, widgetUiJson }))}
+                    onJumpToCode={handleJumpToCode}
                   />
                 </div>
                 <div className="split-pane" style={{ borderRight: 'none' }}>
                   <CodeEditor
+                    projectKind={project.meta.projectKind || 'electron-app'}
                     projectName={project.meta.name}
                     tsCode={project.tsCode}
                     dartCode={project.dartCode}
                     uiJson={project.uiJson}
+                    customHtml={project.customHtml}
+                    customCss={project.customCss}
+                    compIds={compIds}
                     onChangeTs={(tsCode) => setProject((p) => ({ ...p, tsCode }))}
                     onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
                     onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
+                    onChangeHtml={(customHtml) => setProject((p) => ({ ...p, customHtml }))}
+                    onChangeCss={(customCss) => setProject((p) => ({ ...p, customCss }))}
                   />
                 </div>
               </div>

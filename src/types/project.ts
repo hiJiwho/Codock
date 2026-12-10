@@ -1,7 +1,7 @@
 export type ProjectKind = 'electron-app' | 'bodock-flutter' | 'bodock-web';
 export type CodingPreference = 'blocks' | 'typescript';
 export type EditorMode = 'visual' | 'blocks' | 'code' | 'split';
-export type CodeLanguage = 'typescript' | 'dart' | 'json';
+export type CodeLanguage = 'typescript' | 'dart' | 'html' | 'css' | 'json';
 export type ElectronPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
 export type ExportTarget = 'web-bdm' | 'flutter-bdm' | 'electron';
 
@@ -21,8 +21,16 @@ export interface CodockProjectMeta {
 
 export interface CodockProject {
   meta: CodockProjectMeta;
-  /** Serialized Craft.js JSON node tree */
+  /** Serialized Craft.js JSON node tree for the main app screen */
   uiJson: string;
+  /** Optional serialized Craft.js JSON node tree for Bo-dock Home Screen Widget (BDM 2nd/3rd) */
+  widgetUiJson?: string;
+  /** Optional direct HTML override for Electron / BDM 3rd pro editing */
+  customHtml?: string;
+  /** Optional direct CSS override for Electron / BDM 3rd pro editing */
+  customCss?: string;
+  /** Optional NPM dependencies for Electron standalone apps */
+  npmDependencies?: Record<string, string>;
   /** Serialized Blockly XML state */
   blocksXml: string;
   /** Primary TypeScript logic (auto-generated from blocks or edited directly in Monaco) */

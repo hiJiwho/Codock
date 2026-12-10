@@ -3,6 +3,7 @@ import { Editor, Frame, Element, useEditor } from '@craftjs/core';
 import {
   AlertCircle,
   AlignLeft,
+  AppWindow,
   BarChart3,
   Box,
   ChevronDownSquare,
@@ -10,8 +11,10 @@ import {
   Copy,
   Eraser,
   Gauge,
+  Grid3x3,
   Image as ImageIcon,
   LayoutGrid,
+  LayoutPanelTop,
   Minus,
   Monitor,
   MousePointerClick,
@@ -25,7 +28,12 @@ import {
   Trash2,
   Type,
   Undo2,
+  Zap,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
+import type { ProjectKind } from '../types/project';
+import { STARTER_WIDGET_UI_JSON } from '../utils/uiTreeUtils';
 import {
   CODOCK_CRAFT_RESOLVER,
   EMPTY_CANVAS_JSON,
@@ -50,8 +58,12 @@ import {
 
 interface CraftCanvasProps {
   uiJson: string;
+  widgetUiJson?: string;
+  projectKind?: ProjectKind;
   compact?: boolean;
   onChangeUiJson: (json: string) => void;
+  onChangeWidgetUiJson?: (json: string) => void;
+  onJumpToCode?: (compId: string, eventType: 'click' | 'change') => void;
 }
 
 const PROP_LABELS: Record<string, string> = {
@@ -129,10 +141,39 @@ const PALETTE_DEFS: PaletteDef[] = [
 
 const CATEGORIES: Array<PaletteDef['category']> = ['레이아웃', '기본 UI', '입력 폼', '데이터'];
 
+type WidgetPreset = 'micro' | 'small' | 'medium' | 'large';
+const WIDGET_PRESET_WIDTHS: Record<WidgetPreset, number> = {
+  micro: 190,
+  small: 290,
+  medium: 360,
+  large: 560,
+};
+
 const StageToolbar: React.FC<{
   viewport: 'desktop' | 'tablet' | 'mobile';
   onViewport: (v: 'desktop' | 'tablet' | 'mobile') => void;
-}> = ({ viewport, onViewport }) => {
+  surface: 'main' | 'widget';
+  onSurface: (s: 'main' | 'widget') => void;
+  showWidgetTab: boolean;
+  widgetPreset: WidgetPreset;
+  onWidgetPreset: (p: WidgetPreset) => void;
+  zoom: number;
+  onZoom: (z: number) => void;
+  showGrid: boolean;
+  onToggleGrid: () => void;
+}> = ({
+  viewport,
+  onViewport,
+  surface,
+  onSurface,
+  showWidgetTab,
+  widgetPreset,
+  onWidgetPreset,
+  zoom,
+  onZoom,
+  showGrid,
+  onToggleGrid,
+}) => {
   const { actions, query, canUndo, canRedo, selectedId } = useEditor((state, q) => ({
     canUndo: q.history.canUndo(),
     canRedo: q.history.canRedo(),
@@ -140,8 +181,28 @@ const StageToolbar: React.FC<{
   }));
 
   return (
-    <div className="craft-compact-bar" style={{ justifyContent: 'space-between' }}>
+    <div className="craft-compact-bar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        {showWidgetTab && (
+          <div style={{ display: 'flex', gap: 2, marginRight: 6, background: '#0B1120', padding: 2, borderRadius: 6, border: '1px solid #1E293B' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${surface === 'main' ? 'btn-primary' : ''}`}
+              onClick={() => onSurface('main')}
+              title="메인 앱 화면 설계"
+            >
+              <AppWindow size={12} /> 메인 화면
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${surface === 'widget' ? 'btn-cyan' : ''}`}
+              onClick={() => onSurface('widget')}
+              title="Bo-dock 홈 위젯 별도 설계"
+            >
+              <LayoutPanelTop size={12} /> 홈 위젯
+            </button>
+          </div>
+        )}
         <button type="button" className="btn btn-sm" disabled={!canUndo} onClick={() => actions.history.undo()} title="실행 취소">
           <Undo2 size={12} />
         </button>
@@ -161,40 +222,76 @@ const StageToolbar: React.FC<{
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-        <button
-          type="button"
-          className={`btn btn-sm ${viewport === 'desktop' ? 'btn-primary' : ''}`}
-          onClick={() => onViewport('desktop')}
-          title="데스크톱 너비"
-        >
-          <Monitor size={12} />
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${viewport === 'tablet' ? 'btn-primary' : ''}`}
-          onClick={() => onViewport('tablet')}
-          title="태블릿 너비 (680px)"
-        >
-          <Tablet size={12} />
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${viewport === 'mobile' ? 'btn-primary' : ''}`}
-          onClick={() => onViewport('mobile')}
-          title="모바일 너비 (390px)"
-        >
-          <Smartphone size={12} />
-        </button>
+        {surface === 'widget' ? (
+          <>
+            {(['micro', 'small', 'medium', 'large'] as WidgetPreset[]).map((p) => (
+              <button
+                key={p}
+                type="button"
+                className={`btn btn-sm ${widgetPreset === p ? 'btn-cyan' : ''}`}
+                onClick={() => onWidgetPreset(p)}
+              >
+                {p}
+              </button>
+            ))}
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={`btn btn-sm ${viewport === 'desktop' ? 'btn-primary' : ''}`}
+              onClick={() => onViewport('desktop')}
+              title="데스크톱 너비"
+            >
+              <Monitor size={12} />
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${viewport === 'tablet' ? 'btn-primary' : ''}`}
+              onClick={() => onViewport('tablet')}
+              title="태블릿 너비 (680px)"
+            >
+              <Tablet size={12} />
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${viewport === 'mobile' ? 'btn-primary' : ''}`}
+              onClick={() => onViewport('mobile')}
+              title="모바일 너비 (390px)"
+            >
+              <Smartphone size={12} />
+            </button>
+          </>
+        )}
       </div>
 
-      <button
-        type="button"
-        className="btn btn-sm"
-        onClick={() => actions.deserialize(EMPTY_CANVAS_JSON)}
-        title="캔버스 비우기"
-      >
-        <Eraser size={12} /> 비우기
-      </button>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <button type="button" className="btn btn-sm" onClick={() => onZoom(Math.max(0.5, Number((zoom - 0.1).toFixed(2))))} title="축소">
+          <ZoomOut size={12} />
+        </button>
+        <button type="button" className="btn btn-sm" onClick={() => onZoom(1)} title="100% 초기화" style={{ minWidth: 44 }}>
+          {Math.round(zoom * 100)}%
+        </button>
+        <button type="button" className="btn btn-sm" onClick={() => onZoom(Math.min(1.5, Number((zoom + 0.1).toFixed(2))))} title="확대">
+          <ZoomIn size={12} />
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${showGrid ? 'btn-primary' : ''}`}
+          onClick={onToggleGrid}
+          title="Figma/PPT 도트 그리드 토글"
+        >
+          <Grid3x3 size={12} />
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => actions.deserialize(EMPTY_CANVAS_JSON)}
+          title="캔버스 비우기"
+        >
+          <Eraser size={12} />
+        </button>
+      </div>
     </div>
   );
 };
@@ -288,7 +385,9 @@ const PaletteAndLayers: React.FC = () => {
   );
 };
 
-const Inspector: React.FC = () => {
+const Inspector: React.FC<{
+  onJumpToCode?: (compId: string, eventType: 'click' | 'change') => void;
+}> = ({ onJumpToCode }) => {
   const { selected, actions } = useEditor((state, query) => {
     const [currentNodeId] = state.events.selected;
     if (!currentNodeId || !state.nodes[currentNodeId]) return { selected: null };
@@ -340,6 +439,7 @@ const Inspector: React.FC = () => {
         const label = PROP_LABELS[key] || key;
 
         if (key === 'compId') {
+          const idStr = String(val ?? '').trim();
           return (
             <div key={key} className="field-group">
               <span className="field-label">{label}</span>
@@ -353,12 +453,34 @@ const Inspector: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => void navigator.clipboard.writeText(String(val ?? ''))}
+                  onClick={() => void navigator.clipboard.writeText(idStr)}
                   title="컴포넌트 ID 복사"
                 >
                   <Copy size={12} />
                 </button>
               </div>
+              {idStr && onJumpToCode && (
+                <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-cyan btn-sm"
+                    style={{ flex: 1, justifyContent: 'center' }}
+                    onClick={() => onJumpToCode(idStr, 'click')}
+                    title="이 컴포넌트의 클릭 이벤트 핸들러 생성 후 코드로 이동"
+                  >
+                    <Zap size={12} /> 클릭 코딩
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ flex: 1, justifyContent: 'center' }}
+                    onClick={() => onJumpToCode(idStr, 'change')}
+                    title="이 컴포넌트의 값 변경 이벤트 핸들러 생성 후 코드로 이동"
+                  >
+                    변경 코딩
+                  </button>
+                </div>
+              )}
             </div>
           );
         }
@@ -516,13 +638,50 @@ const ExternalSyncBridge: React.FC<{
 
 export const CraftCanvas: React.FC<CraftCanvasProps> = ({
   uiJson,
+  widgetUiJson,
+  projectKind = 'electron-app',
   compact = false,
   onChangeUiJson,
+  onChangeWidgetUiJson,
+  onJumpToCode,
 }) => {
-  const lastEmittedRef = useRef<string>(uiJson);
+  const showWidgetTab = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
+  const [surface, setSurface] = useState<'main' | 'widget'>('main');
+  const [widgetPreset, setWidgetPreset] = useState<WidgetPreset>('medium');
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [zoom, setZoom] = useState<number>(1);
+  const [showGrid, setShowGrid] = useState<boolean>(true);
 
-  const frameMaxWidth = viewport === 'mobile' ? 390 : viewport === 'tablet' ? 680 : 880;
+  const activeSurface = showWidgetTab ? surface : 'main';
+  const activeJson = activeSurface === 'widget' ? (widgetUiJson || STARTER_WIDGET_UI_JSON) : uiJson;
+  const lastEmittedRef = useRef<string>(activeJson);
+
+  const frameMaxWidth =
+    activeSurface === 'widget'
+      ? WIDGET_PRESET_WIDTHS[widgetPreset]
+      : viewport === 'mobile'
+        ? 390
+        : viewport === 'tablet'
+          ? 680
+          : 880;
+
+  const stageBgStyle: React.CSSProperties = showGrid
+    ? {
+        flex: 1,
+        backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px)',
+        backgroundSize: '18px 18px',
+      }
+    : { flex: 1 };
+
+  const frameTransformStyle: React.CSSProperties = {
+    maxWidth: frameMaxWidth,
+    transform: `scale(${zoom})`,
+    transformOrigin: 'top center',
+    transition: 'transform 0.12s ease, max-width 0.15s ease',
+    ...(activeSurface === 'widget'
+      ? { border: '2px dashed rgba(34, 211, 238, 0.55)', borderRadius: 16 }
+      : {}),
+  };
 
   return (
     <Editor
@@ -531,17 +690,33 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
         const serialized = query.serialize();
         if (serialized !== lastEmittedRef.current) {
           lastEmittedRef.current = serialized;
-          onChangeUiJson(serialized);
+          if (activeSurface === 'widget' && onChangeWidgetUiJson) {
+            onChangeWidgetUiJson(serialized);
+          } else {
+            onChangeUiJson(serialized);
+          }
         }
       }}
     >
-      <ExternalSyncBridge uiJson={uiJson} lastEmittedRef={lastEmittedRef} />
+      <ExternalSyncBridge uiJson={activeJson} lastEmittedRef={lastEmittedRef} />
       {compact ? (
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
-          <StageToolbar viewport={viewport} onViewport={setViewport} />
-          <div className="craft-stage" style={{ flex: 1 }}>
-            <div className="craft-canvas-frame" style={{ maxWidth: frameMaxWidth }}>
-              <Frame data={uiJson}>
+          <StageToolbar
+            viewport={viewport}
+            onViewport={setViewport}
+            surface={activeSurface}
+            onSurface={setSurface}
+            showWidgetTab={showWidgetTab}
+            widgetPreset={widgetPreset}
+            onWidgetPreset={setWidgetPreset}
+            zoom={zoom}
+            onZoom={setZoom}
+            showGrid={showGrid}
+            onToggleGrid={() => setShowGrid((g) => !g)}
+          />
+          <div className="craft-stage" style={stageBgStyle}>
+            <div className="craft-canvas-frame" style={frameTransformStyle}>
+              <Frame data={activeJson}>
                 <Element is={PageContainer} canvas />
               </Frame>
             </div>
@@ -551,16 +726,28 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
         <div className="craft-layout" style={{ gridTemplateColumns: '250px minmax(380px, 1fr) 275px' }}>
           <PaletteAndLayers />
           <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
-            <StageToolbar viewport={viewport} onViewport={setViewport} />
-            <div className="craft-stage" style={{ flex: 1 }}>
-              <div className="craft-canvas-frame" style={{ maxWidth: frameMaxWidth }}>
-                <Frame data={uiJson}>
+            <StageToolbar
+              viewport={viewport}
+              onViewport={setViewport}
+              surface={activeSurface}
+              onSurface={setSurface}
+              showWidgetTab={showWidgetTab}
+              widgetPreset={widgetPreset}
+              onWidgetPreset={setWidgetPreset}
+              zoom={zoom}
+              onZoom={setZoom}
+              showGrid={showGrid}
+              onToggleGrid={() => setShowGrid((g) => !g)}
+            />
+            <div className="craft-stage" style={stageBgStyle}>
+              <div className="craft-canvas-frame" style={frameTransformStyle}>
+                <Frame data={activeJson}>
                   <Element is={PageContainer} canvas />
                 </Frame>
               </div>
             </div>
           </div>
-          <Inspector />
+          <Inspector onJumpToCode={onJumpToCode} />
         </div>
       )}
     </Editor>

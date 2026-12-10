@@ -122,6 +122,16 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         )}
       </div>
 
+      <div className="status-card">
+        <div className="panel-heading">연동 시 사용 가능한 MCP API (12종)</div>
+        <div style={{ fontSize: 11, color: '#CBD5E1', lineHeight: 1.55 }}>
+          <code>get_project_info</code> · <code>list_components</code> · <code>read_ui_tree</code> ·{' '}
+          <code>update_ui_tree</code> · <code>read_widget_ui_tree</code> · <code>update_widget_ui_tree</code> ·{' '}
+          <code>read_code</code>(ts/dart/html/css) · <code>write_code</code> · <code>get_api_reference</code> ·{' '}
+          <code>validate_store_pr</code> · <code>export_bdm</code> · <code>export_electron</code>
+        </div>
+      </div>
+
       {status.running && (
         <div className="status-card">
           <div className="panel-heading">외부 AI 연결 정보</div>

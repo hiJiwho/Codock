@@ -73,6 +73,9 @@ export async function exportFlutterBdm(
   zip.file('manifest.json', JSON.stringify(manifest, null, 2));
   zip.file('lib/main.dart', dartSource);
   zip.file('ui_ir.json', project.uiJson);
+  if (project.meta.widgetEnabled && project.widgetUiJson?.trim()) {
+    zip.file('widget_ir.json', project.widgetUiJson);
+  }
 
   const warnings: string[] = [
     'lib/main.dart가 포함된 .flutter.BDM 패키지가 생성되었습니다. 최종 .evc 바이트코드 서명은 Bo-dock 커널 BodockEvalPlugin.compileOnly() 또는 CI 빌더로 완료됩니다.',
