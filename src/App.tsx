@@ -27,23 +27,34 @@ import { ProjectSettingsModal } from './panels/ProjectSettingsModal';
 import { buildLivePreviewHtml } from './utils/liveTranspiler';
 import type { CodockProject, CodingPreference, EditorMode, ProjectKind } from './types/project';
 
-const STARTER_TS_CODE = `// Codock TypeScript — Bo-dock / Electron 공용 로직
+const STARTER_TS_CODE = `// Codock TypeScript — 일반 앱 / Bo-dock 공용 로직
+let saveCount = 0;
+
 async function initApp(): Promise<void> {
   const saved = await codock.kv.get('latest_notice');
   if (saved) {
-    codock.ui.setText('txt_result', '최근 공지: ' + saved);
+    codock.ui.setText('txt_result', '최근 메모: ' + saved);
   }
 }
 
 codock.ui.onClick('btn_save', async (): Promise<void> => {
   const notice = codock.ui.getValue('input_notice').trim();
   if (!notice) {
-    codock.toast('공지 내용을 먼저 입력해주세요.', 'warn');
+    codock.toast('내용을 먼저 입력해주세요.', 'warn');
     return;
   }
+  saveCount += 1;
   await codock.kv.set('latest_notice', notice);
   codock.ui.setText('txt_result', '저장됨: ' + notice);
-  codock.toast('저장소에 공지를 저장했습니다!', 'success');
+  codock.ui.setText('stat_count', saveCount + '회');
+  codock.ui.setText('stat_time', codock.now('time'));
+  codock.toast('저장 완료!', 'success');
+});
+
+codock.ui.onClick('btn_copy', async (): Promise<void> => {
+  const text = codock.ui.getText('txt_result');
+  await codock.os.clipboardSet(text);
+  codock.toast('클립보드에 복사했습니다!', 'info');
 });
 
 void initApp();
@@ -336,6 +347,7 @@ export const App: React.FC = () => {
 
             {mode === 'blocks' && (
               <BlocklyWorkspace
+                projectKind={project.meta.projectKind || 'electron-app'}
                 blocksXml={project.blocksXml}
                 onSyncFromBlocks={(blocksXml, tsCode) =>
                   setProject((p) => ({ ...p, blocksXml, tsCode }))

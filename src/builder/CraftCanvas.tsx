@@ -1,28 +1,51 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Editor, Frame, Element, useEditor } from '@craftjs/core';
 import {
+  AlertCircle,
+  AlignLeft,
+  BarChart3,
   Box,
+  ChevronDownSquare,
   Columns,
+  Copy,
+  Eraser,
+  Gauge,
+  Image as ImageIcon,
   LayoutGrid,
+  Minus,
+  Monitor,
   MousePointerClick,
-  Plus,
   Redo2,
+  Smartphone,
+  Space,
+  Tablet,
   Tag,
   TextCursorInput,
+  ToggleRight,
   Trash2,
   Type,
   Undo2,
 } from 'lucide-react';
 import {
   CODOCK_CRAFT_RESOLVER,
+  EMPTY_CANVAS_JSON,
   PageContainer,
+  CardBox,
   RowBox,
   ColumnBox,
-  CardBox,
+  DividerBox,
+  SpacerBox,
   CodockText,
   CodockButton,
-  CodockInput,
   CodockBadge,
+  CodockAlert,
+  CodockImage,
+  CodockInput,
+  CodockTextarea,
+  CodockSwitch,
+  CodockSelect,
+  CodockStat,
+  CodockProgress,
 } from './components';
 
 interface CraftCanvasProps {
@@ -32,27 +55,41 @@ interface CraftCanvasProps {
 }
 
 const PROP_LABELS: Record<string, string> = {
-  compId: '컴포넌트 ID (TS/블록 연동)',
+  compId: '컴포넌트 ID (코드/블록 연동)',
   text: '텍스트 내용',
-  label: '버튼 텍스트',
+  label: '라벨 / 버튼 이름',
   title: '카드 제목',
-  placeholder: '입력 안내(Placeholder)',
+  placeholder: '입력 안내 문구',
   defaultValue: '기본값',
   inputType: '입력 타입',
+  options: '선택 옵션 (쉼표 구분)',
+  src: '이미지 URL',
+  alt: '대체 텍스트',
+  value: '값 / 수치',
+  rows: '줄 수',
+  checked: '기본 켜짐 상태',
+  fullWidth: '가로 꽉 채우기',
   fontSize: '글자 크기 (px)',
   bold: '굵게 (Bold)',
-  color: '색상',
+  color: '포인트 / 글자 색',
   background: '배경 색상',
   padding: '안쪽 여백 (px)',
   gap: '요소 간격 (px)',
-  align: '세로 정렬',
+  radius: '모서리 둥글기 (px)',
+  height: '높이 (px)',
+  align: '정렬',
+  justify: '가로 배치',
   variant: '버튼 스타일',
+  tone: '알림 종류',
 };
 
-function makeUniqueCompId(prefix: string, existingNodes: Record<string, { data: { props: Record<string, unknown> } }>): string {
-  const used = new Set(
-    Object.values(existingNodes).map((n) => String(n.data?.props?.compId || ''))
-  );
+const COLOR_PRESETS = ['#3B82F6', '#22D3EE', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#F1F5F9', '#111827'];
+
+function makeUniqueCompId(
+  prefix: string,
+  existingNodes: Record<string, { data: { props: Record<string, unknown> } }>
+): string {
+  const used = new Set(Object.values(existingNodes).map((n) => String(n.data?.props?.compId || '')));
   let i = 1;
   while (used.has(`${prefix}_${i}`)) i++;
   return `${prefix}_${i}`;
@@ -60,6 +97,7 @@ function makeUniqueCompId(prefix: string, existingNodes: Record<string, { data: 
 
 interface PaletteDef {
   key: string;
+  category: '레이아웃' | '기본 UI' | '입력 폼' | '데이터';
   label: string;
   prefix: string;
   icon: React.ReactNode;
@@ -67,201 +105,185 @@ interface PaletteDef {
 }
 
 const PALETTE_DEFS: PaletteDef[] = [
-  {
-    key: 'card',
-    label: '카드',
-    prefix: 'card',
-    icon: <LayoutGrid size={14} />,
-    buildElement: (compId) => <Element is={CardBox} canvas compId={compId} title="새 카드" />,
-  },
-  {
-    key: 'row',
-    label: '가로 행',
-    prefix: 'row',
-    icon: <Columns size={14} />,
-    buildElement: (compId) => <Element is={RowBox} canvas compId={compId} />,
-  },
-  {
-    key: 'col',
-    label: '세로 열',
-    prefix: 'col',
-    icon: <Box size={14} />,
-    buildElement: (compId) => <Element is={ColumnBox} canvas compId={compId} />,
-  },
-  {
-    key: 'text',
-    label: '텍스트',
-    prefix: 'txt',
-    icon: <Type size={14} />,
-    buildElement: (compId) => <CodockText compId={compId} text="새 텍스트" />,
-  },
-  {
-    key: 'button',
-    label: '버튼',
-    prefix: 'btn',
-    icon: <MousePointerClick size={14} />,
-    buildElement: (compId) => <CodockButton compId={compId} label="실행 버튼" />,
-  },
-  {
-    key: 'input',
-    label: '입력창',
-    prefix: 'input',
-    icon: <TextCursorInput size={14} />,
-    buildElement: (compId) => <CodockInput compId={compId} placeholder="여기에 입력..." />,
-  },
-  {
-    key: 'badge',
-    label: '배지',
-    prefix: 'badge',
-    icon: <Tag size={14} />,
-    buildElement: (compId) => <CodockBadge compId={compId} text="NEW" />,
-  },
+  // 레이아웃
+  { key: 'card', category: '레이아웃', label: '카드', prefix: 'card', icon: <LayoutGrid size={14} />, buildElement: (c) => <Element is={CardBox} canvas compId={c} title="새 카드" /> },
+  { key: 'row', category: '레이아웃', label: '가로 행', prefix: 'row', icon: <Columns size={14} />, buildElement: (c) => <Element is={RowBox} canvas compId={c} /> },
+  { key: 'col', category: '레이아웃', label: '세로 열', prefix: 'col', icon: <Box size={14} />, buildElement: (c) => <Element is={ColumnBox} canvas compId={c} /> },
+  { key: 'divider', category: '레이아웃', label: '구분선', prefix: 'div', icon: <Minus size={14} />, buildElement: (c) => <DividerBox compId={c} /> },
+  { key: 'spacer', category: '레이아웃', label: '여백', prefix: 'space', icon: <Space size={14} />, buildElement: (c) => <SpacerBox compId={c} /> },
+  // 기본 UI
+  { key: 'text', category: '기본 UI', label: '텍스트', prefix: 'txt', icon: <Type size={14} />, buildElement: (c) => <CodockText compId={c} text="새 텍스트" /> },
+  { key: 'button', category: '기본 UI', label: '버튼', prefix: 'btn', icon: <MousePointerClick size={14} />, buildElement: (c) => <CodockButton compId={c} label="실행 버튼" /> },
+  { key: 'badge', category: '기본 UI', label: '배지', prefix: 'badge', icon: <Tag size={14} />, buildElement: (c) => <CodockBadge compId={c} text="NEW" /> },
+  { key: 'alert', category: '기본 UI', label: '알림 배너', prefix: 'alert', icon: <AlertCircle size={14} />, buildElement: (c) => <CodockAlert compId={c} /> },
+  { key: 'image', category: '기본 UI', label: '이미지', prefix: 'img', icon: <ImageIcon size={14} />, buildElement: (c) => <CodockImage compId={c} /> },
+  // 입력 폼
+  { key: 'input', category: '입력 폼', label: '입력창', prefix: 'input', icon: <TextCursorInput size={14} />, buildElement: (c) => <CodockInput compId={c} /> },
+  { key: 'textarea', category: '입력 폼', label: '메모장', prefix: 'memo', icon: <AlignLeft size={14} />, buildElement: (c) => <CodockTextarea compId={c} /> },
+  { key: 'switch', category: '입력 폼', label: '토글', prefix: 'switch', icon: <ToggleRight size={14} />, buildElement: (c) => <CodockSwitch compId={c} /> },
+  { key: 'select', category: '입력 폼', label: '드롭다운', prefix: 'select', icon: <ChevronDownSquare size={14} />, buildElement: (c) => <CodockSelect compId={c} /> },
+  // 데이터
+  { key: 'stat', category: '데이터', label: 'KPI 수치', prefix: 'stat', icon: <BarChart3 size={14} />, buildElement: (c) => <CodockStat compId={c} /> },
+  { key: 'progress', category: '데이터', label: '진행률 바', prefix: 'prog', icon: <Gauge size={14} />, buildElement: (c) => <CodockProgress compId={c} /> },
 ];
 
-const CompactToolbar: React.FC = () => {
-  const { actions, query, canUndo, canRedo } = useEditor((_, q) => ({
+const CATEGORIES: Array<PaletteDef['category']> = ['레이아웃', '기본 UI', '입력 폼', '데이터'];
+
+const StageToolbar: React.FC<{
+  viewport: 'desktop' | 'tablet' | 'mobile';
+  onViewport: (v: 'desktop' | 'tablet' | 'mobile') => void;
+}> = ({ viewport, onViewport }) => {
+  const { actions, query, canUndo, canRedo, selectedId } = useEditor((state, q) => ({
     canUndo: q.history.canUndo(),
     canRedo: q.history.canRedo(),
+    selectedId: state.events.selected.values().next().value as string | undefined,
   }));
 
-  const quickAdd = (def: PaletteDef) => {
-    const nodes = query.getNodes();
-    const nextId = makeUniqueCompId(def.prefix, nodes);
-    const tree = query.parseReactElement(def.buildElement(nextId)).toNodeTree();
-    actions.addNodeTree(tree, 'ROOT');
-  };
-
   return (
-    <div className="craft-compact-bar">
-      <button
-        type="button"
-        className="btn btn-sm"
-        disabled={!canUndo}
-        onClick={() => actions.history.undo()}
-        title="실행 취소"
-      >
-        <Undo2 size={12} />
-      </button>
-      <button
-        type="button"
-        className="btn btn-sm"
-        disabled={!canRedo}
-        onClick={() => actions.history.redo()}
-        title="다시 실행"
-      >
-        <Redo2 size={12} />
-      </button>
-      <span style={{ color: 'var(--border-strong)' }}>|</span>
-      {PALETTE_DEFS.map((def) => (
-        <button
-          key={def.key}
-          type="button"
-          className="btn btn-sm"
-          onClick={() => quickAdd(def)}
-          title={`${def.label} 클릭해서 바로 추가`}
-        >
-          <span style={{ color: 'var(--cyan)', display: 'flex' }}>{def.icon}</span>
-          <span>{def.label}</span>
+    <div className="craft-compact-bar" style={{ justifyContent: 'space-between' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <button type="button" className="btn btn-sm" disabled={!canUndo} onClick={() => actions.history.undo()} title="실행 취소">
+          <Undo2 size={12} />
         </button>
-      ))}
+        <button type="button" className="btn btn-sm" disabled={!canRedo} onClick={() => actions.history.redo()} title="다시 실행">
+          <Redo2 size={12} />
+        </button>
+        {selectedId && query.node(selectedId).isDeletable() && (
+          <button
+            type="button"
+            className="btn btn-danger btn-sm"
+            onClick={() => actions.delete(selectedId)}
+            title="선택 컴포넌트 삭제"
+          >
+            <Trash2 size={12} /> 삭제
+          </button>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <button
+          type="button"
+          className={`btn btn-sm ${viewport === 'desktop' ? 'btn-primary' : ''}`}
+          onClick={() => onViewport('desktop')}
+          title="데스크톱 너비"
+        >
+          <Monitor size={12} />
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${viewport === 'tablet' ? 'btn-primary' : ''}`}
+          onClick={() => onViewport('tablet')}
+          title="태블릿 너비 (680px)"
+        >
+          <Tablet size={12} />
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${viewport === 'mobile' ? 'btn-primary' : ''}`}
+          onClick={() => onViewport('mobile')}
+          title="모바일 너비 (390px)"
+        >
+          <Smartphone size={12} />
+        </button>
+      </div>
+
+      <button
+        type="button"
+        className="btn btn-sm"
+        onClick={() => actions.deserialize(EMPTY_CANVAS_JSON)}
+        title="캔버스 비우기"
+      >
+        <Eraser size={12} /> 비우기
+      </button>
     </div>
   );
 };
 
 const PaletteAndLayers: React.FC = () => {
-  const { connectors, actions, query, canUndo, canRedo, selectedId, layers } = useEditor(
-    (state, q) => {
-      const [sel] = state.events.selected;
-      const list = Object.entries(state.nodes).map(([id, node]) => ({
-        id,
-        name: node.data.displayName || node.data.name,
-        compId: String(node.data.props?.compId || id),
-      }));
-      return {
-        canUndo: q.history.canUndo(),
-        canRedo: q.history.canRedo(),
-        selectedId: sel || null,
-        layers: list,
-      };
-    }
-  );
+  const [tab, setTab] = useState<'palette' | 'layers'>('palette');
+  const { connectors, actions, query, selectedId, layers } = useEditor((state) => {
+    const [sel] = state.events.selected;
+    const list = Object.entries(state.nodes).map(([id, node]) => ({
+      id,
+      name: node.data.displayName || node.data.name,
+      compId: String(node.data.props?.compId || id),
+    }));
+    return { selectedId: sel || null, layers: list };
+  });
 
   const quickAdd = (def: PaletteDef) => {
     const nodes = query.getNodes();
     const nextId = makeUniqueCompId(def.prefix, nodes);
     const tree = query.parseReactElement(def.buildElement(nextId)).toNodeTree();
-    const targetParent =
-      selectedId && nodes[selectedId]?.data?.isCanvas ? selectedId : 'ROOT';
+    const targetParent = selectedId && nodes[selectedId]?.data?.isCanvas ? selectedId : 'ROOT';
     actions.addNodeTree(tree, targetParent);
   };
 
   return (
-    <aside className="craft-sidebar">
-      <div className="panel-heading">
-        <span>컴포넌트 추가</span>
-        <div style={{ display: 'flex', gap: 4 }}>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={!canUndo}
-            onClick={() => actions.history.undo()}
-            title="실행 취소"
-          >
-            <Undo2 size={12} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={!canRedo}
-            onClick={() => actions.history.redo()}
-            title="다시 실행"
-          >
-            <Redo2 size={12} />
-          </button>
-        </div>
-      </div>
-
-      <p style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4 }}>
-        클릭하면 즉시 추가되고, 드래그해서 원하는 위치에 놓을 수도 있습니다.
-      </p>
-
-      {PALETTE_DEFS.map((def) => (
-        <div
-          key={def.key}
-          className="palette-item"
-          onClick={() => quickAdd(def)}
-          ref={(ref) => {
-            if (ref) {
-              connectors.create(ref, () =>
-                def.buildElement(makeUniqueCompId(def.prefix, query.getNodes()))
-              );
-            }
-          }}
+    <aside className="craft-sidebar" style={{ width: '100%' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+        <button
+          type="button"
+          className={`btn btn-sm ${tab === 'palette' ? 'btn-primary' : ''}`}
+          onClick={() => setTab('palette')}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ color: 'var(--cyan)', display: 'flex' }}>{def.icon}</span>
-            <span>{def.label}</span>
-          </div>
-          <Plus size={13} color="#64748B" />
-        </div>
-      ))}
+          컴포넌트 (16)
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${tab === 'layers' ? 'btn-primary' : ''}`}
+          onClick={() => setTab('layers')}
+        >
+          레이어 ({layers.length})
+        </button>
+      </div>
 
-      <div className="panel-heading" style={{ marginTop: 10 }}>
-        <span>레이어 트리 ({layers.length})</span>
-      </div>
-      <div className="layer-list">
-        {layers.map((layer) => (
-          <button
-            key={layer.id}
-            type="button"
-            className={`layer-item ${selectedId === layer.id ? 'active' : ''}`}
-            onClick={() => actions.selectNode(layer.id)}
-          >
-            <span>{layer.name}</span>
-            <span style={{ fontSize: 10.5, opacity: 0.7 }}>{layer.compId}</span>
-          </button>
-        ))}
-      </div>
+      {tab === 'palette' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {CATEGORIES.map((cat) => (
+            <div key={cat} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="panel-heading">{cat}</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                {PALETTE_DEFS.filter((d) => d.category === cat).map((def) => (
+                  <div
+                    key={def.key}
+                    className="palette-item"
+                    style={{ padding: '7px 8px', fontSize: 12 }}
+                    onClick={() => quickAdd(def)}
+                    title="클릭하거나 드래그해서 추가"
+                    ref={(ref) => {
+                      if (ref) {
+                        connectors.create(ref, () =>
+                          def.buildElement(makeUniqueCompId(def.prefix, query.getNodes()))
+                        );
+                      }
+                    }}
+                  >
+                    <span style={{ color: 'var(--cyan)', display: 'flex' }}>{def.icon}</span>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {def.label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="layer-list">
+          {layers.map((layer) => (
+            <button
+              key={layer.id}
+              type="button"
+              className={`layer-item ${selectedId === layer.id ? 'active' : ''}`}
+              onClick={() => actions.selectNode(layer.id)}
+            >
+              <span>{layer.name}</span>
+              <span style={{ fontSize: 10.5, opacity: 0.7 }}>{layer.compId}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </aside>
   );
 };
@@ -285,8 +307,8 @@ const Inspector: React.FC = () => {
     return (
       <aside className="craft-inspector">
         <div className="panel-heading">속성 인스펙터</div>
-        <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.5 }}>
-          캔버스나 왼쪽 레이어 트리에서 컴포넌트를 선택하면 ID·텍스트·색상·여백을 편집할 수 있습니다.
+        <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.55 }}>
+          캔버스에서 요소를 클릭하면 <strong>컴포넌트 ID</strong>, 텍스트, 색상, 크기를 바로 편집할 수 있습니다.
         </p>
       </aside>
     );
@@ -301,7 +323,7 @@ const Inspector: React.FC = () => {
   return (
     <aside className="craft-inspector">
       <div className="panel-heading">
-        <span>{selected.name}</span>
+        <span style={{ color: 'var(--cyan)' }}>{selected.name}</span>
         {selected.isDeletable && (
           <button
             type="button"
@@ -316,6 +338,30 @@ const Inspector: React.FC = () => {
       {Object.entries(selected.props).map(([key, val]) => {
         if (key === 'children') return null;
         const label = PROP_LABELS[key] || key;
+
+        if (key === 'compId') {
+          return (
+            <div key={key} className="field-group">
+              <span className="field-label">{label}</span>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <input
+                  type="text"
+                  className="field-input"
+                  value={String(val ?? '')}
+                  onChange={(e) => updateProp(key, e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void navigator.clipboard.writeText(String(val ?? ''))}
+                  title="컴포넌트 ID 복사"
+                >
+                  <Copy size={12} />
+                </button>
+              </div>
+            </div>
+          );
+        }
 
         if (typeof val === 'boolean') {
           return (
@@ -334,14 +380,39 @@ const Inspector: React.FC = () => {
           return (
             <div key={key} className="field-group">
               <span className="field-label">{label}</span>
-              <select
-                className="field-select"
-                value={String(val)}
-                onChange={(e) => updateProp(key, e.target.value)}
-              >
-                <option value="primary">Primary (Cobalt Blue)</option>
-                <option value="secondary">Secondary (Dark Slate)</option>
+              <select className="field-select" value={String(val)} onChange={(e) => updateProp(key, e.target.value)}>
+                <option value="primary">Primary (Blue)</option>
+                <option value="success">Success (Green)</option>
+                <option value="secondary">Secondary (Dark)</option>
                 <option value="danger">Danger (Red)</option>
+              </select>
+            </div>
+          );
+        }
+
+        if (key === 'tone') {
+          return (
+            <div key={key} className="field-group">
+              <span className="field-label">{label}</span>
+              <select className="field-select" value={String(val)} onChange={(e) => updateProp(key, e.target.value)}>
+                <option value="info">정보 (Blue)</option>
+                <option value="success">성공 (Green)</option>
+                <option value="warn">경고 (Amber)</option>
+                <option value="danger">위험 (Red)</option>
+              </select>
+            </div>
+          );
+        }
+
+        if (key === 'align' || key === 'justify') {
+          return (
+            <div key={key} className="field-group">
+              <span className="field-label">{label}</span>
+              <select className="field-select" value={String(val)} onChange={(e) => updateProp(key, e.target.value)}>
+                <option value="flex-start">시작 (Left/Top)</option>
+                <option value="center">가운데 (Center)</option>
+                <option value="flex-end">끝 (Right/Bottom)</option>
+                <option value="space-between">양끝 정렬</option>
               </select>
             </div>
           );
@@ -366,11 +437,30 @@ const Inspector: React.FC = () => {
                   onChange={(e) => updateProp(key, e.target.value)}
                 />
               </div>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
+                {COLOR_PRESETS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => updateProp(key, c)}
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 5,
+                      background: c,
+                      border: hex.toLowerCase() === c.toLowerCase() ? '2px solid #fff' : '1px solid #334155',
+                      cursor: 'pointer',
+                    }}
+                    title={c}
+                  />
+                ))}
+              </div>
             </div>
           );
         }
 
         if (typeof val === 'number') {
+          const maxVal = key === 'value' ? 100 : key === 'height' ? 400 : key === 'fontSize' ? 44 : 48;
           return (
             <div key={key} className="field-group">
               <span className="field-label">
@@ -379,7 +469,7 @@ const Inspector: React.FC = () => {
               <input
                 type="range"
                 min={0}
-                max={key === 'fontSize' ? 42 : 48}
+                max={maxVal}
                 value={val}
                 onChange={(e) => updateProp(key, Number(e.target.value))}
               />
@@ -416,7 +506,7 @@ const ExternalSyncBridge: React.FC<{
         lastEmittedRef.current = uiJson;
         actions.deserialize(uiJson);
       } catch {
-        // Ignore invalid intermediate JSON
+        // ignore
       }
     }
   }, [uiJson, actions, lastEmittedRef]);
@@ -430,6 +520,9 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
   onChangeUiJson,
 }) => {
   const lastEmittedRef = useRef<string>(uiJson);
+  const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+
+  const frameMaxWidth = viewport === 'mobile' ? 390 : viewport === 'tablet' ? 680 : 880;
 
   return (
     <Editor
@@ -445,9 +538,9 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
       <ExternalSyncBridge uiJson={uiJson} lastEmittedRef={lastEmittedRef} />
       {compact ? (
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
-          <CompactToolbar />
+          <StageToolbar viewport={viewport} onViewport={setViewport} />
           <div className="craft-stage" style={{ flex: 1 }}>
-            <div className="craft-canvas-frame">
+            <div className="craft-canvas-frame" style={{ maxWidth: frameMaxWidth }}>
               <Frame data={uiJson}>
                 <Element is={PageContainer} canvas />
               </Frame>
@@ -455,13 +548,16 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
           </div>
         </div>
       ) : (
-        <div className="craft-layout">
+        <div className="craft-layout" style={{ gridTemplateColumns: '250px minmax(380px, 1fr) 275px' }}>
           <PaletteAndLayers />
-          <div className="craft-stage">
-            <div className="craft-canvas-frame">
-              <Frame data={uiJson}>
-                <Element is={PageContainer} canvas />
-              </Frame>
+          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
+            <StageToolbar viewport={viewport} onViewport={setViewport} />
+            <div className="craft-stage" style={{ flex: 1 }}>
+              <div className="craft-canvas-frame" style={{ maxWidth: frameMaxWidth }}>
+                <Frame data={uiJson}>
+                  <Element is={PageContainer} canvas />
+                </Frame>
+              </div>
             </div>
           </div>
           <Inspector />

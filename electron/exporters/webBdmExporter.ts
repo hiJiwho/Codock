@@ -81,6 +81,7 @@ export async function exportWebBdm(
   const { html, css, js } = buildWebBundleFiles({
     id: project.meta.id,
     name: project.meta.name,
+    projectKind: (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind,
     uiJson: project.uiJson,
     tsCode: project.tsCode,
   });
