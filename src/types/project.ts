@@ -1,4 +1,4 @@
-export type EditorMode = 'visual' | 'blocks' | 'code' | 'split';
+export type EditorMode = 'visual' | 'blocks' | 'code' | 'split' | 'preview';
 export type CodeLanguage = 'typescript' | 'dart' | 'json';
 export type ElectronPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
 export type ExportTarget = 'web-bdm' | 'flutter-bdm' | 'electron';

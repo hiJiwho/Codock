@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Blocks,
   Code2,
@@ -6,8 +6,10 @@ import {
   Download,
   FolderOpen,
   Layout,
+  Play,
   Radio,
   Save,
+  Settings,
   Terminal,
 } from 'lucide-react';
 import { CraftCanvas } from './builder/CraftCanvas';
@@ -17,6 +19,8 @@ import { CodeEditor } from './editor/CodeEditor';
 import { ExportModal } from './panels/ExportModal';
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
+import { PreviewPane } from './panels/PreviewPane';
+import { ProjectSettingsModal } from './panels/ProjectSettingsModal';
 import type { CodockProject, EditorMode } from './types/project';
 
 const STARTER_TS_CODE = `// Codock TypeScript — Bo-dock Web / Electron 공용 로직
@@ -64,12 +68,13 @@ export const App: React.FC = () => {
   const [mode, setMode] = useState<EditorMode>('split');
   const [aiTab, setAiTab] = useState<'mcp' | 'antigravity'>('mcp');
   const [showExport, setShowExport] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const notify = (msg: string) => {
+  const notify = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
-  };
+  }, []);
 
   // Live-sync changes mutated by external AI over MCP
   useEffect(() => {
@@ -79,7 +84,7 @@ export const App: React.FC = () => {
       setProject(updated);
       notify('외부 MCP AI가 프로젝트를 업데이트했습니다.');
     });
-  }, []);
+  }, [notify]);
 
   const handleOpenFolder = async () => {
     const ws = window.codockElectron?.workspace;
@@ -96,7 +101,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = useCallback(async () => {
     const ws = window.codockElectron?.workspace;
     if (!ws) {
       localStorage.setItem('codock_draft_project', JSON.stringify(project));
@@ -111,7 +116,19 @@ export const App: React.FC = () => {
     const res = await ws.saveProject(dir, { ...project, workspaceDir: dir });
     setProject((prev) => ({ ...prev, workspaceDir: dir }));
     notify(`저장 완료: ${res.path}`);
-  };
+  }, [project, notify]);
+
+  // Ctrl+S / Cmd+S keyboard shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void handleSave();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleSave]);
 
   return (
     <div className="studio-shell">
@@ -170,13 +187,28 @@ export const App: React.FC = () => {
           >
             <Columns2 size={14} /> 분할
           </button>
+          <button
+            type="button"
+            className={`mode-tab ${mode === 'preview' ? 'active' : ''}`}
+            onClick={() => setMode('preview')}
+          >
+            <Play size={14} /> 실행
+          </button>
         </nav>
 
         <div className="topbar-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setShowSettings(true)}
+            title="Bo-dock 매니페스트 설정"
+          >
+            <Settings size={14} /> 설정
+          </button>
           <button type="button" className="btn btn-sm" onClick={handleOpenFolder}>
             <FolderOpen size={14} /> 폴더
           </button>
-          <button type="button" className="btn btn-sm" onClick={handleSave}>
+          <button type="button" className="btn btn-sm" onClick={() => void handleSave()}>
             <Save size={14} /> 저장
           </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowExport(true)}>
@@ -206,6 +238,7 @@ export const App: React.FC = () => {
 
             {mode === 'code' && (
               <CodeEditor
+                projectName={project.meta.name}
                 tsCode={project.tsCode}
                 dartCode={project.dartCode}
                 uiJson={project.uiJson}
@@ -225,6 +258,7 @@ export const App: React.FC = () => {
                 </div>
                 <div className="split-pane" style={{ borderRight: 'none' }}>
                   <CodeEditor
+                    projectName={project.meta.name}
                     tsCode={project.tsCode}
                     dartCode={project.dartCode}
                     uiJson={project.uiJson}
@@ -235,6 +269,8 @@ export const App: React.FC = () => {
                 </div>
               </div>
             )}
+
+            {mode === 'preview' && <PreviewPane project={project} />}
           </div>
         </main>
 
@@ -263,6 +299,14 @@ export const App: React.FC = () => {
           )}
         </aside>
       </div>
+
+      {showSettings && (
+        <ProjectSettingsModal
+          meta={project.meta}
+          onChange={(meta) => setProject((p) => ({ ...p, meta }))}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
 
       {showExport && (
         <ExportModal

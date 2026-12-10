@@ -97,8 +97,12 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: List release files
+        run: ls -lh artifacts/
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*
+          name: Codock Studio ${{ github.ref_name }}
+          files: artifacts/**/*
           generate_release_notes: true

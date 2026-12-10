@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
+import { RotateCcw } from 'lucide-react';
+import { buildLiveFlutterDartPreview } from '../utils/liveTranspiler';
 import type { CodeLanguage } from '../types/project';
 
 interface CodeEditorProps {
+  projectName: string;
   tsCode: string;
   dartCode: string;
   uiJson: string;
@@ -12,6 +15,7 @@ interface CodeEditorProps {
 }
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
+  projectName,
   tsCode,
   dartCode,
   uiJson,
@@ -21,13 +25,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 }) => {
   const [lang, setLang] = useState<CodeLanguage>('typescript');
 
+  const autoDart = useMemo(
+    () => buildLiveFlutterDartPreview(projectName, uiJson),
+    [projectName, uiJson]
+  );
+
+  const isCustomDart = dartCode.trim().length > 0;
   const value =
-    lang === 'typescript'
-      ? tsCode
-      : lang === 'dart'
-        ? dartCode ||
-          '// 비워두면 Export 시 Craft.js UI 트리에서 dart_eval용 Flutter 코드를 자동 생성합니다.\n// 직접 커스텀 Dart 코드를 작성하려면 여기에 입력하세요.\n'
-        : uiJson;
+    lang === 'typescript' ? tsCode : lang === 'dart' ? (isCustomDart ? dartCode : autoDart) : uiJson;
 
   const handleChange = (val: string | undefined) => {
     const next = val ?? '';
@@ -52,7 +57,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             className={`code-tab ${lang === 'dart' ? 'active' : ''}`}
             onClick={() => setLang('dart')}
           >
-            main.dart (Flutter dart_eval)
+            main.dart {isCustomDart ? '(커스텀)' : '(자동 생성)'}
           </button>
           <button
             type="button"
@@ -62,13 +67,25 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             ui.json (Craft.js IR)
           </button>
         </div>
-        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-          {lang === 'typescript'
-            ? 'Bo-dock Web / Electron 공용 TypeScript'
-            : lang === 'dart'
-              ? 'Bo-dock 2nd-party Flutter (.flutter.BDM)'
-              : 'Craft.js 직렬화 UI 트리'}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {lang === 'dart' && isCustomDart && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onChangeDart('')}
+              title="Craft.js 자동 생성 Dart로 되돌리기"
+            >
+              <RotateCcw size={12} /> 자동 동기화 복구
+            </button>
+          )}
+          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            {lang === 'typescript'
+              ? 'Bo-dock Web / Electron 공용 TypeScript'
+              : lang === 'dart'
+                ? 'Bo-dock 2nd-party Flutter (.flutter.BDM)'
+                : 'Craft.js 직렬화 UI 트리'}
+          </span>
+        </div>
       </div>
 
       <div style={{ flex: 1, minHeight: 0 }}>
