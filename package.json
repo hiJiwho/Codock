@@ -1,7 +1,7 @@
 {
   "name": "codock-studio",
-  "version": "0.2.0",
-  "description": "Codock — Bo-dock Official Integrated SDK, Craft.js + TS Visual/Code Studio, Bundled Cloudflare Tunnel MCP & Embedded CLI",
+  "version": "0.3.0",
+  "description": "Codock — Bo-dock Official Integrated SDK, Craft.js + TS/Blockly Studio, Bundled Cloudflare Tunnel MCP & Antigravity CLI",
   "private": true,
   "author": "hiJiwho",
   "main": "dist-electron/electron/main.js",
@@ -37,11 +37,6 @@
       {
         "from": "vendor/bin",
         "to": "bin",
-        "filter": ["**/*"]
-      },
-      {
-        "from": "vendor/gemini-cli",
-        "to": "gemini-cli",
         "filter": ["**/*"]
       }
     ],

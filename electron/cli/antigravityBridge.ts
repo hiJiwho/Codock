@@ -14,7 +14,6 @@ export interface CliOutputPayload {
 
 export interface DetectedTools {
   antigravity: boolean;
-  gemini: boolean;
   cloudflared: boolean;
   dart: boolean;
 }
@@ -58,22 +57,9 @@ function resolveAntigravityBinary(): string | null {
   return null;
 }
 
-function resolveBundledGeminiCli(): string | null {
-  const isWin = process.platform === 'win32';
-  const candidates = [
-    path.join(process.resourcesPath || '', 'gemini-cli', 'node_modules', '.bin', isWin ? 'gemini.cmd' : 'gemini'),
-    path.resolve(__dirname, '..', '..', '..', 'vendor', 'gemini-cli', 'node_modules', '.bin', isWin ? 'gemini.cmd' : 'gemini'),
-  ];
-  for (const c of candidates) {
-    if (c && fs.existsSync(c)) return c;
-  }
-  return null;
-}
-
 /**
- * Embedded Antigravity / Gemini / Shell CLI session manager.
- * - Auto-resolves bundled `cloudflared`, bundled `@google/gemini-cli`, and installed `antigravity` CLI.
- * - Forces UTF-8 on Windows (`chcp 65001`) and strips ANSI control codes.
+ * Embedded Antigravity CLI & UTF-8 Shell session manager.
+ * Auto-resolves bundled/installed `antigravity` CLI and `cloudflared`.
  */
 export class AntigravityCliBridge {
   private sessions = new Map<string, ChildProcess>();
@@ -85,15 +71,13 @@ export class AntigravityCliBridge {
 
   async detectTools(): Promise<DetectedTools> {
     const cf = resolveCloudflaredBinary();
-    const [antiPath, geminiPath, cfPath, dart] = await Promise.all([
+    const [antiPath, cfPath, dart] = await Promise.all([
       commandExists('antigravity'),
-      commandExists('gemini'),
       cf.bundled ? Promise.resolve(true) : commandExists('cloudflared'),
       commandExists('dart'),
     ]);
     return {
       antigravity: antiPath || resolveAntigravityBinary() !== null,
-      gemini: geminiPath || resolveBundledGeminiCli() !== null,
       cloudflared: cf.bundled || cfPath,
       dart,
     };
@@ -111,9 +95,6 @@ export class AntigravityCliBridge {
     if (command === 'antigravity') {
       const found = resolveAntigravityBinary();
       if (found) actualCmd = found;
-    } else if (command === 'gemini') {
-      const bundled = resolveBundledGeminiCli();
-      if (bundled) actualCmd = bundled;
     } else if (command === 'shell') {
       if (isWin) {
         actualCmd = process.env.COMSPEC || 'cmd.exe';
@@ -174,7 +155,7 @@ export class AntigravityCliBridge {
         this.emit(
           sessionId,
           'stderr',
-          `'${command}' CLI가 아직 설치되지 않았습니다. (내장 Gemini CLI를 사용하거나 Antigravity 앱 설치 후 다시 시도하세요.)\n`
+          `'${command}' CLI를 찾을 수 없습니다. Antigravity가 설치되고 PATH에 등록되어 있는지 확인하세요.\n`
         );
       } else {
         this.emit(sessionId, 'stderr', `실행 오류: ${err.message}\n`);
@@ -197,7 +178,7 @@ export class AntigravityCliBridge {
   sendInput(sessionId: string, input: string): void {
     const child = this.sessions.get(sessionId);
     if (!child || !child.stdin || child.killed) {
-      this.emit(sessionId, 'stderr', '[실행 중인 세션이 없습니다. 먼저 CLI를 시작하세요.]\n');
+      this.emit(sessionId, 'stderr', '[실행 중인 세션이 없습니다. 먼저 Antigravity CLI 또는 Shell을 시작하세요.]\n');
       return;
     }
     const line = input.endsWith('\n') ? input : `${input}\n`;

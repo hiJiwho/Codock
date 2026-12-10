@@ -1,4 +1,6 @@
-export type EditorMode = 'visual' | 'blocks' | 'code' | 'split' | 'preview';
+export type ProjectKind = 'electron-app' | 'bodock-flutter' | 'bodock-web';
+export type CodingPreference = 'blocks' | 'typescript';
+export type EditorMode = 'visual' | 'blocks' | 'code' | 'split';
 export type CodeLanguage = 'typescript' | 'dart' | 'json';
 export type ElectronPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
 export type ExportTarget = 'web-bdm' | 'flutter-bdm' | 'electron';
@@ -10,6 +12,8 @@ export interface CodockProjectMeta {
   author: string;
   description: string;
   category: string;
+  projectKind?: ProjectKind;
+  codingPreference?: CodingPreference;
   widgetEnabled: boolean;
   defaultSpanX: number;
   defaultSpanY: number;
@@ -60,6 +64,9 @@ export interface ExportResult {
 export interface CodockElectronAPI {
   isElectron: true;
   platform: string;
+  preview: {
+    open(project: CodockProject): Promise<{ ok: boolean }>;
+  };
   workspace: {
     getDefaultDir(): Promise<string>;
     pickFolder(): Promise<string | null>;
@@ -91,7 +98,7 @@ export interface CodockElectronAPI {
     start(command: string, args: string[], cwd: string): Promise<{ sessionId: string }>;
     sendInput(sessionId: string, input: string): Promise<void>;
     kill(sessionId: string): Promise<void>;
-    detectTools(): Promise<{ antigravity: boolean; gemini: boolean; cloudflared: boolean; dart: boolean }>;
+    detectTools(): Promise<{ antigravity: boolean; cloudflared: boolean; dart: boolean }>;
     onOutput(cb: (ev: CliOutputEvent) => void): () => void;
   };
 }

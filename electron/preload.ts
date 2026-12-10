@@ -3,6 +3,9 @@ import { contextBridge, ipcRenderer } from 'electron';
 contextBridge.exposeInMainWorld('codockElectron', {
   isElectron: true,
   platform: process.platform,
+  preview: {
+    open: (project: unknown) => ipcRenderer.invoke('preview:open', project),
+  },
   workspace: {
     getDefaultDir: () => ipcRenderer.invoke('workspace:getDefaultDir'),
     pickFolder: () => ipcRenderer.invoke('workspace:pickFolder'),
