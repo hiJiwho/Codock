@@ -481,8 +481,8 @@ export function registerCodockBlocks(): void {
   javascriptGenerator.forBlock['codock_kv_set'] = (b, g) =>
     `await codock.kv.set(${JSON.stringify(b.getFieldValue('KEY') || 'key')}, String(${g.valueToCode(b, 'VAL', Order.NONE) || "''"}));\n`;
   javascriptGenerator.forBlock['codock_kv_get'] = (b) => [
-    `(await codock.kv.get(${JSON.stringify(b.getFieldValue('KEY') || 'key')})) ?? ''`,
-    Order.AWAIT,
+    `((await codock.kv.get(${JSON.stringify(b.getFieldValue('KEY') || 'key')})) ?? '')`,
+    Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_kv_remove'] = (b) =>
     `await codock.kv.remove(${JSON.stringify(b.getFieldValue('KEY') || 'key')});\n`;
@@ -540,11 +540,11 @@ export function registerCodockBlocks(): void {
   };
   javascriptGenerator.forBlock['codock_bodock_schedule'] = () => [
     `(await codock.neis.getSchedule()).events`,
-    Order.AWAIT,
+    Order.MEMBER,
   ];
   javascriptGenerator.forBlock['codock_bodock_theme_mode'] = () => [
     `(await codock.theme.get()).mode`,
-    Order.AWAIT,
+    Order.MEMBER,
   ];
   javascriptGenerator.forBlock['codock_bodock_widget_size'] = () => [
     `codock.widget.getSize().sizeClass`,
@@ -566,7 +566,7 @@ export function registerCodockBlocks(): void {
   };
   javascriptGenerator.forBlock['codock_node_exec'] = (block, gen) => {
     const cmd = gen.valueToCode(block, 'CMD', Order.NONE) || `'echo hello'`;
-    return [`(await codock.node.exec(String(${cmd}))).stdout`, Order.AWAIT];
+    return [`(await codock.node.exec(String(${cmd}))).stdout`, Order.MEMBER];
   };
   javascriptGenerator.forBlock['codock_node_platform'] = () => [
     `codock.node.platform()`,
@@ -579,8 +579,8 @@ export function registerCodockBlocks(): void {
     return `// @codock-npm: ${pkg}@${ver}\n// Electron 빌드 시 dependencies에 자동 포함됩니다: ${alias}\n`;
   };
   javascriptGenerator.forBlock['codock_ui_set_style'] = (block, gen) => {
-    const id = block.getFieldValue('COMP_ID');
-    const prop = block.getFieldValue('PROP');
+    const id = block.getFieldValue('COMP_ID') || 'card_main';
+    const prop = block.getFieldValue('PROP') || 'background-color';
     const val = gen.valueToCode(block, 'VALUE', Order.NONE) || `''`;
     return `codock.ui.setStyle(${JSON.stringify(id)}, ${JSON.stringify(prop)}, String(${val}));\n`;
   };

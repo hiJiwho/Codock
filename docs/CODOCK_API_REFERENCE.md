@@ -18,19 +18,30 @@ UI 빌더(Craft.js) 또는 직접 작성한 HTML의 `id` (`compId`)를 기준으
 | `codock.ui.getValue(id: string): string` | `input` / `textarea` / `select`의 현재 값을 가져옵니다. |
 | `codock.ui.setValue(id: string, value: string): void` | 입력 요소의 값을 설정합니다. |
 | `codock.ui.setVisible(id: string, visible: boolean): void` | 요소의 표시/숨김 상태를 전환합니다. |
+| `codock.ui.setProgress(id: string, pct: number): void` | 진행률 바(`<progress>` 또는 `div`)의 진행률(0~100%)을 설정합니다. |
+| `codock.ui.setBg(id: string, color: string): void` | 요소의 배경색(`backgroundColor`)을 변경합니다. |
+| `codock.ui.setImage(id: string, url: string): void` | `<img>`의 `src` 또는 요소의 `backgroundImage`를 변경합니다. |
 | `codock.ui.setStyle(id: string, prop: string, value: string): void` | 요소의 CSS 속성을 동적으로 변경합니다. |
 | `codock.ui.addClass(id: string, className: string): void` | 요소에 CSS 클래스를 추가합니다. |
 | `codock.ui.removeClass(id: string, className: string): void` | 요소에서 CSS 클래스를 제거합니다. |
 | `codock.ui.onClick(id: string, handler: () => void \| Promise<void>): void` | 클릭 이벤트 핸들러를 등록합니다. |
 | `codock.ui.onChange(id: string, handler: (value: string) => void \| Promise<void>): void` | 입력 값 변경 이벤트 핸들러를 등록합니다. |
+| `codock.ui.close(): Promise<void>` | 현재 모듈 창 닫기를 요청합니다. (Bo-dock WebView 연동) |
 
-### 1.2 알림 · 시간 · 네트워크 · 클립보드
+### 1.2 알림 · 시간 · 네트워크 · OS · 이벤트
 - `codock.toast(message: string, level?: 'info' | 'success' | 'warn' | 'error'): void`
+- `codock.alert(message: string): void` — 팝업 경고창 표시
+- `codock.delay(ms: number): Promise<void>` — 지정 밀리초(ms) 대기
 - `codock.now(format?: 'time' | 'date' | 'datetime' | 'iso'): string`
 - `codock.net.fetchJson<T>(url: string, init?: RequestInit): Promise<T>`
 - `codock.net.fetchText(url: string, init?: RequestInit): Promise<string>`
+- `codock.net.jsonPick(jsonOrObj: unknown, key: string): string` — JSON 문자열/객체에서 점(`.`) 경로 키 값 추출
 - `codock.os.clipboardSet(text: string): Promise<void>`
 - `codock.os.clipboardGet(): Promise<string>`
+- `codock.os.openUrl(url: string): void` — 외부 브라우저/새 탭으로 URL 열기
+- `codock.module.open(moduleId: string, params?: Record<string, unknown>): Promise<void>` — 다른 Bo-dock 모듈 실행
+- `codock.event.emit(topic: string, payload?: unknown): void` — 모듈 내부/전역 이벤트 발행
+- `codock.event.on(topic: string, handler: (payload: unknown) => void | Promise<void>): () => void` — 이벤트 구독 (해제 함수 반환)
 
 ---
 
@@ -43,7 +54,14 @@ UI 빌더(Craft.js) 또는 직접 작성한 HTML의 `id` (`compId`)를 기준으
 | :--- | :--- | :---: | :---: |
 | **안전 로컬 권한** | `storage`, `theme`, `toast` | **자동 머지 (`auto-merge`)** | 관리자 리뷰 (`needs-maintainer-review`) |
 | **공개 API 권한** | `school`, `neis`, `timetable`, `kv` | 관리자 리뷰 (`needs-maintainer-review`) | 관리자 리뷰 (`needs-maintainer-review`) |
-| **금지 특권 권한** | `auth`, `fs`, `net`, `os.*`, `sys.*`, `ipc`, `crypto`, `zip` 등 | **자동 반려 (`REJECT`)** | **자동 반려 (`REJECT`)** |
+| **금지 특권 권한** | `auth`, `cloud-core`, `class-messaging`, `store.ab`, `pen.engine`, `webview`, `fs`, `net`, `zip`, `crypto`, `ipc`, `os.*`, `sys.*`, `sys-*` | **자동 반려 (`REJECT`)** | **자동 반려 (`REJECT`)** |
+
+**추가 Store PR 필수 규칙 (`Bodock-store/scripts/validate_pr.mjs` v3 기준):**
+- `id`: 영문 소문자·숫자·하이픈(kebab-case) 2~64자 (`^[a-z0-9][a-z0-9-]{1,63}$`), 예약 접두사(`sys-`, `mod-`) 금지
+- `tier`: 외부 PR은 `"second"` 또는 `"third"`만 허용 (`"system"`, `"first"` 및 `"required": true` 자동 반려)
+- `url`: Tier-3 URL 모듈은 반드시 `https://`로 시작해야 함
+- `widget` / `widgets`: `system` 티어에서 위젯 활성화 금지; `defaultSpanX/Y`, `minSpanX/Y`, `maxSpanX/Y`는 `1~6` 정수, `min <= max`, `refreshSec >= 0`, `widgets[].id` 중복 금지 및 kebab-case 필수
+- `modes`: 지정 시 `"classroom" | "teacher" | "student"` 중 하나 이상의 비어있지 않은 배열이어야 함
 
 ### 2.2 API 상세
 - **학교 프로필** (`permission: "school"`):

@@ -178,6 +178,8 @@ export interface CodockRuntimeAPI {
   readonly version: '2.0.0';
   readonly runtime: 'bodock-web' | 'electron' | 'browser-mock';
   toast(message: string, level?: 'info' | 'success' | 'warn' | 'error'): void;
+  alert(message: string): void;
+  delay(ms: number): Promise<void>;
   now(format?: 'time' | 'date' | 'datetime' | 'iso'): string;
   kv: {
     get<T = string>(key: string): Promise<T | null>;
@@ -199,19 +201,32 @@ export interface CodockRuntimeAPI {
     getValue(id: string): string;
     setValue(id: string, value: string): void;
     setVisible(id: string, visible: boolean): void;
+    setProgress(id: string, pct: number): void;
+    setBg(id: string, color: string): void;
+    setImage(id: string, url: string): void;
     setStyle(id: string, prop: string, value: string): void;
     addClass(id: string, className: string): void;
     removeClass(id: string, className: string): void;
     onClick(id: string, handler: () => void | Promise<void>): void;
     onChange(id: string, handler: (value: string) => void | Promise<void>): void;
+    close(): Promise<void>;
   };
   net: {
     fetchJson<T = unknown>(url: string, init?: RequestInit): Promise<T>;
     fetchText(url: string, init?: RequestInit): Promise<string>;
+    jsonPick(jsonOrObj: unknown, key: string): string;
   };
   os: {
     clipboardSet(text: string): Promise<void>;
     clipboardGet(): Promise<string>;
+    openUrl(url: string): void;
+  };
+  module: {
+    open(moduleId: string, params?: Record<string, unknown>): Promise<void>;
+  };
+  event: {
+    emit(topic: string, payload?: unknown): void;
+    on(topic: string, handler: (payload: unknown) => void | Promise<void>): () => void;
   };
   /** Electron-only Node.js bridge (gracefully falls back in browser preview). */
   node: {
@@ -290,6 +305,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
 
   const KV_PREFIX = 'codock_kv_';
   const STORAGE_PREFIX = 'codock_storage_';
+  const eventListeners = new Map<string, Set<(payload: unknown) => void | Promise<void>>>();
 
   const searchParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
@@ -335,6 +351,16 @@ export function createCodockSDK(): CodockRuntimeAPI {
         return;
       }
       console.log(`[Codock:${level}] ${message}`);
+    },
+    alert(message) {
+      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+        window.alert(message);
+        return;
+      }
+      console.warn(`[Codock:alert] ${message}`);
+    },
+    delay(ms) {
+      return new Promise((resolve) => setTimeout(resolve, Math.max(0, Number(ms) || 0)));
     },
     now(format = 'time') {
       const d = new Date();
@@ -423,6 +449,32 @@ export function createCodockSDK(): CodockRuntimeAPI {
         const el = document.getElementById(id);
         if (el) el.style.display = visible ? '' : 'none';
       },
+      setProgress(id, pct) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+        if (el instanceof HTMLProgressElement) {
+          el.max = 100;
+          el.value = clamped;
+        } else {
+          el.style.width = `${clamped}%`;
+        }
+        el.setAttribute('aria-valuenow', String(clamped));
+        el.setAttribute('data-progress', String(clamped));
+      },
+      setBg(id, color) {
+        const el = document.getElementById(id);
+        if (el) el.style.backgroundColor = color;
+      },
+      setImage(id, url) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (el instanceof HTMLImageElement) {
+          el.src = url;
+        } else {
+          el.style.backgroundImage = `url(${JSON.stringify(url)})`;
+        }
+      },
       setStyle(id, prop, value) {
         const el = document.getElementById(id);
         if (el) el.style.setProperty(prop, value);
@@ -444,6 +496,12 @@ export function createCodockSDK(): CodockRuntimeAPI {
           void handler(el.value);
         });
       },
+      async close() {
+        if (hasBodock && window.BodockSDK?.ui?.close) {
+          return window.BodockSDK.ui.close();
+        }
+        console.log('[Codock:ui.close]');
+      },
     },
     net: {
       async fetchJson<T = unknown>(url: string, init?: RequestInit): Promise<T> {
@@ -455,6 +513,24 @@ export function createCodockSDK(): CodockRuntimeAPI {
         const res = await fetch(url, init);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.text();
+      },
+      jsonPick(jsonOrObj: unknown, key: string): string {
+        let data: unknown = jsonOrObj;
+        if (typeof data === 'string') {
+          try {
+            data = JSON.parse(data);
+          } catch {
+            return '';
+          }
+        }
+        if (data == null || typeof data !== 'object') return '';
+        let current: unknown = data;
+        for (const segment of String(key || '').split('.')) {
+          if (current == null || typeof current !== 'object') return '';
+          current = (current as Record<string, unknown>)[segment];
+        }
+        if (current == null) return '';
+        return typeof current === 'object' ? JSON.stringify(current) : String(current);
       },
     },
     os: {
@@ -468,6 +544,47 @@ export function createCodockSDK(): CodockRuntimeAPI {
           return navigator.clipboard.readText();
         }
         return '';
+      },
+      openUrl(url: string): void {
+        if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }
+      },
+    },
+    module: {
+      async open(moduleId: string, params?: Record<string, unknown>): Promise<void> {
+        if (hasBodock && window.BodockSDK?.widget?.openApp) {
+          return window.BodockSDK.widget.openApp({ moduleId, ...(params ?? {}) });
+        }
+        console.log('[Codock:module.open]', moduleId, params ?? {});
+      },
+    },
+    event: {
+      emit(topic: string, payload?: unknown): void {
+        const listeners = eventListeners.get(topic);
+        if (listeners) {
+          for (const fn of listeners) {
+            try {
+              void fn(payload);
+            } catch {
+              // ignore listener errors
+            }
+          }
+        }
+        if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent(`codock:event:${topic}`, { detail: payload }));
+        }
+      },
+      on(topic: string, handler: (payload: unknown) => void | Promise<void>): () => void {
+        let listeners = eventListeners.get(topic);
+        if (!listeners) {
+          listeners = new Set();
+          eventListeners.set(topic, listeners);
+        }
+        listeners.add(handler);
+        return () => {
+          listeners?.delete(handler);
+        };
       },
     },
     node: {

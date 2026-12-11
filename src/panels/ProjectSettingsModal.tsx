@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 import type { CodockProjectMeta } from '../types/project';
 
@@ -7,6 +7,9 @@ interface ProjectSettingsModalProps {
   onChange: (next: CodockProjectMeta) => void;
   onClose: () => void;
 }
+
+const SEMVER4_RE = /^\d+\.\d+\.\d+\.\d+$/;
+const clampSpan = (v: number) => Math.max(1, Math.min(6, Math.round(v) || 1));
 
 export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
   meta,
@@ -17,17 +20,29 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
     onChange({ ...meta, [key]: val });
   };
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const versionValid = SEMVER4_RE.test((meta.version || '').trim());
+  const spanX = clampSpan(meta.defaultSpanX);
+  const spanY = clampSpan(meta.defaultSpanY);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div>
-            <h2 style={{ fontSize: 16, fontWeight: 800 }}>Bo-dock 매니페스트 & 프로젝트 설정</h2>
+            <h2 style={{ fontSize: 16, fontWeight: 800 }}>Bo-dock v2.0 매니페스트 & 프로젝트 설정</h2>
             <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
               .web.BDM / .flutter.BDM 및 Electron 패키지 메타데이터에 그대로 반영됩니다.
             </p>
           </div>
-          <button type="button" className="btn btn-sm" onClick={onClose}>
+          <button type="button" className="btn btn-sm" onClick={onClose} title="닫기 (Esc)">
             <X size={14} />
           </button>
         </div>
@@ -39,15 +54,22 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               className="field-input"
               value={meta.id}
               onChange={(e) => patch('id', e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, '-'))}
+              placeholder="my-bodock-module"
             />
           </div>
           <div className="field-group">
-            <span className="field-label">버전 (Bo-dock 4자리 SemVer)</span>
+            <span className="field-label">
+              버전 (Bo-dock 4자리 SemVer){' '}
+              {!versionValid && (
+                <span style={{ color: 'var(--amber)', fontWeight: 500 }}>· 예: 0.1.0.0</span>
+              )}
+            </span>
             <input
               className="field-input"
               value={meta.version}
               onChange={(e) => patch('version', e.target.value)}
               placeholder="0.1.0.0"
+              style={!versionValid ? { borderColor: 'var(--amber)' } : undefined}
             />
           </div>
           <div className="field-group">
@@ -56,6 +78,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               className="field-input"
               value={meta.name}
               onChange={(e) => patch('name', e.target.value)}
+              placeholder="새 모듈"
             />
           </div>
           <div className="field-group">
@@ -64,66 +87,93 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               className="field-input"
               value={meta.author}
               onChange={(e) => patch('author', e.target.value)}
+              placeholder="Developer"
             />
           </div>
         </div>
 
         <div className="field-group">
           <span className="field-label">설명 (Description)</span>
-          <input
-            className="field-input"
+          <textarea
+            rows={2}
+            className="field-input field-textarea"
             value={meta.description}
             onChange={(e) => patch('description', e.target.value)}
+            placeholder="Bo-dock 스토어 및 모듈 목록에 표시될 간단한 설명을 입력하세요."
           />
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, alignItems: 'end' }}>
-          <div className="field-group">
-            <span className="field-label">카테고리</span>
-            <select
-              className="field-select"
-              value={meta.category}
-              onChange={(e) => patch('category', e.target.value)}
+        <div className="field-group">
+          <span className="field-label">카테고리 (Bo-dock v2.0)</span>
+          <select
+            className="field-select"
+            value={meta.category}
+            onChange={(e) => patch('category', e.target.value)}
+          >
+            <option value="classroom">수업 / 교실 (classroom)</option>
+            <option value="tools">도구 (tools)</option>
+            <option value="developer">개발자 (developer)</option>
+            <option value="utility">유틸리티 (utility)</option>
+            <option value="media">미디어 (media)</option>
+            <option value="productivity">생산성 (productivity)</option>
+            <option value="widget">위젯 (widget)</option>
+          </select>
+        </div>
+
+        <div className="export-option-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+            <label className="checkbox-pill" style={{ width: 'fit-content' }}>
+              <input
+                type="checkbox"
+                checked={meta.widgetEnabled}
+                onChange={(e) => patch('widgetEnabled', e.target.checked)}
+              />
+              <span>Bo-dock 대시보드 위젯 지원 활성화</span>
+            </label>
+            <span style={{ fontSize: 11.5, color: 'var(--cyan)', fontWeight: 700 }}>
+              {meta.widgetEnabled ? `${spanX} × ${spanY} 그리드` : '비활성'}
+            </span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 10, alignItems: 'end' }}>
+            <div className="field-group">
+              <span className="field-label">위젯 가로 (SpanX · 1~6)</span>
+              <input
+                type="number"
+                min={1}
+                max={6}
+                disabled={!meta.widgetEnabled}
+                className="field-input"
+                value={meta.defaultSpanX}
+                onChange={(e) => patch('defaultSpanX', clampSpan(Number(e.target.value)))}
+              />
+            </div>
+            <div className="field-group">
+              <span className="field-label">위젯 세로 (SpanY · 1~6)</span>
+              <input
+                type="number"
+                min={1}
+                max={6}
+                disabled={!meta.widgetEnabled}
+                className="field-input"
+                value={meta.defaultSpanY}
+                onChange={(e) => patch('defaultSpanY', clampSpan(Number(e.target.value)))}
+              />
+            </div>
+            <div
+              className="widget-span-preview"
+              title={`대시보드 위젯 크기 미리보기 (${spanX}×${spanY})`}
+              style={{ opacity: meta.widgetEnabled ? 1 : 0.35 }}
             >
-              <option value="classroom">classroom</option>
-              <option value="tools">tools</option>
-              <option value="developer">developer</option>
-              <option value="utility">utility</option>
-              <option value="media">media</option>
-            </select>
-          </div>
-          <div className="field-group">
-            <span className="field-label">위젯 가로(SpanX)</span>
-            <input
-              type="number"
-              min={1}
-              max={6}
-              className="field-input"
-              value={meta.defaultSpanX}
-              onChange={(e) => patch('defaultSpanX', Number(e.target.value) || 2)}
-            />
-          </div>
-          <div className="field-group">
-            <span className="field-label">위젯 세로(SpanY)</span>
-            <input
-              type="number"
-              min={1}
-              max={6}
-              className="field-input"
-              value={meta.defaultSpanY}
-              onChange={(e) => patch('defaultSpanY', Number(e.target.value) || 2)}
-            />
+              {Array.from({ length: 36 }).map((_, idx) => {
+                const col = idx % 6;
+                const row = Math.floor(idx / 6);
+                const active = meta.widgetEnabled && col < spanX && row < spanY;
+                return <span key={idx} className={`widget-span-cell ${active ? 'active' : ''}`} />;
+              })}
+            </div>
           </div>
         </div>
-
-        <label className="checkbox-pill" style={{ width: 'fit-content' }}>
-          <input
-            type="checkbox"
-            checked={meta.widgetEnabled}
-            onChange={(e) => patch('widgetEnabled', e.target.checked)}
-          />
-          <span>Bo-dock 대시보드 위젯 지원 활성화</span>
-        </label>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button type="button" className="btn btn-primary" onClick={onClose}>

@@ -27,6 +27,7 @@ export async function exportFlutterBdm(
     id: project.meta.id,
     name: project.meta.name,
     uiJson: project.uiJson,
+    widgetUiJson: project.meta.widgetEnabled ? project.widgetUiJson : undefined,
     tsCode: project.tsCode,
     dartCodeOverride: project.dartCode,
   });

@@ -27,6 +27,13 @@ export const BODOCK_PUBLIC_API_PERMISSIONS: readonly BodockPublicApiPermission[]
   'kv',
 ];
 
+export const BODOCK_RESERVED_ID_PREFIXES: readonly string[] = ['sys-', 'mod-'];
+export const BODOCK_VALID_MODES: readonly string[] = ['classroom', 'teacher', 'student', 'class'];
+
+const BDM_ID_REGEX = /^[a-z0-9][a-z0-9-]{1,63}$/;
+const BDM_SEMVER_REGEX =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
 export const BODOCK_FORBIDDEN_PERMISSIONS: readonly string[] = [
   'auth',
   'cloud-core',
@@ -94,6 +101,8 @@ export interface BodockModuleManifest {
   permissions: string[];
   modes?: BodockMode[];
   presentation?: BodockPresentationMode;
+  required?: boolean;
+  hasWidget?: boolean;
   widget?: BodockWidgetManifest;
   widgets?: BodockWidgetItem[];
   minKernelVersion?: string;
@@ -141,14 +150,16 @@ export function isForbiddenPermission(perm: string): boolean {
 
 export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): string[] {
   const errors: string[] = [];
-  if (!manifest.id || !/^[a-z0-9][a-z0-9-_]{1,48}$/.test(manifest.id)) {
-    errors.push('id는 영문 소문자/숫자/하이픈 2~49자여야 합니다.');
+  if (!manifest.id || !BDM_ID_REGEX.test(manifest.id)) {
+    errors.push('id는 영문 소문자/숫자/하이픈(kebab-case) 2~64자여야 합니다.');
+  } else if (BODOCK_RESERVED_ID_PREFIXES.some((p) => manifest.id!.startsWith(p))) {
+    errors.push(`id("${manifest.id}")에는 예약 접두사(${BODOCK_RESERVED_ID_PREFIXES.join(', ')})를 사용할 수 없습니다.`);
   }
   if (!manifest.name?.trim()) {
     errors.push('name이 비어 있습니다.');
   }
-  if (!manifest.version || !/^\d+\.\d+\.\d+(\.\d+)?$/.test(manifest.version)) {
-    errors.push('version은 3~4자리 SemVer 형식(예: 0.1.0.0 또는 1.0.0)이어야 합니다.');
+  if (!manifest.version || !BDM_SEMVER_REGEX.test(manifest.version)) {
+    errors.push('version은 유효한 SemVer 형식(예: 1.0.0 또는 0.1.0.0)이어야 합니다.');
   }
   if (!manifest.tier || !['system', 'first', 'second', 'third'].includes(manifest.tier)) {
     errors.push('tier는 system | first | second | third 중 하나여야 합니다.');
@@ -156,14 +167,77 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   if (!manifest.entry?.trim() && !manifest.url?.trim()) {
     errors.push('entry 파일 경로 또는 url이 필요합니다.');
   }
-  if (manifest.tier === 'system' && (manifest.widget?.enabled || (manifest.widgets?.length ?? 0) > 0)) {
+  if (
+    manifest.tier === 'system' &&
+    (manifest.hasWidget === true || manifest.widget?.enabled || (manifest.widgets?.length ?? 0) > 0)
+  ) {
     errors.push('system 티어 모듈은 홈 위젯(widget)을 제공할 수 없습니다.');
   }
+
+  // Modes validation (if provided)
+  if (manifest.modes !== undefined) {
+    if (
+      !Array.isArray(manifest.modes) ||
+      manifest.modes.length === 0 ||
+      !manifest.modes.every((m) => BODOCK_VALID_MODES.includes(m))
+    ) {
+      errors.push('modes는 "classroom", "teacher", "student" 중 하나 이상을 포함하는 배열이어야 합니다.');
+    }
+  }
+
+  // Widget spec validation (mirrors Bodock-store/scripts/validate_pr.mjs)
+  if (manifest.tier !== 'system' && manifest.widget !== undefined) {
+    const w = manifest.widget;
+    const spanFields = ['defaultSpanX', 'defaultSpanY', 'minSpanX', 'minSpanY', 'maxSpanX', 'maxSpanY'] as const;
+    for (const field of spanFields) {
+      const val = w[field];
+      if (val !== undefined && (!Number.isInteger(val) || val < 1 || val > 6)) {
+        errors.push(`widget.${field}는 1~6 사이의 정수여야 합니다.`);
+      }
+    }
+    if (w.minSpanX && w.maxSpanX && w.minSpanX > w.maxSpanX) {
+      errors.push('widget.minSpanX는 widget.maxSpanX보다 클 수 없습니다.');
+    }
+    if (w.minSpanY && w.maxSpanY && w.minSpanY > w.maxSpanY) {
+      errors.push('widget.minSpanY는 widget.maxSpanY보다 클 수 없습니다.');
+    }
+    if (w.refreshSec !== undefined && (typeof w.refreshSec !== 'number' || w.refreshSec < 0)) {
+      errors.push('widget.refreshSec는 0 이상의 숫자여야 합니다.');
+    }
+  }
+
+  if (manifest.tier !== 'system' && manifest.widgets !== undefined) {
+    if (!Array.isArray(manifest.widgets)) {
+      errors.push('widgets는 위젯 객체 배열이어야 합니다.');
+    } else {
+      const seenIds = new Set<string>();
+      for (const item of manifest.widgets) {
+        if (!item.id || !BDM_ID_REGEX.test(item.id)) {
+          errors.push(`위젯 id("${item.id ?? ''}")는 kebab-case 2~64자여야 합니다.`);
+        } else if (seenIds.has(item.id)) {
+          errors.push(`중복된 위젯 id("${item.id}")가 있습니다.`);
+        } else {
+          seenIds.add(item.id);
+        }
+        if (!item.name?.trim()) {
+          errors.push(`위젯 "${item.id || '?'}"의 name이 비어 있습니다.`);
+        }
+        const spanFields = ['defaultSpanX', 'defaultSpanY', 'minSpanX', 'minSpanY', 'maxSpanX', 'maxSpanY'] as const;
+        for (const field of spanFields) {
+          const val = item[field];
+          if (val !== undefined && (!Number.isInteger(val) || val < 1 || val > 6)) {
+            errors.push(`위젯 "${item.id || '?'}"의 ${field}는 1~6 사이의 정수여야 합니다.`);
+          }
+        }
+      }
+    }
+  }
+
   return errors;
 }
 
 /**
- * Validates a manifest against Bodock-store's `store-pr-bot` policy.
+ * Validates a manifest against Bodock-store's `store-pr-bot` policy (validate_pr.mjs v3).
  */
 export function validateForStorePr(manifest: Partial<BodockModuleManifest>): StorePrValidationResult {
   const errors = validateBdmManifest(manifest);
@@ -172,6 +246,14 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
 
   if (manifest.tier === 'system' || manifest.tier === 'first') {
     errors.push(`외부 Store PR에서는 tier "${manifest.tier}" 제출이 자동 반려됩니다. ("second" 또는 "third"만 허용)`);
+  }
+
+  if (manifest.required === true) {
+    errors.push('외부 Store PR에서는 "required": true를 설정할 수 없습니다.');
+  }
+
+  if (manifest.tier === 'third' && manifest.url && !manifest.url.startsWith('https://')) {
+    errors.push('Tier-3 모듈의 url은 "https://"로 시작해야 합니다.');
   }
 
   const forbidden = perms.filter(isForbiddenPermission);
@@ -183,8 +265,8 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
     return { valid: false, reviewPolicy: 'rejected', errors, warnings };
   }
 
-  const hasPublicApi = perms.some((p) =>
-    (BODOCK_PUBLIC_API_PERMISSIONS as readonly string[]).includes(p)
+  const nonSafePerms = perms.filter(
+    (p) => !(BODOCK_SAFE_PERMISSIONS as readonly string[]).includes(p)
   );
 
   if (manifest.tier === 'second') {
@@ -192,8 +274,10 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
     return { valid: true, reviewPolicy: 'needs-maintainer-review', errors, warnings };
   }
 
-  if (hasPublicApi) {
-    warnings.push('공개 API 권한(school/neis/timetable/kv)을 요청하므로 관리자 리뷰(needs-maintainer-review) 대상입니다.');
+  if (nonSafePerms.length > 0) {
+    warnings.push(
+      `공개 API 권한(${nonSafePerms.join(', ')})을 요청하므로 관리자 리뷰(needs-maintainer-review) 대상입니다.`
+    );
     return { valid: true, reviewPolicy: 'needs-maintainer-review', errors, warnings };
   }
 

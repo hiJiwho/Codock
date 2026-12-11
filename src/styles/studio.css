@@ -285,6 +285,51 @@ button, input, select, textarea {
   justify-content: space-between;
 }
 
+.palette-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-root);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+
+.palette-search-box:focus-within {
+  border-color: var(--accent);
+}
+
+.palette-search-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.palette-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.palette-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 1px;
+  border-radius: 4px;
+}
+
+.palette-search-clear:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
 .palette-item {
   display: flex;
   align-items: center;
@@ -395,6 +440,17 @@ button, input, select, textarea {
 .field-input:focus, .field-select:focus {
   outline: none;
   border-color: var(--accent);
+}
+
+.field-input:disabled, .field-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.field-textarea {
+  resize: vertical;
+  min-height: 54px;
+  line-height: 1.45;
 }
 
 .color-row {
@@ -571,6 +627,8 @@ button, input, select, textarea {
 .modal-card {
   width: 580px;
   max-width: 92vw;
+  max-height: 90vh;
+  overflow-y: auto;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: 14px;
@@ -579,6 +637,28 @@ button, input, select, textarea {
   flex-direction: column;
   gap: 14px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+.widget-span-preview {
+  display: grid;
+  grid-template-columns: repeat(6, 7px);
+  grid-template-rows: repeat(6, 7px);
+  gap: 2px;
+  padding: 5px;
+  background: var(--bg-root);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+}
+
+.widget-span-cell {
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: var(--bg-hover);
+}
+
+.widget-span-cell.active {
+  background: var(--cyan);
 }
 
 .export-option-card {

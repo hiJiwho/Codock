@@ -19,6 +19,7 @@ import {
   Monitor,
   MousePointerClick,
   Redo2,
+  Search,
   Smartphone,
   Space,
   Tablet,
@@ -28,6 +29,7 @@ import {
   Trash2,
   Type,
   Undo2,
+  X,
   Zap,
   ZoomIn,
   ZoomOut,
@@ -306,6 +308,7 @@ const StageToolbar: React.FC<{
 
 const PaletteAndLayers: React.FC = () => {
   const [tab, setTab] = useState<'palette' | 'layers'>('palette');
+  const [searchQuery, setSearchQuery] = useState('');
   const { connectors, actions, query, selectedId, layers } = useEditor((state) => {
     const [sel] = state.events.selected;
     const list = Object.entries(state.nodes).map(([id, node]) => ({
@@ -315,6 +318,16 @@ const PaletteAndLayers: React.FC = () => {
     }));
     return { selectedId: sel || null, layers: list };
   });
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredDefs = normalizedQuery
+    ? PALETTE_DEFS.filter(
+        (d) =>
+          d.label.toLowerCase().includes(normalizedQuery) ||
+          d.category.toLowerCase().includes(normalizedQuery) ||
+          d.key.toLowerCase().includes(normalizedQuery)
+      )
+    : PALETTE_DEFS;
 
   const quickAdd = (def: PaletteDef) => {
     const nodes = query.getNodes();
@@ -332,7 +345,7 @@ const PaletteAndLayers: React.FC = () => {
           className={`btn btn-sm ${tab === 'palette' ? 'btn-primary' : ''}`}
           onClick={() => setTab('palette')}
         >
-          컴포넌트 (16)
+          컴포넌트 ({PALETTE_DEFS.length})
         </button>
         <button
           type="button"
@@ -345,34 +358,65 @@ const PaletteAndLayers: React.FC = () => {
 
       {tab === 'palette' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {CATEGORIES.map((cat) => (
-            <div key={cat} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div className="panel-heading">{cat}</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                {PALETTE_DEFS.filter((d) => d.category === cat).map((def) => (
-                  <div
-                    key={def.key}
-                    className="palette-item"
-                    style={{ padding: '7px 8px', fontSize: 12 }}
-                    onClick={() => quickAdd(def)}
-                    title="클릭하거나 드래그해서 추가"
-                    ref={(ref) => {
-                      if (ref) {
-                        connectors.create(ref, () =>
-                          def.buildElement(makeUniqueCompId(def.prefix, query.getNodes()))
-                        );
-                      }
-                    }}
-                  >
-                    <span style={{ color: 'var(--cyan)', display: 'flex' }}>{def.icon}</span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {def.label}
-                    </span>
-                  </div>
-                ))}
-              </div>
+          <div className="palette-search-box">
+            <Search size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+            <input
+              type="text"
+              className="palette-search-input"
+              placeholder="컴포넌트 이름/카테고리 검색..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="palette-search-clear"
+                onClick={() => setSearchQuery('')}
+                title="검색어 지우기"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+
+          {filteredDefs.length === 0 ? (
+            <div style={{ color: 'var(--text-muted)', fontSize: 12, textAlign: 'center', padding: '16px 6px' }}>
+              일치하는 컴포넌트가 없습니다.
             </div>
-          ))}
+          ) : (
+            CATEGORIES.map((cat) => {
+              const items = filteredDefs.filter((d) => d.category === cat);
+              if (items.length === 0) return null;
+              return (
+                <div key={cat} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="panel-heading">{cat}</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    {items.map((def) => (
+                      <div
+                        key={def.key}
+                        className="palette-item"
+                        style={{ padding: '7px 8px', fontSize: 12 }}
+                        onClick={() => quickAdd(def)}
+                        title="클릭하거나 드래그해서 추가"
+                        ref={(ref) => {
+                          if (ref) {
+                            connectors.create(ref, () =>
+                              def.buildElement(makeUniqueCompId(def.prefix, query.getNodes()))
+                            );
+                          }
+                        }}
+                      >
+                        <span style={{ color: 'var(--cyan)', display: 'flex' }}>{def.icon}</span>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {def.label}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       ) : (
         <div className="layer-list">
@@ -506,6 +550,19 @@ const Inspector: React.FC<{
           );
         }
 
+        if (key === 'kind') {
+          return (
+            <div key={key} className="field-group">
+              <span className="field-label">{label}</span>
+              <select className="field-select" value={String(val)} onChange={(e) => updateProp(key, e.target.value)}>
+                <option value="box">박스 (Box)</option>
+                <option value="text">텍스트 (Text)</option>
+                <option value="button">버튼 (Button)</option>
+              </select>
+            </div>
+          );
+        }
+
         if (key === 'variant') {
           return (
             <div key={key} className="field-group">
@@ -590,7 +647,16 @@ const Inspector: React.FC<{
         }
 
         if (typeof val === 'number') {
-          const maxVal = key === 'value' ? 100 : key === 'height' ? 400 : key === 'fontSize' ? 44 : 48;
+          const maxVal =
+            key === 'value'
+              ? 100
+              : key === 'width' || key === 'x'
+                ? 800
+                : key === 'height' || key === 'y'
+                  ? 600
+                  : key === 'fontSize'
+                    ? 44
+                    : 48;
           return (
             <div key={key} className="field-group">
               <span className="field-label">
@@ -621,6 +687,42 @@ const Inspector: React.FC<{
       })}
     </aside>
   );
+};
+
+const KeyboardShortcutsBridge: React.FC = () => {
+  const { actions, query, selectedId } = useEditor((state) => ({
+    selectedId: state.events.selected.values().next().value as string | undefined,
+  }));
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!selectedId) return;
+      try {
+        if (query.node(selectedId).isDeletable()) {
+          e.preventDefault();
+          actions.delete(selectedId);
+        }
+      } catch {
+        // node may no longer exist
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedId, actions, query]);
+
+  return null;
 };
 
 const ExternalSyncBridge: React.FC<{
@@ -707,6 +809,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
       }}
     >
       <ExternalSyncBridge uiJson={activeJson} lastEmittedRef={lastEmittedRef} />
+      <KeyboardShortcutsBridge />
       {compact ? (
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
           <StageToolbar

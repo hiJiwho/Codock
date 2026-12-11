@@ -20,6 +20,7 @@ export interface TranspileInput {
   name: string;
   projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web';
   uiJson: string;
+  widgetUiJson?: string;
   tsCode: string;
   dartCodeOverride?: string;
 }
@@ -125,6 +126,15 @@ function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string): string {
       const pct = Math.max(0, Math.min(100, Number(p.value ?? 60)));
       return `<div class="cd-progress-wrap"><div class="cd-progress-head"><span>${escapeHtml(String(p.label ?? '진행률'))}</span><span id="${compId}_label">${pct}%</span></div><div class="cd-progress-track"><div id="${compId}" class="cd-progress-fill" style="width:${pct}%;background:${escapeHtml(String(p.color || '#3B82F6'))};"></div></div></div>`;
     }
+    case 'FreeCanvas':
+      return `<div id="${compId}" class="cd-free-board" style="position:relative;width:100%;height:${Number(p.height ?? 360)}px;background:${escapeHtml(String(p.background || '#0B1220'))};border-radius:${Number(p.radius ?? 14)}px;overflow:hidden;">\n${childrenHtml}\n</div>`;
+    case 'FreeItem': {
+      const tag = p.kind === 'button' ? 'button' : 'div';
+      const bg = p.kind === 'button' ? '#3B82F6' : p.kind === 'text' ? 'transparent' : String(p.background || '#1E293B');
+      const justify = p.kind === 'text' ? 'flex-start' : 'center';
+      const cursor = p.kind === 'button' ? 'cursor:pointer;' : '';
+      return `<${tag} id="${compId}" style="position:absolute;left:${Number(p.x ?? 0)}px;top:${Number(p.y ?? 0)}px;width:${Number(p.width ?? 180)}px;height:${Number(p.height ?? 56)}px;background:${escapeHtml(bg)};color:${escapeHtml(String(p.color || '#F8FAFC'))};font-size:${Number(p.fontSize ?? 14)}px;font-weight:${p.kind === 'button' ? 700 : 500};border-radius:${Number(p.radius ?? 10)}px;border:none;display:flex;align-items:center;justify-content:${justify};padding:6px 12px;${cursor}">${escapeHtml(String(p.text ?? ''))}</${tag}>`;
+    }
     default:
       return `<div id="${compId}">${childrenHtml}</div>`;
   }
@@ -206,6 +216,7 @@ body {
 .cd-progress-head { display: flex; justify-content: space-between; font-size: 12.5px; color: #CBD5E1; font-weight: 600; }
 .cd-progress-track { height: 10px; background: #1E293B; border-radius: 999px; overflow: hidden; }
 .cd-progress-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+.cd-free-board { border: 1px solid #1E293B; }
 `;
 
 export function buildWebBundleFiles(input: TranspileInput): {
@@ -225,6 +236,34 @@ const codock = (() => {
   const hasDesktop = typeof window !== 'undefined' && !!window.codockDesktop;
   const IS_STANDALONE = ${JSON.stringify(isStandaloneApp)};
   const KV_PREFIX = 'codock_kv_${escapeHtml(input.id)}_';
+  const STORAGE_PREFIX = 'codock_storage_${escapeHtml(input.id)}_';
+
+  function formatYmd(offsetDays = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  }
+
+  const getMealImpl = async (options) => {
+    if (warnBodockOnly('neis.getMeal')) {
+      return { ymd: formatYmd(0), requestedYmd: formatYmd(0), isExactDate: true, dateLabel: formatYmd(0), offsetDays: 0, schoolName: '(Bo-dock 전용)', dishes: ['(Bo-dock 전용 기능)'], calories: '0 Kcal', origin: 'fallback' };
+    }
+    if (hasBodock && window.BodockSDK.neis?.getMeal) return window.BodockSDK.neis.getMeal(options);
+    const offset = options?.offsetDays ?? 0;
+    const ymd = options?.ymd ?? formatYmd(offset);
+    return {
+      ymd,
+      requestedYmd: ymd,
+      isExactDate: true,
+      dateLabel: ymd.slice(0, 4) + '-' + ymd.slice(4, 6) + '-' + ymd.slice(6, 8),
+      offsetDays: offset,
+      schoolName: '보독샘플고등학교',
+      dishes: ['친환경쌀밥', '미역국', '돈까스', '배추김치'],
+      calories: '785.4 Kcal',
+      origin: 'mock',
+      updatedAt: Date.now(),
+    };
+  };
 
   function showOverlayToast(msg, level = 'info') {
     let el = document.getElementById('__codock_toast');
@@ -282,6 +321,32 @@ const codock = (() => {
         localStorage.removeItem(KV_PREFIX + k);
       },
     },
+    storage: {
+      async get(k) {
+        if (hasBodock && window.BodockSDK.storage?.get) return window.BodockSDK.storage.get(k);
+        const raw = localStorage.getItem(STORAGE_PREFIX + k);
+        if (raw === null) return null;
+        try { return JSON.parse(raw); } catch { return raw; }
+      },
+      async set(k, v) {
+        if (hasBodock && window.BodockSDK.storage?.set) return window.BodockSDK.storage.set(k, v);
+        localStorage.setItem(STORAGE_PREFIX + k, JSON.stringify(v));
+      },
+      async remove(k) {
+        if (hasBodock && window.BodockSDK.storage?.remove) return window.BodockSDK.storage.remove(k);
+        localStorage.removeItem(STORAGE_PREFIX + k);
+      },
+      async clear() {
+        if (hasBodock && window.BodockSDK.storage?.clear) return window.BodockSDK.storage.clear();
+        Object.keys(localStorage).filter((k) => k.startsWith(STORAGE_PREFIX)).forEach((k) => localStorage.removeItem(k));
+      },
+    },
+    theme: {
+      async get() {
+        if (hasBodock && window.BodockSDK.theme?.get) return window.BodockSDK.theme.get();
+        return { mode: 'dark', accentColor: '#3B82F6', backgroundColor: '#0A0D14', surfaceColor: '#111827', cardColor: '#1E293B', textColor: '#F8FAFC', mutedTextColor: '#94A3B8', borderColor: '#334155' };
+      },
+    },
     ui: {
       getText: (id) => document.getElementById(id)?.textContent ?? '',
       setText: (id, t) => {
@@ -303,6 +368,9 @@ const codock = (() => {
         else el.value = String(v);
       },
       setVisible: (id, v) => { const el = document.getElementById(id); if (el) el.style.display = v ? '' : 'none'; },
+      setStyle: (id, prop, val) => { const el = document.getElementById(id); if (el) el.style.setProperty(String(prop), String(val)); },
+      addClass: (id, cls) => { document.getElementById(id)?.classList.add(String(cls)); },
+      removeClass: (id, cls) => { document.getElementById(id)?.classList.remove(String(cls)); },
       setProgress: (id, pct) => {
         const n = Math.max(0, Math.min(100, Number(pct) || 0));
         const fill = document.getElementById(id);
@@ -346,6 +414,24 @@ const codock = (() => {
         } catch { return ''; }
       },
     },
+    node: {
+      async readFile(filePath) {
+        if (hasDesktop && window.codockDesktop.nodeReadFile) return window.codockDesktop.nodeReadFile(String(filePath));
+        throw new Error('codock.node.readFile은 Electron 데스크톱 앱에서만 사용할 수 있습니다.');
+      },
+      async writeFile(filePath, content) {
+        if (hasDesktop && window.codockDesktop.nodeWriteFile) return window.codockDesktop.nodeWriteFile(String(filePath), String(content));
+        throw new Error('codock.node.writeFile은 Electron 데스크톱 앱에서만 사용할 수 있습니다.');
+      },
+      async exec(command) {
+        if (hasDesktop && window.codockDesktop.nodeExec) return window.codockDesktop.nodeExec(String(command));
+        throw new Error('codock.node.exec는 Electron 데스크톱 앱에서만 사용할 수 있습니다.');
+      },
+      platform() {
+        if (hasDesktop && window.codockDesktop.platform) return window.codockDesktop.platform;
+        return typeof navigator !== 'undefined' ? navigator.platform : 'web';
+      },
+    },
     module: {
       open(moduleId) {
         if (warnBodockOnly('module.open')) return;
@@ -364,16 +450,94 @@ const codock = (() => {
         window.addEventListener('bodock:' + topic, (e) => fn(e.detail));
       },
     },
+    school: {
+      async getProfile() {
+        if (warnBodockOnly('school.getProfile')) return { schoolId: 'standalone', schoolName: '(Bo-dock 전용)', grade: 0, classNo: 0, mode: 'standalone' };
+        if (hasBodock && window.BodockSDK.school?.getProfile) return window.BodockSDK.school.getProfile();
+        return { schoolId: 'mock-school-01', schoolName: '보독샘플고등학교', grade: 2, classNo: 3, mode: 'classroom', role: 'teacher', schoolKind: '고등학교' };
+      },
+    },
     neis: {
+      getMeal: getMealImpl,
       async getTodayMeals() {
         if (warnBodockOnly('neis.getTodayMeals')) return ['(Bo-dock 전용 기능)'];
         if (hasBodock && window.BodockSDK.neis?.getTodayMeals) return window.BodockSDK.neis.getTodayMeals();
         return ['친환경쌀밥', '미역국', '돈까스', '배추김치'];
       },
+      async getMonthMeals(options) {
+        if (hasBodock && window.BodockSDK.neis?.getMonthMeals) return window.BodockSDK.neis.getMonthMeals(options);
+        const now = new Date();
+        const today = await getMealImpl({ offsetDays: 0 });
+        return { year: options?.year ?? now.getFullYear(), month: options?.month ?? now.getMonth() + 1, schoolName: today.schoolName, days: [today], origin: 'mock', updatedAt: Date.now() };
+      },
+      async getSchedule(options) {
+        if (warnBodockOnly('neis.getSchedule')) return { year: new Date().getFullYear(), month: new Date().getMonth() + 1, schoolName: '(Bo-dock 전용)', events: [], origin: 'fallback' };
+        if (hasBodock && window.BodockSDK.neis?.getSchedule) return window.BodockSDK.neis.getSchedule(options);
+        const now = new Date();
+        return {
+          year: options?.year ?? now.getFullYear(),
+          month: options?.month ?? now.getMonth() + 1,
+          schoolName: '보독샘플고등학교',
+          events: [
+            { ymd: formatYmd(0), title: '학급 자치회 (Mock)', isHoliday: false },
+            { ymd: formatYmd(3), title: '수행평가 마감 (Mock)', isHoliday: false },
+          ],
+          origin: 'mock',
+          updatedAt: Date.now(),
+        };
+      },
       async getTimetable() {
         if (warnBodockOnly('neis.getTimetable')) return ['(Bo-dock 전용 기능)'];
         if (hasBodock && window.BodockSDK.neis?.getTimetable) return window.BodockSDK.neis.getTimetable();
         return ['1교시 국어', '2교시 수학', '3교시 영어', '4교시 정보'];
+      },
+    },
+    timetable: {
+      async getToday(options) {
+        if (warnBodockOnly('timetable.getToday')) return { grade: 0, classNo: 0, weekday: 1, isWeekend: false, schoolName: '(Bo-dock 전용)', periods: [], origin: 'fallback' };
+        if (hasBodock && window.BodockSDK.timetable?.getToday) return window.BodockSDK.timetable.getToday(options);
+        return {
+          grade: options?.grade ?? 2,
+          classNo: options?.classNo ?? 3,
+          weekday: options?.weekday ?? Math.min(Math.max(new Date().getDay(), 1), 5),
+          isWeekend: false,
+          schoolName: '보독샘플고등학교',
+          periods: [
+            { period: 1, subject: '국어', teacher: '김교사' },
+            { period: 2, subject: '수학', teacher: '이교사' },
+            { period: 3, subject: '영어', teacher: '박교사' },
+            { period: 4, subject: '정보', teacher: '최교사' },
+          ],
+          origin: 'mock',
+          updatedAt: Date.now(),
+        };
+      },
+      async getWeek(options) {
+        if (hasBodock && window.BodockSDK.timetable?.getWeek) return window.BodockSDK.timetable.getWeek(options);
+        const today = await this.getToday(options);
+        return { ...today, offset: options?.offset ?? 0, days: [today.periods, today.periods, today.periods, today.periods, today.periods] };
+      },
+    },
+    widget: {
+      id: (hasBodock && window.BodockSDK.widget?.id) || 'default',
+      isWidgetMode: Boolean(hasBodock && window.BodockSDK.widget?.isWidgetMode),
+      getSize() {
+        if (hasBodock && window.BodockSDK.widget?.getSize) return window.BodockSDK.widget.getSize();
+        return { spanX: 2, spanY: 2, sizeClass: 'medium' };
+      },
+      onResize(fn) {
+        if (hasBodock && window.BodockSDK.widget?.onResize) return window.BodockSDK.widget.onResize(fn);
+        return () => undefined;
+      },
+      async openApp(params) {
+        if (warnBodockOnly('widget.openApp')) return;
+        if (hasBodock && window.BodockSDK.widget?.openApp) return window.BodockSDK.widget.openApp(params);
+        showOverlayToast('위젯 -> 메인 앱 열기', 'info');
+      },
+      async requestRefresh() {
+        if (warnBodockOnly('widget.requestRefresh')) return;
+        if (hasBodock && window.BodockSDK.widget?.requestRefresh) return window.BodockSDK.widget.requestRefresh();
+        showOverlayToast('위젯 새로고침 요청됨', 'info');
       },
     },
   };
@@ -447,14 +611,54 @@ function renderNodeToDart(tree: CraftSerializedTree, nodeId: string, indent = 6)
       return `${pad}ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(${bg}), foregroundColor: Colors.white), onPressed: () => _handleAction('${compId}'), child: const Text('${escapeDart(String(p.label ?? '버튼'))}'))`;
     }
     case 'CodockInput':
-    case 'CodockTextarea':
       return `${pad}TextField(style: const TextStyle(color: Colors.white), decoration: const InputDecoration(hintText: '${escapeDart(String(p.placeholder ?? '입력하세요...'))}', filled: true, fillColor: Color(0xFF0F172A), border: OutlineInputBorder()), onChanged: (v) => _inputValues['${compId}'] = v)`;
+    case 'CodockTextarea':
+      return `${pad}TextField(maxLines: ${Number(p.rows ?? 3)}, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(hintText: '${escapeDart(String(p.placeholder ?? '여러 줄 입력...'))}', filled: true, fillColor: Color(0xFF0F172A), border: OutlineInputBorder()), onChanged: (v) => _inputValues['${compId}'] = v)`;
+    case 'CodockSwitch':
+      return `${pad}SwitchListTile(title: const Text('${escapeDart(String(p.label ?? '옵션 켜기'))}', style: TextStyle(color: Colors.white)), value: _switchValues['${compId}'] ?? ${Boolean(p.checked)}, onChanged: (v) => setState(() => _switchValues['${compId}'] = v))`;
+    case 'CodockSelect': {
+      const opts = String(p.options ?? '옵션 1,옵션 2,옵션 3')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const firstOpt = escapeDart(opts[0] || '옵션 1');
+      const itemsDart = opts
+        .map((o) => `DropdownMenuItem(value: '${escapeDart(o)}', child: Text('${escapeDart(o)}'))`)
+        .join(', ');
+      return `${pad}DropdownButton<String>(dropdownColor: const Color(0xFF0F172A), style: const TextStyle(color: Colors.white), value: _inputValues['${compId}'] ?? '${firstOpt}', items: const [${itemsDart}], onChanged: (v) { if (v != null) setState(() => _inputValues['${compId}'] = v); })`;
+    }
     case 'CodockBadge':
       return `${pad}Chip(backgroundColor: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')}), label: const Text('${escapeDart(String(p.text ?? 'LIVE'))}', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)))`;
+    case 'CodockAlert': {
+      const tone = String(p.tone || 'info');
+      const bg = tone === 'danger' ? '0x33EF4444' : tone === 'warn' ? '0x33F59E0B' : tone === 'success' ? '0x3310B981' : '0x333B82F6';
+      const fg = tone === 'danger' ? '0xFFFCA5A5' : tone === 'warn' ? '0xFFFCD34D' : tone === 'success' ? '0xFF6EE7B7' : '0xFF93C5FD';
+      return `${pad}Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(${bg}), borderRadius: BorderRadius.circular(10)), child: Text(_stateText['${compId}'] ?? '${escapeDart(String(p.text ?? '안내 메시지입니다.'))}', style: const TextStyle(color: Color(${fg}))))`;
+    }
+    case 'CodockImage':
+      return `${pad}ClipRRect(borderRadius: BorderRadius.circular(${Number(p.radius ?? 10)}.0), child: Image.network('${escapeDart(String(p.src || 'https://placehold.co/600x260/111827/22D3EE?text=Codock+Image'))}', height: ${Number(p.height ?? 180)}.0, width: double.infinity, fit: BoxFit.cover))`;
     case 'CodockStat':
-      return `${pad}Card(color: const Color(0xFF0F172A), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '지표'))}', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)), Text(_stateText['${compId}'] ?? '${escapeDart(String(p.value ?? '0'))}', style: const TextStyle(color: Color(0xFF22D3EE), fontSize: 24, fontWeight: FontWeight.bold))])))`;
-    case 'CodockProgress':
-      return `${pad}LinearProgressIndicator(value: ${(Math.max(0, Math.min(100, Number(p.value ?? 60))) / 100).toFixed(2)})`;
+      return `${pad}Card(color: const Color(0xFF0F172A), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '지표'))}', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)), Text(_stateText['${compId}'] ?? '${escapeDart(String(p.value ?? '0'))}', style: const TextStyle(color: Color(${hexToDartColor(String(p.color || '#22D3EE'), '0xFF22D3EE')}), fontSize: 24, fontWeight: FontWeight.bold))])))`;
+    case 'CodockProgress': {
+      const pct = (Math.max(0, Math.min(100, Number(p.value ?? 60))) / 100).toFixed(2);
+      return `${pad}Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '진행률'))}', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12)), const SizedBox(height: 6), LinearProgressIndicator(value: ${pct}, color: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')}), backgroundColor: const Color(0xFF1E293B))])`;
+    }
+    case 'FreeCanvas':
+      return `${pad}SizedBox(\n${pad}  height: ${Number(p.height ?? 360)}.0,\n${pad}  child: Container(\n${pad}    decoration: BoxDecoration(\n${pad}      color: const Color(${hexToDartColor(String(p.background || '#0B1220'), '0xFF0B1220')}),\n${pad}      borderRadius: BorderRadius.circular(${Number(p.radius ?? 14)}.0),\n${pad}    ),\n${pad}    child: Stack(\n${pad}      children: [\n${childrenDart}\n${pad}      ],\n${pad}    ),\n${pad}  ),\n${pad})`;
+    case 'FreeItem': {
+      const x = Number(p.x ?? 0);
+      const y = Number(p.y ?? 0);
+      const w = Number(p.width ?? 180);
+      const h = Number(p.height ?? 56);
+      const text = escapeDart(String(p.text ?? ''));
+      const fg = hexToDartColor(String(p.color || '#F8FAFC'), '0xFFF8FAFC');
+      const bg = p.kind === 'button' ? '0xFF3B82F6' : p.kind === 'text' ? '0x00000000' : hexToDartColor(String(p.background || '#1E293B'), '0xFF1E293B');
+      const inner =
+        p.kind === 'button'
+          ? `ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(${bg}), foregroundColor: const Color(${fg})), onPressed: () => _handleAction('${compId}'), child: const Text('${text}'))`
+          : `Container(alignment: ${p.kind === 'text' ? 'Alignment.centerLeft' : 'Alignment.center'}, decoration: BoxDecoration(color: const Color(${bg}), borderRadius: BorderRadius.circular(${Number(p.radius ?? 10)}.0)), child: Text(_stateText['${compId}'] ?? '${text}', style: const TextStyle(color: Color(${fg}), fontSize: ${Number(p.fontSize ?? 14)}.0)))`;
+      return `${pad}Positioned(left: ${x}.0, top: ${y}.0, width: ${w}.0, height: ${h}.0, child: ${inner})`;
+    }
     default:
       return `${pad}const SizedBox.shrink()`;
   }
@@ -467,12 +671,44 @@ export function buildFlutterDartSource(input: TranspileInput): string {
   const tree = parseCraftTree(input.uiJson);
   const bodyWidget = renderNodeToDart(tree, 'ROOT', 8);
 
+  const hasCustomWidget = Boolean(input.widgetUiJson && input.widgetUiJson.trim().length > 0);
+  const widgetBodyDart = hasCustomWidget
+    ? renderNodeToDart(parseCraftTree(input.widgetUiJson!), 'ROOT', 6)
+    : '';
+
+  const customWidgetClass = hasCustomWidget
+    ? `
+class _CodockGeneratedWidget extends StatefulWidget {
+  const _CodockGeneratedWidget();
+  @override
+  State<_CodockGeneratedWidget> createState() => _CodockGeneratedWidgetState();
+}
+
+class _CodockGeneratedWidgetState extends State<_CodockGeneratedWidget> {
+  final Map<String, String> _stateText = {};
+  final Map<String, String> _inputValues = {};
+  final Map<String, bool> _switchValues = {};
+
+  void _handleAction(String componentId) {
+    bodockShowToast('Widget action: ' + componentId, 'info');
+    setState(() => _stateText[componentId] = 'Triggered: ' + componentId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return
+${widgetBodyDart};
+  }
+}
+`
+    : '';
+
   return `// Auto-generated by Codock Studio for Bo-dock dart_eval (.flutter.BDM)
 import 'package:flutter/material.dart';
 import 'package:bodock_root/bridge.dart';
 
 Widget buildModuleApp(Map<String, dynamic> params) => const _CodockGeneratedApp();
-Widget buildWidget(Map<String, dynamic> params) => const _CodockGeneratedApp();
+Widget buildWidget(Map<String, dynamic> params) => const ${hasCustomWidget ? '_CodockGeneratedWidget' : '_CodockGeneratedApp'}();
 
 class _CodockGeneratedApp extends StatefulWidget {
   const _CodockGeneratedApp();
@@ -483,6 +719,7 @@ class _CodockGeneratedApp extends StatefulWidget {
 class _CodockGeneratedAppState extends State<_CodockGeneratedApp> {
   final Map<String, String> _stateText = {};
   final Map<String, String> _inputValues = {};
+  final Map<String, bool> _switchValues = {};
 
   void _handleAction(String componentId) {
     bodockShowToast('Action triggered: ' + componentId, 'info');
@@ -502,5 +739,5 @@ ${bodyWidget},
     );
   }
 }
-`;
+${customWidgetClass}`;
 }
