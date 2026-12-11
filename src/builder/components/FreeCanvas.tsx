@@ -145,6 +145,7 @@ export const FreeItem: React.FC<{
   color?: string;
   fontSize?: number;
   radius?: number;
+  zIndex?: number;
 }> & { craft?: unknown } = ({
   kind = 'box',
   text = '자유 배치 요소',
@@ -156,6 +157,7 @@ export const FreeItem: React.FC<{
   color = '#F8FAFC',
   fontSize = 14,
   radius = 10,
+  zIndex = 1,
 }) => {
   const {
     connectors: { connect },
@@ -325,6 +327,7 @@ export const FreeItem: React.FC<{
         top: `${y}px`,
         width: `${width}px`,
         height: `${height}px`,
+        zIndex,
         background: resolvedBg,
         color,
         fontSize: `${fontSize}px`,
@@ -471,5 +474,6 @@ FreeItem.craft = {
     color: '#F8FAFC',
     fontSize: 14,
     radius: 10,
+    zIndex: 1,
   },
 };

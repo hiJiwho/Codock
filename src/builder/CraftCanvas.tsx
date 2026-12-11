@@ -96,6 +96,7 @@ const PROP_LABELS: Record<string, string> = {
   width: '너비 (px)',
   x: 'X 좌표 (px)',
   y: 'Y 좌표 (px)',
+  zIndex: '레이어 순서 (z-index)',
   kind: '요소 타입 (box/text/button)',
   align: '정렬',
   justify: '가로 배치',
@@ -654,9 +655,11 @@ const Inspector: React.FC<{
                 ? 800
                 : key === 'height' || key === 'y'
                   ? 600
-                  : key === 'fontSize'
-                    ? 44
-                    : 48;
+                  : key === 'zIndex'
+                    ? 50
+                    : key === 'fontSize'
+                      ? 44
+                      : 48;
           return (
             <div key={key} className="field-group">
               <span className="field-label">
@@ -696,7 +699,6 @@ const KeyboardShortcutsBridge: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -707,6 +709,42 @@ const KeyboardShortcutsBridge: React.FC = () => {
       ) {
         return;
       }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
+        if (!selectedId) return;
+        try {
+          const nodes = query.getNodes();
+          const node = nodes[selectedId];
+          if (!node) return;
+          const isFreeItem = node.data.type === FreeItem || node.data.name === 'FreeItem';
+          const parentId = node.data.parent;
+          const parentNode = parentId ? nodes[parentId] : null;
+          const isInFreeCanvas =
+            !!parentId &&
+            !!parentNode &&
+            (parentNode.data.type === FreeCanvas || parentNode.data.name === 'FreeCanvas');
+
+          if (isFreeItem && isInFreeCanvas) {
+            e.preventDefault();
+            const srcProps = (node.data.props || {}) as Record<string, unknown>;
+            const nextCompId = makeUniqueCompId('item', nodes);
+            const nextProps = {
+              ...srcProps,
+              compId: nextCompId,
+              x: Number(srcProps.x ?? 24) + 16,
+              y: Number(srcProps.y ?? 24) + 16,
+            };
+            const tree = query.parseReactElement(<FreeItem {...nextProps} />).toNodeTree();
+            actions.addNodeTree(tree, parentId);
+            actions.selectNode(tree.rootNodeId);
+          }
+        } catch {
+          // node may no longer exist
+        }
+        return;
+      }
+
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
       if (!selectedId) return;
       try {
         if (query.node(selectedId).isDeletable()) {

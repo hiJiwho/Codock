@@ -1,0 +1,221 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { validateForStorePr } = require('../dist-electron/sdk/bdm-manifest.js');
+const {
+  buildWebBundleFiles,
+  buildFlutterDartSource,
+} = require('../dist-electron/electron/exporters/irTranspiler.js');
+
+function makeBaseManifest(overrides = {}) {
+  return {
+    schemaVersion: 3,
+    id: 'sample-widget',
+    name: 'Sample Widget',
+    version: '1.0.0',
+    tier: 'third',
+    kind: 'web',
+    category: 'utility',
+    description: 'A sample Bo-dock module for unit testing',
+    author: 'codock-test',
+    entry: 'index.html',
+    permissions: [],
+    ...overrides,
+  };
+}
+
+describe('validateForStorePr', () => {
+  it('returns auto-merge for Tier-3 manifest with safe permissions (toast, theme, storage)', () => {
+    const result = validateForStorePr(
+      makeBaseManifest({
+        tier: 'third',
+        permissions: ['toast', 'theme', 'storage'],
+      })
+    );
+    assert.equal(result.valid, true);
+    assert.equal(result.reviewPolicy, 'auto-merge');
+    assert.deepEqual(result.errors, []);
+  });
+
+  for (const perm of ['neis', 'school', 'timetable', 'kv']) {
+    it(`returns needs-maintainer-review for Tier-3 manifest with public API permission "${perm}"`, () => {
+      const result = validateForStorePr(
+        makeBaseManifest({
+          tier: 'third',
+          permissions: ['toast', perm],
+        })
+      );
+      assert.equal(result.valid, true);
+      assert.equal(result.reviewPolicy, 'needs-maintainer-review');
+      assert.deepEqual(result.errors, []);
+      assert.ok(result.warnings.length > 0);
+    });
+  }
+
+  it('returns needs-maintainer-review for Tier-2 (second) manifest', () => {
+    const result = validateForStorePr(
+      makeBaseManifest({
+        tier: 'second',
+        kind: 'flutter',
+        entry: 'main.dart',
+        permissions: ['toast'],
+      })
+    );
+    assert.equal(result.valid, true);
+    assert.equal(result.reviewPolicy, 'needs-maintainer-review');
+    assert.deepEqual(result.errors, []);
+    assert.ok(result.warnings.length > 0);
+  });
+
+  for (const perm of ['fs', 'net', 'os.process']) {
+    it(`rejects manifest with forbidden permission "${perm}"`, () => {
+      const result = validateForStorePr(
+        makeBaseManifest({
+          tier: 'third',
+          permissions: [perm],
+        })
+      );
+      assert.equal(result.valid, false);
+      assert.equal(result.reviewPolicy, 'rejected');
+      assert.ok(result.errors.length > 0);
+    });
+  }
+
+  for (const tier of ['system', 'first']) {
+    it(`rejects manifest with restricted tier "${tier}"`, () => {
+      const result = validateForStorePr(
+        makeBaseManifest({
+          tier,
+          kind: tier === 'system' ? 'sys' : 'flutter',
+        })
+      );
+      assert.equal(result.valid, false);
+      assert.equal(result.reviewPolicy, 'rejected');
+      assert.ok(result.errors.length > 0);
+    });
+  }
+
+  for (const prefix of ['sys-', 'mod-']) {
+    it(`rejects manifest with reserved id prefix "${prefix}"`, () => {
+      const result = validateForStorePr(
+        makeBaseManifest({
+          id: `${prefix}custom-app`,
+        })
+      );
+      assert.equal(result.valid, false);
+      assert.equal(result.reviewPolicy, 'rejected');
+      assert.ok(result.errors.length > 0);
+    });
+  }
+
+  it('rejects manifest with required: true', () => {
+    const result = validateForStorePr(
+      makeBaseManifest({
+        required: true,
+      })
+    );
+    assert.equal(result.valid, false);
+    assert.equal(result.reviewPolicy, 'rejected');
+    assert.ok(result.errors.length > 0);
+  });
+});
+
+describe('irTranspiler', () => {
+  const freeCanvasTree = JSON.stringify({
+    ROOT: {
+      type: { resolvedName: 'PageContainer' },
+      props: { background: '#0A0D14', padding: 20, gap: 12 },
+      nodes: ['canvas_1'],
+    },
+    canvas_1: {
+      type: { resolvedName: 'FreeCanvas' },
+      props: { compId: 'board_main', height: 420, background: '#0B1220', radius: 14 },
+      nodes: ['item_text', 'item_btn'],
+    },
+    item_text: {
+      type: { resolvedName: 'FreeItem' },
+      props: {
+        compId: 'lbl_hello',
+        kind: 'text',
+        x: 24,
+        y: 36,
+        width: 200,
+        height: 44,
+        text: 'Hello FreeCanvas',
+      },
+    },
+    item_btn: {
+      type: { resolvedName: 'FreeItem' },
+      props: {
+        compId: 'btn_go',
+        kind: 'button',
+        x: 120,
+        y: 160,
+        width: 140,
+        height: 48,
+        text: 'Run Action',
+      },
+    },
+  });
+
+  const widgetTree = JSON.stringify({
+    ROOT: {
+      type: { resolvedName: 'PageContainer' },
+      props: { background: '#111827', padding: 12, gap: 8 },
+      nodes: ['w_text'],
+    },
+    w_text: {
+      type: { resolvedName: 'CodockText' },
+      props: { compId: 'widget_title', text: 'Home Widget Summary', fontSize: 16, bold: true },
+    },
+  });
+
+  it('buildWebBundleFiles renders FreeCanvas with position:relative and FreeItem with position:absolute', () => {
+    const bundle = buildWebBundleFiles({
+      id: 'free-canvas-demo',
+      name: 'Free Canvas Demo',
+      projectKind: 'bodock-web',
+      uiJson: freeCanvasTree,
+      tsCode: 'codock.toast("ready");',
+    });
+
+    assert.match(bundle.html, /id="board_main"[^>]*style="[^"]*position:relative;/);
+    assert.match(bundle.html, /id="lbl_hello"[^>]*style="[^"]*position:absolute;left:24px;top:36px;width:200px;height:44px;/);
+    assert.match(bundle.html, /<button id="btn_go"[^>]*style="[^"]*position:absolute;left:120px;top:160px;width:140px;height:48px;/);
+    assert.ok(bundle.html.includes('Hello FreeCanvas'));
+    assert.ok(bundle.html.includes('Run Action'));
+  });
+
+  it('buildFlutterDartSource renders FreeCanvas/FreeItem as Stack/Positioned', () => {
+    const dart = buildFlutterDartSource({
+      id: 'free-canvas-flutter',
+      name: 'Free Canvas Flutter',
+      projectKind: 'bodock-flutter',
+      uiJson: freeCanvasTree,
+      tsCode: '',
+    });
+
+    assert.ok(dart.includes('child: Stack('));
+    assert.ok(dart.includes('Positioned(left: 24.0, top: 36.0, width: 200.0, height: 44.0,'));
+    assert.ok(dart.includes('Positioned(left: 120.0, top: 160.0, width: 140.0, height: 48.0,'));
+    assert.ok(dart.includes('Widget buildWidget(Map<String, dynamic> params) => const _CodockGeneratedApp();'));
+    assert.ok(!dart.includes('class _CodockGeneratedWidget'));
+  });
+
+  it('buildFlutterDartSource generates _CodockGeneratedWidget and buildWidget when widgetUiJson is passed', () => {
+    const dart = buildFlutterDartSource({
+      id: 'widget-flutter',
+      name: 'Widget Flutter',
+      projectKind: 'bodock-flutter',
+      uiJson: freeCanvasTree,
+      widgetUiJson: widgetTree,
+      tsCode: '',
+    });
+
+    assert.ok(dart.includes('class _CodockGeneratedWidget extends StatefulWidget'));
+    assert.ok(dart.includes('Widget buildWidget(Map<String, dynamic> params) => const _CodockGeneratedWidget();'));
+    assert.ok(dart.includes('Home Widget Summary'));
+  });
+});

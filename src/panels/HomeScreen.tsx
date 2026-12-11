@@ -3,13 +3,32 @@ import {
   ArrowRight,
   Blocks,
   Code2,
+  FileText,
   FolderOpen,
   Globe,
   Layers,
   Monitor,
   Plus,
+  Sparkles,
+  Timer,
+  UtensilsCrossed,
 } from 'lucide-react';
-import type { CodingPreference, ProjectKind } from '../types/project';
+import type { CodockProjectMeta, CodingPreference, ProjectKind } from '../types/project';
+
+export interface StarterTemplate {
+  id: string;
+  name: string;
+  badge: string;
+  desc: string;
+  kind: ProjectKind;
+  coding: CodingPreference;
+  meta: Partial<CodockProjectMeta>;
+  uiJson: string;
+  widgetUiJson: string;
+  tsCode: string;
+  dartCode: string;
+  npmDependencies?: Record<string, string>;
+}
 
 interface HomeScreenProps {
   onCreateProject: (opts: {
@@ -18,8 +37,655 @@ interface HomeScreenProps {
     kind: ProjectKind;
     coding: CodingPreference;
   }) => void;
+  onSelectTemplate: (template: StarterTemplate) => void;
   onOpenFolder: () => void;
 }
+
+const MEAL_NOTIFIER_UI_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { background: '#0A0D14', padding: 24, gap: 14 },
+    displayName: '페이지 (Root)',
+    custom: {},
+    hidden: false,
+    nodes: ['meal_header', 'meal_card'],
+    linkedNodes: {},
+  },
+  meal_header: {
+    type: { resolvedName: 'RowBox' },
+    isCanvas: true,
+    props: { compId: 'row_header', gap: 10, align: 'center', justify: 'flex-start' },
+    displayName: '가로 행',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: ['meal_badge', 'meal_title'],
+    linkedNodes: {},
+  },
+  meal_badge: {
+    type: { resolvedName: 'CodockBadge' },
+    isCanvas: false,
+    props: { compId: 'badge_meal', text: 'NEIS 급식', color: '#22D3EE' },
+    displayName: '배지',
+    custom: {},
+    parent: 'meal_header',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  meal_title: {
+    type: { resolvedName: 'CodockText' },
+    isCanvas: false,
+    props: { compId: 'txt_title', text: '오늘의 급식 알리미', fontSize: 22, bold: true, color: '#F8FAFC', align: 'left' },
+    displayName: '텍스트',
+    custom: {},
+    parent: 'meal_header',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  meal_card: {
+    type: { resolvedName: 'CardBox' },
+    isCanvas: true,
+    props: { compId: 'card_meal', title: '학교 급식 조회', padding: 18, background: '#111827', radius: 14 },
+    displayName: '카드',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: ['meal_input', 'meal_btn', 'meal_result'],
+    linkedNodes: {},
+  },
+  meal_input: {
+    type: { resolvedName: 'CodockInput' },
+    isCanvas: false,
+    props: { compId: 'input_school', placeholder: '학교명을 입력하세요 (예: 서울고)', inputType: 'text', defaultValue: '서울고등학교' },
+    displayName: '입력창',
+    custom: {},
+    parent: 'meal_card',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  meal_btn: {
+    type: { resolvedName: 'CodockButton' },
+    isCanvas: false,
+    props: { compId: 'btn_load_meal', label: '오늘 급식 불러오기', variant: 'primary', fullWidth: false },
+    displayName: '버튼',
+    custom: {},
+    parent: 'meal_card',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  meal_result: {
+    type: { resolvedName: 'CodockText' },
+    isCanvas: false,
+    props: { compId: 'txt_meal_result', text: '버튼을 눌러 오늘의 급식 메뉴를 확인하세요.', fontSize: 14, bold: false, color: '#CBD5E1', align: 'left' },
+    displayName: '텍스트',
+    custom: {},
+    parent: 'meal_card',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+});
+
+const MEAL_NOTIFIER_WIDGET_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { title: '오늘의 급식 위젯', padding: 12, gap: 8, background: '#0F172A' },
+    displayName: 'PageContainer',
+    custom: {},
+    hidden: false,
+    nodes: ['w_meal_card'],
+    linkedNodes: {},
+  },
+  w_meal_card: {
+    type: { resolvedName: 'CardBox' },
+    isCanvas: true,
+    props: { compId: 'widget_meal_card', title: '오늘의 급식', padding: 12, radius: 14 },
+    displayName: 'CardBox',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: ['w_meal_txt', 'w_meal_btn'],
+    linkedNodes: {},
+  },
+  w_meal_txt: {
+    type: { resolvedName: 'CodockText' },
+    isCanvas: false,
+    props: { compId: 'widget_meal_menu', text: '급식 메뉴를 불러오는 중...', fontSize: 13, bold: false, color: '#E2E8F0' },
+    displayName: 'CodockText',
+    custom: {},
+    parent: 'w_meal_card',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  w_meal_btn: {
+    type: { resolvedName: 'CodockButton' },
+    isCanvas: false,
+    props: { compId: 'widget_refresh_meal', label: '새로고침', variant: 'primary', fullWidth: true },
+    displayName: 'CodockButton',
+    custom: {},
+    parent: 'w_meal_card',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+});
+
+const MEAL_NOTIFIER_TS = `// 오늘의 급식 알리미 (Bo-dock Web 모듈 + 홈 위젯)
+async function loadTodayMeal(): Promise<void> {
+  const school = codock.ui.getValue('input_school').trim() || '서울고등학교';
+  const today = codock.now('date').replace(/-/g, '');
+  try {
+    const meal = await codock.neis.getMeal({ schoolName: school, date: today });
+    const summary = meal?.dishes?.join(', ') || '등록된 급식 정보가 없습니다.';
+    codock.ui.setText('txt_meal_result', '[' + school + '] ' + summary);
+    codock.ui.setText('widget_meal_menu', summary);
+    codock.toast('급식 정보를 불러왔습니다.', 'success');
+  } catch (err) {
+    codock.ui.setText('txt_meal_result', '급식 조회 실패: ' + String(err));
+    codock.toast('급식 조회 중 오류가 발생했습니다.', 'warn');
+  }
+}
+
+codock.ui.onClick('btn_load_meal', loadTodayMeal);
+codock.ui.onClick('widget_refresh_meal', loadTodayMeal);
+
+void loadTodayMeal();
+`;
+
+const CLASS_TIMER_UI_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { background: '#0A0D14', padding: 24, gap: 14 },
+    displayName: '페이지 (Root)',
+    custom: {},
+    hidden: false,
+    nodes: ['timer_header', 'timer_stat', 'timer_card'],
+    linkedNodes: {},
+  },
+  timer_header: {
+    type: { resolvedName: 'RowBox' },
+    isCanvas: true,
+    props: { compId: 'row_timer_header', gap: 10, align: 'center', justify: 'flex-start' },
+    displayName: '가로 행',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: ['timer_badge', 'timer_title'],
+    linkedNodes: {},
+  },
+  timer_badge: {
+    type: { resolvedName: 'CodockBadge' },
+    isCanvas: false,
+    props: { compId: 'badge_timer', text: 'FLUTTER BDM', color: '#3B82F6' },
+    displayName: '배지',
+    custom: {},
+    parent: 'timer_header',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  timer_title: {
+    type: { resolvedName: 'CodockText' },
+    isCanvas: false,
+    props: { compId: 'txt_timer_title', text: '학급 타이머 위젯', fontSize: 22, bold: true, color: '#F8FAFC', align: 'left' },
+    displayName: '텍스트',
+    custom: {},
+    parent: 'timer_header',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  timer_stat: {
+    type: { resolvedName: 'CodockStat' },
+    isCanvas: false,
+    props: { compId: 'stat_timer', label: '남은 시간', value: '05:00', color: '#22D3EE' },
+    displayName: 'KPI 수치',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  timer_card: {
+    type: { resolvedName: 'CardBox' },
+    isCanvas: true,
+    props: { compId: 'card_timer', title: '타이머 제어', padding: 18, background: '#111827', radius: 14 },
+    displayName: '카드',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: ['timer_btn_row'],
+    linkedNodes: {},
+  },
+  timer_btn_row: {
+    type: { resolvedName: 'RowBox' },
+    isCanvas: true,
+    props: { compId: 'row_timer_btns', gap: 10, align: 'center', justify: 'flex-start' },
+    displayName: '가로 행',
+    custom: {},
+    parent: 'timer_card',
+    hidden: false,
+    nodes: ['timer_btn_start', 'timer_btn_pause', 'timer_btn_reset'],
+    linkedNodes: {},
+  },
+  timer_btn_start: {
+    type: { resolvedName: 'CodockButton' },
+    isCanvas: false,
+    props: { compId: 'btn_start', label: '시작', variant: 'primary', fullWidth: false },
+    displayName: '버튼',
+    custom: {},
+    parent: 'timer_btn_row',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  timer_btn_pause: {
+    type: { resolvedName: 'CodockButton' },
+    isCanvas: false,
+    props: { compId: 'btn_pause', label: '일시정지', variant: 'secondary', fullWidth: false },
+    displayName: '버튼',
+    custom: {},
+    parent: 'timer_btn_row',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  timer_btn_reset: {
+    type: { resolvedName: 'CodockButton' },
+    isCanvas: false,
+    props: { compId: 'btn_reset', label: '초기화', variant: 'secondary', fullWidth: false },
+    displayName: '버튼',
+    custom: {},
+    parent: 'timer_btn_row',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+});
+
+const CLASS_TIMER_WIDGET_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { title: '학급 타이머 위젯', padding: 12, gap: 8, background: '#0F172A' },
+    displayName: 'PageContainer',
+    custom: {},
+    hidden: false,
+    nodes: ['w_timer_card'],
+    linkedNodes: {},
+  },
+  w_timer_card: {
+    type: { resolvedName: 'CardBox' },
+    isCanvas: true,
+    props: { compId: 'widget_timer_card', title: '학급 타이머', padding: 12, radius: 14 },
+    displayName: 'CardBox',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: ['w_timer_txt', 'w_timer_btn'],
+    linkedNodes: {},
+  },
+  w_timer_txt: {
+    type: { resolvedName: 'CodockText' },
+    isCanvas: false,
+    props: { compId: 'widget_timer_display', text: '05:00 · 대기 중', fontSize: 16, bold: true, color: '#22D3EE' },
+    displayName: 'CodockText',
+    custom: {},
+    parent: 'w_timer_card',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  w_timer_btn: {
+    type: { resolvedName: 'CodockButton' },
+    isCanvas: false,
+    props: { compId: 'widget_timer_toggle', label: '시작 / 일시정지', variant: 'primary', fullWidth: true },
+    displayName: 'CodockButton',
+    custom: {},
+    parent: 'w_timer_card',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+});
+
+const CLASS_TIMER_TS = `// 학급 타이머 위젯 (Bo-dock Flutter 모듈)
+let remainingSec = 300;
+let timerHandle: number | null = null;
+
+function formatTime(sec: number): string {
+  const m = String(Math.floor(sec / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return m + ':' + s;
+}
+
+function renderTimer(): void {
+  const label = formatTime(remainingSec);
+  codock.ui.setText('stat_timer', label);
+  codock.ui.setText('widget_timer_display', label + (timerHandle ? ' · 진행 중' : ' · 대기 중'));
+}
+
+function startTimer(): void {
+  if (timerHandle !== null) return;
+  timerHandle = window.setInterval(() => {
+    if (remainingSec <= 0) {
+      pauseTimer();
+      codock.toast('타이머가 종료되었습니다!', 'success');
+      return;
+    }
+    remainingSec -= 1;
+    renderTimer();
+  }, 1000);
+  renderTimer();
+}
+
+function pauseTimer(): void {
+  if (timerHandle !== null) {
+    clearInterval(timerHandle);
+    timerHandle = null;
+  }
+  renderTimer();
+}
+
+codock.ui.onClick('btn_start', startTimer);
+codock.ui.onClick('btn_pause', pauseTimer);
+codock.ui.onClick('btn_reset', () => {
+  pauseTimer();
+  remainingSec = 300;
+  renderTimer();
+});
+codock.ui.onClick('widget_timer_toggle', () => {
+  if (timerHandle !== null) pauseTimer();
+  else startTimer();
+});
+
+renderTimer();
+`;
+
+const CLASS_TIMER_DART = `import 'dart:async';
+import 'package:flutter/material.dart';
+
+class ClassTimerModule extends StatefulWidget {
+  const ClassTimerModule({super.key});
+
+  @override
+  State<ClassTimerModule> createState() => _ClassTimerModuleState();
+}
+
+class _ClassTimerModuleState extends State<ClassTimerModule> {
+  int _remainingSec = 300;
+  Timer? _timer;
+
+  String get _formatted {
+    final m = (_remainingSec ~/ 60).toString().padLeft(2, '0');
+    final s = (_remainingSec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  void _toggle() {
+    if (_timer != null) {
+      _timer?.cancel();
+      setState(() => _timer = null);
+      return;
+    }
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_remainingSec <= 0) {
+        _timer?.cancel();
+        setState(() => _timer = null);
+      } else {
+        setState(() => _remainingSec--);
+      }
+    });
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text(_formatted, style: const TextStyle(fontSize: 36, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 12),
+        ElevatedButton(
+          onPressed: _toggle,
+          child: Text(_timer == null ? '시작' : '일시정지'),
+        ),
+      ],
+    );
+  }
+}
+`;
+
+const LOCAL_MEMO_UI_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { background: '#0A0D14', padding: 24, gap: 14 },
+    displayName: '페이지 (Root)',
+    custom: {},
+    hidden: false,
+    nodes: ['memo_header', 'memo_card'],
+    linkedNodes: {},
+  },
+  memo_header: {
+    type: { resolvedName: 'RowBox' },
+    isCanvas: true,
+    props: { compId: 'row_memo_header', gap: 10, align: 'center', justify: 'flex-start' },
+    displayName: '가로 행',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: ['memo_badge', 'memo_title'],
+    linkedNodes: {},
+  },
+  memo_badge: {
+    type: { resolvedName: 'CodockBadge' },
+    isCanvas: false,
+    props: { compId: 'badge_memo', text: 'ELECTRON APP', color: '#10B981' },
+    displayName: '배지',
+    custom: {},
+    parent: 'memo_header',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  memo_title: {
+    type: { resolvedName: 'CodockText' },
+    isCanvas: false,
+    props: { compId: 'txt_memo_title', text: '로컬 파일 메모장', fontSize: 22, bold: true, color: '#F8FAFC', align: 'left' },
+    displayName: '텍스트',
+    custom: {},
+    parent: 'memo_header',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  memo_card: {
+    type: { resolvedName: 'CardBox' },
+    isCanvas: true,
+    props: { compId: 'card_memo', title: '로컬 메모 파일 편집', padding: 18, background: '#111827', radius: 14 },
+    displayName: '카드',
+    custom: {},
+    parent: 'ROOT',
+    hidden: false,
+    nodes: ['memo_file_input', 'memo_body_input', 'memo_btn_row', 'memo_status'],
+    linkedNodes: {},
+  },
+  memo_file_input: {
+    type: { resolvedName: 'CodockInput' },
+    isCanvas: false,
+    props: { compId: 'input_filename', placeholder: '파일 경로 (예: memo.txt)', inputType: 'text', defaultValue: 'memo.txt' },
+    displayName: '입력창',
+    custom: {},
+    parent: 'memo_card',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  memo_body_input: {
+    type: { resolvedName: 'CodockInput' },
+    isCanvas: false,
+    props: { compId: 'input_content', placeholder: '저장할 메모 내용을 입력하세요...', inputType: 'text', defaultValue: '' },
+    displayName: '입력창',
+    custom: {},
+    parent: 'memo_card',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  memo_btn_row: {
+    type: { resolvedName: 'RowBox' },
+    isCanvas: true,
+    props: { compId: 'row_memo_btns', gap: 10, align: 'center', justify: 'flex-start' },
+    displayName: '가로 행',
+    custom: {},
+    parent: 'memo_card',
+    hidden: false,
+    nodes: ['memo_btn_read', 'memo_btn_write'],
+    linkedNodes: {},
+  },
+  memo_btn_read: {
+    type: { resolvedName: 'CodockButton' },
+    isCanvas: false,
+    props: { compId: 'btn_read_file', label: '파일 불러오기', variant: 'secondary', fullWidth: false },
+    displayName: '버튼',
+    custom: {},
+    parent: 'memo_btn_row',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  memo_btn_write: {
+    type: { resolvedName: 'CodockButton' },
+    isCanvas: false,
+    props: { compId: 'btn_write_file', label: '로컬 파일 저장', variant: 'primary', fullWidth: false },
+    displayName: '버튼',
+    custom: {},
+    parent: 'memo_btn_row',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+  memo_status: {
+    type: { resolvedName: 'CodockText' },
+    isCanvas: false,
+    props: { compId: 'txt_file_status', text: '파일을 불러오거나 새 메모를 저장해보세요.', fontSize: 13.5, bold: false, color: '#94A3B8', align: 'left' },
+    displayName: '텍스트',
+    custom: {},
+    parent: 'memo_card',
+    hidden: false,
+    nodes: [],
+    linkedNodes: {},
+  },
+});
+
+const LOCAL_MEMO_TS = `// @codock-npm: dayjs@^1.11.0
+// 로컬 파일 메모장 (Electron 독립 데스크톱 앱)
+
+codock.ui.onClick('btn_read_file', async (): Promise<void> => {
+  const filePath = codock.ui.getValue('input_filename').trim() || 'memo.txt';
+  try {
+    const content = await codock.node.readFile(filePath);
+    codock.ui.setValue('input_content', content);
+    codock.ui.setText('txt_file_status', filePath + ' 불러오기 완료 (' + codock.now('time') + ')');
+    codock.toast('파일을 불러왔습니다.', 'info');
+  } catch (err) {
+    codock.ui.setText('txt_file_status', '읽기 실패: ' + String(err));
+    codock.toast('파일을 찾을 수 없습니다.', 'warn');
+  }
+});
+
+codock.ui.onClick('btn_write_file', async (): Promise<void> => {
+  const filePath = codock.ui.getValue('input_filename').trim() || 'memo.txt';
+  const content = codock.ui.getValue('input_content');
+  try {
+    await codock.node.writeFile(filePath, content);
+    codock.ui.setText('txt_file_status', filePath + ' 저장 완료 (' + codock.now('time') + ')');
+    codock.toast('로컬 파일에 저장했습니다!', 'success');
+  } catch (err) {
+    codock.ui.setText('txt_file_status', '저장 실패: ' + String(err));
+    codock.toast('파일 저장 중 오류가 발생했습니다.', 'warn');
+  }
+});
+`;
+
+export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode }> = [
+  {
+    id: 'meal-notifier',
+    name: '오늘의 급식 알리미',
+    badge: 'Bo-dock 웹 · NEIS + 위젯',
+    desc: 'codock.neis.getMeal로 오늘 급식을 조회하고 홈 위젯에 표시합니다.',
+    kind: 'bodock-web',
+    coding: 'typescript',
+    icon: <UtensilsCrossed size={20} color="#22D3EE" />,
+    meta: {
+      description: 'NEIS 급식 API와 홈 위젯을 사용하는 Bo-dock 웹 모듈',
+      category: 'classroom',
+      widgetEnabled: true,
+      defaultSpanX: 2,
+      defaultSpanY: 2,
+    },
+    uiJson: MEAL_NOTIFIER_UI_JSON,
+    widgetUiJson: MEAL_NOTIFIER_WIDGET_JSON,
+    tsCode: MEAL_NOTIFIER_TS,
+    dartCode: '',
+  },
+  {
+    id: 'class-timer',
+    name: '학급 타이머 위젯',
+    badge: 'Bo-dock 플러터 · Dart + 위젯',
+    desc: '5분 카운트다운 위젯과 Flutter/dart_eval 스타터 코드를 포함합니다.',
+    kind: 'bodock-flutter',
+    coding: 'typescript',
+    icon: <Timer size={20} color="#3B82F6" />,
+    meta: {
+      description: '수업 집중 타이머와 홈 위젯을 제공하는 Bo-dock 플러터 모듈',
+      category: 'classroom',
+      widgetEnabled: true,
+      defaultSpanX: 2,
+      defaultSpanY: 2,
+    },
+    uiJson: CLASS_TIMER_UI_JSON,
+    widgetUiJson: CLASS_TIMER_WIDGET_JSON,
+    tsCode: CLASS_TIMER_TS,
+    dartCode: CLASS_TIMER_DART,
+  },
+  {
+    id: 'local-memo',
+    name: '로컬 파일 메모장',
+    badge: 'Electron 앱 · Node FS + dayjs',
+    desc: 'codock.node.readFile/writeFile과 dayjs 패키지로 로컬 메모를 관리합니다.',
+    kind: 'electron-app',
+    coding: 'typescript',
+    icon: <FileText size={20} color="#10B981" />,
+    meta: {
+      description: 'Node.js 파일 시스템과 dayjs를 사용하는 Electron 데스크톱 메모장',
+      category: 'productivity',
+      widgetEnabled: false,
+      defaultSpanX: 2,
+      defaultSpanY: 2,
+    },
+    uiJson: LOCAL_MEMO_UI_JSON,
+    widgetUiJson: MEAL_NOTIFIER_WIDGET_JSON,
+    tsCode: LOCAL_MEMO_TS,
+    dartCode: '',
+    npmDependencies: { dayjs: '^1.11.0' },
+  },
+];
 
 const TARGET_CARDS: Array<{
   kind: ProjectKind;
@@ -51,7 +717,11 @@ const TARGET_CARDS: Array<{
   },
 ];
 
-export const HomeScreen: React.FC<HomeScreenProps> = ({ onCreateProject, onOpenFolder }) => {
+export const HomeScreen: React.FC<HomeScreenProps> = ({
+  onCreateProject,
+  onSelectTemplate,
+  onOpenFolder,
+}) => {
   const [selectedKind, setSelectedKind] = useState<ProjectKind>('electron-app');
   const [coding, setCoding] = useState<CodingPreference>('blocks');
   const [name, setName] = useState('새 학급 앱');
@@ -119,6 +789,72 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onCreateProject, onOpenF
           <button type="button" className="btn" onClick={onOpenFolder}>
             <FolderOpen size={15} /> 기존 폴더 열기
           </button>
+        </div>
+
+        {/* Quick Start 1-Click Templates */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div
+            className="panel-heading"
+            style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+          >
+            <Sparkles size={14} color="#22D3EE" /> 빠른 시작 템플릿 (1-Click Templates)
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+            {STARTER_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => onSelectTemplate(tpl)}
+                style={{
+                  textAlign: 'left',
+                  padding: 14,
+                  borderRadius: 12,
+                  background: '#131A29',
+                  border: '1px solid #1E293B',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 7,
+                  transition: 'all 0.15s',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  {tpl.icon}
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      padding: '2px 7px',
+                      borderRadius: 999,
+                      background: '#080B12',
+                      color: 'var(--cyan)',
+                      fontWeight: 700,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {tpl.badge}
+                  </span>
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: '#F8FAFC' }}>{tpl.name}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                  {tpl.desc}
+                </div>
+                <div
+                  style={{
+                    marginTop: 'auto',
+                    paddingTop: 4,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    color: '#60A5FA',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  바로 시작하기 <ArrowRight size={12} />
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Step 1: Project Target */}

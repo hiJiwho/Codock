@@ -22,7 +22,7 @@ import { CodeEditor } from './editor/CodeEditor';
 import { ExportModal } from './panels/ExportModal';
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
-import { HomeScreen } from './panels/HomeScreen';
+import { HomeScreen, type StarterTemplate } from './panels/HomeScreen';
 import { ProjectSettingsModal } from './panels/ProjectSettingsModal';
 import { buildLivePreviewHtml } from './utils/liveTranspiler';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
@@ -148,6 +148,29 @@ export const App: React.FC = () => {
     notify(`${KIND_LABELS[opts.kind]} 프로젝트 생성 완료 — 먼저 UI를 설계한 뒤 ${opts.coding === 'blocks' ? '블록' : 'TS'}으로 코딩하세요.`);
   };
 
+  const handleSelectTemplate = (template: StarterTemplate) => {
+    setProject((prev) => ({
+      ...INITIAL_PROJECT,
+      workspaceDir: prev.workspaceDir,
+      meta: {
+        ...INITIAL_PROJECT.meta,
+        ...template.meta,
+        id: template.id,
+        name: template.name,
+        projectKind: template.kind,
+        codingPreference: template.coding,
+      },
+      uiJson: template.uiJson,
+      widgetUiJson: template.widgetUiJson,
+      tsCode: template.tsCode,
+      dartCode: template.dartCode,
+      npmDependencies: template.npmDependencies ?? {},
+    }));
+    setMode('visual');
+    setScreen('studio');
+    notify(`'${template.name}' 템플릿으로 프로젝트를 시작했습니다.`);
+  };
+
   const handleOpenFolder = async () => {
     const ws = window.codockElectron?.workspace;
     if (!ws) {
@@ -237,7 +260,11 @@ export const App: React.FC = () => {
   if (screen === 'home') {
     return (
       <>
-        <HomeScreen onCreateProject={handleCreateProject} onOpenFolder={() => void handleOpenFolder()} />
+        <HomeScreen
+          onCreateProject={handleCreateProject}
+          onSelectTemplate={handleSelectTemplate}
+          onOpenFolder={() => void handleOpenFolder()}
+        />
         {toast && <div className="toast-bar">{toast}</div>}
       </>
     );
