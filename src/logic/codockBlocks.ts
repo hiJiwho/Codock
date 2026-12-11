@@ -4,6 +4,55 @@ import type { ProjectKind } from '../types/project';
 
 let registered = false;
 
+let dynamicCompIdOptions: Array<[string, string]> = [
+  ['btn_save', 'btn_save'],
+  ['btn_copy', 'btn_copy'],
+  ['input_notice', 'input_notice'],
+  ['txt_result', 'txt_result'],
+  ['stat_count', 'stat_count'],
+  ['stat_time', 'stat_time'],
+  ['card_main', 'card_main'],
+];
+
+export function setCodockCompIdOptions(
+  entries: Array<{ compId: string; label?: string }>
+): void {
+  const next: Array<[string, string]> = [];
+  const seen = new Set<string>();
+  for (const e of entries) {
+    const id = e.compId.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const display = e.label && e.label !== id ? `${id} (${e.label})` : id;
+    next.push([display, id]);
+  }
+  if (next.length > 0) {
+    dynamicCompIdOptions = next;
+  }
+}
+
+function getDynamicCompIdMenu(currentVal?: string): Array<[string, string]> {
+  const list = [...dynamicCompIdOptions];
+  if (currentVal && !list.some(([, v]) => v === currentVal)) {
+    list.unshift([currentVal, currentVal]);
+  }
+  return list.length > 0 ? list : [['comp_1', 'comp_1']];
+}
+
+const COMP_ID_BLOCK_TYPES = [
+  'codock_on_click',
+  'codock_on_change',
+  'codock_set_text',
+  'codock_get_text',
+  'codock_get_value',
+  'codock_set_value',
+  'codock_set_visible',
+  'codock_set_progress',
+  'codock_set_bg',
+  'codock_set_image',
+  'codock_ui_set_style',
+];
+
 export function registerCodockBlocks(): void {
   if (registered) return;
   registered = true;
@@ -589,6 +638,30 @@ export function registerCodockBlocks(): void {
     const catchBody = gen.statementToCode(block, 'CATCH');
     return `try {\n${tryBody}} catch (err) {\n${catchBody}}\n`;
   };
+
+  // Upgrade every COMP_ID text field into a dynamic dropdown synced with Craft.js canvas
+  for (const blockType of COMP_ID_BLOCK_TYPES) {
+    const def = Blockly.Blocks[blockType];
+    if (!def || typeof def.init !== 'function') continue;
+    const origInit = def.init;
+    def.init = function (this: Blockly.Block) {
+      origInit.call(this);
+      const field = this.getField('COMP_ID');
+      if (!field) return;
+      const defaultVal = String(field.getValue() || 'comp_1');
+      for (const input of this.inputList) {
+        const idx = input.fieldRow.indexOf(field);
+        if (idx >= 0) {
+          input.removeField('COMP_ID');
+          const dropdown = new Blockly.FieldDropdown(() =>
+            getDynamicCompIdMenu(defaultVal)
+          );
+          input.insertFieldAt(idx, dropdown, 'COMP_ID');
+          break;
+        }
+      }
+    };
+  }
 }
 
 export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {

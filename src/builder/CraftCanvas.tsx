@@ -534,6 +534,50 @@ const Inspector: React.FC<{
                   </button>
                 </div>
               )}
+              {typeof selected.props.x === 'number' && typeof selected.props.y === 'number' && (
+                <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 11 }}
+                    onClick={() => updateProp('x', 0)}
+                    title="좌측 정렬 (X=0)"
+                  >
+                    좌측
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 11 }}
+                    onClick={() =>
+                      updateProp('x', Math.max(0, Math.round((720 - Number(selected.props.width || 180)) / 2 / 8) * 8))
+                    }
+                    title="가로 중앙 정렬"
+                  >
+                    가로중앙
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 11 }}
+                    onClick={() => updateProp('y', 0)}
+                    title="상단 정렬 (Y=0)"
+                  >
+                    상단
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 11 }}
+                    onClick={() =>
+                      updateProp('y', Math.max(0, Math.round((360 - Number(selected.props.height || 56)) / 2 / 8) * 8))
+                    }
+                    title="세로 중앙 정렬"
+                  >
+                    세로중앙
+                  </button>
+                </div>
+              )}
             </div>
           );
         }

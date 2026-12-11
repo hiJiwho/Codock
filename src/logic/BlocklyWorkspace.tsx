@@ -1,7 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import * as Blockly from 'blockly';
 import { javascriptGenerator } from 'blockly/javascript';
-import { CODOCK_BLOCKLY_THEME, getCodockToolbox, registerCodockBlocks } from './codockBlocks';
+import {
+  CODOCK_BLOCKLY_THEME,
+  getCodockToolbox,
+  registerCodockBlocks,
+  setCodockCompIdOptions,
+} from './codockBlocks';
 import type { ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
 
@@ -22,6 +27,10 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const onSyncRef = useRef(onSyncFromBlocks);
   onSyncRef.current = onSyncFromBlocks;
+
+  useEffect(() => {
+    setCodockCompIdOptions(compIds);
+  }, [compIds]);
 
   useEffect(() => {
     registerCodockBlocks();
