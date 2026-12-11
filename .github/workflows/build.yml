@@ -55,7 +55,14 @@ jobs:
           - os: macos-latest
             os_label: macOS-arm64
             script: dist:mac
-            cf_target: mac
+            cf_target: mac-arm64
+            artifact_glob: |
+              release/*.dmg
+              release/*.zip
+          - os: macos-latest
+            os_label: macOS-x64
+            script: dist:mac:x64
+            cf_target: mac-x64
             artifact_glob: |
               release/*.dmg
               release/*.zip
@@ -83,8 +90,12 @@ jobs:
           mkdir -p vendor/bin
           if [ "${{ matrix.cf_target }}" = "win" ]; then
             curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe -o vendor/bin/cloudflared.exe
-          elif [ "${{ matrix.cf_target }}" = "mac" ]; then
+          elif [ "${{ matrix.cf_target }}" = "mac-arm64" ]; then
             curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz -o /tmp/cf.tgz
+            tar -xzf /tmp/cf.tgz -C vendor/bin
+            chmod +x vendor/bin/cloudflared
+          elif [ "${{ matrix.cf_target }}" = "mac-x64" ]; then
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-amd64.tgz -o /tmp/cf.tgz
             tar -xzf /tmp/cf.tgz -C vendor/bin
             chmod +x vendor/bin/cloudflared
           else
