@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Editor, { type Monaco } from '@monaco-editor/react';
 import { RotateCcw } from 'lucide-react';
-import { buildLiveFlutterDartPreview } from '../utils/liveTranspiler';
+import {
+  buildLiveFlutterDartPreview,
+  buildLiveHtmlBodyFromUiJson,
+  DEFAULT_CODOCK_PREVIEW_CSS,
+} from '../utils/liveTranspiler';
 import { CODOCK_MONACO_DTS } from './codockMonacoTypes';
 import type { CodeLanguage, ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
@@ -90,6 +94,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     () => buildLiveFlutterDartPreview(projectName, uiJson),
     [projectName, uiJson]
   );
+  const autoHtml = useMemo(
+    () => buildLiveHtmlBodyFromUiJson(uiJson),
+    [uiJson]
+  );
 
   const isCustomDart = dartCode.trim().length > 0;
   const isCustomHtml = customHtml.trim().length > 0;
@@ -105,11 +113,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         : lang === 'html'
           ? isCustomHtml
             ? customHtml
-            : DEFAULT_HTML_TEMPLATE
+            : autoHtml
           : lang === 'css'
             ? isCustomCss
               ? customCss
-              : DEFAULT_CSS_TEMPLATE
+              : DEFAULT_CODOCK_PREVIEW_CSS
             : uiJson;
 
   const handleChange = (val: string | undefined) => {

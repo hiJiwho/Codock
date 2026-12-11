@@ -117,6 +117,21 @@ async function ensureCachedRuntime(platform: ElectronTargetPlatform): Promise<st
  * Supports both instant cached native binary packaging (with optional on-demand runtime download)
  * and lightweight cross-platform app bundle ZIP output.
  */
+function parseNpmDependencies(
+  tsCode: string,
+  explicit?: Record<string, string>
+): Record<string, string> {
+  const deps: Record<string, string> = { ...(explicit || {}) };
+  const regex = /^\s*\/\/\s*@codock-npm:\s*(@?[a-z0-9._\-/]+)@([^\s]+)\s*$/gim;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(tsCode)) !== null) {
+    const pkg = match[1].trim();
+    const ver = match[2].trim();
+    if (pkg && ver) deps[pkg] = ver;
+  }
+  return deps;
+}
+
 export async function exportElectronApp(
   project: ExporterProjectInput,
   platforms: ElectronTargetPlatform[],
@@ -131,6 +146,12 @@ export async function exportElectronApp(
     tsCode: project.tsCode,
   });
 
+  const finalHtml = project.customHtml?.trim()
+    ? `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${project.meta.name}</title><link rel="stylesheet" href="./styles.css" /></head><body>${project.customHtml}<script src="./app.js"></script></body></html>`
+    : html;
+  const finalCss = project.customCss?.trim() ? project.customCss : css;
+  const dependencies = parseNpmDependencies(project.tsCode, project.npmDependencies);
+
   const appPkgJson = JSON.stringify(
     {
       name: project.meta.id,
@@ -139,6 +160,7 @@ export async function exportElectronApp(
       main: 'main.js',
       description: project.meta.description || 'Exported from Codock Studio',
       author: project.meta.author || 'Codock User',
+      ...(Object.keys(dependencies).length > 0 ? { dependencies } : {}),
     },
     null,
     2
@@ -181,8 +203,8 @@ export async function exportElectronApp(
       fs.writeFileSync(path.join(appResDir, 'package.json'), appPkgJson);
       fs.writeFileSync(path.join(appResDir, 'main.js'), mainJs);
       fs.writeFileSync(path.join(appResDir, 'preload.js'), preloadJs);
-      fs.writeFileSync(path.join(appResDir, 'index.html'), html);
-      fs.writeFileSync(path.join(appResDir, 'styles.css'), css);
+      fs.writeFileSync(path.join(appResDir, 'index.html'), finalHtml);
+      fs.writeFileSync(path.join(appResDir, 'styles.css'), finalCss);
       fs.writeFileSync(path.join(appResDir, 'app.js'), js);
 
       results.push({
@@ -199,8 +221,8 @@ export async function exportElectronApp(
     appFolder.file('package.json', appPkgJson);
     appFolder.file('main.js', mainJs);
     appFolder.file('preload.js', preloadJs);
-    appFolder.file('index.html', html);
-    appFolder.file('styles.css', css);
+    appFolder.file('index.html', finalHtml);
+    appFolder.file('styles.css', finalCss);
     appFolder.file('app.js', js);
 
     const downloadUrl = `https://github.com/electron/electron/releases/download/v${DEFAULT_ELECTRON_VERSION}/electron-v${DEFAULT_ELECTRON_VERSION}-${platform}.zip`;

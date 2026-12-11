@@ -64,6 +64,13 @@ function renderHtmlNode(tree: CraftTree, nodeId: string): string {
       return `<input id="${compId}" class="cd-input" type="${escapeHtml(String(p.inputType || 'text'))}" placeholder="${escapeHtml(String(p.placeholder ?? '입력하세요...'))}" value="${escapeHtml(String(p.defaultValue ?? ''))}" />`;
     case 'CodockBadge':
       return `<span id="${compId}" class="cd-badge" style="background:${escapeHtml(String(p.color || '#3B82F6'))};">${escapeHtml(String(p.text ?? 'LIVE'))}</span>`;
+    case 'FreeCanvas':
+      return `<div id="${compId}" class="cd-free-board" style="position:relative;width:100%;height:${Number(p.height ?? 360)}px;background:${escapeHtml(String(p.background || '#0B1220'))};border-radius:${Number(p.radius ?? 14)}px;overflow:hidden;">${children}</div>`;
+    case 'FreeItem': {
+      const tag = p.kind === 'button' ? 'button' : 'div';
+      const bg = p.kind === 'button' ? '#3B82F6' : p.kind === 'text' ? 'transparent' : String(p.background || '#1E293B');
+      return `<${tag} id="${compId}" style="position:absolute;left:${Number(p.x ?? 0)}px;top:${Number(p.y ?? 0)}px;width:${Number(p.width ?? 180)}px;height:${Number(p.height ?? 56)}px;background:${escapeHtml(bg)};color:${escapeHtml(String(p.color || '#F8FAFC'))};font-size:${Number(p.fontSize ?? 14)}px;border-radius:${Number(p.radius ?? 10)}px;border:none;display:flex;align-items:center;justify-content:center;">${escapeHtml(String(p.text ?? ''))}</${tag}>`;
+    }
     default:
       return `<div id="${compId}">${children}</div>`;
   }
@@ -75,6 +82,23 @@ function stripTs(tsCode: string): string {
     .replace(/^\s*interface\s+\w+\s*\{[\s\S]*?\}\s*$/gm, '')
     .replace(/:\s*(string|number|boolean|void|any|unknown|Promise<[^>]+>|string\[\]|number\[\])\b/g, '')
     .replace(/\s+as\s+(string|number|boolean|any|unknown|HTMLElement|HTMLInputElement)\b/g, '');
+}
+
+export const DEFAULT_CODOCK_PREVIEW_CSS = `* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: 'Pretendard','Segoe UI',system-ui,sans-serif; background: #0A0D14; color: #F1F5F9; min-height: 100vh; }
+.cd-page { display: flex; flex-direction: column; min-height: 100vh; width: 100%; }
+.cd-row { display: flex; flex-direction: row; flex-wrap: wrap; }
+.cd-col { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.cd-card { background: #111827; border: 1px solid #1F2937; border-radius: 12px; display: flex; flex-direction: column; gap: 10px; }
+.cd-card-title { font-size: 16px; font-weight: 700; color: #22D3EE; }
+.cd-text { line-height: 1.5; }
+.cd-btn { padding: 10px 18px; border-radius: 8px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; width: fit-content; }
+.cd-btn:active { transform: scale(0.98); }
+`;
+
+export function buildLiveHtmlBodyFromUiJson(uiJson: string): string {
+  const tree = parseTree(uiJson);
+  return renderHtmlNode(tree, 'ROOT');
 }
 
 export function buildLivePreviewHtml(projectId: string, projectName: string, uiJson: string, tsCode: string): string {

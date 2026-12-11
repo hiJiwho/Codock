@@ -1,5 +1,8 @@
 import React from 'react';
 import { useNode } from '@craftjs/core';
+import { FreeCanvas, FreeItem } from './FreeCanvas';
+
+export { FreeCanvas, FreeItem };
 
 function useCraftNode() {
   return useNode((node) => ({
@@ -704,6 +707,8 @@ export const CODOCK_CRAFT_RESOLVER = {
   CodockSelect,
   CodockStat,
   CodockProgress,
+  FreeCanvas,
+  FreeItem,
 };
 
 export const EMPTY_CANVAS_JSON = JSON.stringify({

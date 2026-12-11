@@ -54,6 +54,8 @@ import {
   CodockSelect,
   CodockStat,
   CodockProgress,
+  FreeCanvas,
+  FreeItem,
 } from './components';
 
 interface CraftCanvasProps {
@@ -89,6 +91,10 @@ const PROP_LABELS: Record<string, string> = {
   gap: '요소 간격 (px)',
   radius: '모서리 둥글기 (px)',
   height: '높이 (px)',
+  width: '너비 (px)',
+  x: 'X 좌표 (px)',
+  y: 'Y 좌표 (px)',
+  kind: '요소 타입 (box/text/button)',
   align: '정렬',
   justify: '가로 배치',
   variant: '버튼 스타일',
@@ -118,6 +124,8 @@ interface PaletteDef {
 
 const PALETTE_DEFS: PaletteDef[] = [
   // 레이아웃
+  { key: 'free_canvas', category: '레이아웃', label: '자유 배치 보드', prefix: 'board', icon: <Grid3x3 size={14} />, buildElement: (c) => <Element is={FreeCanvas} canvas compId={c} /> },
+  { key: 'free_item', category: '레이아웃', label: '자유 배치 요소', prefix: 'item', icon: <MousePointerClick size={14} />, buildElement: (c) => <FreeItem compId={c} /> },
   { key: 'card', category: '레이아웃', label: '카드', prefix: 'card', icon: <LayoutGrid size={14} />, buildElement: (c) => <Element is={CardBox} canvas compId={c} title="새 카드" /> },
   { key: 'row', category: '레이아웃', label: '가로 행', prefix: 'row', icon: <Columns size={14} />, buildElement: (c) => <Element is={RowBox} canvas compId={c} /> },
   { key: 'col', category: '레이아웃', label: '세로 열', prefix: 'col', icon: <Box size={14} />, buildElement: (c) => <Element is={ColumnBox} canvas compId={c} /> },
