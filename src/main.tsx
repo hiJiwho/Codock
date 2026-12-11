@@ -3,8 +3,81 @@ import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import './styles/studio.css';
 
+interface ErrorBoundaryState {
+  error: Error | null;
+}
+
+class CodockErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  ErrorBoundaryState
+> {
+  state: ErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div
+          style={{
+            minHeight: '100vh',
+            background: '#0B1020',
+            color: '#F8FAFC',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            fontFamily: "'Pretendard', system-ui, sans-serif",
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 520,
+              width: '100%',
+              background: '#111827',
+              border: '1px solid #334155',
+              borderRadius: 18,
+              padding: 24,
+            }}
+          >
+            <h2 style={{ fontSize: 18, fontWeight: 800, marginBottom: 8, color: '#FCA5A5' }}>
+              화면 렌더링 중 오류가 발생했습니다
+            </h2>
+            <p style={{ fontSize: 13, color: '#94A3B8', marginBottom: 14, lineHeight: 1.5 }}>
+              {this.state.error.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ error: null });
+                window.location.reload();
+              }}
+              style={{
+                background: '#3B82F6',
+                color: '#fff',
+                border: 'none',
+                borderRadius: 10,
+                padding: '10px 18px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              스튜디오 다시 불러오기
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <CodockErrorBoundary>
+      <App />
+    </CodockErrorBoundary>
   </React.StrictMode>
 );

@@ -245,6 +245,11 @@ export const App: React.FC = () => {
     [notify]
   );
 
+  const compIds = useMemo(
+    () => extractCompIdsFromUiJson(project.uiJson),
+    [project.uiJson]
+  );
+
   // Ctrl+S / Cmd+S keyboard shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -269,11 +274,6 @@ export const App: React.FC = () => {
       </>
     );
   }
-
-  const compIds = useMemo(
-    () => extractCompIdsFromUiJson(project.uiJson),
-    [project.uiJson]
-  );
 
   const kindLabel = KIND_LABELS[project.meta.projectKind || 'electron-app'];
 
