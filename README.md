@@ -1,27 +1,39 @@
 # Codock Studio
 
-**Bo-dock 공식 통합 SDK + Craft.js · TypeScript 비주얼/코드 스튜디오**
+**Bo-dock 공식 통합 SDK v2.0 + Figma/PPT 하이브리드 UI 빌더 · Blockly/Monaco 스튜디오**
 
-하나의 프로젝트(Craft.js JSON UI + Blockly/Monaco TypeScript)로 **Bo-dock Web 모듈(`*.web.BDM`)**, **Bo-dock Flutter 모듈(`*.flutter.BDM`, `dart_eval`)**, **Windows/macOS/Linux Electron 독립 앱**까지 한 번에 빌드합니다.
+하나의 프로젝트(Craft.js + `FreeCanvas` UI + Blockly/Monaco TS·Dart·HTML·CSS)로 **Bo-dock Web 모듈(`*.web.BDM`)**, **Bo-dock Flutter 모듈(`*.flutter.BDM`, `dart_eval`)**, **Windows/macOS(Intel x64 & Apple Silicon arm64)/Linux Electron 독립 앱**까지 한 번에 빌드합니다.
 
 ## 주요 기능
-- **UI 빌더**: Craft.js 기반 드래그 앤 드롭 캔버스 + 속성 인스펙터 (`compId`로 TS/블록 연동)
-- **로직 에디터**: Blockly 커스텀 블록(TS 자동 생성) + Monaco Editor (`app.ts` / `main.dart` / `ui.json`)
-- **3-Target Export**: `*.web.BDM` (`tier: third`), `*.flutter.BDM` (`tier: second`), Electron 멀티 OS (`win32-x64`, `darwin-arm64`, `linux-x64`)
+- **Figma / PPT 하이브리드 UI 빌더**:
+  - 반응형 레이아웃(Craft.js) + **`자유 배치 보드(FreeCanvas)`**(8px 스냅, 중앙 가이드선, 우/하/모서리 리사이즈, 방향키 미세 이동, 더블클릭 인라인 편집, `zIndex`, `Cmd/Ctrl+D` 복제)
+  - **메인 화면 / 홈 위젯 별도 캔버스 탭** (`micro` / `small` / `medium` / `large` 프리셋)
+  - 인스펙터에서 **클릭/변경 이벤트 코딩 바로가기** & UI ID 원클릭 복사
+- **로직 · 프로 코드 에디터**:
+  - **Blockly**: 공용 UI/네트워크/예외 블록 + **Electron 전용 Node.js/NPM(`@codock-npm`) 블록** + **Bo-dock SDK v2.0 블록**(학교·급식·시간표·학사일정·테마·위젯)
+  - **Monaco Editor**: `codock.*` `.d.ts` 자동완성, BDM 2nd는 **Dart (`main.dart`)** 기본, Electron/BDM 3rd는 **TS (`app.ts`) + `index.html` / `styles.css` 직접 UI 편집** 지원
+  - **1-클릭 스타터 템플릿**: 오늘의 급식 알리미(BDM 3rd), 학급 타이머 위젯(BDM 2nd), 로컬 파일 메모장(Electron)
+- **3-Target Export & Bo-dock Store PR**:
+  - `*.web.BDM` (`tier: third`, `widget.html` 자동 빌드), `*.flutter.BDM` (`tier: second`, `buildWidget()` 자동 생성), Electron 멀티 OS
+  - `Bodock-store` Schema v3 & `store-pr-bot` 사전 검증(`auto-merge` / `needs-maintainer-review` / `rejected`) 및 PR 명령어 복사
 - **AI 2-모드**:
-  1. **MCP + Cloudflare Tunnel**: Bearer Token 인증 로컬 MCP 서버 + `cloudflared` 1-클릭 터널
-  2. **임베드 Antigravity CLI**: `antigravity` / `gemini` / Shell 터미널 내장 실행
+  - **MCP 서버(14종 도구) + Cloudflare Tunnel**: Bearer Token 인증 + `cloudflared` 1-클릭 터널
+  - **임베드 Antigravity CLI**: `antigravity` / `gemini` / Shell 터미널 내장 실행
+  - API 명세서: [docs/CODOCK_API_REFERENCE.md](docs/CODOCK_API_REFERENCE.md)
 
 ## 다운로드 (GitHub Actions)
-`Actions` 탭의 **Build Codock Studio** 워크플로우에서 OS별 빌드 결과물을 바로 다운로드할 수 있습니다.
-- `codock-Windows-x64` (`.exe` 설치형 / 포터블)
-- `codock-macOS-arm64` (`.dmg` / `.zip`)
+`Actions` 탭의 **Build Codock Studio** 워크플로우에서 OS/아키텍처별 빌드 결과물을 다운로드할 수 있습니다.
+- `codock-Windows-x64` (`.zip`)
+- `codock-macOS-arm64` (Apple Silicon `.dmg` / `.zip`)
+- `codock-macOS-x64` (Intel Mac `.dmg` / `.zip`)
 - `codock-Linux-x64` (`.AppImage` / `.tar.gz`)
 - `codock-web-bdm` (`codock.web.BDM`)
 
-## 로컬 개발
+## 로컬 개발 & 테스트
 ```bash
 npm install
 npm run start:electron   # Electron 데스크톱 실행
 npm run dev              # 웹 모드 실행
+npm run typecheck        # TypeScript 타입 검증
+npm test                 # 단위 테스트 실행 (Store PR 검증 · IR 트랜스파일러)
 ```

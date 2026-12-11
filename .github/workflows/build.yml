@@ -27,8 +27,8 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: npm install --no-audit --no-fund
 
-      - name: Typecheck & Build
-        run: npm run typecheck && npm run build
+      - name: Typecheck, Test & Build
+        run: npm run typecheck && npm test && npm run build
 
       - name: Package codock.web.BDM
         run: npm run pack:bdm

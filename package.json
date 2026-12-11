@@ -15,6 +15,7 @@
     "build": "npm run build:web && npm run build:electron",
     "start:electron": "npm run build && electron .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test": "npm run build:electron && node --test tests/*.test.mjs",
     "mcp": "node dist-electron/electron/mcp/mcpServer.js",
     "pack:bdm": "npm run build:web && node scripts/pack-self-bdm.mjs",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
