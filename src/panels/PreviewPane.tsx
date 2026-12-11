@@ -11,10 +11,19 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ project }) => {
   const [reloadKey, setReloadKey] = useState(0);
   const [logs, setLogs] = useState<string[]>([]);
 
-  const srcDoc = useMemo(
-    () => buildLivePreviewHtml(project.meta.id, project.meta.name, project.uiJson, project.tsCode),
-    [project.meta.id, project.meta.name, project.uiJson, project.tsCode, reloadKey]
-  );
+  const srcDoc = useMemo(() => {
+    let doc = buildLivePreviewHtml(project.meta.id, project.meta.name, project.uiJson, project.tsCode);
+    const customCss = project.customCss?.trim();
+    if (customCss) {
+      const safeCss = customCss.replace(/<\/style>/gi, '<\\/style>');
+      doc = doc.replace('</head>', `  <style data-codock-custom-css>\n${safeCss}\n  </style>\n</head>`);
+    }
+    const customHtml = project.customHtml?.trim();
+    if (customHtml) {
+      doc = doc.replace(/<body>[\s\S]*?<div id="__codock_toast"><\/div>/, () => `<body>\n${customHtml}\n<div id="__codock_toast"></div>`);
+    }
+    return doc;
+  }, [project.meta.id, project.meta.name, project.uiJson, project.tsCode, project.customHtml, project.customCss, reloadKey]);
 
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {

@@ -25,6 +25,11 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     dart: false,
   });
   const endRef = useRef<HTMLDivElement | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
 
   useEffect(() => {
     const cli = window.codockElectron?.cli;
@@ -32,6 +37,13 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     void cli.detectTools().then(setTools);
     return cli.onOutput((ev) => {
       setLines((prev) => [...prev.slice(-300), ev]);
+      if (
+        ev.sessionId === sessionIdRef.current &&
+        ((ev.stream === 'system' && ev.data.includes('[세션 종료:')) ||
+          (ev.stream === 'stderr' && ev.data.includes('CLI를 찾을 수 없습니다')))
+      ) {
+        setSessionId(null);
+      }
     });
   }, []);
 

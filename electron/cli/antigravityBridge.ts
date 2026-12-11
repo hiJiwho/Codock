@@ -26,10 +26,34 @@ function cleanAnsi(text: string): string {
   return text.replace(ANSI_REGEX, '').replace(/\r\n/g, '\n');
 }
 
+function buildAugmentedEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (process.platform !== 'win32') {
+    const home = os.homedir();
+    const extraDirs = [
+      '/opt/homebrew/bin',
+      '/opt/homebrew/sbin',
+      '/usr/local/bin',
+      path.join(home, '.antigravity', 'bin'),
+      path.join(home, '.local', 'bin'),
+      path.join(home, '.pub-cache', 'bin'),
+    ];
+    const current = (env.PATH || '').split(':').filter(Boolean);
+    const merged = [...current];
+    for (const dir of extraDirs) {
+      if (!merged.includes(dir)) {
+        merged.push(dir);
+      }
+    }
+    env.PATH = merged.join(':');
+  }
+  return env;
+}
+
 function commandExists(cmd: string): Promise<boolean> {
   const lookup = process.platform === 'win32' ? 'where' : 'which';
   return new Promise((resolve) => {
-    execFile(lookup, [cmd], { timeout: 2500 }, (err) => resolve(!err));
+    execFile(lookup, [cmd], { timeout: 2500, env: buildAugmentedEnv() }, (err) => resolve(!err));
   });
 }
 
@@ -37,19 +61,20 @@ function resolveAntigravityBinary(): string | null {
   const home = os.homedir();
   const isWin = process.platform === 'win32';
   const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const resBin = process.resourcesPath ? path.join(process.resourcesPath, 'bin') : '';
   const candidates = isWin
     ? [
-        path.join(process.resourcesPath || '', 'bin', 'antigravity.exe'),
-        path.join(process.resourcesPath || '', 'bin', 'antigravity.cmd'),
+        resBin ? path.join(resBin, 'antigravity.exe') : '',
+        resBin ? path.join(resBin, 'antigravity.cmd') : '',
         path.join(localAppData, 'Programs', 'Antigravity', 'bin', 'antigravity.cmd'),
         path.join(localAppData, 'Programs', 'Antigravity', 'Antigravity.exe'),
         path.join(home, '.antigravity', 'bin', 'antigravity.cmd'),
       ]
     : [
-        path.join(process.resourcesPath || '', 'bin', 'antigravity'),
+        resBin ? path.join(resBin, 'antigravity') : '',
         path.join(home, '.antigravity', 'bin', 'antigravity'),
-        '/usr/local/bin/antigravity',
         '/opt/homebrew/bin/antigravity',
+        '/usr/local/bin/antigravity',
       ];
   for (const c of candidates) {
     if (c && fs.existsSync(c)) return c;
@@ -101,7 +126,7 @@ export class AntigravityCliBridge {
         actualArgs = ['/K', 'chcp 65001 >nul'];
         useShell = false;
       } else {
-        actualCmd = process.env.SHELL || '/bin/bash';
+        actualCmd = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
         actualArgs = [];
         useShell = false;
       }
@@ -111,7 +136,7 @@ export class AntigravityCliBridge {
       command === 'shell'
         ? isWin
           ? 'cmd.exe (UTF-8)'
-          : process.env.SHELL || '/bin/bash'
+          : actualCmd
         : `${command} ${args.join(' ')}`.trim();
 
     this.emit(sessionId, 'system', `$ ${displayCmd}\n[작업 폴더: ${safeCwd}]\n`);
@@ -123,7 +148,7 @@ export class AntigravityCliBridge {
         shell: useShell,
         windowsHide: true,
         env: {
-          ...process.env,
+          ...buildAugmentedEnv(),
           FORCE_COLOR: '0',
           NO_COLOR: '1',
           LANG: 'ko_KR.UTF-8',
@@ -177,17 +202,30 @@ export class AntigravityCliBridge {
 
   sendInput(sessionId: string, input: string): void {
     const child = this.sessions.get(sessionId);
-    if (!child || !child.stdin || child.killed) {
+    if (!child || !child.stdin || child.killed || !child.stdin.writable) {
       this.emit(sessionId, 'stderr', '[실행 중인 세션이 없습니다. 먼저 Antigravity CLI 또는 Shell을 시작하세요.]\n');
       return;
     }
     const line = input.endsWith('\n') ? input : `${input}\n`;
-    child.stdin.write(line);
+    try {
+      child.stdin.write(line);
+    } catch (err) {
+      this.emit(
+        sessionId,
+        'stderr',
+        `입력 전송 실패: ${err instanceof Error ? err.message : String(err)}\n`
+      );
+    }
   }
 
   kill(sessionId: string): void {
     const child = this.sessions.get(sessionId);
     if (child) {
+      try {
+        child.stdin?.end();
+      } catch {
+        // ignore
+      }
       try {
         child.kill('SIGTERM');
       } catch {
@@ -200,6 +238,11 @@ export class AntigravityCliBridge {
 
   killAll(): void {
     for (const [id, child] of this.sessions.entries()) {
+      try {
+        child.stdin?.end();
+      } catch {
+        // ignore
+      }
       try {
         child.kill('SIGTERM');
       } catch {

@@ -25,18 +25,20 @@ function ensureBuilt() {
 }
 
 async function main() {
-  const [cmd = 'help', targetArg, ...rest] = process.argv.slice(2);
-  const targetDir = path.resolve(targetArg || process.cwd());
+  const [cmd = 'help', rawTargetArg, ...rawRest] = process.argv.slice(2);
+  const hasExplicitDir = Boolean(rawTargetArg && !rawTargetArg.startsWith('-'));
+  const targetDir = path.resolve(hasExplicitDir ? rawTargetArg : process.cwd());
+  const rest = hasExplicitDir ? rawRest : rawTargetArg ? [rawTargetArg, ...rawRest] : [];
 
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     console.log(`Codock CLI (Bo-dock Official Unified SDK)
 
 Commands:
-  codock init [dir]                        새 Codock 프로젝트(codock.project.json) 생성
-  codock pack-web [dir] [outDir]           *.web.BDM (tier: third) 패키징
-  codock pack-flutter [dir] [outDir]       *.flutter.BDM (tier: second, dart_eval) 패키징
-  codock pack-electron [dir] [platforms]   Windows/macOS/Linux Electron 앱 번들 익스포트
-  codock mcp [dir] [--tunnel] [--port N]   MCP 서버 (+ Cloudflare Tunnel) 단독 실행
+  codock init [dir]                                      새 Codock 프로젝트(codock.project.json) 생성
+  codock pack-web [dir] [outDir]                         *.web.BDM (tier: third) 패키징
+  codock pack-flutter [dir] [outDir]                     *.flutter.BDM (tier: second, dart_eval) 패키징
+  codock pack-electron [dir] [--platforms list] [outDir] Windows/macOS/Linux Electron 앱 번들 익스포트
+  codock mcp [dir] [--tunnel] [--port N]                 MCP 서버 (+ Cloudflare Tunnel) 단독 실행
 `);
     return;
   }
@@ -54,12 +56,14 @@ Commands:
   }
 
   const project = loadProjectFromDir(targetDir);
-  const outDir = path.resolve(rest[0] && !rest[0].startsWith('--') ? rest[0] : path.join(targetDir, 'dist-export'));
+  const positionalOut = rest.find((a) => !a.startsWith('-'));
+  const outDir = path.resolve(positionalOut || path.join(targetDir, 'dist-export'));
 
   if (cmd === 'pack-web') {
     const { exportWebBdm } = require(path.join(distElectron, 'exporters', 'webBdmExporter.js'));
     const res = await exportWebBdm(project, outDir);
     console.log(JSON.stringify(res, null, 2));
+    if (!res?.ok) process.exitCode = 1;
     return;
   }
 
@@ -67,24 +71,57 @@ Commands:
     const { exportFlutterBdm } = require(path.join(distElectron, 'exporters', 'flutterBdmExporter.js'));
     const res = await exportFlutterBdm(project, outDir);
     console.log(JSON.stringify(res, null, 2));
+    if (!res?.ok) process.exitCode = 1;
     return;
   }
 
   if (cmd === 'pack-electron') {
     const { exportElectronApp } = require(path.join(distElectron, 'exporters', 'electronExporter.js'));
-    const platArg = rest.find((a) => !a.startsWith('--')) || 'win32-x64,darwin-arm64,linux-x64';
+    const platFlagEq = rest.find((a) => a.startsWith('--platforms='));
+    const platFlagIdx = rest.indexOf('--platforms');
+    const autoDownloadRuntime = rest.includes('--download-runtime');
+    const outFlagIdx = rest.indexOf('--out');
+    let platArg = 'win32-x64,darwin-arm64,linux-x64';
+    if (platFlagEq) {
+      platArg = platFlagEq.slice('--platforms='.length);
+    } else if (platFlagIdx >= 0 && rest[platFlagIdx + 1] && !rest[platFlagIdx + 1].startsWith('-')) {
+      platArg = rest[platFlagIdx + 1];
+    } else {
+      const firstPositional = rest.find((a) => !a.startsWith('-'));
+      if (firstPositional) platArg = firstPositional;
+    }
+    const electronOutDir =
+      outFlagIdx >= 0 && rest[outFlagIdx + 1]
+        ? path.resolve(rest[outFlagIdx + 1])
+        : path.join(targetDir, 'dist-export');
     const platforms = platArg.split(',').map((s) => s.trim()).filter(Boolean);
-    const results = await exportElectronApp(project, platforms, path.join(targetDir, 'dist-export'));
+    const results = await exportElectronApp(project, platforms, electronOutDir, autoDownloadRuntime);
     console.log(JSON.stringify(results, null, 2));
+    if (Array.isArray(results) && results.some((r) => !r?.ok)) process.exitCode = 1;
     return;
   }
 
   if (cmd === 'mcp') {
     const withTunnel = rest.includes('--tunnel');
+    const portFlagEq = rest.find((a) => a.startsWith('--port='));
     const portIdx = rest.indexOf('--port');
-    const port = portIdx >= 0 && rest[portIdx + 1] ? Number(rest[portIdx + 1]) : 47821;
+    const rawPort = portFlagEq
+      ? portFlagEq.slice('--port='.length)
+      : portIdx >= 0 && rest[portIdx + 1]
+        ? rest[portIdx + 1]
+        : '47821';
+    const port = Number(rawPort);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      console.error(`[codock] 잘못된 포트 번호입니다: ${rawPort}`);
+      process.exit(1);
+    }
     const mcp = new CodockMcpServer();
     mcp.setCallbacks({ onLog: (m) => console.log(m) });
+    const shutdown = () => {
+      void mcp.stop().finally(() => process.exit(0));
+    };
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
     const status = await mcp.start(targetDir, withTunnel, port);
     console.log(JSON.stringify(status, null, 2));
     return;

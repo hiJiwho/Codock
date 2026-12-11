@@ -17,18 +17,34 @@ const TRY_CF_REGEX = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
  */
 export function resolveCloudflaredBinary(): { bin: string; bundled: boolean } {
   const exeName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
-  const candidates = [
+  const bundledCandidates = [
     process.env.CLOUDFLARED_BIN || '',
-    path.join(process.resourcesPath || '', 'bin', exeName),
+    process.resourcesPath ? path.join(process.resourcesPath, 'bin', exeName) : '',
     path.resolve(__dirname, '..', '..', '..', 'vendor', 'bin', exeName),
     path.resolve(process.cwd(), 'vendor', 'bin', exeName),
   ].filter(Boolean);
 
-  for (const c of candidates) {
+  for (const c of bundledCandidates) {
     if (fs.existsSync(c)) {
       return { bin: c, bundled: true };
     }
   }
+
+  // Fallback to common system install locations (macOS Apple Silicon + Intel Homebrew, Linux)
+  // because GUI Electron apps on macOS often lack Homebrew paths in process.env.PATH.
+  if (process.platform !== 'win32') {
+    const systemCandidates = [
+      '/opt/homebrew/bin/cloudflared',
+      '/usr/local/bin/cloudflared',
+      '/usr/bin/cloudflared',
+    ];
+    for (const c of systemCandidates) {
+      if (fs.existsSync(c)) {
+        return { bin: c, bundled: false };
+      }
+    }
+  }
+
   return { bin: 'cloudflared', bundled: false };
 }
 
@@ -64,9 +80,14 @@ export class CloudflareTunnelManager {
 
     return new Promise((resolve) => {
       let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
       const finish = () => {
         if (!settled) {
           settled = true;
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
           resolve(this.getState());
         }
       };
@@ -85,46 +106,72 @@ export class CloudflareTunnelManager {
       }
 
       this.proc = child;
+      let lastStderrLine = '';
 
-      const handleChunk = (buf: Buffer) => {
+      const handleChunk = (buf: Buffer, isStderr: boolean) => {
         const text = buf.toString('utf8');
+        if (isStderr) {
+          const lines = text
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+          if (lines.length > 0) {
+            lastStderrLine = lines[lines.length - 1];
+          }
+        }
         const match = text.match(TRY_CF_REGEX);
-        if (match && !this.url) {
+        if (match && !this.url && this.proc === child) {
           this.url = match[0];
           onLog?.(`[Tunnel] Cloudflare 터널 연결 완료: ${this.url}`);
           finish();
         }
       };
 
-      child.stdout?.on('data', handleChunk);
-      child.stderr?.on('data', handleChunk);
+      child.stdout?.on('data', (buf: Buffer) => handleChunk(buf, false));
+      child.stderr?.on('data', (buf: Buffer) => handleChunk(buf, true));
 
       child.on('error', (err: NodeJS.ErrnoException) => {
+        if (this.proc !== child && settled) return;
         if (err.code === 'ENOENT') {
           this.error =
-            'cloudflared 바이너리를 찾을 수 없습니다. (Release ZIP에 내장되어 있거나 PATH에 설치되어 있어야 합니다.)';
+            'cloudflared 바이너리를 찾을 수 없습니다. (Release 앱에 내장되어 있거나 Homebrew/PATH에 설치되어 있어야 합니다.)';
         } else {
           this.error = `cloudflared 오류: ${err.message}`;
         }
-        this.proc = null;
+        if (this.proc === child) {
+          this.proc = null;
+          this.url = null;
+        }
         onLog?.(`[Tunnel] ${this.error}`);
         finish();
       });
 
-      child.on('exit', (code) => {
+      child.on('exit', (code, signal) => {
         if (!settled && !this.url) {
-          this.error = `cloudflared가 URL 생성 전 종료되었습니다 (exit ${code ?? 'unknown'}).`;
+          const detail = lastStderrLine ? ` (${lastStderrLine})` : '';
+          this.error = `cloudflared가 URL 생성 전 종료되었습니다 (exit ${code ?? signal ?? 'unknown'})${detail}`;
           onLog?.(`[Tunnel] ${this.error}`);
         }
-        this.proc = null;
-        this.url = null;
+        if (this.proc === child) {
+          this.proc = null;
+          this.url = null;
+        }
         finish();
       });
 
-      setTimeout(() => {
+      timer = setTimeout(() => {
         if (!settled) {
           this.error = 'cloudflared URL 응답 대기 시간(15초) 초과 — 로컬 MCP URL을 사용하세요.';
           onLog?.(`[Tunnel] ${this.error}`);
+          if (this.proc === child) {
+            try {
+              child.kill('SIGTERM');
+            } catch {
+              // ignore
+            }
+            this.proc = null;
+            this.url = null;
+          }
           finish();
         }
       }, 15000);

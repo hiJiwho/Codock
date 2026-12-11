@@ -74,6 +74,10 @@ function createMainWindow(): void {
   });
 }
 
+function escapeHtmlTitle(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
   const previewDir = path.join(os.tmpdir(), 'codock-live-preview', project.meta.id || 'app');
   fs.mkdirSync(previewDir, { recursive: true });
@@ -86,8 +90,16 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
     tsCode: project.tsCode,
   });
 
-  fs.writeFileSync(path.join(previewDir, 'index.html'), html, 'utf8');
-  fs.writeFileSync(path.join(previewDir, 'styles.css'), css, 'utf8');
+  const trimmedCustomHtml = project.customHtml?.trim();
+  const finalHtml = trimmedCustomHtml
+    ? /^<!doctype\s+html|^<html[\s>]/i.test(trimmedCustomHtml)
+      ? trimmedCustomHtml
+      : `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtmlTitle(project.meta.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${trimmedCustomHtml}<script src="./app.js"></script></body></html>`
+    : html;
+  const finalCss = project.customCss?.trim() ? project.customCss : css;
+
+  fs.writeFileSync(path.join(previewDir, 'index.html'), finalHtml, 'utf8');
+  fs.writeFileSync(path.join(previewDir, 'styles.css'), finalCss, 'utf8');
   fs.writeFileSync(path.join(previewDir, 'app.js'), js, 'utf8');
 
   if (!previewWindow || previewWindow.isDestroyed()) {
@@ -117,12 +129,22 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
 
 function registerIpcHandlers(): void {
   mcpServer.setCallbacks({
-    onLog: (msg) => mainWindow?.webContents.send('mcp:log', msg),
-    onProjectMutated: (project) => mainWindow?.webContents.send('mcp:projectMutated', project),
+    onLog: (msg) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('mcp:log', msg);
+      }
+    },
+    onProjectMutated: (project) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('mcp:projectMutated', project);
+      }
+    },
   });
 
   cliBridge.setOutputHandler((ev) => {
-    mainWindow?.webContents.send('cli:output', ev);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('cli:output', ev);
+    }
   });
 
   // Native Preview Popup Window
@@ -237,9 +259,19 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+let isQuitting = false;
+
+app.on('before-quit', (event) => {
+  if (isQuitting) return;
+  isQuitting = true;
+  event.preventDefault();
   cliBridge.killAll();
-  void mcpServer.stop();
+  void mcpServer
+    .stop()
+    .catch(() => undefined)
+    .finally(() => {
+      app.quit();
+    });
 });
 
 app.on('window-all-closed', () => {

@@ -52,6 +52,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         setStatus(next);
         onNotify(next.tunnelUrl ? 'MCP + Cloudflare 터널 연결 완료' : '로컬 MCP 서버 시작 완료');
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus((prev) => ({ ...prev, lastError: msg }));
+      onNotify(`MCP 서버 오류: ${msg}`);
     } finally {
       setBusy(false);
     }
@@ -123,12 +127,13 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       </div>
 
       <div className="status-card">
-        <div className="panel-heading">연동 시 사용 가능한 MCP API (12종)</div>
+        <div className="panel-heading">연동 시 사용 가능한 MCP API (14종)</div>
         <div style={{ fontSize: 11, color: '#CBD5E1', lineHeight: 1.55 }}>
-          <code>get_project_info</code> · <code>list_components</code> · <code>read_ui_tree</code> ·{' '}
-          <code>update_ui_tree</code> · <code>read_widget_ui_tree</code> · <code>update_widget_ui_tree</code> ·{' '}
-          <code>read_code</code>(ts/dart/html/css) · <code>write_code</code> · <code>get_api_reference</code> ·{' '}
-          <code>validate_store_pr</code> · <code>export_bdm</code> · <code>export_electron</code>
+          <code>get_project_info</code> · <code>get_cloud_status</code> · <code>list_components</code> ·{' '}
+          <code>read_ui_tree</code> · <code>update_ui_tree</code> · <code>read_widget_ui_tree</code> ·{' '}
+          <code>update_widget_ui_tree</code> · <code>read_code</code>(ts/dart/html/css) · <code>write_code</code> ·{' '}
+          <code>update_manifest</code> · <code>get_api_reference</code> · <code>validate_store_pr</code> ·{' '}
+          <code>export_bdm</code> · <code>export_electron</code>
         </div>
       </div>
 

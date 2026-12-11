@@ -25,11 +25,17 @@ const manifest = {
   version: '0.1.0.0',
   tier: 'third',
   kind: 'web',
+  format: 'web.BDM',
   category: 'developer',
   description: 'Bo-dock Official Integrated SDK & Craft.js + TS Visual/Code Studio',
   author: 'hiJiwho',
+  developer: {
+    name: 'hiJiwho',
+    github: 'hiJiwho',
+  },
   entry: 'index.html',
-  permissions: ['storage', 'network'],
+  permissions: ['storage', 'theme', 'toast'],
+  modes: ['classroom', 'teacher', 'student'],
   minKernelVersion: '0.8.0.0',
 };
 

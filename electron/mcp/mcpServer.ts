@@ -62,8 +62,22 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
   const filePath = path.join(workspaceDir, PROJECT_FILE);
   if (fs.existsSync(filePath)) {
     const raw = fs.readFileSync(filePath, 'utf8');
-    const parsed = JSON.parse(raw) as StoredCodockProject;
-    return { ...parsed, workspaceDir };
+    const parsed = JSON.parse(raw) as Partial<StoredCodockProject>;
+    const defaults = createDefaultProject(workspaceDir);
+    return {
+      ...defaults,
+      ...parsed,
+      meta: {
+        ...defaults.meta,
+        ...(parsed.meta || {}),
+      },
+      // Explicitly preserve optional project fields when present
+      ...(parsed.widgetUiJson !== undefined ? { widgetUiJson: parsed.widgetUiJson } : {}),
+      ...(parsed.customHtml !== undefined ? { customHtml: parsed.customHtml } : {}),
+      ...(parsed.customCss !== undefined ? { customCss: parsed.customCss } : {}),
+      ...(parsed.npmDependencies !== undefined ? { npmDependencies: parsed.npmDependencies } : {}),
+      workspaceDir,
+    };
   }
   return createDefaultProject(workspaceDir);
 }
@@ -71,9 +85,25 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
 export function saveProjectToDir(workspaceDir: string, project: StoredCodockProject): string {
   fs.mkdirSync(workspaceDir, { recursive: true });
   const filePath = path.join(workspaceDir, PROJECT_FILE);
-  const toSave = { ...project, workspaceDir: undefined };
+  const { workspaceDir: _omitWorkspaceDir, ...toSave } = project;
+  void _omitWorkspaceDir;
   fs.writeFileSync(filePath, JSON.stringify(toSave, null, 2), 'utf8');
   return filePath;
+}
+
+function resolveApiReferencePath(): string | null {
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'docs', 'CODOCK_API_REFERENCE.md') : '',
+    process.resourcesPath ? path.join(process.resourcesPath, 'CODOCK_API_REFERENCE.md') : '',
+    path.resolve(__dirname, '..', '..', '..', 'docs', 'CODOCK_API_REFERENCE.md'),
+    path.resolve(__dirname, '..', '..', 'docs', 'CODOCK_API_REFERENCE.md'),
+    path.resolve(process.cwd(), 'docs', 'CODOCK_API_REFERENCE.md'),
+  ].filter(Boolean);
+
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return null;
 }
 
 const MCP_TOOLS = [
@@ -191,6 +221,11 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'get_cloud_status',
+    description: '현재 Codock MCP 서버, Cloudflare 터널 연결 상태 및 활성 워크스페이스 정보를 반환합니다.',
+    inputSchema: { type: 'object', properties: {} },
+  },
 ];
 
 /**
@@ -240,10 +275,18 @@ export class CodockMcpServer {
       void this.handleHttp(req, res);
     });
 
-    await new Promise<void>((resolve, reject) => {
-      this.server!.once('error', reject);
-      this.server!.listen(preferredPort, '127.0.0.1', () => resolve());
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        this.server!.once('error', reject);
+        this.server!.listen(preferredPort, '127.0.0.1', () => resolve());
+      });
+    } catch (err) {
+      this.server = null;
+      this.port = null;
+      this.lastError = `MCP 서버 시작 실패: ${err instanceof Error ? err.message : String(err)}`;
+      this.onLog?.(`[MCP] ${this.lastError}`);
+      throw err;
+    }
 
     const addr = this.server.address() as AddressInfo;
     this.port = addr.port;
@@ -259,9 +302,15 @@ export class CodockMcpServer {
   async stop(): Promise<McpServerStatus> {
     this.tunnel.stop(this.onLog);
     if (this.server) {
-      await new Promise<void>((resolve) => this.server!.close(() => resolve()));
+      const srv = this.server;
       this.server = null;
       this.port = null;
+      await new Promise<void>((resolve) => {
+        srv.close(() => resolve());
+        if (typeof srv.closeAllConnections === 'function') {
+          srv.closeAllConnections();
+        }
+      });
       this.onLog?.('[MCP] 로컬 서버를 종료했습니다.');
     }
     return this.getStatus();
@@ -278,13 +327,20 @@ export class CodockMcpServer {
       return;
     }
 
-    if (req.url === '/health' && req.method === 'GET') {
+    let pathname = '/';
+    try {
+      pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+    } catch {
+      pathname = req.url || '/';
+    }
+
+    if (pathname === '/health' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, service: 'codock-mcp', version: '0.1.0' }));
       return;
     }
 
-    if (req.url !== '/mcp') {
+    if (pathname !== '/mcp') {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Not Found' }));
       return;
@@ -442,11 +498,24 @@ export class CodockMcpServer {
       }
 
       case 'get_api_reference': {
-        const refPath = path.resolve(__dirname, '..', '..', '..', 'docs', 'CODOCK_API_REFERENCE.md');
-        if (fs.existsSync(refPath)) {
+        const refPath = resolveApiReferencePath();
+        if (refPath) {
           return wrap(fs.readFileSync(refPath, 'utf8'));
         }
         return wrap('CODOCK_API_REFERENCE.md 파일을 찾을 수 없습니다.');
+      }
+
+      case 'get_cloud_status': {
+        const st = this.getStatus();
+        return wrap({
+          running: st.running,
+          port: st.port,
+          localUrl: st.localUrl,
+          tunnelUrl: st.tunnelUrl,
+          tunnelRunning: st.tunnelRunning,
+          workspaceDir: st.workspaceDir,
+          lastError: st.lastError ?? null,
+        });
       }
 
       case 'validate_store_pr': {
@@ -512,6 +581,11 @@ if (require.main === module) {
 
   const mcp = new CodockMcpServer();
   mcp.setCallbacks({ onLog: (msg) => console.log(msg) });
+  const shutdown = () => {
+    void mcp.stop().finally(() => process.exit(0));
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
   void mcp.start(workspaceDir, withTunnel, port).then((status) => {
     console.log('\n=== Codock MCP Server Ready ===');
     console.log(JSON.stringify(status, null, 2));
