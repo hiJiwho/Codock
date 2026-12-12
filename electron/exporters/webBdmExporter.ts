@@ -41,24 +41,43 @@ export interface ExporterResult {
   warnings?: string[];
 }
 
+function escapeHtmlTitle(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 export async function exportWebBdm(
   project: ExporterProjectInput,
   outDir: string
 ): Promise<ExporterResult> {
+  const missingFields: string[] = [];
+  if (!project.meta.id?.trim()) missingFields.push('id');
+  if (!project.meta.name?.trim()) missingFields.push('name');
+  if (!project.meta.version?.trim()) missingFields.push('version');
+  if (!project.meta.description?.trim()) missingFields.push('description');
+  if (!project.meta.author?.trim()) missingFields.push('author');
+  if (!project.meta.category?.trim()) missingFields.push('category');
+  if (missingFields.length > 0) {
+    return {
+      ok: false,
+      target: 'web-bdm',
+      message: `BDM 필수 메타데이터 누락: ${missingFields.join(', ')}`,
+    };
+  }
+
   const permissions = inferPermissionsFromCode(project.tsCode);
   const hasCustomWidget = Boolean(project.meta.widgetEnabled && project.widgetUiJson?.trim());
   const manifest: BodockModuleManifest = {
     schemaVersion: 3,
-    id: project.meta.id,
-    name: project.meta.name,
-    version: project.meta.version,
+    id: project.meta.id.trim(),
+    name: project.meta.name.trim(),
+    version: project.meta.version.trim(),
     tier: 'third',
     kind: 'web',
     format: 'web.BDM',
-    category: project.meta.category || 'tools',
-    description: project.meta.description || 'Built with Codock Studio',
-    author: project.meta.author || 'Codock User',
-    developer: { name: project.meta.author || 'Codock User' },
+    category: project.meta.category.trim(),
+    description: project.meta.description.trim(),
+    author: project.meta.author.trim(),
+    developer: { name: project.meta.author.trim() },
     entry: 'index.html',
     permissions,
     modes: ['classroom', 'teacher', 'student'],
@@ -97,8 +116,11 @@ export async function exportWebBdm(
     tsCode: project.tsCode,
   });
 
-  const finalHtml = project.customHtml?.trim()
-    ? `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${project.meta.name}</title><link rel="stylesheet" href="./styles.css" /></head><body>${project.customHtml}<script src="./app.js"></script></body></html>`
+  const trimmedCustomHtml = project.customHtml?.trim();
+  const finalHtml = trimmedCustomHtml
+    ? /^<!doctype\s+html|^<html[\s>]/i.test(trimmedCustomHtml)
+      ? trimmedCustomHtml
+      : `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtmlTitle(manifest.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${trimmedCustomHtml}<script src="./app.js"></script></body></html>`
     : html;
   const finalCss = project.customCss?.trim() ? project.customCss : css;
 
@@ -110,18 +132,23 @@ export async function exportWebBdm(
 
   if (hasCustomWidget && project.widgetUiJson) {
     const widgetBundle = buildWebBundleFiles({
-      id: `${project.meta.id}-widget`,
-      name: `${project.meta.name} Widget`,
+      id: `${manifest.id}-widget`,
+      name: `${manifest.name} Widget`,
       projectKind: 'bodock-web',
       uiJson: project.widgetUiJson,
       tsCode: project.tsCode,
     });
-    zip.file('widget.html', widgetBundle.html);
+    const widgetHtml = widgetBundle.html.replace(
+      'href="./styles.css"',
+      'href="./widget.css"'
+    );
+    zip.file('widget.html', widgetHtml);
+    zip.file('widget.css', widgetBundle.css);
   }
 
   const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
   fs.mkdirSync(outDir, { recursive: true });
-  const filePath = path.join(outDir, `${project.meta.id}.web.BDM`);
+  const filePath = path.join(outDir, `${manifest.id}.web.BDM`);
   fs.writeFileSync(filePath, buf);
 
   const sha256 = crypto.createHash('sha256').update(buf).digest('hex');

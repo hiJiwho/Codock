@@ -34,11 +34,21 @@ function resolveSafeWorkspaceDir(dir?: string): string {
   return resolved;
 }
 
+function sanitizeProjectId(raw?: string): string {
+  const cleaned = (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '-')
+    .replace(/^\.+/, '')
+    .replace(/\.{2,}/g, '-');
+  return cleaned || 'codock-app';
+}
+
 function getDefaultOutDir(project: StoredCodockProject): string {
   if (project.workspaceDir && project.workspaceDir !== '.') {
     return path.join(project.workspaceDir, 'dist-export');
   }
-  return path.join(os.homedir(), 'CodockExports', project.meta.id || 'codock-app');
+  return path.join(os.homedir(), 'CodockExports', sanitizeProjectId(project.meta.id));
 }
 
 function createMainWindow(): void {
@@ -79,7 +89,7 @@ function escapeHtmlTitle(s: string): string {
 }
 
 function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
-  const previewDir = path.join(os.tmpdir(), 'codock-live-preview', project.meta.id || 'app');
+  const previewDir = path.join(os.tmpdir(), 'codock-live-preview', sanitizeProjectId(project.meta.id));
   fs.mkdirSync(previewDir, { recursive: true });
 
   const { html, css, js } = buildWebBundleFiles({

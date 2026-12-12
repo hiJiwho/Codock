@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Blocks,
+  CheckCircle2,
   Code2,
   Columns2,
+  Command,
   Download,
   FolderOpen,
   Home,
@@ -12,6 +15,7 @@ import {
   Play,
   Radio,
   Save,
+  Search,
   Settings,
   Terminal,
 } from 'lucide-react';
@@ -99,7 +103,20 @@ export const App: React.FC = () => {
   const [aiTab, setAiTab] = useState<'mcp' | 'antigravity'>('mcp');
   const [showExport, setShowExport] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+
+  const missingMetaFields = useMemo(() => {
+    const missing: string[] = [];
+    if (!project.meta.id?.trim()) missing.push('id');
+    if (!project.meta.name?.trim()) missing.push('name');
+    if (!project.meta.version?.trim()) missing.push('version');
+    if (!project.meta.description?.trim()) missing.push('description');
+    if (!project.meta.author?.trim()) missing.push('author');
+    if (!project.meta.category?.trim()) missing.push('category');
+    return missing;
+  }, [project.meta]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -124,6 +141,41 @@ export const App: React.FC = () => {
       notify('외부 MCP AI가 프로젝트를 업데이트했습니다.');
     });
   }, [notify]);
+
+  // Global IDE keyboard shortcuts
+  useEffect(() => {
+    if (screen !== 'studio') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 'k') {
+        e.preventDefault();
+        setPaletteQuery('');
+        setShowPalette((v) => !v);
+      } else if (key === '1') {
+        e.preventDefault();
+        setMode('visual');
+      } else if (key === '2') {
+        e.preventDefault();
+        setMode('blocks');
+      } else if (key === '3') {
+        e.preventDefault();
+        setMode('code');
+      } else if (key === '4') {
+        e.preventDefault();
+        setMode('split');
+      } else if (key === 'b') {
+        e.preventDefault();
+        setAiDockOpen((v) => !v);
+      } else if (key === 'e') {
+        e.preventDefault();
+        setShowExport(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [screen]);
 
   const handleCreateProject = (opts: {
     name: string;
@@ -393,6 +445,80 @@ export const App: React.FC = () => {
       </header>
 
       <div className="studio-body">
+        <aside className="ide-activity-bar" aria-label="IDE Activity Bar">
+          <div className="ide-activity-group">
+            <button
+              type="button"
+              className={`ide-activity-btn ${mode === 'visual' ? 'active' : ''}`}
+              onClick={() => setMode('visual')}
+              title="UI 설계 (⌘1)"
+            >
+              <Layout size={18} />
+            </button>
+            <button
+              type="button"
+              className={`ide-activity-btn ${mode === 'blocks' ? 'active' : ''}`}
+              onClick={() => setMode('blocks')}
+              title="블록 코딩 (⌘2)"
+            >
+              <Blocks size={18} />
+            </button>
+            <button
+              type="button"
+              className={`ide-activity-btn ${mode === 'code' ? 'active' : ''}`}
+              onClick={() => setMode('code')}
+              title="코드 에디터 (⌘3)"
+            >
+              <Code2 size={18} />
+            </button>
+            <button
+              type="button"
+              className={`ide-activity-btn ${mode === 'split' ? 'active' : ''}`}
+              onClick={() => setMode('split')}
+              title="분할 뷰 (⌘4)"
+            >
+              <Columns2 size={18} />
+            </button>
+          </div>
+          <div className="ide-activity-group">
+            <button
+              type="button"
+              className="ide-activity-btn"
+              onClick={() => {
+                setPaletteQuery('');
+                setShowPalette(true);
+              }}
+              title="커맨드 팔레트 (⌘K)"
+            >
+              <Command size={18} />
+            </button>
+            <button
+              type="button"
+              className={`ide-activity-btn ${aiDockOpen ? 'active' : ''}`}
+              onClick={() => setAiDockOpen((v) => !v)}
+              title="AI · MCP 패널 토글 (⌘B)"
+            >
+              <Terminal size={18} />
+            </button>
+            <button
+              type="button"
+              className="ide-activity-btn"
+              onClick={() => setShowExport(true)}
+              title="Export / BDM 패키징"
+            >
+              <Download size={18} />
+            </button>
+            <button
+              type="button"
+              className="ide-activity-btn"
+              onClick={() => setShowSettings(true)}
+              title="프로젝트 / 매니페스트 설정"
+            >
+              <Settings size={18} />
+            </button>
+          </div>
+        </aside>
+
         <main className="studio-main">
           <div className="workspace-pane">
             {mode === 'visual' && (
@@ -517,6 +643,99 @@ export const App: React.FC = () => {
           onNotify={notify}
         />
       )}
+
+      {showPalette && (
+        <div className="ide-palette-backdrop" onClick={() => setShowPalette(false)}>
+          <div className="ide-palette-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="ide-palette-input-row">
+              <Search size={15} color="#64748B" />
+              <input
+                autoFocus
+                className="ide-palette-input"
+                placeholder="명령 검색... (예: 저장, 실행, Export, 코드, 블록, 설정)"
+                value={paletteQuery}
+                onChange={(e) => setPaletteQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setShowPalette(false);
+                }}
+              />
+              <kbd className="ide-kbd">ESC</kbd>
+            </div>
+            <div className="ide-palette-list">
+              {[
+                { label: 'UI 설계 모드로 전환', shortcut: '⌘1', run: () => setMode('visual') },
+                { label: '블록 코딩 모드로 전환', shortcut: '⌘2', run: () => setMode('blocks') },
+                { label: '코드 에디터(Monaco)로 전환', shortcut: '⌘3', run: () => setMode('code') },
+                { label: 'UI + 코드 분할 뷰', shortcut: '⌘4', run: () => setMode('split') },
+                { label: '프로젝트 저장', shortcut: '⌘S', run: () => void handleSave() },
+                { label: '앱 실행 (라이브 팝업)', shortcut: '⌘R', run: () => void handleRunPopup() },
+                { label: 'BDM / Electron Export 열기', shortcut: '⌘E', run: () => setShowExport(true) },
+                { label: '프로젝트 · 매니페스트 설정', shortcut: '⌘,', run: () => setShowSettings(true) },
+                { label: 'AI · MCP / Antigravity 패널 토글', shortcut: '⌘B', run: () => setAiDockOpen((v) => !v) },
+                { label: '홈 화면으로 이동', shortcut: '', run: () => setScreen('home') },
+              ]
+                .filter((cmd) =>
+                  cmd.label.toLowerCase().includes(paletteQuery.trim().toLowerCase())
+                )
+                .map((cmd) => (
+                  <button
+                    key={cmd.label}
+                    type="button"
+                    className="ide-palette-item"
+                    onClick={() => {
+                      cmd.run();
+                      setShowPalette(false);
+                    }}
+                  >
+                    <span>{cmd.label}</span>
+                    {cmd.shortcut && <kbd className="ide-kbd">{cmd.shortcut}</kbd>}
+                  </button>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <footer className="ide-status-bar">
+        <div className="ide-status-left">
+          <span className="ide-status-badge">{kindLabel}</span>
+          <span className="ide-status-item">
+            {project.meta.id || 'no-id'}@{project.meta.version || '0.0.0'}
+          </span>
+          <button
+            type="button"
+            className={`ide-status-btn ${missingMetaFields.length > 0 ? 'warn' : 'ok'}`}
+            onClick={() => setShowSettings(true)}
+            title="클릭하여 매니페스트 필수 항목 편집"
+          >
+            {missingMetaFields.length > 0 ? (
+              <>
+                <AlertTriangle size={12} /> BDM 필수 누락: {missingMetaFields.join(', ')}
+              </>
+            ) : (
+              <>
+                <CheckCircle2 size={12} /> BDM 매니페스트 정상
+              </>
+            )}
+          </button>
+        </div>
+        <div className="ide-status-right">
+          <span className="ide-status-item">UI 컴포넌트 {compIds.length}개</span>
+          <span className="ide-status-item">
+            위젯 {project.meta.widgetEnabled ? `${project.meta.defaultSpanX}×${project.meta.defaultSpanY}` : 'OFF'}
+          </span>
+          <button
+            type="button"
+            className="ide-status-btn"
+            onClick={() => {
+              setPaletteQuery('');
+              setShowPalette(true);
+            }}
+          >
+            <Command size={11} /> K 커맨드 팔레트
+          </button>
+        </div>
+      </footer>
 
       {toast && <div className="toast-bar">{toast}</div>}
     </div>

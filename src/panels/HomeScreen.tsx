@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  BellRing,
   Blocks,
+  CalendarDays,
   Code2,
   FileText,
   FolderOpen,
@@ -623,6 +625,271 @@ codock.ui.onClick('btn_write_file', async (): Promise<void> => {
 });
 `;
 
+const MONTHLY_MEAL_UI_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { title: '월간 급식 & 알레르기 19종', padding: 20, gap: 12, background: '#0F172A' },
+    displayName: 'PageContainer',
+    nodes: ['node_mm_card'],
+    linkedNodes: {},
+  },
+  node_mm_card: {
+    type: { resolvedName: 'CardBox' },
+    isCanvas: true,
+    props: { compId: 'card_monthly_meal', title: 'Boardest 급식 · 법정 알레르기 19종 필터', padding: 16, radius: 14 },
+    displayName: 'CardBox',
+    parent: 'ROOT',
+    nodes: ['node_mm_title', 'node_mm_allergy', 'node_mm_btn', 'node_mm_result'],
+    linkedNodes: {},
+  },
+  node_mm_title: {
+    type: { resolvedName: 'TextNode' },
+    isCanvas: false,
+    props: { compId: 'txt_mm_title', text: '월간 급식 & 알레르기 알리미', fontSize: 20, bold: true, color: '#F8FAFC', align: 'left' },
+    displayName: 'TextNode',
+    parent: 'node_mm_card',
+    nodes: [],
+    linkedNodes: {},
+  },
+  node_mm_allergy: {
+    type: { resolvedName: 'TextNode' },
+    isCanvas: false,
+    props: { compId: 'txt_allergy_tags', text: '알레르기 19종: 1.난류 2.우유 3.메밀 4.땅콩 5.대두 6.밀 7.고등어 8.게 9.새우 10.돼지고기 11.복숭아 12.토마토 13.아황산류 14.호두 15.닭고기 16.쇠고기 17.오징어 18.조개류 19.잣', fontSize: 12, bold: false, color: '#94A3B8', align: 'left' },
+    displayName: 'TextNode',
+    parent: 'node_mm_card',
+    nodes: [],
+    linkedNodes: {},
+  },
+  node_mm_btn: {
+    type: { resolvedName: 'ButtonNode' },
+    isCanvas: false,
+    props: { compId: 'btn_load_month_meal', label: '오늘·내일 급식 & 알레르기 확인', variant: 'primary' },
+    displayName: 'ButtonNode',
+    parent: 'node_mm_card',
+    nodes: [],
+    linkedNodes: {},
+  },
+  node_mm_result: {
+    type: { resolvedName: 'TextNode' },
+    isCanvas: false,
+    props: { compId: 'txt_mm_result', text: '버튼을 눌러 급식 식단과 알레르기 번호를 확인하세요.', fontSize: 14, bold: false, color: '#CBD5E1', align: 'left' },
+    displayName: 'TextNode',
+    parent: 'node_mm_card',
+    nodes: [],
+    linkedNodes: {},
+  },
+});
+
+const MONTHLY_MEAL_WIDGET_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { title: '급식 알레르기 위젯', padding: 12, gap: 6, background: '#0F172A' },
+    displayName: 'PageContainer',
+    nodes: ['node_mm_wcard'],
+    linkedNodes: {},
+  },
+  node_mm_wcard: {
+    type: { resolvedName: 'CardBox' },
+    isCanvas: true,
+    props: { compId: 'widget_mm_card', title: '오늘의 급식 · 알레르기', padding: 12, radius: 14 },
+    displayName: 'CardBox',
+    parent: 'ROOT',
+    nodes: ['node_mm_wtext'],
+    linkedNodes: {},
+  },
+  node_mm_wtext: {
+    type: { resolvedName: 'TextNode' },
+    isCanvas: false,
+    props: { compId: 'txt_mm_result', text: '식단 불러오는 중...', fontSize: 13, bold: false, color: '#E2E8F0', align: 'left' },
+    displayName: 'TextNode',
+    parent: 'node_mm_wcard',
+    nodes: [],
+    linkedNodes: {},
+  },
+});
+
+const MONTHLY_MEAL_TS = `// Boardest 스타일 월간 급식 & 법정 알레르기 19종 알리미 (Bo-dock Web 모듈 + 홈 위젯)
+const ALLERGY_19: Record<number, string> = {
+  1: '난류', 2: '우유', 3: '메밀', 4: '땅콩', 5: '대두', 6: '밀',
+  7: '고등어', 8: '게', 9: '새우', 10: '돼지고기', 11: '복숭아', 12: '토마토',
+  13: '아황산류', 14: '호두', 15: '닭고기', 16: '쇠고기', 17: '오징어', 18: '조개류', 19: '잣',
+};
+
+function formatYmd(offsetDays = 0): string {
+  const d = new Date(Date.now() + offsetDays * 86400000);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return \`\${y}\${m}\${day}\`;
+}
+
+function parseAllergySummary(dishes: string[]): string {
+  const found = new Set<string>();
+  for (const dish of dishes) {
+    const matches = dish.match(/\\d+/g) || [];
+    for (const numStr of matches) {
+      const n = Number(numStr);
+      if (ALLERGY_19[n]) found.add(\`\${n}.\${ALLERGY_19[n]}\`);
+    }
+  }
+  return found.size > 0 ? Array.from(found).join(', ') : '표시된 알레르기 없음';
+}
+
+async function loadMealsWithAllergy(): Promise<void> {
+  codock.ui.setText('txt_mm_result', 'NEIS 급식 정보를 불러오는 중...');
+  try {
+    const today = await codock.neis.getMeal(formatYmd(0));
+    const dishes = today?.dishes ?? [];
+    if (dishes.length === 0) {
+      codock.ui.setText('txt_mm_result', '오늘 등록된 급식 정보가 없습니다.');
+      return;
+    }
+    const allergyLine = parseAllergySummary(dishes);
+    codock.ui.setText(
+      'txt_mm_result',
+      \`[오늘 급식]\\n\${dishes.join(' · ')}\\n\\n[포함 알레르기]\\n\${allergyLine}\`
+    );
+    codock.toast('급식 및 알레르기 19종 분석 완료', 'info');
+  } catch (err) {
+    codock.ui.setText('txt_mm_result', '조회 실패: ' + String(err));
+  }
+}
+
+codock.ui.onClick('btn_load_month_meal', () => {
+  void loadMealsWithAllergy();
+});
+
+void loadMealsWithAllergy();
+`;
+
+const CLASS_NOTICE_UI_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { title: '교실 알림 & 급식 호출 보드', padding: 20, gap: 12, background: '#0F172A' },
+    displayName: 'PageContainer',
+    nodes: ['node_cn_card'],
+    linkedNodes: {},
+  },
+  node_cn_card: {
+    type: { resolvedName: 'CardBox' },
+    isCanvas: true,
+    props: { compId: 'card_class_notice', title: 'Boardest 교실 알림 · 급식 호출 보드', padding: 16, radius: 14 },
+    displayName: 'CardBox',
+    parent: 'ROOT',
+    nodes: ['node_cn_title', 'node_cn_input', 'node_cn_btn_save', 'node_cn_btn_mealcall', 'node_cn_banner'],
+    linkedNodes: {},
+  },
+  node_cn_title: {
+    type: { resolvedName: 'TextNode' },
+    isCanvas: false,
+    props: { compId: 'txt_cn_title', text: '학급 공지 & 급식 호출', fontSize: 20, bold: true, color: '#F8FAFC', align: 'left' },
+    displayName: 'TextNode',
+    parent: 'node_cn_card',
+    nodes: [],
+    linkedNodes: {},
+  },
+  node_cn_input: {
+    type: { resolvedName: 'InputNode' },
+    isCanvas: false,
+    props: { compId: 'input_notice_msg', placeholder: '교실 칠판에 띄울 공지나 알림을 입력하세요...', value: '' },
+    displayName: 'InputNode',
+    parent: 'node_cn_card',
+    nodes: [],
+    linkedNodes: {},
+  },
+  node_cn_btn_save: {
+    type: { resolvedName: 'ButtonNode' },
+    isCanvas: false,
+    props: { compId: 'btn_post_notice', label: '공지 게시 & 위젯 반영', variant: 'primary' },
+    displayName: 'ButtonNode',
+    parent: 'node_cn_card',
+    nodes: [],
+    linkedNodes: {},
+  },
+  node_cn_btn_mealcall: {
+    type: { resolvedName: 'ButtonNode' },
+    isCanvas: false,
+    props: { compId: 'btn_meal_call', label: '급식 이동 호출 알림 띄우기', variant: 'secondary' },
+    displayName: 'ButtonNode',
+    parent: 'node_cn_card',
+    nodes: [],
+    linkedNodes: {},
+  },
+  node_cn_banner: {
+    type: { resolvedName: 'TextNode' },
+    isCanvas: false,
+    props: { compId: 'txt_notice_banner', text: '현재 등록된 학급 공지가 없습니다.', fontSize: 15, bold: true, color: '#38BDF8', align: 'left' },
+    displayName: 'TextNode',
+    parent: 'node_cn_card',
+    nodes: [],
+    linkedNodes: {},
+  },
+});
+
+const CLASS_NOTICE_WIDGET_JSON = JSON.stringify({
+  ROOT: {
+    type: { resolvedName: 'PageContainer' },
+    isCanvas: true,
+    props: { title: '학급 공지 위젯', padding: 12, gap: 6, background: '#0F172A' },
+    displayName: 'PageContainer',
+    nodes: ['node_cn_wcard'],
+    linkedNodes: {},
+  },
+  node_cn_wcard: {
+    type: { resolvedName: 'CardBox' },
+    isCanvas: true,
+    props: { compId: 'widget_notice_card', title: '우리 반 알림', padding: 12, radius: 14 },
+    displayName: 'CardBox',
+    parent: 'ROOT',
+    nodes: ['node_cn_wtext'],
+    linkedNodes: {},
+  },
+  node_cn_wtext: {
+    type: { resolvedName: 'TextNode' },
+    isCanvas: false,
+    props: { compId: 'txt_notice_banner', text: '등록된 공지가 없습니다.', fontSize: 14, bold: true, color: '#38BDF8', align: 'left' },
+    displayName: 'TextNode',
+    parent: 'node_cn_wcard',
+    nodes: [],
+    linkedNodes: {},
+  },
+});
+
+const CLASS_NOTICE_TS = `// Boardest 스타일 교실 알림 & 급식 호출 보드 (Bo-dock Web 모듈 + 홈 위젯)
+const STORAGE_KEY = 'boardest_class_notice_v1';
+
+async function restoreNotice(): Promise<void> {
+  const saved = await codock.storage.get(STORAGE_KEY);
+  if (saved) {
+    codock.ui.setText('txt_notice_banner', String(saved));
+  }
+}
+
+codock.ui.onClick('btn_post_notice', async () => {
+  const msg = (codock.ui.getValue('input_notice_msg') || '').trim();
+  if (!msg) {
+    codock.toast('공지 내용을 입력해 주세요.', 'warn');
+    return;
+  }
+  const stamped = \`[공지] \${msg}\`;
+  await codock.storage.set(STORAGE_KEY, stamped);
+  codock.ui.setText('txt_notice_banner', stamped);
+  codock.toast('학급 공지가 게시되었습니다.', 'info');
+});
+
+codock.ui.onClick('btn_meal_call', async () => {
+  const callText = '🍱 급식 시간입니다! 손을 씻고 질서 있게 이동해 주세요.';
+  await codock.storage.set(STORAGE_KEY, callText);
+  codock.ui.setText('txt_notice_banner', callText);
+  codock.toast('급식 호출 알림을 발송했습니다!', 'info');
+});
+
+void restoreNotice();
+`;
+
 export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode }> = [
   {
     id: 'meal-notifier',
@@ -684,6 +951,46 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
     tsCode: LOCAL_MEMO_TS,
     dartCode: '',
     npmDependencies: { dayjs: '^1.11.0' },
+  },
+  {
+    id: 'monthly-meal-allergy',
+    name: '월간 급식 · 알레르기 19종',
+    badge: 'Boardest 프리셋 · NEIS + 위젯',
+    desc: '법정 알레르기 19종 자동 분석과 홈 위젯 프리셋을 포함한 급식 알리미입니다.',
+    kind: 'bodock-web',
+    coding: 'typescript',
+    icon: <CalendarDays size={20} color="#F59E0B" />,
+    meta: {
+      description: 'NEIS 급식 식단과 법정 알레르기 19종을 자동 분석하는 Bo-dock 웹 모듈',
+      category: 'classroom',
+      widgetEnabled: true,
+      defaultSpanX: 2,
+      defaultSpanY: 2,
+    },
+    uiJson: MONTHLY_MEAL_UI_JSON,
+    widgetUiJson: MONTHLY_MEAL_WIDGET_JSON,
+    tsCode: MONTHLY_MEAL_TS,
+    dartCode: '',
+  },
+  {
+    id: 'class-notice-board',
+    name: '교실 알림 · 급식 호출 보드',
+    badge: 'Boardest 프리셋 · 공지 + 위젯',
+    desc: '교실 칠판 공지 게시, 급식 이동 호출 알림, 홈 위젯 동기화를 지원합니다.',
+    kind: 'bodock-web',
+    coding: 'typescript',
+    icon: <BellRing size={20} color="#EC4899" />,
+    meta: {
+      description: '학급 공지 게시와 급식 이동 호출 알림을 제공하는 Bo-dock 웹 모듈',
+      category: 'classroom',
+      widgetEnabled: true,
+      defaultSpanX: 3,
+      defaultSpanY: 2,
+    },
+    uiJson: CLASS_NOTICE_UI_JSON,
+    widgetUiJson: CLASS_NOTICE_WIDGET_JSON,
+    tsCode: CLASS_NOTICE_TS,
+    dartCode: '',
   },
 ];
 
