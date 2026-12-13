@@ -139,6 +139,35 @@ export function tierToKind(tier: BodockTier): BodockModKind {
   }
 }
 
+/**
+ * Resolves a Bo-dock v2.0 canonical Web URL from module id (`<type>.<org>.<mod>`) & tier:
+ * - system: `https://<mod>.sys.mod.bodock.753210.xyz`
+ * - first:  `https://<mod>.basic.<role>.mod.bodock.753210.xyz`
+ * - second/third: `https://<type>.mod.bodock.753210.xyz/<org>/<mod>`
+ */
+export function resolveBodockWebModuleUrl(
+  id: string,
+  tier: BodockTier,
+  role: 'class' | 'teacher' | 'student' | 'all' = 'class'
+): string {
+  const cleanId = id.trim().toLowerCase();
+  if (tier === 'system') {
+    return `https://${cleanId.replace(/^sys-/, '')}.sys.mod.bodock.753210.xyz`;
+  }
+  if (tier === 'first') {
+    const parts = cleanId.split('.');
+    if (parts.length >= 3 && parts[1] === 'basic') {
+      return `https://${parts.slice(2).join('.')}.basic.${parts[0]}.mod.bodock.753210.xyz`;
+    }
+    return `https://${cleanId.replace(/^mod-/, '')}.basic.${role}.mod.bodock.753210.xyz`;
+  }
+  const parts = cleanId.split('.');
+  if (parts.length >= 3) {
+    return `https://${parts[0]}.mod.bodock.753210.xyz/${parts[1]}/${parts.slice(2).join('.')}`;
+  }
+  return `https://${role}.mod.bodock.753210.xyz/community/${cleanId}`;
+}
+
 export function isForbiddenPermission(perm: string): boolean {
   const p = perm.trim().toLowerCase();
   if (BODOCK_FORBIDDEN_PERMISSIONS.includes(p)) return true;
