@@ -112,8 +112,11 @@ function stripTs(tsCode: string): string {
   return tsCode
     .replace(/^\s*import\s+type\s+.*?;\s*$/gm, '')
     .replace(/^\s*interface\s+\w+\s*\{[\s\S]*?\}\s*$/gm, '')
-    .replace(/:\s*(string|number|boolean|void|any|unknown|Promise<[^>]+>|string\[\]|number\[\])\b/g, '')
-    .replace(/\s+as\s+(string|number|boolean|any|unknown|HTMLElement|HTMLInputElement)\b/g, '');
+    .replace(/^\s*type\s+\w+\s*=\s*[^;]+;\s*$/gm, '')
+    .replace(/\)\s*:\s*Promise<[^>]+>/g, ')')
+    .replace(/:\s*(Promise<[^>]+>|Record<[^>]+>|Array<[^>]+>)/g, '')
+    .replace(/:\s*(string|number|boolean|void|any|unknown|HTMLElement|HTMLInputElement|MouseEvent|Event)(\[\])?(\s*\|\s*(null|undefined|string|number|boolean))?(?=[\s,)=;\{])/g, '')
+    .replace(/\s+as\s+(string|number|boolean|any|unknown|HTMLElement|HTMLInputElement|Record<[^>]+>)/g, '');
 }
 
 export const DEFAULT_CODOCK_PREVIEW_CSS = `* { box-sizing: border-box; margin: 0; padding: 0; }
@@ -514,7 +517,7 @@ export function buildLiveFlutterDartPreview(projectName: string, uiJson: string)
 import 'package:flutter/material.dart';
 import 'package:bodock_root/bridge.dart';
 
-Widget buildModuleApp(Map<String, dynamic> params) => const _CodockGeneratedApp();
+Widget buildRoot() => const _CodockGeneratedApp();
 Widget buildWidget(Map<String, dynamic> params) => const _CodockGeneratedApp();
 
 class _CodockGeneratedApp extends StatefulWidget {
@@ -529,7 +532,7 @@ class _CodockGeneratedAppState extends State<_CodockGeneratedApp> {
   final Map<String, bool> _switchValues = {};
 
   void _handleAction(String componentId) {
-    bodockShowToast('Action: ' + componentId, 'info');
+    bodockCallSync('toast.show', {'message': 'Action: ' + componentId, 'level': 'info'});
     setState(() => _stateText[componentId] = 'Triggered: ' + componentId);
   }
 

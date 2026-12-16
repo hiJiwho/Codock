@@ -1,9 +1,30 @@
+export type RuntimeEngine = 'web' | 'flutter';
+export type DistributionMode = 'standalone-app' | 'bodock-bdm';
+export type PermissionScope = 'standalone-full' | 'bdm-sandbox';
 export type ProjectKind = 'electron-app' | 'bodock-flutter' | 'bodock-web';
 export type CodingPreference = 'blocks' | 'typescript';
 export type EditorMode = 'visual' | 'blocks' | 'code' | 'split';
 export type CodeLanguage = 'typescript' | 'dart' | 'html' | 'css' | 'json';
 export type ElectronPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
-export type ExportTarget = 'web-bdm' | 'flutter-bdm' | 'electron';
+export type ExportTarget = 'web-bdm' | 'flutter-bdm' | 'electron' | 'flutter-app' | 'web-deploy';
+
+export function resolveProjectBranch(
+  engine: RuntimeEngine,
+  distribution: DistributionMode,
+): { projectKind: ProjectKind; permissionScope: PermissionScope; locked: true } {
+  if (distribution === 'standalone-app') {
+    return {
+      projectKind: engine === 'flutter' ? 'bodock-flutter' : 'electron-app',
+      permissionScope: 'standalone-full',
+      locked: true,
+    };
+  }
+  return {
+    projectKind: engine === 'flutter' ? 'bodock-flutter' : 'bodock-web',
+    permissionScope: 'bdm-sandbox',
+    locked: true,
+  };
+}
 
 export interface CodockProjectMeta {
   id: string;
@@ -12,6 +33,10 @@ export interface CodockProjectMeta {
   author: string;
   description: string;
   category: string;
+  runtimeEngine?: RuntimeEngine;
+  distributionMode?: DistributionMode;
+  permissionScope?: PermissionScope;
+  branchLocked?: boolean;
   projectKind?: ProjectKind;
   codingPreference?: CodingPreference;
   widgetEnabled: boolean;
@@ -86,7 +111,7 @@ export interface CodockElectronAPI {
     openPath(targetPath: string): Promise<void>;
   };
   export: {
-    webBdm(project: CodockProject, outDir?: string): Promise<ExportResult>;
+    webBdm(project: CodockProject, outDir?: string, opts?: { storePrFolder?: boolean }): Promise<ExportResult>;
     flutterBdm(project: CodockProject, outDir?: string): Promise<ExportResult>;
     electronApp(
       project: CodockProject,

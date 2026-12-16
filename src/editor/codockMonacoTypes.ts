@@ -132,6 +132,12 @@ interface CodockRuntimeAPI {
     openApp(params?: Record<string, unknown>): Promise<void>;
     requestRefresh(): Promise<void>;
   };
+  sysApi: {
+    /** 외부 앱에서 Bo-dock sys-* 모듈 URL을 조회합니다. (예: 'neis', 'class-messaging', 'cloud-core', 'timetable', 'store') */
+    getModuleUrl(sysModId: string): string;
+    /** 보독 내부(bodockCall) 또는 외부 앱(HTTPS)에서 sys-* 모듈 액션을 호출합니다. */
+    call<T = unknown>(sysModId: string, action: string, payload?: Record<string, unknown>): Promise<T>;
+  };
 }
 
 declare const codock: CodockRuntimeAPI;

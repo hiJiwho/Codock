@@ -292,7 +292,11 @@ const codock = (() => {
   return {
     runtime: hasBodock ? 'bodock-web' : (hasDesktop ? 'electron' : 'preview'),
     toast(msg, level = 'info') {
-      if (hasBodock && window.BodockSDK.toast) return window.BodockSDK.toast(msg, level);
+      if (hasBodock && window.BodockSDK.toast) {
+        const t = window.BodockSDK.toast;
+        if (typeof t === "function") return t(msg, level);
+        if (typeof t.show === "function") return t.show(msg, level);
+      }
       if (hasDesktop && window.codockDesktop.toast) window.codockDesktop.toast(msg, level);
       showOverlayToast(msg, level);
     },
@@ -690,7 +694,7 @@ class _CodockGeneratedWidgetState extends State<_CodockGeneratedWidget> {
   final Map<String, bool> _switchValues = {};
 
   void _handleAction(String componentId) {
-    bodockShowToast('Widget action: ' + componentId, 'info');
+    bodockCallSync('toast.show', {'message': 'Widget action: ' + componentId, 'level': 'info'});
     setState(() => _stateText[componentId] = 'Triggered: ' + componentId);
   }
 
@@ -707,7 +711,7 @@ ${widgetBodyDart};
 import 'package:flutter/material.dart';
 import 'package:bodock_root/bridge.dart';
 
-Widget buildModuleApp(Map<String, dynamic> params) => const _CodockGeneratedApp();
+Widget buildRoot() => const _CodockGeneratedApp();
 Widget buildWidget(Map<String, dynamic> params) => const ${hasCustomWidget ? '_CodockGeneratedWidget' : '_CodockGeneratedApp'}();
 
 class _CodockGeneratedApp extends StatefulWidget {
@@ -722,7 +726,7 @@ class _CodockGeneratedAppState extends State<_CodockGeneratedApp> {
   final Map<String, bool> _switchValues = {};
 
   void _handleAction(String componentId) {
-    bodockShowToast('Action triggered: ' + componentId, 'info');
+    bodockCallSync('toast.show', {'message': 'Action triggered: ' + componentId, 'level': 'info'});
     setState(() => _stateText[componentId] = 'Triggered: ' + componentId);
   }
 

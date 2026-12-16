@@ -15,7 +15,14 @@ import {
   Timer,
   UtensilsCrossed,
 } from 'lucide-react';
-import type { CodockProjectMeta, CodingPreference, ProjectKind } from '../types/project';
+import {
+  resolveProjectBranch,
+  type CodockProjectMeta,
+  type CodingPreference,
+  type DistributionMode,
+  type ProjectKind,
+  type RuntimeEngine,
+} from '../types/project';
 
 export interface StarterTemplate {
   id: string;
@@ -644,25 +651,25 @@ const MONTHLY_MEAL_UI_JSON = JSON.stringify({
     linkedNodes: {},
   },
   node_mm_title: {
-    type: { resolvedName: 'TextNode' },
+    type: { resolvedName: 'CodockText' },
     isCanvas: false,
     props: { compId: 'txt_mm_title', text: '월간 급식 & 알레르기 알리미', fontSize: 20, bold: true, color: '#F8FAFC', align: 'left' },
-    displayName: 'TextNode',
+    displayName: 'CodockText',
     parent: 'node_mm_card',
     nodes: [],
     linkedNodes: {},
   },
   node_mm_allergy: {
-    type: { resolvedName: 'TextNode' },
+    type: { resolvedName: 'CodockText' },
     isCanvas: false,
     props: { compId: 'txt_allergy_tags', text: '알레르기 19종: 1.난류 2.우유 3.메밀 4.땅콩 5.대두 6.밀 7.고등어 8.게 9.새우 10.돼지고기 11.복숭아 12.토마토 13.아황산류 14.호두 15.닭고기 16.쇠고기 17.오징어 18.조개류 19.잣', fontSize: 12, bold: false, color: '#94A3B8', align: 'left' },
-    displayName: 'TextNode',
+    displayName: 'CodockText',
     parent: 'node_mm_card',
     nodes: [],
     linkedNodes: {},
   },
   node_mm_btn: {
-    type: { resolvedName: 'ButtonNode' },
+    type: { resolvedName: 'CodockButton' },
     isCanvas: false,
     props: { compId: 'btn_load_month_meal', label: '오늘·내일 급식 & 알레르기 확인', variant: 'primary' },
     displayName: 'ButtonNode',
@@ -671,10 +678,10 @@ const MONTHLY_MEAL_UI_JSON = JSON.stringify({
     linkedNodes: {},
   },
   node_mm_result: {
-    type: { resolvedName: 'TextNode' },
+    type: { resolvedName: 'CodockText' },
     isCanvas: false,
     props: { compId: 'txt_mm_result', text: '버튼을 눌러 급식 식단과 알레르기 번호를 확인하세요.', fontSize: 14, bold: false, color: '#CBD5E1', align: 'left' },
-    displayName: 'TextNode',
+    displayName: 'CodockText',
     parent: 'node_mm_card',
     nodes: [],
     linkedNodes: {},
@@ -700,10 +707,10 @@ const MONTHLY_MEAL_WIDGET_JSON = JSON.stringify({
     linkedNodes: {},
   },
   node_mm_wtext: {
-    type: { resolvedName: 'TextNode' },
+    type: { resolvedName: 'CodockText' },
     isCanvas: false,
     props: { compId: 'txt_mm_result', text: '식단 불러오는 중...', fontSize: 13, bold: false, color: '#E2E8F0', align: 'left' },
-    displayName: 'TextNode',
+    displayName: 'CodockText',
     parent: 'node_mm_wcard',
     nodes: [],
     linkedNodes: {},
@@ -783,16 +790,16 @@ const CLASS_NOTICE_UI_JSON = JSON.stringify({
     linkedNodes: {},
   },
   node_cn_title: {
-    type: { resolvedName: 'TextNode' },
+    type: { resolvedName: 'CodockText' },
     isCanvas: false,
     props: { compId: 'txt_cn_title', text: '학급 공지 & 급식 호출', fontSize: 20, bold: true, color: '#F8FAFC', align: 'left' },
-    displayName: 'TextNode',
+    displayName: 'CodockText',
     parent: 'node_cn_card',
     nodes: [],
     linkedNodes: {},
   },
   node_cn_input: {
-    type: { resolvedName: 'InputNode' },
+    type: { resolvedName: 'CodockInput' },
     isCanvas: false,
     props: { compId: 'input_notice_msg', placeholder: '교실 칠판에 띄울 공지나 알림을 입력하세요...', value: '' },
     displayName: 'InputNode',
@@ -801,7 +808,7 @@ const CLASS_NOTICE_UI_JSON = JSON.stringify({
     linkedNodes: {},
   },
   node_cn_btn_save: {
-    type: { resolvedName: 'ButtonNode' },
+    type: { resolvedName: 'CodockButton' },
     isCanvas: false,
     props: { compId: 'btn_post_notice', label: '공지 게시 & 위젯 반영', variant: 'primary' },
     displayName: 'ButtonNode',
@@ -810,7 +817,7 @@ const CLASS_NOTICE_UI_JSON = JSON.stringify({
     linkedNodes: {},
   },
   node_cn_btn_mealcall: {
-    type: { resolvedName: 'ButtonNode' },
+    type: { resolvedName: 'CodockButton' },
     isCanvas: false,
     props: { compId: 'btn_meal_call', label: '급식 이동 호출 알림 띄우기', variant: 'secondary' },
     displayName: 'ButtonNode',
@@ -819,10 +826,10 @@ const CLASS_NOTICE_UI_JSON = JSON.stringify({
     linkedNodes: {},
   },
   node_cn_banner: {
-    type: { resolvedName: 'TextNode' },
+    type: { resolvedName: 'CodockText' },
     isCanvas: false,
     props: { compId: 'txt_notice_banner', text: '현재 등록된 학급 공지가 없습니다.', fontSize: 15, bold: true, color: '#38BDF8', align: 'left' },
-    displayName: 'TextNode',
+    displayName: 'CodockText',
     parent: 'node_cn_card',
     nodes: [],
     linkedNodes: {},
@@ -848,10 +855,10 @@ const CLASS_NOTICE_WIDGET_JSON = JSON.stringify({
     linkedNodes: {},
   },
   node_cn_wtext: {
-    type: { resolvedName: 'TextNode' },
+    type: { resolvedName: 'CodockText' },
     isCanvas: false,
     props: { compId: 'txt_notice_banner', text: '등록된 공지가 없습니다.', fontSize: 14, bold: true, color: '#38BDF8', align: 'left' },
-    displayName: 'TextNode',
+    displayName: 'CodockText',
     parent: 'node_cn_wcard',
     nodes: [],
     linkedNodes: {},
@@ -955,7 +962,7 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
   {
     id: 'monthly-meal-allergy',
     name: '월간 급식 · 알레르기 19종',
-    badge: 'Boardest 프리셋 · NEIS + 위젯',
+    badge: 'Bo-dock 프리셋 · NEIS + 위젯',
     desc: '법정 알레르기 19종 자동 분석과 홈 위젯 프리셋을 포함한 급식 알리미입니다.',
     kind: 'bodock-web',
     coding: 'typescript',
@@ -975,7 +982,7 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
   {
     id: 'class-notice-board',
     name: '교실 알림 · 급식 호출 보드',
-    badge: 'Boardest 프리셋 · 공지 + 위젯',
+    badge: 'Bo-dock 프리셋 · 공지 + 위젯',
     desc: '교실 칠판 공지 게시, 급식 이동 호출 알림, 홈 위젯 동기화를 지원합니다.',
     kind: 'bodock-web',
     coding: 'typescript',
@@ -1029,9 +1036,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onSelectTemplate,
   onOpenFolder,
 }) => {
-  const [selectedKind, setSelectedKind] = useState<ProjectKind>('electron-app');
+  const [engine, setEngine] = useState<RuntimeEngine>('web');
+  const [distribution, setDistribution] = useState<DistributionMode>('bodock-bdm');
   const [coding, setCoding] = useState<CodingPreference>('blocks');
   const [name, setName] = useState('새 학급 앱');
+
+  const resolvedBranch = resolveProjectBranch(engine, distribution);
+  const selectedKind = resolvedBranch.projectKind;
 
   const safeId =
     name
@@ -1056,7 +1067,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         height: '100vh',
         width: '100vw',
         background:
-          'radial-gradient(circle at 18% 12%, rgba(59,130,246,0.16), transparent 45%), radial-gradient(circle at 82% 85%, rgba(34,211,238,0.12), transparent 40%), #080B12',
+          'radial-gradient(circle at 18% 12%, rgba(59,130,246,0.14), transparent 45%), radial-gradient(circle at 82% 85%, rgba(16,185,129,0.12), transparent 40%), #F1F5F9',
+        color: '#0F172A',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -1068,15 +1080,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         onSubmit={handleStart}
         style={{
           width: '100%',
-          maxWidth: 880,
-          background: '#0E131F',
-          border: '1px solid #1E293B',
-          borderRadius: 18,
+          maxWidth: 920,
+          background: '#FFFFFF',
+          border: '1px solid #E2E8F0',
+          borderRadius: 22,
           padding: 32,
           display: 'flex',
           flexDirection: 'column',
           gap: 24,
-          boxShadow: '0 28px 80px rgba(0,0,0,0.55)',
+          boxShadow: '0 24px 64px rgba(15,23,42,0.12)',
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
@@ -1093,9 +1105,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               프로젝트 종류를 고르고 <strong>UI 설계 → 블록 또는 TypeScript 코딩 → 팝업 실행</strong>까지 한 번에 끝내세요.
             </p>
           </div>
-          <button type="button" className="btn" onClick={onOpenFolder}>
-            <FolderOpen size={15} /> 기존 폴더 열기
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <a
+              className="btn"
+              href="https://login.bodock.753210.xyz/?redirect=https://edit.codock.753210.xyz"
+              style={{
+                background: '#EFF6FF',
+                color: '#1D4ED8',
+                border: '1px solid #BFDBFE',
+                textDecoration: 'none',
+                fontWeight: 700,
+              }}
+            >
+              ☁️ Google Drive 로그인
+            </a>
+            <button type="button" className="btn" onClick={onOpenFolder} style={{ background: '#F8FAFC', color: '#0F172A', border: '1px solid #CBD5E1' }}>
+              <FolderOpen size={15} /> 기존 폴더 열기
+            </button>
+          </div>
         </div>
 
         {/* Quick Start 1-Click Templates */}
@@ -1114,10 +1141,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 onClick={() => onSelectTemplate(tpl)}
                 style={{
                   textAlign: 'left',
-                  padding: 14,
-                  borderRadius: 12,
-                  background: '#131A29',
-                  border: '1px solid #1E293B',
+                  padding: 16,
+                  borderRadius: 14,
+                  background: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
                   cursor: 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
@@ -1141,8 +1168,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     {tpl.badge}
                   </span>
                 </div>
-                <div style={{ fontSize: 14, fontWeight: 700, color: '#F8FAFC' }}>{tpl.name}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                <div style={{ fontSize: 14, fontWeight: 800, color: '#0F172A' }}>{tpl.name}</div>
+                <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
                   {tpl.desc}
                 </div>
                 <div
@@ -1164,52 +1191,114 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
 
-        {/* Step 1: Project Target */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="panel-heading">1. 새로 만들기 — 어떤 앱을 만들까요?</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
-            {TARGET_CARDS.map((card) => {
-              const active = selectedKind === card.kind;
+        {/* Step 1: 2-Step Big Card Picker (Web vs Flutter -> Standalone App vs Bo-dock BDM) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="panel-heading">1단계. 무엇으로 만들까요? (엔진 선택)</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            {[
+              {
+                id: 'web' as RuntimeEngine,
+                title: '🌐 웹 (HTML / JS)',
+                badge: 'HTML · CSS · TS/JS',
+                desc: '브라우저·전자칠판에서 가장 빠르게 열리는 웹 UI로 만듭니다.',
+              },
+              {
+                id: 'flutter' as RuntimeEngine,
+                title: '📱 앱 (Flutter / Dart)',
+                badge: 'Flutter · dart_eval',
+                desc: '네이티브 성능과 부드러운 애니메이션의 Flutter 앱/모듈로 만듭니다.',
+              },
+            ].map((item) => {
+              const active = engine === item.id;
               return (
                 <button
-                  key={card.kind}
+                  key={item.id}
                   type="button"
-                  onClick={() => setSelectedKind(card.kind)}
+                  onClick={() => setEngine(item.id)}
                   style={{
                     textAlign: 'left',
-                    padding: 16,
-                    borderRadius: 12,
-                    background: active ? 'rgba(59,130,246,0.14)' : '#151C2C',
-                    border: active ? '2px solid #3B82F6' : '1px solid #1E293B',
+                    padding: 18,
+                    borderRadius: 14,
+                    background: active ? 'rgba(59,130,246,0.12)' : '#F8FAFC',
+                    border: active ? '2px solid #2563EB' : '1px solid #CBD5E1',
                     cursor: 'pointer',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 8,
+                    gap: 6,
                     transition: 'all 0.15s',
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    {card.icon}
-                    <span
-                      style={{
-                        fontSize: 10.5,
-                        padding: '2px 7px',
-                        borderRadius: 999,
-                        background: '#080B12',
-                        color: 'var(--cyan)',
-                        fontWeight: 700,
-                      }}
-                    >
-                      {card.badge}
+                    <span style={{ fontSize: 16, fontWeight: 800, color: '#0F172A' }}>{item.title}</span>
+                    <span style={{ fontSize: 10.5, padding: '2px 8px', borderRadius: 999, background: '#EFF6FF', color: '#1D4ED8', fontWeight: 700 }}>
+                      {item.badge}
                     </span>
                   </div>
-                  <div style={{ fontSize: 14.5, fontWeight: 700, color: '#F8FAFC' }}>{card.title}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    {card.desc}
-                  </div>
+                  <div style={{ fontSize: 12.5, color: '#475569', lineHeight: 1.45 }}>{item.desc}</div>
                 </button>
               );
             })}
+          </div>
+
+          <div className="panel-heading" style={{ marginTop: 4 }}>2단계. 어디에 배포할까요? (권한 분리)</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            {[
+              {
+                id: 'standalone-app' as DistributionMode,
+                title: '💻 독립 배포 앱',
+                badge: '전체 권한 · standalone-full',
+                desc: 'Windows/macOS/Linux 독립 실행 앱으로 배포하며 파일시스템·sysApi를 자유롭게 사용합니다.',
+              },
+              {
+                id: 'bodock-bdm' as DistributionMode,
+                title: '🧩 보독 모듈 (.BDM)',
+                badge: engine === 'flutter' ? '*.flutter.BDM · 샌드박스' : '*.web.BDM · 샌드박스',
+                desc: '보독 런처·홈 위젯·스토어에 안전하게 설치되는 샌드박스 모듈로 배포합니다.',
+              },
+            ].map((item) => {
+              const active = distribution === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setDistribution(item.id)}
+                  style={{
+                    textAlign: 'left',
+                    padding: 18,
+                    borderRadius: 14,
+                    background: active ? 'rgba(16,185,129,0.12)' : '#F8FAFC',
+                    border: active ? '2px solid #059669' : '1px solid #CBD5E1',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    transition: 'all 0.15s',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 16, fontWeight: 800, color: '#0F172A' }}>{item.title}</span>
+                    <span style={{ fontSize: 10.5, padding: '2px 8px', borderRadius: 999, background: '#ECFDF5', color: '#047857', fontWeight: 700 }}>
+                      {item.badge}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: '#475569', lineHeight: 1.45 }}>{item.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            style={{
+              padding: '10px 14px',
+              borderRadius: 10,
+              background: '#FFFBEB',
+              border: '1px solid #FCD34D',
+              color: '#92400E',
+              fontSize: 12,
+              lineHeight: 1.5,
+            }}
+          >
+            ⚠️ <strong>분기 고정 안내:</strong> 프로젝트를 생성하면 선택한 엔진(<strong>{engine === 'web' ? '웹' : 'Flutter'}</strong>)과 배포 형식(<strong>{distribution === 'standalone-app' ? '독립 앱 · 전체 권한' : '보독 모듈 · 샌드박스'}</strong>)이 고정됩니다. 중도 변경 시 기존 코드가 손실될 수 있습니다.
           </div>
         </div>
 
@@ -1220,7 +1309,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <input
               type="text"
               className="field-input"
-              style={{ padding: '10px 12px', fontSize: 14, marginTop: 4 }}
+              style={{
+                padding: '10px 12px',
+                fontSize: 14,
+                marginTop: 4,
+                background: '#F8FAFC',
+                color: '#0F172A',
+                border: '1px solid #CBD5E1',
+                borderRadius: 10,
+              }}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="예: 학급 알림장"

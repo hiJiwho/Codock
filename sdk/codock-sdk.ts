@@ -256,6 +256,10 @@ export interface CodockRuntimeAPI {
     openApp(params?: Record<string, unknown>): Promise<void>;
     requestRefresh(): Promise<void>;
   };
+  sysApi: {
+    getModuleUrl(sysModId: string): string;
+    call<T = unknown>(sysModId: string, action: string, payload?: Record<string, unknown>): Promise<T>;
+  };
 }
 
 declare global {
@@ -718,6 +722,33 @@ export function createCodockSDK(): CodockRuntimeAPI {
       async requestRefresh(): Promise<void> {
         if (hasBodock && window.BodockSDK?.widget) return window.BodockSDK.widget.requestRefresh();
         console.log('[Codock:widget.requestRefresh]');
+      },
+    },
+    sysApi: {
+      /**
+       * 외부 독립 앱(Electron/Web)에서도 Bo-dock sys-* 모듈 API를 호출할 수 있는 표준 브리지.
+       * @param sysModId 예: 'neis' | 'auth' | 'class-messaging' | 'cloud-core' | 'timetable' | 'store'
+       */
+      getModuleUrl(sysModId: string): string {
+        if (sysModId === 'store') return 'https://store.753210.xyz';
+        return `https://${encodeURIComponent(sysModId)}.sys.mod.bodock.753210.xyz`;
+      },
+      async call<T = unknown>(sysModId: string, action: string, payload?: Record<string, unknown>): Promise<T> {
+        if (hasBodock && (window as unknown as { bodockCall?: (a: string, p: string) => Promise<string> }).bodockCall) {
+          const raw = await (window as unknown as { bodockCall: (a: string, p: string) => Promise<string> }).bodockCall(
+            `sys.${sysModId}.${action}`,
+            JSON.stringify(payload ?? {}),
+          );
+          return JSON.parse(raw) as T;
+        }
+        const url = `${this.getModuleUrl(sysModId)}/api/${encodeURIComponent(action)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload ?? {}),
+        });
+        if (!res.ok) throw new Error(`sysApi(${sysModId}.${action}) HTTP ${res.status}`);
+        return (await res.json()) as T;
       },
     },
   };

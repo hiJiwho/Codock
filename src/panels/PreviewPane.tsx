@@ -63,7 +63,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ project }) => {
         <iframe
           key={reloadKey}
           title="Codock Live Preview"
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts"
           srcDoc={srcDoc}
           style={{
             width: '100%',

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { validateForStorePr } = require('../dist-electron/sdk/bdm-manifest.js');
+const { validateForStorePr, inferPermissionsFromCode } = require('../dist-electron/sdk/bdm-manifest.js');
 const {
   buildWebBundleFiles,
   buildFlutterDartSource,
@@ -119,6 +119,19 @@ describe('validateForStorePr', () => {
     assert.equal(result.valid, false);
     assert.equal(result.reviewPolicy, 'rejected');
     assert.ok(result.errors.length > 0);
+  });
+
+  it('inferPermissionsFromCode flags codock.node.*, codock.net.*, codock.os.* so Store PR rejects them', () => {
+    const perms = inferPermissionsFromCode(
+      'codock.toast("hi"); codock.node.readFile("a"); codock.net.fetch("x"); codock.os.platform();'
+    );
+    assert.ok(perms.includes('toast'));
+    assert.ok(perms.includes('fs'));
+    assert.ok(perms.includes('net'));
+    assert.ok(perms.includes('os'));
+    const res = validateForStorePr(makeBaseManifest({ permissions: perms }));
+    assert.equal(res.valid, false);
+    assert.equal(res.reviewPolicy, 'rejected');
   });
 });
 

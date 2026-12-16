@@ -51,6 +51,18 @@ function getDefaultOutDir(project: StoredCodockProject): string {
   return path.join(os.homedir(), 'CodockExports', sanitizeProjectId(project.meta.id));
 }
 
+const ALLOWED_CLI_COMMANDS = new Set(['antigravity', 'shell']);
+
+const CSP =
+  "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; " +
+  "img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ws://localhost:* http://localhost:* http://127.0.0.1:*";
+
+function isAppUrl(url: string): boolean {
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) return url.startsWith(devUrl);
+  return url.startsWith('file://');
+}
+
 function createMainWindow(): void {
   Menu.setApplicationMenu(null);
 
@@ -67,6 +79,25 @@ function createMainWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  mainWindow.webContents.session.webRequest.onHeadersReceived((details, cb) => {
+    cb({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [CSP],
+      },
+    });
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAppUrl(url)) {
+      event.preventDefault();
+      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    }
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -197,8 +228,8 @@ function registerIpcHandlers(): void {
   });
 
   // Exporters (3 targets)
-  ipcMain.handle('export:webBdm', async (_, project: StoredCodockProject, outDir?: string) => {
-    return exportWebBdm(project, outDir || getDefaultOutDir(project));
+  ipcMain.handle('export:webBdm', async (_, project: StoredCodockProject, outDir?: string, opts?: { storePrFolder?: boolean }) => {
+    return exportWebBdm(project, outDir || getDefaultOutDir(project), opts);
   });
 
   ipcMain.handle('export:flutterBdm', async (_, project: StoredCodockProject, outDir?: string) => {
@@ -245,7 +276,11 @@ function registerIpcHandlers(): void {
 
   // Embedded Antigravity CLI & Shell
   ipcMain.handle('cli:start', async (_, command: string, args: string[], cwd: string) => {
-    return cliBridge.startSession(command, args, resolveSafeWorkspaceDir(cwd));
+    if (typeof command !== 'string' || !ALLOWED_CLI_COMMANDS.has(command)) {
+      throw new Error(`허용되지 않은 CLI 명령입니다: ${String(command)}`);
+    }
+    const safeArgs = Array.isArray(args) ? args.filter((a) => typeof a === 'string') : [];
+    return cliBridge.startSession(command, safeArgs, resolveSafeWorkspaceDir(cwd));
   });
 
   ipcMain.handle('cli:sendInput', async (_, sessionId: string, input: string) => {

@@ -322,8 +322,8 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
  * Infers required Bo-dock SDK v2.0 permissions by scanning TypeScript/Dart source code.
  * Emits only valid Bo-dock v2.0 public/safe permissions for BDM packages.
  */
-export function inferPermissionsFromCode(code: string): BodockThirdPartyPermission[] {
-  const perms = new Set<BodockThirdPartyPermission>();
+export function inferPermissionsFromCode(code: string): string[] {
+  const perms = new Set<string>();
 
   if (/\b(codock\.toast|BodockSDK\.toast|BodockSDK\.ui\.toast)\b/.test(code)) {
     perms.add('toast');
@@ -347,5 +347,25 @@ export function inferPermissionsFromCode(code: string): BodockThirdPartyPermissi
     perms.add('timetable');
   }
 
+  // Flag privileged / unsafe namespaces so validateForStorePr rejects them for Store PRs.
+  if (/\bcodock\.node\.\w+/.test(code)) {
+    perms.add('fs');
+  }
+  if (/\bcodock\.net\.\w+/.test(code)) {
+    perms.add('net');
+  }
+  if (/\bcodock\.os\.\w+/.test(code)) {
+    perms.add('os');
+  }
+
   return Array.from(perms);
+}
+
+/** Returns privileged API namespaces (codock.node.*, codock.net.*, codock.os.*) used by the code. */
+export function detectPrivilegedApis(code: string): string[] {
+  const found = new Set<string>();
+  const re = /\bcodock\.(node|net|os)\.[A-Za-z_$][\w$]*/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(code)) !== null) found.add(m[0]);
+  return Array.from(found);
 }

@@ -123,6 +123,20 @@ export const App: React.FC = () => {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
   }, []);
 
+  // Restore browser draft (non-Electron) on mount
+  useEffect(() => {
+    if (window.codockElectron?.workspace) return;
+    try {
+      const raw = localStorage.getItem('codock_draft_project');
+      if (raw) {
+        const parsed = JSON.parse(raw) as CodockProject;
+        if (parsed && typeof parsed === 'object' && parsed.meta) setProject({ ...INITIAL_PROJECT, ...parsed });
+      }
+    } catch {
+      /* ignore corrupt draft */
+    }
+  }, []);
+
   // Auto-initialize writable default workspace in Electron
   useEffect(() => {
     const ws = window.codockElectron?.workspace;
@@ -669,7 +683,7 @@ export const App: React.FC = () => {
                 { label: 'UI + 코드 분할 뷰', shortcut: '⌘4', run: () => setMode('split') },
                 { label: '프로젝트 저장', shortcut: '⌘S', run: () => void handleSave() },
                 { label: '앱 실행 (라이브 팝업)', shortcut: '⌘R', run: () => void handleRunPopup() },
-                { label: 'BDM / Electron Export 열기', shortcut: '⌘E', run: () => setShowExport(true) },
+                { label: '5종 타겟 Export 열기 (.BDM / 앱 / 웹)', shortcut: '⌘E', run: () => setShowExport(true) },
                 { label: '프로젝트 · 매니페스트 설정', shortcut: '⌘,', run: () => setShowSettings(true) },
                 { label: 'AI · MCP / Antigravity 패널 토글', shortcut: '⌘B', run: () => setAiDockOpen((v) => !v) },
                 { label: '홈 화면으로 이동', shortcut: '', run: () => setScreen('home') },

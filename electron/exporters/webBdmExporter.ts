@@ -47,7 +47,8 @@ function escapeHtmlTitle(s: string): string {
 
 export async function exportWebBdm(
   project: ExporterProjectInput,
-  outDir: string
+  outDir: string,
+  opts?: { storePrFolder?: boolean }
 ): Promise<ExporterResult> {
   const missingFields: string[] = [];
   if (!project.meta.id?.trim()) missingFields.push('id');
@@ -138,10 +139,13 @@ export async function exportWebBdm(
       uiJson: project.widgetUiJson,
       tsCode: project.tsCode,
     });
-    const widgetHtml = widgetBundle.html.replace(
-      'href="./styles.css"',
-      'href="./widget.css"'
-    );
+    const widgetModeScript = `<script>window.__BODOCK_WIDGET_MODE__=true;window.__BODOCK_MODULE_ID__=${JSON.stringify(
+      manifest.id
+    ).replace(/</g, '\\u003c')};</script>`;
+    let widgetHtml = widgetBundle.html.replace('href="./styles.css"', 'href="./widget.css"');
+    widgetHtml = /<head[^>]*>/i.test(widgetHtml)
+      ? widgetHtml.replace(/<head[^>]*>/i, (m) => `${m}${widgetModeScript}`)
+      : `${widgetModeScript}${widgetHtml}`;
     zip.file('widget.html', widgetHtml);
     zip.file('widget.css', widgetBundle.css);
   }
@@ -151,11 +155,24 @@ export async function exportWebBdm(
   const filePath = path.join(outDir, `${manifest.id}.web.BDM`);
   fs.writeFileSync(filePath, buf);
 
+  let storePrDir: string | undefined;
+  if (opts?.storePrFolder) {
+    storePrDir = path.join(outDir, 'store-pr', manifest.id);
+    fs.mkdirSync(storePrDir, { recursive: true });
+    for (const [name, entry] of Object.entries(zip.files)) {
+      if (entry.dir) continue;
+      const target = path.join(storePrDir, name);
+      if (!target.startsWith(storePrDir + path.sep)) continue;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, await entry.async('nodebuffer'));
+    }
+  }
+
   const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
   return {
     ok: true,
     target: 'web-bdm',
-    outputPath: filePath,
+    outputPath: storePrDir ?? filePath,
     sha256,
     bytes: buf.length,
     message: `${project.meta.id}.web.BDM 패키지 생성 완료 (${(buf.length / 1024).toFixed(1)} KB)`,

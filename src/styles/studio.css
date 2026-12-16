@@ -335,18 +335,19 @@ button, input, select, textarea {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
-  border-radius: 7px;
+  padding: 9px 11px;
+  border-radius: 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   cursor: grab;
   transition: all 0.15s;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .palette-item:hover {
   border-color: var(--accent);
-  background: rgba(59, 130, 246, 0.12);
+  background: rgba(59, 130, 246, 0.16);
+  transform: translateY(-1px);
 }
 
 .layer-list {
@@ -385,10 +386,10 @@ button, input, select, textarea {
 
 .craft-stage {
   background:
-    radial-gradient(rgba(148, 163, 184, 0.1) 1px, transparent 1px),
-    #080B12;
-  background-size: 20px 20px;
-  padding: 24px;
+    radial-gradient(rgba(100, 116, 139, 0.25) 1.2px, transparent 1.2px),
+    #F1F5F9;
+  background-size: 22px 22px;
+  padding: 32px;
   overflow: auto;
   display: flex;
   justify-content: center;
@@ -396,13 +397,20 @@ button, input, select, textarea {
   min-width: 0;
 }
 
+.craft-stage.dark-canvas {
+  background:
+    radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px),
+    #080B12;
+  background-size: 20px 20px;
+}
+
 .craft-canvas-frame {
   width: 100%;
-  max-width: 820px;
-  min-height: 540px;
-  border-radius: 14px;
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  max-width: 960px;
+  min-height: 600px;
+  border-radius: 18px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
   overflow: hidden;
 }
 

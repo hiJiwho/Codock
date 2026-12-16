@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import JSZip from 'jszip';
+import { buildWebBundleFiles } from '../../electron/exporters/irTranspiler';
+import { buildLiveFlutterDartPreview } from '../utils/liveTranspiler';
 import { Copy, Download, FolderOpen, GitPullRequest, Globe, Layers, Monitor, X } from 'lucide-react';
 import { inferPermissionsFromCode, validateForStorePr } from '../../sdk/bdm-manifest';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
@@ -62,6 +64,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
     URL.revokeObjectURL(url);
   };
 
+  const runStorePrFolder = async () => {
+    if (!window.codockElectron) {
+      onNotify('Store PR 폴더 내보내기는 데스크톱 앱에서만 가능합니다.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await window.codockElectron.export.webBdm(project, undefined, { storePrFolder: true });
+      setResults([res]);
+      onNotify(res.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const runWebBdm = async () => {
     setBusy(true);
     try {
@@ -87,9 +104,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
             2
           )
         );
+        const bundle = buildWebBundleFiles({
+          id: project.meta.id,
+          name: project.meta.name,
+          projectKind: 'bodock-web',
+          uiJson: project.uiJson,
+          tsCode: project.tsCode,
+        });
+        zip.file('index.html', project.customHtml?.trim() ? project.customHtml : bundle.html);
+        zip.file('styles.css', project.customCss?.trim() ? project.customCss : bundle.css);
+        zip.file('app.js', bundle.js);
         zip.file('ui_ir.json', project.uiJson);
         zip.file('app.ts', project.tsCode);
-        const blob = await zip.generateAsync({ type: 'blob' });
+        const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
         downloadBlob(blob, `${project.meta.id}.web.BDM`);
         setResults([{ ok: true, target: 'web-bdm', message: `${project.meta.id}.web.BDM 다운로드 완료` }]);
       }
@@ -117,18 +144,101 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
               version: project.meta.version,
               tier: 'second',
               kind: 'flutter',
-              entry: 'module.evc',
+              entry: 'lib/main.dart',
             },
             null,
             2
           )
         );
+        const generatedDart = project.dartCode?.trim()
+          ? project.dartCode
+          : buildLiveFlutterDartPreview(project.meta.name, project.uiJson);
         zip.file('ui_ir.json', project.uiJson);
-        zip.file('lib/main.dart', project.dartCode || '// Electron 모드에서 자동 Dart 변환이 포함됩니다.');
+        zip.file('lib/main.dart', generatedDart);
         const blob = await zip.generateAsync({ type: 'blob' });
         downloadBlob(blob, `${project.meta.id}.flutter.BDM`);
         setResults([{ ok: true, target: 'flutter-bdm', message: `${project.meta.id}.flutter.BDM 다운로드 완료` }]);
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runFlutterStandaloneApp = async () => {
+    setBusy(true);
+    try {
+      const dart = project.dartCode?.trim()
+        ? project.dartCode
+        : buildLiveFlutterDartPreview(project.meta.name, project.uiJson);
+      const zip = new JSZip();
+      zip.file(
+        'pubspec.yaml',
+        `name: ${project.meta.id.replace(/[^a-z0-9_]/gi, '_')}\ndescription: ${project.meta.description || project.meta.name}\npublish_to: none\nenvironment:\n  sdk: ">=3.0.0 <4.0.0"\ndependencies:\n  flutter:\n    sdk: flutter\n  http: any\nflutter:\n  uses-material-design: true\n`,
+      );
+      zip.file('lib/main.dart', dart);
+      zip.file('ui_ir.json', project.uiJson);
+      zip.file(
+        '.github/workflows/build.yml',
+        `name: Build ${project.meta.name} (Android · Windows · macOS)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter create --platforms=android . && flutter pub get && flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with: { name: app-android, path: build/app/outputs/flutter-apk/app-release.apk }
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter create --platforms=macos . && flutter pub get && flutter build macos --release
+      - run: ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/*.app app-macos.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: app-macos, path: app-macos.zip }
+`,
+      );
+      const blob = await zip.generateAsync({ type: 'blob' });
+      downloadBlob(blob, `${project.meta.id}-flutter-app.zip`);
+      setResults([{ ok: true, target: 'flutter-app', message: `${project.meta.id}-flutter-app.zip 다운로드 완료` }]);
+    } catch (e) {
+      setResults([{ ok: false, target: 'flutter-app', message: String(e) }]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runWebDeployBundle = async () => {
+    setBusy(true);
+    try {
+      const bundle = buildWebBundleFiles({
+        id: project.meta.id,
+        name: project.meta.name,
+        projectKind: 'bodock-web',
+        uiJson: project.uiJson,
+        tsCode: project.tsCode,
+      });
+      const zip = new JSZip();
+      zip.file('index.html', project.customHtml?.trim() ? project.customHtml : bundle.html);
+      zip.file('app.js', bundle.js);
+      if (project.customCss?.trim()) zip.file('styles.css', project.customCss);
+      zip.file(
+        'wrangler.toml',
+        `name = "${project.meta.id}"\ncompatibility_date = "2026-01-01"\n\n[assets]\ndirectory = "."\nnot_found_handling = "single-page-application"\n`,
+      );
+      const blob = await zip.generateAsync({ type: 'blob' });
+      downloadBlob(blob, `${project.meta.id}-web-deploy.zip`);
+      setResults([{ ok: true, target: 'web-deploy', message: `${project.meta.id}-web-deploy.zip 다운로드 완료 (HTML/JS 분리)` }]);
+    } catch (e) {
+      setResults([{ ok: false, target: 'web-deploy', message: String(e) }]);
     } finally {
       setBusy(false);
     }
@@ -165,7 +275,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <h2 style={{ fontSize: 16, fontWeight: 800 }}>Codock 3-Target Export</h2>
+            <h2 style={{ fontSize: 16, fontWeight: 800 }}>Codock 5-Target Export</h2>
             <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
               Craft.js + TypeScript 프로젝트에서 Bo-dock 모듈 및 멀티 OS 앱을 즉시 빌드합니다.
             </p>
@@ -253,6 +363,40 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
           </label>
         </div>
 
+        <div className="export-option-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Layers size={16} color="#8B5CF6" />
+              <div>
+                <strong>Flutter 외부 독립 앱 (*-flutter-app.zip)</strong>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  pubspec.yaml + lib/main.dart · 독립 Flutter 프로젝트(Android/Windows/Web 빌드용)
+                </div>
+              </div>
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={runFlutterStandaloneApp}>
+              <Download size={13} /> 패키지 빌드
+            </button>
+          </div>
+        </div>
+
+        <div className="export-option-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Globe size={16} color="#F59E0B" />
+              <div>
+                <strong>웹 배포 번들 (HTML / JS 분리 ZIP)</strong>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  index.html + app.js + wrangler.toml · Cloudflare Workers/Pages 즉시 배포용
+                </div>
+              </div>
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={runWebDeployBundle}>
+              <Download size={13} /> 웹 번들 빌드
+            </button>
+          </div>
+        </div>
+
         <div className="export-option-card" style={{ borderColor: storeValidation.result.valid ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.5)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -265,6 +409,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
                 </div>
               </div>
             </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!storeValidation.result.valid || busy}
+              onClick={runStorePrFolder}
+              title="store-pr/<id>/ 폴더로 내보내기"
+            >
+              폴더 내보내기
+            </button>
             <button
               type="button"
               className="btn btn-sm"

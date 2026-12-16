@@ -51,6 +51,7 @@ jobs:
             script: dist:win
             cf_target: win
             artifact_glob: |
+              release/*.exe
               release/*.zip
           - os: macos-latest
             os_label: macOS-arm64
@@ -88,18 +89,36 @@ jobs:
         shell: bash
         run: |
           mkdir -p vendor/bin
+          verify_sha256() {
+            local asset="$1"
+            local file="$2"
+            local expected
+            expected=$(curl -fsSL https://api.github.com/repos/cloudflare/cloudflared/releases/latest \
+              | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
+            local actual
+            actual=$(node -e "const c = require('crypto'), fs = require('fs'); console.log(c.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex'));" "$file")
+            echo "cloudflared ($asset) SHA-256: $actual"
+            if [ -n "$expected" ] && [ "$actual" != "$expected" ]; then
+              echo "SHA-256 mismatch! expected=$expected actual=$actual" >&2
+              exit 1
+            fi
+          }
           if [ "${{ matrix.cf_target }}" = "win" ]; then
             curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe -o vendor/bin/cloudflared.exe
+            verify_sha256 "cloudflared-windows-amd64.exe" "vendor/bin/cloudflared.exe"
           elif [ "${{ matrix.cf_target }}" = "mac-arm64" ]; then
             curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz -o /tmp/cf.tgz
+            verify_sha256 "cloudflared-darwin-arm64.tgz" "/tmp/cf.tgz"
             tar -xzf /tmp/cf.tgz -C vendor/bin
             chmod +x vendor/bin/cloudflared
           elif [ "${{ matrix.cf_target }}" = "mac-x64" ]; then
             curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-amd64.tgz -o /tmp/cf.tgz
+            verify_sha256 "cloudflared-darwin-amd64.tgz" "/tmp/cf.tgz"
             tar -xzf /tmp/cf.tgz -C vendor/bin
             chmod +x vendor/bin/cloudflared
           else
             curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o vendor/bin/cloudflared
+            verify_sha256 "cloudflared-linux-amd64" "vendor/bin/cloudflared"
             chmod +x vendor/bin/cloudflared
           fi
           ls -lh vendor/bin/
