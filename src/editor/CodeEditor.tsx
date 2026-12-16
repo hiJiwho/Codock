@@ -284,7 +284,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         ) : (
           <Editor
             height="100%"
-            theme="vs-dark"
+            theme="light"
             language={monacoLanguage}
             value={value}
             onChange={handleChange}

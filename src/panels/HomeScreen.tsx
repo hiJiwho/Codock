@@ -4,13 +4,18 @@ import {
   BellRing,
   Blocks,
   CalendarDays,
+  Cloud,
   Code2,
   FileText,
   FolderOpen,
   Globe,
   Layers,
+  LogOut,
   Monitor,
-  Plus,
+  Puzzle,
+  RefreshCw,
+  Rocket,
+  Smartphone,
   Sparkles,
   Timer,
   UtensilsCrossed,
@@ -20,9 +25,12 @@ import {
   type CodockProjectMeta,
   type CodingPreference,
   type DistributionMode,
+  type PackagingMode,
+  type PermissionScope,
   type ProjectKind,
   type RuntimeEngine,
 } from '../types/project';
+import type { DriveProjectFile, GoogleAuthSession } from '../utils/googleDriveSync';
 
 export interface StarterTemplate {
   id: string;
@@ -39,15 +47,28 @@ export interface StarterTemplate {
   npmDependencies?: Record<string, string>;
 }
 
+export interface CreateProjectOptions {
+  name: string;
+  id: string;
+  kind: ProjectKind;
+  coding: CodingPreference;
+  runtimeEngine: RuntimeEngine;
+  distributionMode: DistributionMode;
+  packagingMode: PackagingMode;
+  permissionScope: PermissionScope;
+}
+
 interface HomeScreenProps {
-  onCreateProject: (opts: {
-    name: string;
-    id: string;
-    kind: ProjectKind;
-    coding: CodingPreference;
-  }) => void;
+  onCreateProject: (opts: CreateProjectOptions) => void;
   onSelectTemplate: (template: StarterTemplate) => void;
   onOpenFolder: () => void;
+  googleAuth: GoogleAuthSession | null;
+  driveFiles: DriveProjectFile[];
+  driveBusy: boolean;
+  onGoogleLogin: () => void;
+  onGoogleLogout: () => void;
+  onRefreshDrive: () => void;
+  onOpenDriveProject: (file: DriveProjectFile) => void;
 }
 
 const MEAL_NOTIFIER_UI_JSON = JSON.stringify({
@@ -905,7 +926,7 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
     desc: 'codock.neis.getMeal로 오늘 급식을 조회하고 홈 위젯에 표시합니다.',
     kind: 'bodock-web',
     coding: 'typescript',
-    icon: <UtensilsCrossed size={20} color="#22D3EE" />,
+    icon: <UtensilsCrossed size={20} color="#0284C7" />,
     meta: {
       description: 'NEIS 급식 API와 홈 위젯을 사용하는 Bo-dock 웹 모듈',
       category: 'classroom',
@@ -1001,33 +1022,97 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
   },
 ];
 
-const TARGET_CARDS: Array<{
-  kind: ProjectKind;
+interface BranchCardSpec {
+  id: string;
+  runtimeEngine: RuntimeEngine;
+  distributionMode: DistributionMode;
+  packagingMode: PackagingMode;
+  emoji: string;
   title: string;
+  subtitle: string;
   badge: string;
   desc: string;
+  cta: string;
+  bg: string;
+  border: string;
+  badgeBg: string;
+  badgeColor: string;
+  iconBg: string;
   icon: React.ReactNode;
-}> = [
+}
+
+const BRANCH_CARDS: BranchCardSpec[] = [
   {
-    kind: 'electron-app',
-    title: '그냥 앱 (독립 데스크톱 앱)',
-    badge: 'Windows / macOS / Linux',
-    desc: 'Electron 기반으로 윈도우 ZIP, 맥, 리눅스 실행 앱을 바로 만듭니다.',
-    icon: <Monitor size={22} color="#10B981" />,
+    id: 'web-app',
+    runtimeEngine: 'web',
+    distributionMode: 'standalone-app',
+    packagingMode: 'app',
+    emoji: '🌐',
+    title: 'Web 독립 앱',
+    subtitle: '웹 브라우저·배포용',
+    badge: 'WEB · APP',
+    desc: '인터넷 브라우저나 내 컴퓨터에서 바로 켜서 쓰는 나만의 웹 앱을 만들어요!',
+    cta: 'Web 독립 앱 만들기',
+    bg: 'linear-gradient(145deg, #EFF6FF 0%, #FFFFFF 100%)',
+    border: '#93C5FD',
+    badgeBg: '#DBEAFE',
+    badgeColor: '#1D4ED8',
+    iconBg: 'linear-gradient(135deg, #3B82F6, #2563EB)',
+    icon: <Monitor size={26} color="#FFFFFF" />,
   },
   {
-    kind: 'bodock-flutter',
-    title: 'Bo-dock 플러터 모듈',
-    badge: '*.flutter.BDM · tier: second',
-    desc: 'Craft.js UI를 dart_eval / flutter_eval 네이티브 모듈로 변환합니다.',
-    icon: <Layers size={22} color="#3B82F6" />,
+    id: 'web-bdm',
+    runtimeEngine: 'web',
+    distributionMode: 'bodock-bdm',
+    packagingMode: 'bdm',
+    emoji: '🧩',
+    title: 'Web 보독 모듈 (.web.BDM)',
+    subtitle: '서드파티 웹 BDM',
+    badge: 'WEB · .web.BDM',
+    desc: '보독 교실 화면과 홈 위젯에 쏙 끼워 쓰는 안전한 웹 블록을 만들어요!',
+    cta: 'Web 보독 모듈 만들기',
+    bg: 'linear-gradient(145deg, #ECFEFF 0%, #FFFFFF 100%)',
+    border: '#67E8F9',
+    badgeBg: '#CFFAFE',
+    badgeColor: '#0E7490',
+    iconBg: 'linear-gradient(135deg, #06B6D4, #0284C7)',
+    icon: <Puzzle size={26} color="#FFFFFF" />,
   },
   {
-    kind: 'bodock-web',
-    title: 'Bo-dock 웹 모듈',
-    badge: '*.web.BDM · tier: third',
-    desc: 'Bo-dock WebView 호스트와 대시보드 위젯에서 바로 실행되는 웹 모듈입니다.',
-    icon: <Globe size={22} color="#22D3EE" />,
+    id: 'flutter-app',
+    runtimeEngine: 'flutter',
+    distributionMode: 'standalone-app',
+    packagingMode: 'app',
+    emoji: '📱',
+    title: 'Flutter 독립 앱',
+    subtitle: '데스크톱/모바일 외부 앱',
+    badge: 'FLUTTER · APP',
+    desc: '안드로이드·맥·윈도우 어디서나 쌩쌩 돌아가는 진짜 앱을 만들어요!',
+    cta: 'Flutter 독립 앱 만들기',
+    bg: 'linear-gradient(145deg, #F5F3FF 0%, #FFFFFF 100%)',
+    border: '#C4B5FD',
+    badgeBg: '#EDE9FE',
+    badgeColor: '#6D28D9',
+    iconBg: 'linear-gradient(135deg, #8B5CF6, #6366F1)',
+    icon: <Smartphone size={26} color="#FFFFFF" />,
+  },
+  {
+    id: 'flutter-bdm',
+    runtimeEngine: 'flutter',
+    distributionMode: 'bodock-bdm',
+    packagingMode: 'bdm',
+    emoji: '🚀',
+    title: 'Flutter 보독 모듈 (.flutter.BDM)',
+    subtitle: '세컨드/퍼스트 BDM',
+    badge: 'FLUTTER · .flutter.BDM',
+    desc: '보독 안에서 번개처럼 빠르게 움직이는 네이티브 보독 모듈을 만들어요!',
+    cta: 'Flutter 보독 모듈 만들기',
+    bg: 'linear-gradient(145deg, #ECFDF5 0%, #FFFFFF 100%)',
+    border: '#6EE7B7',
+    badgeBg: '#D1FAE5',
+    badgeColor: '#047857',
+    iconBg: 'linear-gradient(135deg, #10B981, #059669)',
+    icon: <Rocket size={26} color="#FFFFFF" />,
   },
 ];
 
@@ -1035,14 +1120,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onCreateProject,
   onSelectTemplate,
   onOpenFolder,
+  googleAuth,
+  driveFiles,
+  driveBusy,
+  onGoogleLogin,
+  onGoogleLogout,
+  onRefreshDrive,
+  onOpenDriveProject,
 }) => {
-  const [engine, setEngine] = useState<RuntimeEngine>('web');
-  const [distribution, setDistribution] = useState<DistributionMode>('bodock-bdm');
   const [coding, setCoding] = useState<CodingPreference>('blocks');
   const [name, setName] = useState('새 학급 앱');
-
-  const resolvedBranch = resolveProjectBranch(engine, distribution);
-  const selectedKind = resolvedBranch.projectKind;
 
   const safeId =
     name
@@ -1051,13 +1138,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'codock-app';
 
-  const handleStart = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleBranchPick = (card: BranchCardSpec) => {
+    const resolved = resolveProjectBranch(card.runtimeEngine, card.distributionMode);
     onCreateProject({
-      name: name.trim() || '새 Codock 앱',
+      name: name.trim() || card.title,
       id: safeId,
-      kind: selectedKind,
+      kind: resolved.projectKind,
       coding,
+      runtimeEngine: resolved.runtimeEngine,
+      distributionMode: resolved.distributionMode,
+      packagingMode: resolved.packagingMode,
+      permissionScope: resolved.permissionScope,
     });
   };
 
@@ -1067,100 +1158,309 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         height: '100vh',
         width: '100vw',
         background:
-          'radial-gradient(circle at 18% 12%, rgba(59,130,246,0.14), transparent 45%), radial-gradient(circle at 82% 85%, rgba(16,185,129,0.12), transparent 40%), #F1F5F9',
+          'radial-gradient(circle at 14% 12%, rgba(59,130,246,0.14), transparent 42%), radial-gradient(circle at 86% 18%, rgba(16,185,129,0.12), transparent 38%), radial-gradient(circle at 75% 88%, rgba(139,92,246,0.12), transparent 40%), #F8FAFC',
         color: '#0F172A',
         display: 'flex',
-        alignItems: 'center',
+        alignItems: 'flex-start',
         justifyContent: 'center',
-        padding: 24,
+        padding: '28px 20px',
         overflowY: 'auto',
       }}
     >
-      <form
-        onSubmit={handleStart}
+      <div
         style={{
           width: '100%',
-          maxWidth: 920,
+          maxWidth: 980,
           background: '#FFFFFF',
           border: '1px solid #E2E8F0',
-          borderRadius: 22,
-          padding: 32,
+          borderRadius: 26,
+          padding: 30,
           display: 'flex',
           flexDirection: 'column',
           gap: 24,
-          boxShadow: '0 24px 64px rgba(15,23,42,0.12)',
+          boxShadow: '0 22px 60px rgba(15, 23, 42, 0.08)',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+        {/* Top Brand + Real Google Drive Account Header */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span className="brand-badge" style={{ fontSize: 13, padding: '3px 9px' }}>
+              <span className="brand-badge" style={{ fontSize: 13, padding: '4px 10px' }}>
                 CODOCK
               </span>
-              <h1 style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em' }}>
-                Codock Studio
+              <h1 style={{ fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em', color: '#0F172A' }}>
+                무엇을 만들어 볼까요?
               </h1>
             </div>
-            <p style={{ color: 'var(--text-secondary)', marginTop: 6, fontSize: 13.5 }}>
-              프로젝트 종류를 고르고 <strong>UI 설계 → 블록 또는 TypeScript 코딩 → 팝업 실행</strong>까지 한 번에 끝내세요.
+            <p style={{ color: '#475569', marginTop: 6, fontSize: 13.5 }}>
+              아래 4개 큰 카드 중 하나를 톡 누르면 바로 <strong>화면 꾸미기 → 블록/코드 → 실행</strong>이 시작돼요!
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <a
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {googleAuth ? (
+              <>
+                <span className="drive-status-pill synced" title={googleAuth.email}>
+                  <Cloud size={14} /> {googleAuth.email}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={driveBusy}
+                  onClick={onRefreshDrive}
+                  title="Google Drive 프로젝트 새로고침"
+                >
+                  <RefreshCw size={13} /> {driveBusy ? '동기화 중...' : 'Drive 새로고침'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={onGoogleLogout}
+                  title="Google 계정 로그아웃"
+                >
+                  <LogOut size={13} /> 로그아웃
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn"
+                onClick={onGoogleLogin}
+                style={{
+                  background: '#EFF6FF',
+                  color: '#1D4ED8',
+                  border: '1px solid #BFDBFE',
+                  fontWeight: 800,
+                }}
+              >
+                <Cloud size={15} /> Google Drive 로그인
+              </button>
+            )}
+            <button
+              type="button"
               className="btn"
-              href="https://login.bodock.753210.xyz/?redirect=https://edit.codock.753210.xyz"
-              style={{
-                background: '#EFF6FF',
-                color: '#1D4ED8',
-                border: '1px solid #BFDBFE',
-                textDecoration: 'none',
-                fontWeight: 700,
-              }}
+              onClick={onOpenFolder}
+              style={{ background: '#F8FAFC', color: '#0F172A', border: '1px solid #CBD5E1' }}
             >
-              ☁️ Google Drive 로그인
-            </a>
-            <button type="button" className="btn" onClick={onOpenFolder} style={{ background: '#F8FAFC', color: '#0F172A', border: '1px solid #CBD5E1' }}>
               <FolderOpen size={15} /> 기존 폴더 열기
             </button>
           </div>
         </div>
 
+        {/* Project Name + Coding Preference Bar */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'minmax(220px, 1.2fr) minmax(240px, 1fr)',
+            gap: 14,
+            padding: 16,
+            borderRadius: 18,
+            background: '#F8FAFC',
+            border: '1px solid #E2E8F0',
+          }}
+        >
+          <div className="field-group">
+            <span className="panel-heading">✏️ 프로젝트 이름</span>
+            <input
+              type="text"
+              className="field-input"
+              style={{
+                padding: '9px 12px',
+                fontSize: 14,
+                fontWeight: 700,
+                marginTop: 4,
+                background: '#FFFFFF',
+                color: '#0F172A',
+                border: '1px solid #CBD5E1',
+                borderRadius: 11,
+              }}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="예: 우리 반 알림장"
+            />
+          </div>
+
+          <div className="field-group">
+            <span className="panel-heading">🎮 코딩 방법 (언제든 바꿀 수 있어요)</span>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
+              <button
+                type="button"
+                className={`btn ${coding === 'blocks' ? 'btn-primary' : ''}`}
+                style={{ padding: '9px 12px' }}
+                onClick={() => setCoding('blocks')}
+              >
+                <Blocks size={15} /> 블록 코딩
+              </button>
+              <button
+                type="button"
+                className={`btn ${coding === 'typescript' ? 'btn-primary' : ''}`}
+                style={{ padding: '9px 12px' }}
+                onClick={() => setCoding('typescript')}
+              >
+                <Code2 size={15} /> TypeScript 코드
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 2x2 Playful Branching Cards (Web/Flutter x App/BDM) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="panel-heading" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Globe size={14} color="#2563EB" /> 1-클릭 시작 · Web / Flutter × 독립 앱 / 보독 모듈 (2×2)
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14 }}>
+            {BRANCH_CARDS.map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                className="home-branch-card"
+                onClick={() => handleBranchPick(card)}
+                style={{
+                  background: card.bg,
+                  border: `2px solid ${card.border}`,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <div
+                    style={{
+                      width: 50,
+                      height: 50,
+                      borderRadius: 16,
+                      background: card.iconBg,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      boxShadow: '0 8px 18px rgba(15, 23, 42, 0.14)',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {card.icon}
+                  </div>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      background: card.badgeBg,
+                      color: card.badgeColor,
+                      fontWeight: 800,
+                      letterSpacing: '0.02em',
+                    }}
+                  >
+                    {card.badge}
+                  </span>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 18, fontWeight: 900, color: '#0F172A', lineHeight: 1.25 }}>
+                    {card.emoji} {card.title}
+                  </div>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: card.badgeColor, marginTop: 3 }}>
+                    {card.subtitle}
+                  </div>
+                </div>
+
+                <div style={{ fontSize: 13, color: '#334155', lineHeight: 1.5 }}>
+                  {card.desc}
+                </div>
+
+                <div
+                  style={{
+                    marginTop: 'auto',
+                    paddingTop: 6,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 13,
+                    fontWeight: 800,
+                    color: card.badgeColor,
+                  }}
+                >
+                  {card.cta} <ArrowRight size={14} />
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Saved Google Drive appDataFolder Projects (visible when signed in) */}
+        {googleAuth && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              padding: 16,
+              borderRadius: 18,
+              background: '#F0F9FF',
+              border: '1px solid #BAE6FD',
+            }}
+          >
+            <div className="panel-heading" style={{ color: '#0369A1' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Cloud size={14} /> Google Drive 저장 프로젝트 (appDataFolder · .codock.json)
+              </span>
+              <span>{driveFiles.length}개</span>
+            </div>
+            {driveFiles.length === 0 ? (
+              <div style={{ fontSize: 12.5, color: '#475569' }}>
+                아직 Google Drive에 저장된 <code>.codock.json</code> 프로젝트가 없습니다. 스튜디오에서 저장하면 여기에 자동으로 나타납니다.
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+                {driveFiles.map((file) => (
+                  <button
+                    key={file.id}
+                    type="button"
+                    className="home-template-card"
+                    style={{ background: '#FFFFFF', borderColor: '#BAE6FD' }}
+                    onClick={() => onOpenDriveProject(file)}
+                  >
+                    <div style={{ fontSize: 13.5, fontWeight: 800, color: '#0F172A' }}>
+                      ☁️ {file.name.replace(/\.codock\.json$/i, '')}
+                    </div>
+                    <div style={{ fontSize: 11, color: '#64748B' }}>
+                      {file.modifiedTime ? new Date(file.modifiedTime).toLocaleString('ko-KR') : file.name}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Quick Start 1-Click Templates */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div
-            className="panel-heading"
-            style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-          >
-            <Sparkles size={14} color="#22D3EE" /> 빠른 시작 템플릿 (1-Click Templates)
+          <div className="panel-heading" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Sparkles size={14} color="#0284C7" /> 바로 열어보는 인기 템플릿 (1-Click Templates)
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
             {STARTER_TEMPLATES.map((tpl) => (
               <button
                 key={tpl.id}
                 type="button"
+                className="home-template-card"
                 onClick={() => onSelectTemplate(tpl)}
-                style={{
-                  textAlign: 'left',
-                  padding: 16,
-                  borderRadius: 14,
-                  background: '#F8FAFC',
-                  border: '1px solid #E2E8F0',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 7,
-                  transition: 'all 0.15s',
-                }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   {tpl.icon}
                   <span
                     style={{
                       fontSize: 10.5,
-                      padding: '2px 7px',
+                      padding: '3px 8px',
                       borderRadius: 999,
-                      background: '#080B12',
-                      color: 'var(--cyan)',
+                      background: '#EFF6FF',
+                      border: '1px solid #BFDBFE',
+                      color: '#1D4ED8',
                       fontWeight: 700,
                       whiteSpace: 'nowrap',
                     }}
@@ -1176,9 +1476,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   style={{
                     marginTop: 'auto',
                     paddingTop: 4,
-                    fontSize: 11.5,
-                    fontWeight: 600,
-                    color: '#60A5FA',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: '#2563EB',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 4,
@@ -1190,173 +1490,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             ))}
           </div>
         </div>
-
-        {/* Step 1: 2-Step Big Card Picker (Web vs Flutter -> Standalone App vs Bo-dock BDM) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="panel-heading">1단계. 무엇으로 만들까요? (엔진 선택)</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            {[
-              {
-                id: 'web' as RuntimeEngine,
-                title: '🌐 웹 (HTML / JS)',
-                badge: 'HTML · CSS · TS/JS',
-                desc: '브라우저·전자칠판에서 가장 빠르게 열리는 웹 UI로 만듭니다.',
-              },
-              {
-                id: 'flutter' as RuntimeEngine,
-                title: '📱 앱 (Flutter / Dart)',
-                badge: 'Flutter · dart_eval',
-                desc: '네이티브 성능과 부드러운 애니메이션의 Flutter 앱/모듈로 만듭니다.',
-              },
-            ].map((item) => {
-              const active = engine === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setEngine(item.id)}
-                  style={{
-                    textAlign: 'left',
-                    padding: 18,
-                    borderRadius: 14,
-                    background: active ? 'rgba(59,130,246,0.12)' : '#F8FAFC',
-                    border: active ? '2px solid #2563EB' : '1px solid #CBD5E1',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    transition: 'all 0.15s',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 16, fontWeight: 800, color: '#0F172A' }}>{item.title}</span>
-                    <span style={{ fontSize: 10.5, padding: '2px 8px', borderRadius: 999, background: '#EFF6FF', color: '#1D4ED8', fontWeight: 700 }}>
-                      {item.badge}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 12.5, color: '#475569', lineHeight: 1.45 }}>{item.desc}</div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="panel-heading" style={{ marginTop: 4 }}>2단계. 어디에 배포할까요? (권한 분리)</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            {[
-              {
-                id: 'standalone-app' as DistributionMode,
-                title: '💻 독립 배포 앱',
-                badge: '전체 권한 · standalone-full',
-                desc: 'Windows/macOS/Linux 독립 실행 앱으로 배포하며 파일시스템·sysApi를 자유롭게 사용합니다.',
-              },
-              {
-                id: 'bodock-bdm' as DistributionMode,
-                title: '🧩 보독 모듈 (.BDM)',
-                badge: engine === 'flutter' ? '*.flutter.BDM · 샌드박스' : '*.web.BDM · 샌드박스',
-                desc: '보독 런처·홈 위젯·스토어에 안전하게 설치되는 샌드박스 모듈로 배포합니다.',
-              },
-            ].map((item) => {
-              const active = distribution === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setDistribution(item.id)}
-                  style={{
-                    textAlign: 'left',
-                    padding: 18,
-                    borderRadius: 14,
-                    background: active ? 'rgba(16,185,129,0.12)' : '#F8FAFC',
-                    border: active ? '2px solid #059669' : '1px solid #CBD5E1',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    transition: 'all 0.15s',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 16, fontWeight: 800, color: '#0F172A' }}>{item.title}</span>
-                    <span style={{ fontSize: 10.5, padding: '2px 8px', borderRadius: 999, background: '#ECFDF5', color: '#047857', fontWeight: 700 }}>
-                      {item.badge}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 12.5, color: '#475569', lineHeight: 1.45 }}>{item.desc}</div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div
-            style={{
-              padding: '10px 14px',
-              borderRadius: 10,
-              background: '#FFFBEB',
-              border: '1px solid #FCD34D',
-              color: '#92400E',
-              fontSize: 12,
-              lineHeight: 1.5,
-            }}
-          >
-            ⚠️ <strong>분기 고정 안내:</strong> 프로젝트를 생성하면 선택한 엔진(<strong>{engine === 'web' ? '웹' : 'Flutter'}</strong>)과 배포 형식(<strong>{distribution === 'standalone-app' ? '독립 앱 · 전체 권한' : '보독 모듈 · 샌드박스'}</strong>)이 고정됩니다. 중도 변경 시 기존 코드가 손실될 수 있습니다.
-          </div>
-        </div>
-
-        {/* Step 2: Name + Coding Mode */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-          <div className="field-group">
-            <span className="panel-heading">2. 프로젝트 이름</span>
-            <input
-              type="text"
-              className="field-input"
-              style={{
-                padding: '10px 12px',
-                fontSize: 14,
-                marginTop: 4,
-                background: '#F8FAFC',
-                color: '#0F172A',
-                border: '1px solid #CBD5E1',
-                borderRadius: 10,
-              }}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="예: 학급 알림장"
-            />
-          </div>
-
-          <div className="field-group">
-            <span className="panel-heading">3. UI 설계 후 코딩 방식 (언제든 전환 가능)</span>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
-              <button
-                type="button"
-                className={`btn ${coding === 'blocks' ? 'btn-primary' : ''}`}
-                style={{ padding: '10px 12px' }}
-                onClick={() => setCoding('blocks')}
-              >
-                <Blocks size={15} /> 블록 코딩 (SDK)
-              </button>
-              <button
-                type="button"
-                className={`btn ${coding === 'typescript' ? 'btn-primary' : ''}`}
-                style={{ padding: '10px 12px' }}
-                onClick={() => setCoding('typescript')}
-              >
-                <Code2 size={15} /> TypeScript 코딩
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 4 }}>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            style={{ padding: '11px 22px', fontSize: 14, borderRadius: 10 }}
-          >
-            <Plus size={16} /> UI 설계 시작하기 <ArrowRight size={15} />
-          </button>
-        </div>
-      </form>
+      </div>
     </div>
   );
 };

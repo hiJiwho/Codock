@@ -1,0 +1,345 @@
+import type { CodockProject } from '../types/project';
+
+export interface GoogleAuthSession {
+  accessToken: string;
+  email: string;
+  savedAt: number;
+}
+
+export interface DriveProjectFile {
+  id: string;
+  name: string;
+  modifiedTime?: string;
+}
+
+export const GOOGLE_AUTH_STORAGE_KEY = 'codock_google_auth';
+export const GOOGLE_ACCESS_TOKEN_KEY = 'codock_google_access_token';
+export const GOOGLE_EMAIL_KEY = 'codock_google_email';
+
+const LOGIN_ORIGIN_BASE = 'https://login.753210.xyz/';
+const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
+const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
+
+export function buildGoogleLoginUrl(currentUrl?: string): string {
+  const targetUrl =
+    currentUrl ||
+    (typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://edit.codock.753210.xyz/');
+  const params = new URLSearchParams({
+    role: 'teacher',
+    target: 'web',
+    redirect: targetUrl,
+  });
+  return `${LOGIN_ORIGIN_BASE}?${params.toString()}`;
+}
+
+export function loadGoogleAuth(): GoogleAuthSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(GOOGLE_AUTH_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<GoogleAuthSession>;
+      if (parsed.accessToken && typeof parsed.accessToken === 'string') {
+        return {
+          accessToken: parsed.accessToken,
+          email: typeof parsed.email === 'string' ? parsed.email : '',
+          savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+        };
+      }
+    }
+    const token = window.localStorage.getItem(GOOGLE_ACCESS_TOKEN_KEY);
+    const email = window.localStorage.getItem(GOOGLE_EMAIL_KEY) || '';
+    if (token) {
+      return { accessToken: token, email, savedAt: Date.now() };
+    }
+  } catch {
+    // ignore corrupt storage
+  }
+  return null;
+}
+
+export function saveGoogleAuth(session: GoogleAuthSession): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GOOGLE_AUTH_STORAGE_KEY, JSON.stringify(session));
+    window.localStorage.setItem(GOOGLE_ACCESS_TOKEN_KEY, session.accessToken);
+    window.localStorage.setItem(GOOGLE_EMAIL_KEY, session.email);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearGoogleAuth(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(GOOGLE_AUTH_STORAGE_KEY);
+    window.localStorage.removeItem(GOOGLE_ACCESS_TOKEN_KEY);
+    window.localStorage.removeItem(GOOGLE_EMAIL_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+async function fetchGoogleUserEmail(accessToken: string): Promise<string> {
+  try {
+    const resp = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!resp.ok) return '';
+    const data = (await resp.json()) as { email?: string };
+    return typeof data.email === 'string' ? data.email : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Checks URL query parameters (and hash params) for OAuth redirect fallback,
+ * persists the real token + email in localStorage, and strips sensitive params
+ * via window.history.replaceState.
+ */
+export async function consumeOAuthRedirectCallback(): Promise<GoogleAuthSession | null> {
+  if (typeof window === 'undefined') return null;
+
+  const url = new URL(window.location.href);
+  const searchParams = url.searchParams;
+  const hashParams = new URLSearchParams(url.hash.startsWith('#') ? url.hash.slice(1) : url.hash);
+
+  const accessToken =
+    searchParams.get('accessToken') ||
+    searchParams.get('access_token') ||
+    searchParams.get('token') ||
+    hashParams.get('accessToken') ||
+    hashParams.get('access_token') ||
+    '';
+
+  if (!accessToken) return null;
+
+  let email =
+    searchParams.get('email') ||
+    hashParams.get('email') ||
+    '';
+
+  for (const key of ['accessToken', 'access_token', 'token', 'email', 'id_token', 'expires_in', 'scope', 'state', 'role']) {
+    searchParams.delete(key);
+  }
+  const cleanSearch = searchParams.toString();
+  const cleanUrl = `${url.origin}${url.pathname}${cleanSearch ? `?${cleanSearch}` : ''}`;
+  window.history.replaceState({}, document.title, cleanUrl);
+
+  if (!email) {
+    email = await fetchGoogleUserEmail(accessToken);
+  }
+
+  const session: GoogleAuthSession = {
+    accessToken,
+    email: email || 'Google 계정',
+    savedAt: Date.now(),
+  };
+  saveGoogleAuth(session);
+  return session;
+}
+
+function isAllowedOAuthOrigin(origin: string): boolean {
+  if (typeof window !== 'undefined' && origin === window.location.origin) return true;
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return host === 'login.753210.xyz' || host.endsWith('.753210.xyz');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Opens https://login.753210.xyz/?role=teacher&target=web&redirect=<currentUrl>
+ * in a popup and resolves when `bodock-oauth-result` postMessage arrives.
+ * Falls back to full-page redirect if popups are blocked.
+ */
+export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined') {
+      resolve(null);
+      return;
+    }
+    const currentUrl = `${window.location.origin}${window.location.pathname}`;
+    const loginUrl = buildGoogleLoginUrl(currentUrl);
+    const popup = window.open(
+      loginUrl,
+      'bodock_google_oauth',
+      'width=520,height=680,resizable=yes,scrollbars=yes'
+    );
+
+    if (!popup) {
+      // Popup blocked -> redirect fallback
+      window.location.href = loginUrl;
+      resolve(null);
+      return;
+    }
+
+    let settled = false;
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      window.clearInterval(pollTimer);
+    };
+
+    const onMessage = async (event: MessageEvent) => {
+      if (!isAllowedOAuthOrigin(event.origin)) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || data.type !== 'bodock-oauth-result') return;
+
+      settled = true;
+      cleanup();
+      try {
+        popup.close();
+      } catch {
+        // ignore cross-origin close error
+      }
+
+      if (data.error) {
+        reject(new Error(String(data.error)));
+        return;
+      }
+
+      const accessToken = String(
+        data.accessToken || data.access_token || data.token || ''
+      ).trim();
+      if (!accessToken) {
+        reject(new Error('Google OAuth accessToken을 받지 못했습니다.'));
+        return;
+      }
+
+      let email = String(
+        data.email ||
+          (typeof data.user === 'object' && data.user !== null
+            ? (data.user as Record<string, unknown>).email || ''
+            : '')
+      ).trim();
+
+      if (!email) {
+        email = await fetchGoogleUserEmail(accessToken);
+      }
+
+      const session: GoogleAuthSession = {
+        accessToken,
+        email: email || 'Google 계정',
+        savedAt: Date.now(),
+      };
+      saveGoogleAuth(session);
+      resolve(session);
+    };
+
+    window.addEventListener('message', onMessage);
+
+    const pollTimer = window.setInterval(() => {
+      if (popup.closed && !settled) {
+        settled = true;
+        cleanup();
+        resolve(null);
+      }
+    }, 600);
+  });
+}
+
+export async function listDriveProjects(accessToken: string): Promise<DriveProjectFile[]> {
+  const url = `${DRIVE_FILES_API}?spaces=appDataFolder&q=trashed=false&fields=files(id,name,modifiedTime)`;
+  const resp = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  if (resp.status === 401) {
+    throw new Error('GOOGLE_AUTH_EXPIRED');
+  }
+  if (!resp.ok) {
+    const detail = await resp.text().catch(() => '');
+    throw new Error(`Google Drive 목록 조회 실패 (${resp.status})${detail ? `: ${detail}` : ''}`);
+  }
+  const data = (await resp.json()) as { files?: DriveProjectFile[] };
+  const files = Array.isArray(data.files) ? data.files : [];
+  return files
+    .filter((f) => f.name.endsWith('.codock.json'))
+    .sort((a, b) => (b.modifiedTime || '').localeCompare(a.modifiedTime || ''));
+}
+
+export async function loadDriveProject(accessToken: string, fileId: string): Promise<CodockProject> {
+  const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`;
+  const resp = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  if (resp.status === 401) {
+    throw new Error('GOOGLE_AUTH_EXPIRED');
+  }
+  if (!resp.ok) {
+    const detail = await resp.text().catch(() => '');
+    throw new Error(`Google Drive 프로젝트 불러오기 실패 (${resp.status})${detail ? `: ${detail}` : ''}`);
+  }
+  const parsed = (await resp.json()) as CodockProject;
+  if (!parsed || typeof parsed !== 'object' || !parsed.meta) {
+    throw new Error('유효한 .codock.json 프로젝트 형식이 아닙니다.');
+  }
+  return parsed;
+}
+
+export async function saveDriveProject(
+  accessToken: string,
+  project: CodockProject,
+  existingFileId?: string
+): Promise<DriveProjectFile> {
+  const safeId = (project.meta.id || 'codock-project')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, '-');
+  const fileName = `${safeId || 'codock-project'}.codock.json`;
+
+  let targetFileId = existingFileId;
+  if (!targetFileId) {
+    const existing = await listDriveProjects(accessToken);
+    const match = existing.find((f) => f.name === fileName);
+    if (match) targetFileId = match.id;
+  }
+
+  const boundary = `codock_drive_${Date.now()}`;
+  const metadata = targetFileId
+    ? { name: fileName, mimeType: 'application/json' }
+    : { name: fileName, parents: ['appDataFolder'], mimeType: 'application/json' };
+
+  const body = [
+    `--${boundary}`,
+    'Content-Type: application/json; charset=UTF-8',
+    '',
+    JSON.stringify(metadata),
+    `--${boundary}`,
+    'Content-Type: application/json; charset=UTF-8',
+    '',
+    JSON.stringify(project, null, 2),
+    `--${boundary}--`,
+    '',
+  ].join('\r\n');
+
+  const url = targetFileId
+    ? `${DRIVE_UPLOAD_API}/${encodeURIComponent(targetFileId)}?uploadType=multipart&fields=id,name,modifiedTime`
+    : `${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,name,modifiedTime`;
+
+  const resp = await fetch(url, {
+    method: targetFileId ? 'PATCH' : 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': `multipart/related; boundary=${boundary}`,
+    },
+    body,
+  });
+
+  if (resp.status === 401) {
+    throw new Error('GOOGLE_AUTH_EXPIRED');
+  }
+  if (!resp.ok) {
+    const detail = await resp.text().catch(() => '');
+    throw new Error(`Google Drive 저장 실패 (${resp.status})${detail ? `: ${detail}` : ''}`);
+  }
+  return (await resp.json()) as DriveProjectFile;
+}

@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Blocks,
   CheckCircle2,
+  Cloud,
+  CloudUpload,
   Code2,
   Columns2,
   Command,
@@ -10,6 +12,7 @@ import {
   FolderOpen,
   Home,
   Layout,
+  LogOut,
   PanelRightClose,
   PanelRightOpen,
   Play,
@@ -26,11 +29,26 @@ import { CodeEditor } from './editor/CodeEditor';
 import { ExportModal } from './panels/ExportModal';
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
-import { HomeScreen, type StarterTemplate } from './panels/HomeScreen';
+import {
+  HomeScreen,
+  type CreateProjectOptions,
+  type StarterTemplate,
+} from './panels/HomeScreen';
 import { ProjectSettingsModal } from './panels/ProjectSettingsModal';
 import { buildLivePreviewHtml } from './utils/liveTranspiler';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
-import type { CodockProject, CodingPreference, EditorMode, ProjectKind } from './types/project';
+import {
+  clearGoogleAuth,
+  consumeOAuthRedirectCallback,
+  listDriveProjects,
+  loadDriveProject,
+  loadGoogleAuth,
+  saveDriveProject,
+  startGoogleOAuthLogin,
+  type DriveProjectFile,
+  type GoogleAuthSession,
+} from './utils/googleDriveSync';
+import type { CodockProject, CodockProjectMeta, EditorMode } from './types/project';
 
 const STARTER_TS_CODE = `// Codock TypeScript — 일반 앱 / Bo-dock 공용 로직
 let saveCount = 0;
@@ -65,11 +83,21 @@ codock.ui.onClick('btn_copy', async (): Promise<void> => {
 void initApp();
 `;
 
-const KIND_LABELS: Record<ProjectKind, string> = {
-  'electron-app': '그냥 앱 (Electron)',
-  'bodock-flutter': 'Bo-dock 플러터',
-  'bodock-web': 'Bo-dock 웹',
-};
+function formatProjectBranchLabel(meta: CodockProjectMeta): string {
+  const runtime =
+    meta.runtimeEngine ||
+    (meta.projectKind === 'bodock-flutter' ? 'flutter' : 'web');
+  const packaging =
+    meta.packagingMode ||
+    (meta.distributionMode === 'standalone-app' || meta.projectKind === 'electron-app'
+      ? 'app'
+      : 'bdm');
+
+  if (runtime === 'web' && packaging === 'app') return 'Web 독립 앱';
+  if (runtime === 'web' && packaging === 'bdm') return 'Web 보독 모듈 (.web.BDM)';
+  if (runtime === 'flutter' && packaging === 'app') return 'Flutter 독립 앱';
+  return 'Flutter 보독 모듈 (.flutter.BDM)';
+}
 
 const INITIAL_PROJECT: CodockProject = {
   meta: {
@@ -79,6 +107,10 @@ const INITIAL_PROJECT: CodockProject = {
     author: 'hiJiwho',
     description: 'Craft.js + TS/Blockly로 만든 Codock 프로젝트',
     category: 'classroom',
+    runtimeEngine: 'web',
+    distributionMode: 'standalone-app',
+    packagingMode: 'app',
+    permissionScope: 'standalone-full',
     projectKind: 'electron-app',
     codingPreference: 'blocks',
     widgetEnabled: true,
@@ -95,6 +127,8 @@ const INITIAL_PROJECT: CodockProject = {
   dartCode: '',
 };
 
+type DriveSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+
 export const App: React.FC = () => {
   const [screen, setScreen] = useState<'home' | 'studio'>('home');
   const [project, setProject] = useState<CodockProject>(INITIAL_PROJECT);
@@ -106,6 +140,13 @@ export const App: React.FC = () => {
   const [showPalette, setShowPalette] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+
+  // Real Google Drive OAuth & appDataFolder sync state
+  const [googleAuth, setGoogleAuth] = useState<GoogleAuthSession | null>(() => loadGoogleAuth());
+  const [driveFiles, setDriveFiles] = useState<DriveProjectFile[]>([]);
+  const [activeDriveFileId, setActiveDriveFileId] = useState<string | undefined>(undefined);
+  const [driveSyncStatus, setDriveSyncStatus] = useState<DriveSyncStatus>('idle');
+  const [driveBusy, setDriveBusy] = useState(false);
 
   const missingMetaFields = useMemo(() => {
     const missing: string[] = [];
@@ -123,6 +164,143 @@ export const App: React.FC = () => {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
   }, []);
 
+  const refreshDriveFiles = useCallback(
+    async (sessionOverride?: GoogleAuthSession | null) => {
+      const auth = sessionOverride ?? googleAuth;
+      if (!auth?.accessToken) return;
+      setDriveBusy(true);
+      setDriveSyncStatus('syncing');
+      try {
+        const files = await listDriveProjects(auth.accessToken);
+        setDriveFiles(files);
+        setDriveSyncStatus('synced');
+      } catch (err) {
+        if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
+          clearGoogleAuth();
+          setGoogleAuth(null);
+          setDriveFiles([]);
+          setDriveSyncStatus('error');
+          notify('Google 세션이 만료되었습니다. 다시 로그인해주세요.');
+        } else {
+          setDriveSyncStatus('error');
+          notify(err instanceof Error ? err.message : 'Google Drive 동기화 실패');
+        }
+      } finally {
+        setDriveBusy(false);
+      }
+    },
+    [googleAuth, notify]
+  );
+
+  // Consume OAuth redirect query-param fallback on mount & load Drive files if signed in
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const redirected = await consumeOAuthRedirectCallback();
+      if (cancelled) return;
+      if (redirected) {
+        setGoogleAuth(redirected);
+        notify(`Google Drive 로그인 완료: ${redirected.email}`);
+        await refreshDriveFiles(redirected);
+      } else {
+        const existing = loadGoogleAuth();
+        if (existing) {
+          setGoogleAuth(existing);
+          await refreshDriveFiles(existing);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleGoogleLogin = useCallback(async () => {
+    try {
+      const session = await startGoogleOAuthLogin();
+      if (!session) return;
+      setGoogleAuth(session);
+      notify(`Google Drive 로그인 완료: ${session.email}`);
+      await refreshDriveFiles(session);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Google Drive 로그인에 실패했습니다.');
+    }
+  }, [notify, refreshDriveFiles]);
+
+  const handleGoogleLogout = useCallback(() => {
+    clearGoogleAuth();
+    setGoogleAuth(null);
+    setDriveFiles([]);
+    setActiveDriveFileId(undefined);
+    setDriveSyncStatus('idle');
+    notify('Google 계정에서 로그아웃했습니다.');
+  }, [notify]);
+
+  const handleOpenDriveProject = useCallback(
+    async (file: DriveProjectFile) => {
+      if (!googleAuth?.accessToken) return;
+      setDriveBusy(true);
+      setDriveSyncStatus('syncing');
+      try {
+        const loaded = await loadDriveProject(googleAuth.accessToken, file.id);
+        setProject({ ...INITIAL_PROJECT, ...loaded });
+        setActiveDriveFileId(file.id);
+        setMode('visual');
+        setScreen('studio');
+        setDriveSyncStatus('synced');
+        notify(`Google Drive에서 '${file.name}' 불러오기 완료`);
+      } catch (err) {
+        if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
+          clearGoogleAuth();
+          setGoogleAuth(null);
+          notify('Google 세션이 만료되었습니다. 다시 로그인해주세요.');
+        } else {
+          setDriveSyncStatus('error');
+          notify(err instanceof Error ? err.message : 'Drive 프로젝트 불러오기 실패');
+        }
+      } finally {
+        setDriveBusy(false);
+      }
+    },
+    [googleAuth, notify]
+  );
+
+  const handleSyncToDrive = useCallback(
+    async (projToSave?: CodockProject) => {
+      if (!googleAuth?.accessToken) {
+        await handleGoogleLogin();
+        return;
+      }
+      const target = projToSave ?? project;
+      setDriveBusy(true);
+      setDriveSyncStatus('syncing');
+      try {
+        const saved = await saveDriveProject(googleAuth.accessToken, target, activeDriveFileId);
+        setActiveDriveFileId(saved.id);
+        setDriveSyncStatus('synced');
+        setDriveFiles((prev) => {
+          const rest = prev.filter((f) => f.id !== saved.id);
+          return [saved, ...rest];
+        });
+        notify(`Google Drive 저장 완료: ${saved.name}`);
+      } catch (err) {
+        if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
+          clearGoogleAuth();
+          setGoogleAuth(null);
+          setDriveSyncStatus('error');
+          notify('Google 세션이 만료되었습니다. 다시 로그인해주세요.');
+        } else {
+          setDriveSyncStatus('error');
+          notify(err instanceof Error ? err.message : 'Google Drive 저장 실패');
+        }
+      } finally {
+        setDriveBusy(false);
+      }
+    },
+    [activeDriveFileId, googleAuth, handleGoogleLogin, notify, project]
+  );
+
   // Restore browser draft (non-Electron) on mount
   useEffect(() => {
     if (window.codockElectron?.workspace) return;
@@ -130,7 +308,9 @@ export const App: React.FC = () => {
       const raw = localStorage.getItem('codock_draft_project');
       if (raw) {
         const parsed = JSON.parse(raw) as CodockProject;
-        if (parsed && typeof parsed === 'object' && parsed.meta) setProject({ ...INITIAL_PROJECT, ...parsed });
+        if (parsed && typeof parsed === 'object' && parsed.meta) {
+          setProject({ ...INITIAL_PROJECT, ...parsed });
+        }
       }
     } catch {
       /* ignore corrupt draft */
@@ -191,30 +371,39 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [screen]);
 
-  const handleCreateProject = (opts: {
-    name: string;
-    id: string;
-    kind: ProjectKind;
-    coding: CodingPreference;
-  }) => {
+  const handleCreateProject = (opts: CreateProjectOptions) => {
+    const nextMeta: CodockProjectMeta = {
+      ...INITIAL_PROJECT.meta,
+      id: opts.id,
+      name: opts.name,
+      runtimeEngine: opts.runtimeEngine,
+      distributionMode: opts.distributionMode,
+      packagingMode: opts.packagingMode,
+      permissionScope: opts.permissionScope,
+      branchLocked: true,
+      projectKind: opts.kind,
+      codingPreference: opts.coding,
+      widgetEnabled: opts.packagingMode === 'bdm',
+    };
+    setActiveDriveFileId(undefined);
     setProject((prev) => ({
       ...INITIAL_PROJECT,
       workspaceDir: prev.workspaceDir,
-      meta: {
-        ...INITIAL_PROJECT.meta,
-        id: opts.id,
-        name: opts.name,
-        projectKind: opts.kind,
-        codingPreference: opts.coding,
-      },
+      meta: nextMeta,
     }));
-    // Always start with Step 1: UI Design
     setMode('visual');
     setScreen('studio');
-    notify(`${KIND_LABELS[opts.kind]} 프로젝트 생성 완료 — 먼저 UI를 설계한 뒤 ${opts.coding === 'blocks' ? '블록' : 'TS'}으로 코딩하세요.`);
+    notify(
+      `${formatProjectBranchLabel(nextMeta)} 프로젝트 시작! 먼저 화면을 꾸민 뒤 ${
+        opts.coding === 'blocks' ? '블록' : 'TS'
+      }으로 코딩하세요.`
+    );
   };
 
   const handleSelectTemplate = (template: StarterTemplate) => {
+    const isFlutter = template.kind === 'bodock-flutter';
+    const isApp = template.kind === 'electron-app';
+    setActiveDriveFileId(undefined);
     setProject((prev) => ({
       ...INITIAL_PROJECT,
       workspaceDir: prev.workspaceDir,
@@ -223,6 +412,10 @@ export const App: React.FC = () => {
         ...template.meta,
         id: template.id,
         name: template.name,
+        runtimeEngine: isFlutter ? 'flutter' : 'web',
+        distributionMode: isApp ? 'standalone-app' : 'bodock-bdm',
+        packagingMode: isApp ? 'app' : 'bdm',
+        permissionScope: isApp ? 'standalone-full' : 'bdm-sandbox',
         projectKind: template.kind,
         codingPreference: template.coding,
       },
@@ -258,14 +451,22 @@ export const App: React.FC = () => {
     const ws = window.codockElectron?.workspace;
     if (!ws) {
       localStorage.setItem('codock_draft_project', JSON.stringify(project));
-      notify('브라우저 로컬 스토리지에 저장했습니다.');
+      if (googleAuth?.accessToken) {
+        await handleSyncToDrive(project);
+      } else {
+        notify('브라우저 로컬 스토리지에 저장했습니다.');
+      }
       return;
     }
     const dir = project.workspaceDir || (await ws.getDefaultDir());
     const res = await ws.saveProject(dir, { ...project, workspaceDir: dir });
     setProject((prev) => ({ ...prev, workspaceDir: res.dir }));
-    notify(`저장 완료: ${res.path}`);
-  }, [project, notify]);
+    if (googleAuth?.accessToken) {
+      await handleSyncToDrive({ ...project, workspaceDir: res.dir });
+    } else {
+      notify(`저장 완료: ${res.path}`);
+    }
+  }, [googleAuth, handleSyncToDrive, notify, project]);
 
   // Run in a NEW POPUP WINDOW (Native Electron BrowserWindow or browser popup)
   const handleRunPopup = async () => {
@@ -335,13 +536,28 @@ export const App: React.FC = () => {
           onCreateProject={handleCreateProject}
           onSelectTemplate={handleSelectTemplate}
           onOpenFolder={() => void handleOpenFolder()}
+          googleAuth={googleAuth}
+          driveFiles={driveFiles}
+          driveBusy={driveBusy}
+          onGoogleLogin={() => void handleGoogleLogin()}
+          onGoogleLogout={handleGoogleLogout}
+          onRefreshDrive={() => void refreshDriveFiles()}
+          onOpenDriveProject={(file) => void handleOpenDriveProject(file)}
         />
         {toast && <div className="toast-bar">{toast}</div>}
       </>
     );
   }
 
-  const kindLabel = KIND_LABELS[project.meta.projectKind || 'electron-app'];
+  const kindLabel = formatProjectBranchLabel(project.meta);
+  const syncStatusLabel =
+    driveSyncStatus === 'syncing'
+      ? '동기화 중...'
+      : driveSyncStatus === 'synced'
+      ? 'Drive 동기화됨'
+      : driveSyncStatus === 'error'
+      ? '동기화 오류'
+      : 'Drive 연결됨';
 
   return (
     <div className="studio-shell">
@@ -376,12 +592,12 @@ export const App: React.FC = () => {
           <span
             style={{
               fontSize: 11,
-              padding: '2px 8px',
+              padding: '3px 9px',
               borderRadius: 999,
-              background: 'var(--bg-surface)',
-              border: '1px solid var(--border-strong)',
-              color: 'var(--cyan)',
-              fontWeight: 700,
+              background: '#EFF6FF',
+              border: '1px solid #BFDBFE',
+              color: '#1D4ED8',
+              fontWeight: 800,
               whiteSpace: 'nowrap',
             }}
           >
@@ -421,13 +637,62 @@ export const App: React.FC = () => {
         </nav>
 
         <div className="topbar-actions">
+          {googleAuth ? (
+            <>
+              <span
+                className={`drive-status-pill ${
+                  driveSyncStatus === 'synced'
+                    ? 'synced'
+                    : driveSyncStatus === 'error'
+                    ? 'error'
+                    : ''
+                }`}
+                title={`${googleAuth.email} · ${syncStatusLabel}`}
+              >
+                <Cloud size={13} />
+                <span>{googleAuth.email}</span>
+                <span style={{ opacity: 0.75 }}>· {syncStatusLabel}</span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={driveBusy}
+                onClick={() => void handleSyncToDrive()}
+                title="Google Drive (appDataFolder)에 현재 프로젝트 저장"
+              >
+                <CloudUpload size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={handleGoogleLogout}
+                title="Google 로그아웃"
+              >
+                <LogOut size={13} />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void handleGoogleLogin()}
+              style={{
+                background: '#EFF6FF',
+                borderColor: '#BFDBFE',
+                color: '#1D4ED8',
+              }}
+              title="Google Drive 로그인"
+            >
+              <Cloud size={14} /> Drive 로그인
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-cyan btn-sm"
             onClick={() => void handleRunPopup()}
             title="새 팝업 창으로 앱 실행"
           >
-            <Play size={14} /> 실행 (팝업)
+            <Play size={14} /> 실행
           </button>
           <button
             type="button"
@@ -666,7 +931,7 @@ export const App: React.FC = () => {
               <input
                 autoFocus
                 className="ide-palette-input"
-                placeholder="명령 검색... (예: 저장, 실행, Export, 코드, 블록, 설정)"
+                placeholder="명령 검색... (예: 저장, 실행, Export, Drive, 코드, 블록, 설정)"
                 value={paletteQuery}
                 onChange={(e) => setPaletteQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -682,6 +947,7 @@ export const App: React.FC = () => {
                 { label: '코드 에디터(Monaco)로 전환', shortcut: '⌘3', run: () => setMode('code') },
                 { label: 'UI + 코드 분할 뷰', shortcut: '⌘4', run: () => setMode('split') },
                 { label: '프로젝트 저장', shortcut: '⌘S', run: () => void handleSave() },
+                { label: 'Google Drive에 동기화', shortcut: '', run: () => void handleSyncToDrive() },
                 { label: '앱 실행 (라이브 팝업)', shortcut: '⌘R', run: () => void handleRunPopup() },
                 { label: '5종 타겟 Export 열기 (.BDM / 앱 / 웹)', shortcut: '⌘E', run: () => setShowExport(true) },
                 { label: '프로젝트 · 매니페스트 설정', shortcut: '⌘,', run: () => setShowSettings(true) },

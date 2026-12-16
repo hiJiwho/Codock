@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { validateForStorePr, inferPermissionsFromCode } = require('../dist-electron/sdk/bdm-manifest.js');
+const { validateForStorePr, inferPermissionsFromCode, resolveBodockWebModuleUrl } = require('../dist-electron/sdk/bdm-manifest.js');
 const {
   buildWebBundleFiles,
   buildFlutterDartSource,
@@ -230,5 +230,37 @@ describe('irTranspiler', () => {
     assert.ok(dart.includes('class _CodockGeneratedWidget extends StatefulWidget'));
     assert.ok(dart.includes('Widget buildWidget(Map<String, dynamic> params) => const _CodockGeneratedWidget();'));
     assert.ok(dart.includes('Home Widget Summary'));
+  });
+});
+
+describe('resolveBodockWebModuleUrl (Architecture Unification)', () => {
+  it('routes system modules exclusively to *.sys.mod.bodock.753210.xyz', () => {
+    assert.equal(
+      resolveBodockWebModuleUrl('sys-webview', 'system'),
+      'https://webview.sys.mod.bodock.753210.xyz'
+    );
+    assert.equal(
+      resolveBodockWebModuleUrl('auth', 'system'),
+      'https://auth.sys.mod.bodock.753210.xyz'
+    );
+  });
+
+  it('routes first-party and user modules to https://fast.bodock.753210.xyz/?module=<id>', () => {
+    assert.equal(
+      resolveBodockWebModuleUrl('meal-notifier', 'first'),
+      'https://fast.bodock.753210.xyz/?module=meal-notifier'
+    );
+    assert.equal(
+      resolveBodockWebModuleUrl('class.basic.timer', 'first'),
+      'https://fast.bodock.753210.xyz/?module=class.basic.timer'
+    );
+    assert.equal(
+      resolveBodockWebModuleUrl('class-timer', 'second'),
+      'https://fast.bodock.753210.xyz/?module=class-timer'
+    );
+    assert.equal(
+      resolveBodockWebModuleUrl('community-board', 'third'),
+      'https://fast.bodock.753210.xyz/?module=community-board'
+    );
   });
 });

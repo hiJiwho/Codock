@@ -288,7 +288,7 @@ jobs:
         <div className="export-option-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Globe size={16} color="#22D3EE" />
+              <Globe size={16} color="#0284C7" />
               <div>
                 <strong>Bo-dock Web 모듈 (*.web.BDM)</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
@@ -429,12 +429,12 @@ jobs:
             </button>
           </div>
           {storeValidation.result.errors.map((err, idx) => (
-            <div key={idx} style={{ fontSize: 11.5, color: '#FCA5A5', marginTop: 4 }}>
+            <div key={idx} style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4 }}>
               ✕ {err}
             </div>
           ))}
           {storeValidation.result.warnings.map((w, idx) => (
-            <div key={idx} style={{ fontSize: 11.5, color: '#F59E0B', marginTop: 4 }}>
+            <div key={idx} style={{ fontSize: 11.5, color: '#D97706', marginTop: 4 }}>
               ⚠ {w}
             </div>
           ))}
@@ -445,7 +445,7 @@ jobs:
             {results.map((r, i) => (
               <div key={i} style={{ marginBottom: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ color: r.ok ? '#10B981' : '#FCA5A5', fontWeight: 700 }}>
+                  <span style={{ color: r.ok ? '#059669' : '#DC2626', fontWeight: 700 }}>
                     {r.ok ? '✓' : '✕'} {r.message}
                   </span>
                   {r.outputPath && window.codockElectron && (
@@ -458,9 +458,9 @@ jobs:
                     </button>
                   )}
                 </div>
-                {r.outputPath && <div style={{ color: '#94A3B8' }}>경로: {r.outputPath}</div>}
+                {r.outputPath && <div style={{ color: '#475569' }}>경로: {r.outputPath}</div>}
                 {r.warnings?.map((w, j) => (
-                  <div key={j} style={{ color: '#F59E0B' }}>
+                  <div key={j} style={{ color: '#D97706' }}>
                     ⚠ {w}
                   </div>
                 ))}

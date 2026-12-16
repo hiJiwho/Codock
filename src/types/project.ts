@@ -1,4 +1,5 @@
 export type RuntimeEngine = 'web' | 'flutter';
+export type PackagingMode = 'app' | 'bdm';
 export type DistributionMode = 'standalone-app' | 'bodock-bdm';
 export type PermissionScope = 'standalone-full' | 'bdm-sandbox';
 export type ProjectKind = 'electron-app' | 'bodock-flutter' | 'bodock-web';
@@ -11,15 +12,28 @@ export type ExportTarget = 'web-bdm' | 'flutter-bdm' | 'electron' | 'flutter-app
 export function resolveProjectBranch(
   engine: RuntimeEngine,
   distribution: DistributionMode,
-): { projectKind: ProjectKind; permissionScope: PermissionScope; locked: true } {
+): {
+  runtimeEngine: RuntimeEngine;
+  distributionMode: DistributionMode;
+  packagingMode: PackagingMode;
+  projectKind: ProjectKind;
+  permissionScope: PermissionScope;
+  locked: true;
+} {
   if (distribution === 'standalone-app') {
     return {
+      runtimeEngine: engine,
+      distributionMode: distribution,
+      packagingMode: 'app',
       projectKind: engine === 'flutter' ? 'bodock-flutter' : 'electron-app',
       permissionScope: 'standalone-full',
       locked: true,
     };
   }
   return {
+    runtimeEngine: engine,
+    distributionMode: distribution,
+    packagingMode: 'bdm',
     projectKind: engine === 'flutter' ? 'bodock-flutter' : 'bodock-web',
     permissionScope: 'bdm-sandbox',
     locked: true,
@@ -35,6 +49,7 @@ export interface CodockProjectMeta {
   category: string;
   runtimeEngine?: RuntimeEngine;
   distributionMode?: DistributionMode;
+  packagingMode?: PackagingMode;
   permissionScope?: PermissionScope;
   branchLocked?: boolean;
   projectKind?: ProjectKind;
