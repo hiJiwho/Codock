@@ -46,6 +46,7 @@ export const BODOCK_FORBIDDEN_PERMISSIONS: readonly string[] = [
   'zip',
   'crypto',
   'ipc',
+  'os',
 ];
 
 export interface BodockWidgetManifest {

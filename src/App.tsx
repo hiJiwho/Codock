@@ -50,11 +50,11 @@ import {
 } from './utils/googleDriveSync';
 import type { CodockProject, CodockProjectMeta, EditorMode } from './types/project';
 
-const STARTER_TS_CODE = `// Codock TypeScript — 일반 앱 / Bo-dock 공용 로직
+const STARTER_TS_CODE = `// Codock TypeScript — 일반 앱 / Bo-dock 공용 로직 (안전 권한: storage, toast)
 let saveCount = 0;
 
 async function initApp(): Promise<void> {
-  const saved = await codock.kv.get('latest_notice');
+  const saved = await codock.storage.get('latest_notice');
   if (saved) {
     codock.ui.setText('txt_result', '최근 메모: ' + saved);
   }
@@ -67,7 +67,7 @@ codock.ui.onClick('btn_save', async (): Promise<void> => {
     return;
   }
   saveCount += 1;
-  await codock.kv.set('latest_notice', notice);
+  await codock.storage.set('latest_notice', notice);
   codock.ui.setText('txt_result', '저장됨: ' + notice);
   codock.ui.setText('stat_count', saveCount + '회');
   codock.ui.setText('stat_time', codock.now('time'));
@@ -76,7 +76,9 @@ codock.ui.onClick('btn_save', async (): Promise<void> => {
 
 codock.ui.onClick('btn_copy', async (): Promise<void> => {
   const text = codock.ui.getText('txt_result');
-  await codock.os.clipboardSet(text);
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+  }
   codock.toast('클립보드에 복사했습니다!', 'info');
 });
 
@@ -529,9 +531,84 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleSave, screen]);
 
+  const isElectron = Boolean(window.codockElectron?.isElectron);
+  const electronPlatform = window.codockElectron?.platform ?? '';
+  const titleBarPlatformClass =
+    isElectron && electronPlatform === 'win32'
+      ? 'codock-titlebar--win'
+      : isElectron && electronPlatform === 'darwin'
+      ? 'codock-titlebar--mac'
+      : '';
+
+  const kindLabel = formatProjectBranchLabel(project.meta);
+  const syncStatusLabel =
+    driveSyncStatus === 'syncing'
+      ? '동기화 중...'
+      : driveSyncStatus === 'synced'
+      ? 'Drive 동기화됨'
+      : driveSyncStatus === 'error'
+      ? '동기화 오류'
+      : 'Drive 연결됨';
+
+  const customTitleBar = (
+    <div className={`codock-titlebar ${titleBarPlatformClass}`} role="banner">
+      <div className="codock-titlebar-left">
+        <button
+          type="button"
+          className="codock-titlebar-brand"
+          onClick={() => setScreen('home')}
+          title="Codock Studio 홈"
+        >
+          <span className="codock-titlebar-badge">CODOCK</span>
+          <span className="codock-titlebar-studio">Studio</span>
+        </button>
+      </div>
+
+      <div className="codock-titlebar-center">
+        {screen === 'studio' ? (
+          <button
+            type="button"
+            className="codock-titlebar-pill"
+            onClick={() => setShowSettings(true)}
+            title="클릭하여 프로젝트 · 매니페스트 설정 열기"
+          >
+            <span className="codock-titlebar-pill-dot" />
+            <span className="codock-titlebar-pill-name">{project.meta.name || '새 프로젝트'}</span>
+            <span className="codock-titlebar-pill-sep">·</span>
+            <span className="codock-titlebar-pill-kind">{kindLabel}</span>
+          </button>
+        ) : (
+          <div className="codock-titlebar-pill codock-titlebar-pill--home">
+            <span className="codock-titlebar-pill-dot" />
+            <span className="codock-titlebar-pill-name">홈 · 새 프로젝트 시작</span>
+          </div>
+        )}
+      </div>
+
+      <div className="codock-titlebar-right">
+        {screen === 'studio' && (
+          <button
+            type="button"
+            className="codock-titlebar-cmd"
+            onClick={() => {
+              setPaletteQuery('');
+              setShowPalette(true);
+            }}
+            title="커맨드 팔레트 열기 (⌘K / Ctrl+K)"
+          >
+            <Command size={11} />
+            <span>빠른 실행</span>
+            <kbd>⌘K</kbd>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
   if (screen === 'home') {
     return (
-      <>
+      <div className="app-frame">
+        {customTitleBar}
         <HomeScreen
           onCreateProject={handleCreateProject}
           onSelectTemplate={handleSelectTemplate}
@@ -545,22 +622,14 @@ export const App: React.FC = () => {
           onOpenDriveProject={(file) => void handleOpenDriveProject(file)}
         />
         {toast && <div className="toast-bar">{toast}</div>}
-      </>
+      </div>
     );
   }
 
-  const kindLabel = formatProjectBranchLabel(project.meta);
-  const syncStatusLabel =
-    driveSyncStatus === 'syncing'
-      ? '동기화 중...'
-      : driveSyncStatus === 'synced'
-      ? 'Drive 동기화됨'
-      : driveSyncStatus === 'error'
-      ? '동기화 오류'
-      : 'Drive 연결됨';
-
   return (
-    <div className="studio-shell">
+    <div className="app-frame">
+      {customTitleBar}
+      <div className="studio-shell">
       <header className="studio-topbar">
         <div className="brand-group">
           <button
@@ -1017,7 +1086,8 @@ export const App: React.FC = () => {
         </div>
       </footer>
 
-      {toast && <div className="toast-bar">{toast}</div>}
+        {toast && <div className="toast-bar">{toast}</div>}
+      </div>
     </div>
   );
 };

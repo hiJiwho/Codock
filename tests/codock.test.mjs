@@ -69,7 +69,7 @@ describe('validateForStorePr', () => {
     assert.ok(result.warnings.length > 0);
   });
 
-  for (const perm of ['fs', 'net', 'os.process']) {
+  for (const perm of ['fs', 'net', 'os', 'os.process']) {
     it(`rejects manifest with forbidden permission "${perm}"`, () => {
       const result = validateForStorePr(
         makeBaseManifest({
@@ -132,6 +132,27 @@ describe('validateForStorePr', () => {
     const res = validateForStorePr(makeBaseManifest({ permissions: perms }));
     assert.equal(res.valid, false);
     assert.equal(res.reviewPolicy, 'rejected');
+  });
+
+  it('rejects standalone codock.os.* usage (bare "os" permission) instead of marking needs-maintainer-review', () => {
+    const perms = inferPermissionsFromCode('await codock.os.clipboardSet("hi");');
+    assert.deepEqual(perms, ['os']);
+    const res = validateForStorePr(makeBaseManifest({ permissions: perms }));
+    assert.equal(res.valid, false);
+    assert.equal(res.reviewPolicy, 'rejected');
+  });
+
+  it('default STARTER_TS_CODE in App.tsx uses only safe permissions and passes Store PR auto-merge', async () => {
+    const fs = await import('node:fs');
+    const appSrc = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+    const match = appSrc.match(/const STARTER_TS_CODE = `([\s\S]*?)`;/);
+    assert.ok(match, 'STARTER_TS_CODE should exist in src/App.tsx');
+    const perms = inferPermissionsFromCode(match[1]);
+    assert.ok(!perms.includes('kv'), 'starter code must not trigger kv permission');
+    assert.ok(!perms.includes('os'), 'starter code must not trigger os permission');
+    const res = validateForStorePr(makeBaseManifest({ permissions: perms }));
+    assert.equal(res.valid, true);
+    assert.equal(res.reviewPolicy, 'auto-merge');
   });
 });
 
