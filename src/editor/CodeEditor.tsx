@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import Editor, { type Monaco } from '@monaco-editor/react';
-import { RotateCcw } from 'lucide-react';
+import Editor, { loader, type Monaco } from '@monaco-editor/react';
+import { AlertCircle, RefreshCw, RotateCcw, X } from 'lucide-react';
 import {
   buildLiveFlutterDartPreview,
   buildLiveHtmlBodyFromUiJson,
@@ -9,6 +9,8 @@ import {
 import { CODOCK_MONACO_DTS } from './codockMonacoTypes';
 import type { CodeLanguage, ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
+
+const MONACO_LOAD_TIMEOUT_MS = 5000;
 
 interface CodeEditorProps {
   projectKind?: ProjectKind;
@@ -25,40 +27,6 @@ interface CodeEditorProps {
   onChangeHtml?: (val: string) => void;
   onChangeCss?: (val: string) => void;
 }
-
-const DEFAULT_HTML_TEMPLATE = `<!-- 직접 HTML UI 편집 모드 (비주얼 빌더 대신 이 HTML이 렌더링됩니다) -->
-<main class="codock-pro-app">
-  <section class="hero-card">
-    <h1 id="txt_title">Codock HTML Pro UI</h1>
-    <p id="txt_result">여기에 결과를 표시합니다.</p>
-    <div class="row">
-      <input id="input_notice" type="text" placeholder="내용을 입력하세요..." />
-      <button id="btn_save">저장</button>
-    </div>
-  </section>
-</main>
-`;
-
-const DEFAULT_CSS_TEMPLATE = `/* 직접 CSS 스타일 편집 */
-.codock-pro-app {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 24px;
-  font-family: system-ui, -apple-system, sans-serif;
-}
-.hero-card {
-  background: #111827;
-  border: 1px solid #1E293B;
-  border-radius: 16px;
-  padding: 20px;
-  color: #F8FAFC;
-}
-.row {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
-}
-`;
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   projectKind = 'electron-app',
@@ -80,6 +48,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const [lang, setLang] = useState<CodeLanguage>(isFlutter ? 'dart' : 'typescript');
   const [useFallback, setUseFallback] = useState(false);
+  const [monacoMounted, setMonacoMounted] = useState(false);
+  const [autoFallbackNotice, setAutoFallbackNotice] = useState(false);
+  const [monacoRetryKey, setMonacoRetryKey] = useState(0);
 
   // Automatically switch primary language when projectKind changes
   useEffect(() => {
@@ -89,6 +60,52 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       setLang('typescript');
     }
   }, [isFlutter]);
+
+  // Auto-switch to Lightweight Mode if Monaco fails to mount within 5 seconds (or fails to load)
+  useEffect(() => {
+    if (useFallback || monacoMounted) return;
+    let cancelled = false;
+
+    const switchToLightweight = () => {
+      if (cancelled) return;
+      setUseFallback(true);
+      setAutoFallbackNotice(true);
+    };
+
+    const timer = window.setTimeout(switchToLightweight, MONACO_LOAD_TIMEOUT_MS);
+
+    try {
+      const initPromise = loader.init();
+      if (initPromise && typeof initPromise.catch === 'function') {
+        initPromise.catch(() => {
+          switchToLightweight();
+        });
+      }
+    } catch {
+      switchToLightweight();
+    }
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [useFallback, monacoMounted, monacoRetryKey]);
+
+  const handleRetryMonaco = () => {
+    setMonacoMounted(false);
+    setAutoFallbackNotice(false);
+    setUseFallback(false);
+    setMonacoRetryKey((k) => k + 1);
+  };
+
+  const handleToggleEditorMode = () => {
+    if (useFallback) {
+      handleRetryMonaco();
+    } else {
+      setUseFallback(true);
+      setAutoFallbackNotice(false);
+    }
+  };
 
   const autoDart = useMemo(
     () => buildLiveFlutterDartPreview(projectName, uiJson),
@@ -224,13 +241,40 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => setUseFallback((f) => !f)}
+            onClick={handleToggleEditorMode}
             title="오프라인 환경이거나 Monaco 로딩이 느릴 때 경량 에디터로 전환"
           >
             {useFallback ? 'Monaco' : '경량 모드'}
           </button>
         </div>
       </div>
+
+      {useFallback && autoFallbackNotice && (
+        <div className="monaco-fallback-banner" role="status" aria-live="polite">
+          <div className="monaco-fallback-banner-text">
+            <AlertCircle size={14} />
+            <span>Monaco 에디터 로딩이 지연되어 경량 모드로 자동 전환했습니다.</span>
+          </div>
+          <div className="monaco-fallback-banner-actions">
+            <button
+              type="button"
+              className="btn btn-sm monaco-retry-btn"
+              onClick={handleRetryMonaco}
+            >
+              <RefreshCw size={12} /> Monaco 다시 시도
+            </button>
+            <button
+              type="button"
+              className="monaco-banner-dismiss"
+              onClick={() => setAutoFallbackNotice(false)}
+              title="알림 닫기"
+              aria-label="알림 닫기"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {compIds.length > 0 && (
         <div
@@ -283,6 +327,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           />
         ) : (
           <Editor
+            key={monacoRetryKey}
             height="100%"
             theme="light"
             language={monacoLanguage}
@@ -294,9 +339,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 'ts:filename/codock-sdk.d.ts'
               );
             }}
+            onMount={() => {
+              setMonacoMounted(true);
+              setAutoFallbackNotice(false);
+            }}
             loading={
-              <div style={{ padding: 20, color: '#94A3B8', fontSize: 12 }}>
-                Monaco 에디터 로딩 중... (오프라인이면 우측 상단 '경량 모드'를 눌러 바로 편집할 수 있습니다)
+              <div style={{ padding: 20, color: '#64748B', fontSize: 12 }}>
+                Monaco 에디터 로딩 중... (5초 이상 지연 시 자동으로 경량 모드로 전환됩니다)
               </div>
             }
             options={{

@@ -1155,8 +1155,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   return (
     <div
       style={{
-        height: '100vh',
-        width: '100vw',
+        flex: 1,
+        minHeight: 0,
+        width: '100%',
         background:
           'radial-gradient(circle at 14% 12%, rgba(59,130,246,0.14), transparent 42%), radial-gradient(circle at 86% 18%, rgba(16,185,129,0.12), transparent 38%), radial-gradient(circle at 75% 88%, rgba(139,92,246,0.12), transparent 40%), #F8FAFC',
         color: '#0F172A',

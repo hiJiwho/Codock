@@ -38,12 +38,262 @@ button, input, select, textarea {
   color: inherit;
 }
 
-/* Studio Shell */
-.studio-shell {
+/* App Frame & Custom Electron Title Bar */
+.app-frame {
   display: flex;
   flex-direction: column;
   height: 100vh;
   width: 100vw;
+  overflow: hidden;
+  background: var(--bg-root);
+}
+
+.codock-titlebar {
+  height: 40px;
+  min-height: 40px;
+  flex-shrink: 0;
+  background: #FFFFFF;
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 14px;
+  gap: 10px;
+  user-select: none;
+  -webkit-app-region: drag;
+  z-index: 40;
+}
+
+.codock-titlebar--win {
+  padding-right: 140px;
+}
+
+.codock-titlebar--mac {
+  padding-left: 76px;
+}
+
+.codock-titlebar button,
+.codock-titlebar input,
+.codock-titlebar a,
+.codock-titlebar [role='button'] {
+  -webkit-app-region: no-drag;
+}
+
+.codock-titlebar-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.codock-titlebar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: transparent;
+  border: none;
+  padding: 3px 6px 3px 2px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.codock-titlebar-brand:hover {
+  background: var(--bg-surface);
+}
+
+.codock-titlebar-badge {
+  background: linear-gradient(135deg, #2563EB, #06B6D4);
+  color: #FFFFFF;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.24);
+}
+
+.codock-titlebar-studio {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+
+.codock-titlebar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.codock-titlebar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 420px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #F8FAFC;
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.codock-titlebar-pill:hover {
+  background: #EFF6FF;
+  border-color: #BFDBFE;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+}
+
+.codock-titlebar-pill--home {
+  cursor: default;
+  -webkit-app-region: drag;
+}
+
+.codock-titlebar-pill--home:hover {
+  background: #F8FAFC;
+  border-color: var(--border);
+  box-shadow: none;
+}
+
+.codock-titlebar-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #10B981, #06B6D4);
+  flex-shrink: 0;
+}
+
+.codock-titlebar-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+}
+
+.codock-titlebar-pill-sep {
+  color: #94A3B8;
+  font-weight: 600;
+}
+
+.codock-titlebar-pill-kind {
+  color: #2563EB;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.codock-titlebar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.codock-titlebar-cmd {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: #F8FAFC;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.codock-titlebar-cmd:hover {
+  background: #EFF6FF;
+  border-color: #BFDBFE;
+  color: #1D4ED8;
+}
+
+.codock-titlebar-cmd kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  color: #475569;
+}
+
+/* Monaco Slow-Load Fallback Notice Banner */
+.monaco-fallback-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  background: #FFFBEB;
+  border-bottom: 1px solid #FDE68A;
+  color: #92400E;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.monaco-fallback-banner-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.monaco-fallback-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.monaco-retry-btn {
+  background: #FFFFFF;
+  border-color: #F59E0B;
+  color: #B45309;
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+
+.monaco-retry-btn:hover:not(:disabled) {
+  background: #FEF3C7;
+  border-color: #D97706;
+  color: #92400E;
+}
+
+.monaco-banner-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #B45309;
+  cursor: pointer;
+}
+
+.monaco-banner-dismiss:hover {
+  background: #FEF3C7;
+  color: #78350F;
+}
+
+/* Studio Shell */
+.studio-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   background: var(--bg-root);
 }
 

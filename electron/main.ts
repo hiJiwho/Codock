@@ -66,14 +66,33 @@ function isAppUrl(url: string): boolean {
 function createMainWindow(): void {
   Menu.setApplicationMenu(null);
 
+  const isWin = process.platform === 'win32';
+  const isMac = process.platform === 'darwin';
+
   mainWindow = new BrowserWindow({
     width: 1480,
     height: 920,
     minWidth: 1024,
     minHeight: 680,
     title: 'Codock Studio — Bo-dock SDK & Builder',
-    backgroundColor: '#080B12',
+    backgroundColor: '#F8FAFC',
     autoHideMenuBar: true,
+    ...(isWin
+      ? {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: {
+            color: '#FFFFFF',
+            symbolColor: '#0F172A',
+            height: 40,
+          },
+        }
+      : {}),
+    ...(isMac
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 14, y: 12 },
+        }
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
