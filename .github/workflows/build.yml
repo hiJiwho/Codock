@@ -7,9 +7,24 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish GitHub Release (creates/updates tag release)'
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Release tag (e.g. v0.5.0; defaults to v<package.json version>)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
+
+concurrency:
+  group: codock-build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   typecheck-and-bdm:
@@ -42,6 +57,7 @@ jobs:
   build-desktop:
     name: Desktop (${{ matrix.os_label }})
     needs: typecheck-and-bdm
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -52,20 +68,6 @@ jobs:
             cf_target: win
             artifact_glob: |
               release/*.exe
-              release/*.zip
-          - os: macos-latest
-            os_label: macOS-arm64
-            script: dist:mac
-            cf_target: mac-arm64
-            artifact_glob: |
-              release/*.dmg
-              release/*.zip
-          - os: macos-latest
-            os_label: macOS-x64
-            script: dist:mac:x64
-            cf_target: mac-x64
-            artifact_glob: |
-              release/*.dmg
               release/*.zip
           - os: ubuntu-latest
             os_label: Linux-x64
@@ -87,13 +89,15 @@ jobs:
 
       - name: Bundle cloudflared binary
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p vendor/bin
           verify_sha256() {
             local asset="$1"
             local file="$2"
             local expected
-            expected=$(curl -fsSL https://api.github.com/repos/cloudflare/cloudflared/releases/latest \
+            expected=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest \
               | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
             local actual
             actual=$(node -e "const c = require('crypto'), fs = require('fs'); console.log(c.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex'));" "$file")
@@ -106,16 +110,6 @@ jobs:
           if [ "${{ matrix.cf_target }}" = "win" ]; then
             curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe -o vendor/bin/cloudflared.exe
             verify_sha256 "cloudflared-windows-amd64.exe" "vendor/bin/cloudflared.exe"
-          elif [ "${{ matrix.cf_target }}" = "mac-arm64" ]; then
-            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz -o /tmp/cf.tgz
-            verify_sha256 "cloudflared-darwin-arm64.tgz" "/tmp/cf.tgz"
-            tar -xzf /tmp/cf.tgz -C vendor/bin
-            chmod +x vendor/bin/cloudflared
-          elif [ "${{ matrix.cf_target }}" = "mac-x64" ]; then
-            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-amd64.tgz -o /tmp/cf.tgz
-            verify_sha256 "cloudflared-darwin-amd64.tgz" "/tmp/cf.tgz"
-            tar -xzf /tmp/cf.tgz -C vendor/bin
-            chmod +x vendor/bin/cloudflared
           else
             curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o vendor/bin/cloudflared
             verify_sha256 "cloudflared-linux-amd64" "vendor/bin/cloudflared"
@@ -134,13 +128,109 @@ jobs:
           name: codock-${{ matrix.os_label }}
           path: ${{ matrix.artifact_glob }}
 
+  build-macos:
+    name: Desktop (${{ matrix.os_label }})
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: typecheck-and-bdm
+    continue-on-error: true
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            os_label: macOS-arm64
+            script: dist:mac
+            cf_target: mac-arm64
+            artifact_glob: |
+              release/*.dmg
+              release/*.zip
+          - os: macos-latest
+            os_label: macOS-x64
+            script: dist:mac:x64
+            cf_target: mac-x64
+            artifact_glob: |
+              release/*.dmg
+              release/*.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Bundle cloudflared binary
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p vendor/bin
+          verify_sha256() {
+            local asset="$1"
+            local file="$2"
+            local expected
+            expected=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest \
+              | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
+            local actual
+            actual=$(node -e "const c = require('crypto'), fs = require('fs'); console.log(c.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex'));" "$file")
+            echo "cloudflared ($asset) SHA-256: $actual"
+            if [ -n "$expected" ] && [ "$actual" != "$expected" ]; then
+              echo "SHA-256 mismatch! expected=$expected actual=$actual" >&2
+              exit 1
+            fi
+          }
+          if [ "${{ matrix.cf_target }}" = "mac-arm64" ]; then
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz -o /tmp/cf.tgz
+            verify_sha256 "cloudflared-darwin-arm64.tgz" "/tmp/cf.tgz"
+            tar -xzf /tmp/cf.tgz -C vendor/bin
+            chmod +x vendor/bin/cloudflared
+          else
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-amd64.tgz -o /tmp/cf.tgz
+            verify_sha256 "cloudflared-darwin-amd64.tgz" "/tmp/cf.tgz"
+            tar -xzf /tmp/cf.tgz -C vendor/bin
+            chmod +x vendor/bin/cloudflared
+          fi
+          ls -lh vendor/bin/
+
+      - name: Build & Package Electron App
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run ${{ matrix.script }}
+
+      - name: Upload Desktop Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: codock-${{ matrix.os_label }}
+          path: ${{ matrix.artifact_glob }}
+
   release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
     needs: [typecheck-and-bdm, build-desktop]
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
     steps:
-      - name: Download all artifacts
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="v$(node -p "require('./package.json').version")"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Download required artifacts (Web BDM, Windows, Linux)
         uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -152,6 +242,41 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Codock Studio ${{ github.ref_name }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Codock Studio ${{ steps.meta.outputs.tag }}
           files: artifacts/**/*
           generate_release_notes: true
+
+  attach-macos-release:
+    name: Attach macOS Release Assets
+    if: >-
+      always() &&
+      needs.release.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+    needs: [release, build-macos]
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS artifacts (best-effort)
+        id: dl
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: codock-macOS-*
+          path: macos-artifacts
+          merge-multiple: true
+
+      - name: Upload macOS assets to GitHub Release
+        if: steps.dl.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          shopt -s nullglob
+          files=(macos-artifacts/*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No macOS artifacts found; skipping upload."
+            exit 0
+          fi
+          ls -lh "${files[@]}"
+          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
