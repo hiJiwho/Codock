@@ -10,11 +10,17 @@ import JSZip from 'jszip';
 const root = process.cwd();
 const distDir = path.join(root, 'dist');
 const outDir = path.join(root, 'release');
+const pkgPath = path.join(root, 'package.json');
 
 if (!fs.existsSync(distDir)) {
   console.error('dist/ not found. Run `npm run build:web` first.');
   process.exit(1);
 }
+
+const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+const version = typeof pkg.version === 'string' && pkg.version.trim()
+  ? pkg.version.trim()
+  : '0.0.0';
 
 const zip = new JSZip();
 
@@ -22,7 +28,7 @@ const manifest = {
   schemaVersion: 3,
   id: 'codock',
   name: 'Codock Studio',
-  version: '0.1.0.0',
+  version,
   tier: 'third',
   kind: 'web',
   format: 'web.BDM',
@@ -58,4 +64,4 @@ fs.mkdirSync(outDir, { recursive: true });
 const outPath = path.join(outDir, 'codock.web.BDM');
 const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 fs.writeFileSync(outPath, buf);
-console.log(`[pack-self-bdm] Created ${outPath} (${(buf.length / 1024).toFixed(1)} KB)`);
+console.log(`[pack-self-bdm] Created ${outPath} v${version} (${(buf.length / 1024).toFixed(1)} KB)`);

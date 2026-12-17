@@ -1,6 +1,6 @@
 {
   "name": "codock-studio",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Codock — Bo-dock Official Integrated SDK, Craft.js + TS/Blockly Studio, Bundled Cloudflare Tunnel MCP & Antigravity CLI",
   "private": true,
   "author": "hiJiwho",
@@ -39,13 +39,25 @@
       {
         "from": "vendor/bin",
         "to": "bin",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "win": {
       "target": [
-        { "target": "nsis", "arch": ["x64"] },
-        { "target": "zip", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
     "nsis": {
@@ -54,8 +66,20 @@
     },
     "mac": {
       "target": [
-        { "target": "zip", "arch": ["arm64", "x64"] },
-        { "target": "dmg", "arch": ["arm64", "x64"] }
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ],
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
@@ -64,8 +88,18 @@
     },
     "linux": {
       "target": [
-        { "target": "AppImage", "arch": ["x64"] },
-        { "target": "tar.gz", "arch": ["x64"] }
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "category": "Development"
     }
