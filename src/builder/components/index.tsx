@@ -12,7 +12,7 @@ function useCraftNode() {
 }
 
 function nodeClass(selected: boolean, hovered: boolean): string {
-  return selected ? 'craft-node-selected' : hovered ? 'craft-node-hover' : '';
+  return selected ? 'fb-node-selected' : hovered ? 'fb-node-hover' : '';
 }
 
 /* 1. PageContainer */
@@ -32,14 +32,14 @@ export const PageContainer: React.FC<{
       ref={(ref) => {
         if (ref) connect(drag(ref));
       }}
-      className={selected ? 'craft-node-selected' : ''}
+      className={selected ? 'fb-node-selected' : ''}
       style={{
         background,
         padding: `${padding}px`,
         display: 'flex',
         flexDirection: 'column',
         gap: `${gap}px`,
-        minHeight: '560px',
+        minHeight: '580px',
         width: '100%',
       }}
     >
@@ -58,14 +58,22 @@ export const CardBox: React.FC<{
   compId?: string;
   title?: string;
   padding?: number;
+  margin?: number;
+  gap?: number;
   background?: string;
   radius?: number;
+  borderWidth?: number;
+  borderColor?: string;
   children?: React.ReactNode;
 }> & { craft?: unknown } = ({
   title = '카드 제목',
   padding = 18,
+  margin = 0,
+  gap = 10,
   background = '#111827',
   radius = 14,
+  borderWidth = 1,
+  borderColor = '#1F2937',
   children,
 }) => {
   const {
@@ -82,12 +90,13 @@ export const CardBox: React.FC<{
       className={nodeClass(selected, hovered)}
       style={{
         background,
-        border: '1px solid #1F2937',
+        border: `${borderWidth}px solid ${borderColor}`,
         borderRadius: `${radius}px`,
         padding: `${padding}px`,
+        margin: margin ? `${margin}px 0` : undefined,
         display: 'flex',
         flexDirection: 'column',
-        gap: '10px',
+        gap: `${gap}px`,
         minHeight: '72px',
         boxShadow: '0 8px 24px rgba(0,0,0,0.22)',
       }}
@@ -106,10 +115,27 @@ CardBox.craft = {
 export const RowBox: React.FC<{
   compId?: string;
   gap?: number;
+  padding?: number;
+  margin?: number;
   align?: string;
   justify?: string;
+  background?: string;
+  radius?: number;
+  borderWidth?: number;
+  borderColor?: string;
   children?: React.ReactNode;
-}> & { craft?: unknown } = ({ gap = 12, align = 'center', justify = 'flex-start', children }) => {
+}> & { craft?: unknown } = ({
+  gap = 12,
+  padding = 4,
+  margin = 0,
+  align = 'center',
+  justify = 'flex-start',
+  background,
+  radius = 8,
+  borderWidth = 0,
+  borderColor = 'transparent',
+  children,
+}) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -130,8 +156,11 @@ export const RowBox: React.FC<{
         alignItems: align,
         justifyContent: justify,
         minHeight: '40px',
-        padding: '4px',
-        borderRadius: '8px',
+        padding: `${padding}px`,
+        margin: margin ? `${margin}px 0` : undefined,
+        background: background || undefined,
+        borderRadius: `${radius}px`,
+        border: borderWidth ? `${borderWidth}px solid ${borderColor}` : undefined,
       }}
     >
       {children}
@@ -147,8 +176,23 @@ RowBox.craft = {
 export const ColumnBox: React.FC<{
   compId?: string;
   gap?: number;
+  padding?: number;
+  margin?: number;
+  background?: string;
+  radius?: number;
+  borderWidth?: number;
+  borderColor?: string;
   children?: React.ReactNode;
-}> & { craft?: unknown } = ({ gap = 10, children }) => {
+}> & { craft?: unknown } = ({
+  gap = 10,
+  padding = 4,
+  margin = 0,
+  background,
+  radius = 8,
+  borderWidth = 0,
+  borderColor = 'transparent',
+  children,
+}) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -168,8 +212,11 @@ export const ColumnBox: React.FC<{
         minWidth: '140px',
         gap: `${gap}px`,
         minHeight: '52px',
-        padding: '4px',
-        borderRadius: '8px',
+        padding: `${padding}px`,
+        margin: margin ? `${margin}px 0` : undefined,
+        background: background || undefined,
+        borderRadius: `${radius}px`,
+        border: borderWidth ? `${borderWidth}px solid ${borderColor}` : undefined,
       }}
     >
       {children}
@@ -182,9 +229,11 @@ ColumnBox.craft = {
 };
 
 /* 5. DividerBox */
-export const DividerBox: React.FC<{ compId?: string; color?: string }> & { craft?: unknown } = ({
-  color = '#1F2937',
-}) => {
+export const DividerBox: React.FC<{
+  compId?: string;
+  color?: string;
+  margin?: number;
+}> & { craft?: unknown } = ({ color = '#1F2937', margin = 0 }) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -197,7 +246,7 @@ export const DividerBox: React.FC<{ compId?: string; color?: string }> & { craft
         if (ref) connect(drag(ref));
       }}
       className={nodeClass(selected, hovered)}
-      style={{ padding: '6px 0', width: '100%' }}
+      style={{ padding: '6px 0', margin: margin ? `${margin}px 0` : undefined, width: '100%' }}
     >
       <hr style={{ border: 'none', borderTop: `1px solid ${color}` }} />
     </div>
@@ -227,7 +276,7 @@ export const SpacerBox: React.FC<{ compId?: string; height?: number }> & { craft
       style={{
         height: `${height}px`,
         width: '100%',
-        background: selected || hovered ? 'rgba(34,211,238,0.08)' : 'transparent',
+        background: selected || hovered ? 'rgba(13, 153, 255, 0.1)' : 'transparent',
         borderRadius: '4px',
       }}
     />
@@ -244,20 +293,26 @@ export const CodockText: React.FC<{
   text?: string;
   fontSize?: number;
   bold?: boolean;
+  fontWeight?: number;
   color?: string;
   align?: string;
+  margin?: number;
 }> & { craft?: unknown } = ({
   text = '텍스트를 입력하세요',
   fontSize = 15,
   bold = false,
+  fontWeight,
   color = '#F1F5F9',
   align = 'left',
+  margin = 0,
 }) => {
   const {
     connectors: { connect, drag },
     selected,
     hovered,
   } = useCraftNode();
+
+  const resolvedWeight = fontWeight ?? (bold ? 700 : 400);
 
   return (
     <p
@@ -267,10 +322,11 @@ export const CodockText: React.FC<{
       className={nodeClass(selected, hovered)}
       style={{
         fontSize: `${fontSize}px`,
-        fontWeight: bold ? 700 : 400,
+        fontWeight: resolvedWeight,
         color,
         textAlign: align as 'left' | 'center' | 'right',
         lineHeight: 1.55,
+        margin: margin ? `${margin}px 0` : undefined,
       }}
     >
       {text}
@@ -288,7 +344,21 @@ export const CodockButton: React.FC<{
   label?: string;
   variant?: 'primary' | 'secondary' | 'success' | 'danger';
   fullWidth?: boolean;
-}> & { craft?: unknown } = ({ label = '실행 버튼', variant = 'primary', fullWidth = false }) => {
+  radius?: number;
+  fontSize?: number;
+  margin?: number;
+  borderWidth?: number;
+  borderColor?: string;
+}> & { craft?: unknown } = ({
+  label = '실행 버튼',
+  variant = 'primary',
+  fullWidth = false,
+  radius = 8,
+  fontSize = 13,
+  margin = 0,
+  borderWidth,
+  borderColor,
+}) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -304,6 +374,13 @@ export const CodockButton: React.FC<{
           ? '#1E293B'
           : '#3B82F6';
 
+  const resolvedBorder =
+    borderWidth !== undefined && borderWidth > 0
+      ? `${borderWidth}px solid ${borderColor || '#334155'}`
+      : variant === 'secondary'
+        ? '1px solid #334155'
+        : 'none';
+
   return (
     <button
       type="button"
@@ -313,10 +390,12 @@ export const CodockButton: React.FC<{
       className={nodeClass(selected, hovered)}
       style={{
         padding: '10px 18px',
-        borderRadius: '8px',
+        margin: margin ? `${margin}px 0` : undefined,
+        borderRadius: `${radius}px`,
         background: bg,
-        border: variant === 'secondary' ? '1px solid #334155' : 'none',
+        border: resolvedBorder,
         color: '#FFFFFF',
+        fontSize: `${fontSize}px`,
         fontWeight: 600,
         cursor: 'pointer',
         width: fullWidth ? '100%' : 'fit-content',
@@ -336,7 +415,9 @@ export const CodockBadge: React.FC<{
   compId?: string;
   text?: string;
   color?: string;
-}> & { craft?: unknown } = ({ text = 'CODOCK', color = '#3B82F6' }) => {
+  radius?: number;
+  fontSize?: number;
+}> & { craft?: unknown } = ({ text = 'CODOCK', color = '#3B82F6', radius = 999, fontSize = 12 }) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -353,8 +434,8 @@ export const CodockBadge: React.FC<{
         display: 'inline-flex',
         alignItems: 'center',
         padding: '3px 10px',
-        borderRadius: '999px',
-        fontSize: '12px',
+        borderRadius: `${radius}px`,
+        fontSize: `${fontSize}px`,
         fontWeight: 700,
         background: color,
         color: '#FFFFFF',
@@ -375,7 +456,9 @@ export const CodockAlert: React.FC<{
   compId?: string;
   text?: string;
   tone?: 'info' | 'success' | 'warn' | 'danger';
-}> & { craft?: unknown } = ({ text = '중요 안내 메시지입니다.', tone = 'info' }) => {
+  radius?: number;
+  margin?: number;
+}> & { craft?: unknown } = ({ text = '중요 안내 메시지입니다.', tone = 'info', radius = 10, margin = 0 }) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -398,7 +481,8 @@ export const CodockAlert: React.FC<{
       className={nodeClass(selected, hovered)}
       style={{
         padding: '12px 14px',
-        borderRadius: '10px',
+        margin: margin ? `${margin}px 0` : undefined,
+        borderRadius: `${radius}px`,
         background: st.bg,
         border: `1px solid ${st.border}`,
         color: st.color,
@@ -422,11 +506,17 @@ export const CodockImage: React.FC<{
   alt?: string;
   height?: number;
   radius?: number;
+  borderWidth?: number;
+  borderColor?: string;
+  margin?: number;
 }> & { craft?: unknown } = ({
   src = 'https://placehold.co/600x240/111827/22D3EE?text=Codock+Image',
   alt = 'image',
   height = 180,
   radius = 10,
+  borderWidth = 1,
+  borderColor = '#1F2937',
+  margin = 0,
 }) => {
   const {
     connectors: { connect, drag },
@@ -445,9 +535,10 @@ export const CodockImage: React.FC<{
       style={{
         width: '100%',
         height: `${height}px`,
+        margin: margin ? `${margin}px 0` : undefined,
         objectFit: 'cover',
         borderRadius: `${radius}px`,
-        border: '1px solid #1F2937',
+        border: `${borderWidth}px solid ${borderColor}`,
         display: 'block',
       }}
     />
@@ -470,7 +561,19 @@ export const CodockInput: React.FC<{
   placeholder?: string;
   inputType?: string;
   defaultValue?: string;
-}> & { craft?: unknown } = ({ placeholder = '여기에 입력...', inputType = 'text', defaultValue = '' }) => {
+  radius?: number;
+  borderWidth?: number;
+  borderColor?: string;
+  margin?: number;
+}> & { craft?: unknown } = ({
+  placeholder = '여기에 입력...',
+  inputType = 'text',
+  defaultValue = '',
+  radius = 8,
+  borderWidth = 1,
+  borderColor = '#334155',
+  margin = 0,
+}) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -490,9 +593,10 @@ export const CodockInput: React.FC<{
       style={{
         background: '#0F172A',
         color: '#F8FAFC',
-        border: '1px solid #334155',
-        borderRadius: '8px',
+        border: `${borderWidth}px solid ${borderColor}`,
+        borderRadius: `${radius}px`,
         padding: '10px 12px',
+        margin: margin ? `${margin}px 0` : undefined,
         width: '100%',
       }}
     />
@@ -509,7 +613,19 @@ export const CodockTextarea: React.FC<{
   placeholder?: string;
   rows?: number;
   defaultValue?: string;
-}> & { craft?: unknown } = ({ placeholder = '긴 내용을 입력하세요...', rows = 3, defaultValue = '' }) => {
+  radius?: number;
+  borderWidth?: number;
+  borderColor?: string;
+  margin?: number;
+}> & { craft?: unknown } = ({
+  placeholder = '긴 내용을 입력하세요...',
+  rows = 3,
+  defaultValue = '',
+  radius = 8,
+  borderWidth = 1,
+  borderColor = '#334155',
+  margin = 0,
+}) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -529,9 +645,10 @@ export const CodockTextarea: React.FC<{
       style={{
         background: '#0F172A',
         color: '#F8FAFC',
-        border: '1px solid #334155',
-        borderRadius: '8px',
+        border: `${borderWidth}px solid ${borderColor}`,
+        borderRadius: `${radius}px`,
         padding: '10px 12px',
+        margin: margin ? `${margin}px 0` : undefined,
         width: '100%',
         resize: 'none',
       }}
@@ -548,7 +665,8 @@ export const CodockSwitch: React.FC<{
   compId?: string;
   label?: string;
   checked?: boolean;
-}> & { craft?: unknown } = ({ label = '알림 켜기', checked = true }) => {
+  margin?: number;
+}> & { craft?: unknown } = ({ label = '알림 켜기', checked = true, margin = 0 }) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -561,9 +679,16 @@ export const CodockSwitch: React.FC<{
         if (ref) connect(drag(ref));
       }}
       className={nodeClass(selected, hovered)}
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', padding: '4px 0' }}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 8,
+        cursor: 'pointer',
+        padding: '4px 0',
+        margin: margin ? `${margin}px 0` : undefined,
+      }}
     >
-      <input type="checkbox" readOnly checked={checked} style={{ width: 16, height: 16, accentColor: '#3B82F6' }} />
+      <input type="checkbox" readOnly checked={checked} style={{ width: 16, height: 16, accentColor: '#0D99FF' }} />
       <span>{label}</span>
     </label>
   );
@@ -577,7 +702,17 @@ CodockSwitch.craft = {
 export const CodockSelect: React.FC<{
   compId?: string;
   options?: string;
-}> & { craft?: unknown } = ({ options = '1교시,2교시,3교시,4교시' }) => {
+  radius?: number;
+  borderWidth?: number;
+  borderColor?: string;
+  margin?: number;
+}> & { craft?: unknown } = ({
+  options = '1교시,2교시,3교시,4교시',
+  radius = 8,
+  borderWidth = 1,
+  borderColor = '#334155',
+  margin = 0,
+}) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -594,9 +729,10 @@ export const CodockSelect: React.FC<{
       style={{
         background: '#0F172A',
         color: '#F8FAFC',
-        border: '1px solid #334155',
-        borderRadius: '8px',
+        border: `${borderWidth}px solid ${borderColor}`,
+        borderRadius: `${radius}px`,
         padding: '10px 12px',
+        margin: margin ? `${margin}px 0` : undefined,
         width: '100%',
       }}
     >
@@ -617,7 +753,21 @@ export const CodockStat: React.FC<{
   label?: string;
   value?: string;
   color?: string;
-}> & { craft?: unknown } = ({ label = '오늘의 출석', value = '28명', color = '#22D3EE' }) => {
+  background?: string;
+  radius?: number;
+  padding?: number;
+  borderWidth?: number;
+  borderColor?: string;
+}> & { craft?: unknown } = ({
+  label = '오늘의 출석',
+  value = '28명',
+  color = '#22D3EE',
+  background = '#0F172A',
+  radius = 12,
+  padding = 14,
+  borderWidth = 1,
+  borderColor = '#1E293B',
+}) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -631,10 +781,10 @@ export const CodockStat: React.FC<{
       }}
       className={nodeClass(selected, hovered)}
       style={{
-        background: '#0F172A',
-        border: '1px solid #1E293B',
-        borderRadius: '12px',
-        padding: '14px 16px',
+        background,
+        border: `${borderWidth}px solid ${borderColor}`,
+        borderRadius: `${radius}px`,
+        padding: `${padding}px 16px`,
         display: 'flex',
         flexDirection: 'column',
         gap: '4px',
@@ -658,7 +808,8 @@ export const CodockProgress: React.FC<{
   label?: string;
   value?: number;
   color?: string;
-}> & { craft?: unknown } = ({ label = '진행률', value = 65, color = '#3B82F6' }) => {
+  margin?: number;
+}> & { craft?: unknown } = ({ label = '진행률', value = 65, color = '#3B82F6', margin = 0 }) => {
   const {
     connectors: { connect, drag },
     selected,
@@ -672,7 +823,13 @@ export const CodockProgress: React.FC<{
         if (ref) connect(drag(ref));
       }}
       className={nodeClass(selected, hovered)}
-      style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '100%' }}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '6px',
+        width: '100%',
+        margin: margin ? `${margin}px 0` : undefined,
+      }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', fontWeight: 600 }}>
         <span>{label}</span>

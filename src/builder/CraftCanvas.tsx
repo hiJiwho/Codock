@@ -1,25 +1,38 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Editor, Frame, Element, useEditor } from '@craftjs/core';
 import {
   AlertCircle,
+  AlignCenter,
+  AlignHorizontalJustifyCenter,
+  AlignHorizontalJustifyEnd,
+  AlignHorizontalJustifyStart,
+  AlignHorizontalSpaceBetween,
   AlignLeft,
+  AlignRight,
   AppWindow,
   BarChart3,
   Box,
+  ChevronDown,
   ChevronDownSquare,
+  ChevronRight,
   Columns,
+  Component,
   Copy,
   Eraser,
+  Frame as FrameIcon,
   Gauge,
   Grid3x3,
   Image as ImageIcon,
+  Layers,
   LayoutGrid,
   LayoutPanelTop,
+  Maximize2,
   Minus,
   Monitor,
   MousePointerClick,
   Redo2,
   Search,
+  SlidersHorizontal,
   Smartphone,
   Space,
   Tablet,
@@ -36,6 +49,7 @@ import {
 } from 'lucide-react';
 import type { ProjectKind } from '../types/project';
 import { STARTER_WIDGET_UI_JSON } from '../utils/uiTreeUtils';
+import '../styles/figma-builder.css';
 import {
   CODOCK_CRAFT_RESOLVER,
   EMPTY_CANVAS_JSON,
@@ -71,7 +85,7 @@ interface CraftCanvasProps {
 }
 
 const PROP_LABELS: Record<string, string> = {
-  compId: '컴포넌트 ID (코드/블록 연동)',
+  compId: '컴포넌트 ID',
   text: '텍스트 내용',
   label: '라벨 / 버튼 이름',
   title: '카드 제목',
@@ -85,26 +99,41 @@ const PROP_LABELS: Record<string, string> = {
   rows: '줄 수',
   checked: '기본 켜짐 상태',
   fullWidth: '가로 꽉 채우기',
-  fontSize: '글자 크기 (px)',
+  fontSize: '글자 크기',
   bold: '굵게 (Bold)',
-  color: '포인트 / 글자 색',
+  fontWeight: '글자 굵기',
+  color: '글자 / 포인트 색',
   background: '배경 색상',
-  padding: '안쪽 여백 (px)',
-  gap: '요소 간격 (px)',
-  radius: '모서리 둥글기 (px)',
-  height: '높이 (px)',
-  width: '너비 (px)',
-  x: 'X 좌표 (px)',
-  y: 'Y 좌표 (px)',
-  zIndex: '레이어 순서 (z-index)',
-  kind: '요소 타입 (box/text/button)',
+  padding: '안쪽 여백',
+  margin: '바깥 여백',
+  gap: '요소 간격',
+  radius: '모서리 둥글기',
+  borderWidth: '테두리 두께',
+  borderColor: '테두리 색상',
+  height: '높이',
+  width: '너비',
+  x: 'X 좌표',
+  y: 'Y 좌표',
+  zIndex: '레이어 순서 (Z)',
+  kind: '요소 타입',
   align: '정렬',
   justify: '가로 배치',
   variant: '버튼 스타일',
   tone: '알림 종류',
 };
 
-const COLOR_PRESETS = ['#3B82F6', '#22D3EE', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#F1F5F9', '#111827'];
+const COLOR_PRESETS = [
+  '#0D99FF',
+  '#2563EB',
+  '#10B981',
+  '#F59E0B',
+  '#EF4444',
+  '#8B5CF6',
+  '#FFFFFF',
+  '#F5F5F5',
+  '#1E293B',
+  '#0F172A',
+];
 
 function makeUniqueCompId(
   prefix: string,
@@ -116,9 +145,11 @@ function makeUniqueCompId(
   return `${prefix}_${i}`;
 }
 
+type PaletteCategory = '레이아웃' | '텍스트 / 입력' | '버튼 / 액션' | '카드 / 미디어';
+
 interface PaletteDef {
   key: string;
-  category: '레이아웃' | '기본 UI' | '입력 폼' | '데이터';
+  category: PaletteCategory;
   label: string;
   prefix: string;
   icon: React.ReactNode;
@@ -134,25 +165,91 @@ const PALETTE_DEFS: PaletteDef[] = [
   { key: 'col', category: '레이아웃', label: '세로 열', prefix: 'col', icon: <Box size={14} />, buildElement: (c) => <Element is={ColumnBox} canvas compId={c} /> },
   { key: 'divider', category: '레이아웃', label: '구분선', prefix: 'div', icon: <Minus size={14} />, buildElement: (c) => <DividerBox compId={c} /> },
   { key: 'spacer', category: '레이아웃', label: '여백', prefix: 'space', icon: <Space size={14} />, buildElement: (c) => <SpacerBox compId={c} /> },
-  // 기본 UI
-  { key: 'text', category: '기본 UI', label: '텍스트', prefix: 'txt', icon: <Type size={14} />, buildElement: (c) => <CodockText compId={c} text="새 텍스트" /> },
-  { key: 'button', category: '기본 UI', label: '버튼', prefix: 'btn', icon: <MousePointerClick size={14} />, buildElement: (c) => <CodockButton compId={c} label="실행 버튼" /> },
-  { key: 'badge', category: '기본 UI', label: '배지', prefix: 'badge', icon: <Tag size={14} />, buildElement: (c) => <CodockBadge compId={c} text="NEW" /> },
-  { key: 'alert', category: '기본 UI', label: '알림 배너', prefix: 'alert', icon: <AlertCircle size={14} />, buildElement: (c) => <CodockAlert compId={c} /> },
-  { key: 'image', category: '기본 UI', label: '이미지', prefix: 'img', icon: <ImageIcon size={14} />, buildElement: (c) => <CodockImage compId={c} /> },
-  // 입력 폼
-  { key: 'input', category: '입력 폼', label: '입력창', prefix: 'input', icon: <TextCursorInput size={14} />, buildElement: (c) => <CodockInput compId={c} /> },
-  { key: 'textarea', category: '입력 폼', label: '메모장', prefix: 'memo', icon: <AlignLeft size={14} />, buildElement: (c) => <CodockTextarea compId={c} /> },
-  { key: 'switch', category: '입력 폼', label: '토글', prefix: 'switch', icon: <ToggleRight size={14} />, buildElement: (c) => <CodockSwitch compId={c} /> },
-  { key: 'select', category: '입력 폼', label: '드롭다운', prefix: 'select', icon: <ChevronDownSquare size={14} />, buildElement: (c) => <CodockSelect compId={c} /> },
-  // 데이터
-  { key: 'stat', category: '데이터', label: 'KPI 수치', prefix: 'stat', icon: <BarChart3 size={14} />, buildElement: (c) => <CodockStat compId={c} /> },
-  { key: 'progress', category: '데이터', label: '진행률 바', prefix: 'prog', icon: <Gauge size={14} />, buildElement: (c) => <CodockProgress compId={c} /> },
+  // 텍스트 / 입력
+  { key: 'text', category: '텍스트 / 입력', label: '텍스트', prefix: 'txt', icon: <Type size={14} />, buildElement: (c) => <CodockText compId={c} text="새 텍스트" /> },
+  { key: 'input', category: '텍스트 / 입력', label: '입력창', prefix: 'input', icon: <TextCursorInput size={14} />, buildElement: (c) => <CodockInput compId={c} /> },
+  { key: 'textarea', category: '텍스트 / 입력', label: '메모장', prefix: 'memo', icon: <AlignLeft size={14} />, buildElement: (c) => <CodockTextarea compId={c} /> },
+  { key: 'switch', category: '텍스트 / 입력', label: '토글', prefix: 'switch', icon: <ToggleRight size={14} />, buildElement: (c) => <CodockSwitch compId={c} /> },
+  { key: 'select', category: '텍스트 / 입력', label: '드롭다운', prefix: 'select', icon: <ChevronDownSquare size={14} />, buildElement: (c) => <CodockSelect compId={c} /> },
+  // 버튼 / 액션
+  { key: 'button', category: '버튼 / 액션', label: '버튼', prefix: 'btn', icon: <MousePointerClick size={14} />, buildElement: (c) => <CodockButton compId={c} label="실행 버튼" /> },
+  { key: 'badge', category: '버튼 / 액션', label: '배지', prefix: 'badge', icon: <Tag size={14} />, buildElement: (c) => <CodockBadge compId={c} text="NEW" /> },
+  { key: 'alert', category: '버튼 / 액션', label: '알림 배너', prefix: 'alert', icon: <AlertCircle size={14} />, buildElement: (c) => <CodockAlert compId={c} /> },
+  // 카드 / 미디어
+  { key: 'image', category: '카드 / 미디어', label: '이미지', prefix: 'img', icon: <ImageIcon size={14} />, buildElement: (c) => <CodockImage compId={c} /> },
+  { key: 'stat', category: '카드 / 미디어', label: 'KPI 수치', prefix: 'stat', icon: <BarChart3 size={14} />, buildElement: (c) => <CodockStat compId={c} /> },
+  { key: 'progress', category: '카드 / 미디어', label: '진행률 바', prefix: 'prog', icon: <Gauge size={14} />, buildElement: (c) => <CodockProgress compId={c} /> },
 ];
 
-const CATEGORIES: Array<PaletteDef['category']> = ['레이아웃', '기본 UI', '입력 폼', '데이터'];
+const CATEGORIES: PaletteCategory[] = ['레이아웃', '텍스트 / 입력', '버튼 / 액션', '카드 / 미디어'];
 
+function getComponentIcon(name: string): React.ReactNode {
+  switch (name) {
+    case 'PageContainer':
+    case '페이지 (Root)':
+      return <FrameIcon size={13} />;
+    case 'FreeCanvas':
+    case '자유 배치 보드':
+      return <Grid3x3 size={13} />;
+    case 'FreeItem':
+    case '자유 배치 요소':
+      return <MousePointerClick size={13} />;
+    case 'CardBox':
+    case '카드':
+      return <LayoutGrid size={13} />;
+    case 'RowBox':
+    case '가로 행':
+      return <Columns size={13} />;
+    case 'ColumnBox':
+    case '세로 열':
+      return <Box size={13} />;
+    case 'DividerBox':
+    case '구분선':
+      return <Minus size={13} />;
+    case 'SpacerBox':
+    case '여백':
+      return <Space size={13} />;
+    case 'CodockText':
+    case '텍스트':
+      return <Type size={13} />;
+    case 'CodockButton':
+    case '버튼':
+      return <MousePointerClick size={13} />;
+    case 'CodockBadge':
+    case '배지':
+      return <Tag size={13} />;
+    case 'CodockAlert':
+    case '알림 배너':
+      return <AlertCircle size={13} />;
+    case 'CodockImage':
+    case '이미지':
+      return <ImageIcon size={13} />;
+    case 'CodockInput':
+    case '입력창':
+      return <TextCursorInput size={13} />;
+    case 'CodockTextarea':
+    case '메모장':
+      return <AlignLeft size={13} />;
+    case 'CodockSwitch':
+    case '토글 스위치':
+      return <ToggleRight size={13} />;
+    case 'CodockSelect':
+    case '드롭다운':
+      return <ChevronDownSquare size={13} />;
+    case 'CodockStat':
+    case 'KPI 수치':
+      return <BarChart3 size={13} />;
+    case 'CodockProgress':
+    case '진행률 바':
+      return <Gauge size={13} />;
+    default:
+      return <Box size={13} />;
+  }
+}
+
+type ViewportPreset = 'desktop' | 'tablet' | 'mobile' | 'fit';
 type WidgetPreset = 'micro' | 'small' | 'medium' | 'large';
+
 const WIDGET_PRESET_WIDTHS: Record<WidgetPreset, number> = {
   micro: 190,
   small: 290,
@@ -160,9 +257,14 @@ const WIDGET_PRESET_WIDTHS: Record<WidgetPreset, number> = {
   large: 560,
 };
 
+const ZOOM_PRESETS = [0.75, 1, 1.25] as const;
+
+/* ==========================================================================
+   Top 40px Figma Canvas Toolbar
+   ========================================================================== */
 const StageToolbar: React.FC<{
-  viewport: 'desktop' | 'tablet' | 'mobile';
-  onViewport: (v: 'desktop' | 'tablet' | 'mobile') => void;
+  viewport: ViewportPreset;
+  onViewport: (v: ViewportPreset) => void;
   surface: 'main' | 'widget';
   onSurface: (s: 'main' | 'widget') => void;
   showWidgetTab: boolean;
@@ -191,134 +293,264 @@ const StageToolbar: React.FC<{
     selectedId: state.events.selected.values().next().value as string | undefined,
   }));
 
+  const isSelectedDeletable = (() => {
+    if (!selectedId) return false;
+    try {
+      return query.node(selectedId).isDeletable();
+    } catch {
+      return false;
+    }
+  })();
+
   return (
-    <div className="craft-compact-bar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+    <div className="fb-toolbar">
+      {/* Left: Surface Switch + History + Delete/Clear */}
+      <div className="fb-toolbar-group">
         {showWidgetTab && (
-          <div style={{ display: 'flex', gap: 2, marginRight: 6, background: '#0B1120', padding: 2, borderRadius: 6, border: '1px solid #1E293B' }}>
-            <button
-              type="button"
-              className={`btn btn-sm ${surface === 'main' ? 'btn-primary' : ''}`}
-              onClick={() => onSurface('main')}
-              title="메인 앱 화면 설계"
-            >
-              <AppWindow size={12} /> 메인 화면
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${surface === 'widget' ? 'btn-cyan' : ''}`}
-              onClick={() => onSurface('widget')}
-              title="Bo-dock 홈 위젯 별도 설계"
-            >
-              <LayoutPanelTop size={12} /> 홈 위젯
-            </button>
-          </div>
+          <>
+            <div className="fb-segmented">
+              <button
+                type="button"
+                className={`fb-seg-btn ${surface === 'main' ? 'active' : ''}`}
+                onClick={() => onSurface('main')}
+                title="메인 앱 화면 설계"
+              >
+                <AppWindow size={12} /> 메인 화면
+              </button>
+              <button
+                type="button"
+                className={`fb-seg-btn ${surface === 'widget' ? 'active' : ''}`}
+                onClick={() => onSurface('widget')}
+                title="Bo-dock 홈 위젯 별도 설계"
+              >
+                <LayoutPanelTop size={12} /> 홈 위젯
+              </button>
+            </div>
+            <div className="fb-toolbar-divider" />
+          </>
         )}
-        <button type="button" className="btn btn-sm" disabled={!canUndo} onClick={() => actions.history.undo()} title="실행 취소">
-          <Undo2 size={12} />
+
+        <button
+          type="button"
+          className="fb-icon-btn"
+          disabled={!canUndo}
+          onClick={() => actions.history.undo()}
+          title="실행 취소 (Undo)"
+        >
+          <Undo2 size={14} />
         </button>
-        <button type="button" className="btn btn-sm" disabled={!canRedo} onClick={() => actions.history.redo()} title="다시 실행">
-          <Redo2 size={12} />
+        <button
+          type="button"
+          className="fb-icon-btn"
+          disabled={!canRedo}
+          onClick={() => actions.history.redo()}
+          title="다시 실행 (Redo)"
+        >
+          <Redo2 size={14} />
         </button>
-        {selectedId && query.node(selectedId).isDeletable() && (
-          <button
-            type="button"
-            className="btn btn-danger btn-sm"
-            onClick={() => actions.delete(selectedId)}
-            title="선택 컴포넌트 삭제"
-          >
-            <Trash2 size={12} /> 삭제
-          </button>
-        )}
+
+        <div className="fb-toolbar-divider" />
+
+        <button
+          type="button"
+          className="fb-icon-btn danger"
+          disabled={!isSelectedDeletable}
+          onClick={() => selectedId && actions.delete(selectedId)}
+          title="선택 요소 삭제 (Delete)"
+        >
+          <Trash2 size={14} />
+        </button>
+        <button
+          type="button"
+          className="fb-icon-btn"
+          onClick={() => actions.deserialize(EMPTY_CANVAS_JSON)}
+          title="캔버스 비우기"
+        >
+          <Eraser size={14} />
+        </button>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+      {/* Center: Device / Viewport Presets */}
+      <div className="fb-toolbar-group">
         {surface === 'widget' ? (
-          <>
+          <div className="fb-segmented">
             {(['micro', 'small', 'medium', 'large'] as WidgetPreset[]).map((p) => (
               <button
                 key={p}
                 type="button"
-                className={`btn btn-sm ${widgetPreset === p ? 'btn-cyan' : ''}`}
+                className={`fb-seg-btn ${widgetPreset === p ? 'active' : ''}`}
                 onClick={() => onWidgetPreset(p)}
               >
                 {p}
               </button>
             ))}
-          </>
+          </div>
         ) : (
-          <>
+          <div className="fb-segmented">
             <button
               type="button"
-              className={`btn btn-sm ${viewport === 'desktop' ? 'btn-primary' : ''}`}
+              className={`fb-seg-btn ${viewport === 'desktop' ? 'active' : ''}`}
               onClick={() => onViewport('desktop')}
-              title="데스크톱 너비"
+              title="데스크톱 (880px)"
             >
-              <Monitor size={12} />
+              <Monitor size={13} /> 데스크톱
             </button>
             <button
               type="button"
-              className={`btn btn-sm ${viewport === 'tablet' ? 'btn-primary' : ''}`}
+              className={`fb-seg-btn ${viewport === 'tablet' ? 'active' : ''}`}
               onClick={() => onViewport('tablet')}
-              title="태블릿 너비 (680px)"
+              title="태블릿 (680px)"
             >
-              <Tablet size={12} />
+              <Tablet size={13} /> 태블릿
             </button>
             <button
               type="button"
-              className={`btn btn-sm ${viewport === 'mobile' ? 'btn-primary' : ''}`}
+              className={`fb-seg-btn ${viewport === 'mobile' ? 'active' : ''}`}
               onClick={() => onViewport('mobile')}
-              title="모바일 너비 (390px)"
+              title="모바일 (390px)"
             >
-              <Smartphone size={12} />
+              <Smartphone size={13} /> 모바일
             </button>
-          </>
+            <button
+              type="button"
+              className={`fb-seg-btn ${viewport === 'fit' ? 'active' : ''}`}
+              onClick={() => onViewport('fit')}
+              title="100% 너비 맞춤"
+            >
+              <Maximize2 size={12} /> 100%
+            </button>
+          </div>
         )}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-        <button type="button" className="btn btn-sm" onClick={() => onZoom(Math.max(0.5, Number((zoom - 0.1).toFixed(2))))} title="축소">
-          <ZoomOut size={12} />
-        </button>
-        <button type="button" className="btn btn-sm" onClick={() => onZoom(1)} title="100% 초기화" style={{ minWidth: 44 }}>
-          {Math.round(zoom * 100)}%
-        </button>
-        <button type="button" className="btn btn-sm" onClick={() => onZoom(Math.min(1.5, Number((zoom + 0.1).toFixed(2))))} title="확대">
-          <ZoomIn size={12} />
+      {/* Right: Zoom Presets + Steppers + Grid/Snap Toggle */}
+      <div className="fb-toolbar-group">
+        <div className="fb-segmented">
+          {ZOOM_PRESETS.map((z) => (
+            <button
+              key={z}
+              type="button"
+              className={`fb-seg-btn fb-zoom-pill ${Math.abs(zoom - z) < 0.01 ? 'active' : ''}`}
+              onClick={() => onZoom(z)}
+              title={`${Math.round(z * 100)}% 확대/축소`}
+            >
+              {Math.round(z * 100)}%
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="fb-icon-btn"
+          onClick={() => onZoom(Math.max(0.5, Number((zoom - 0.1).toFixed(2))))}
+          title="축소"
+        >
+          <ZoomOut size={13} />
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${showGrid ? 'btn-primary' : ''}`}
+          className="fb-icon-btn"
+          onClick={() => onZoom(Math.min(1.5, Number((zoom + 0.1).toFixed(2))))}
+          title="확대"
+        >
+          <ZoomIn size={13} />
+        </button>
+
+        <div className="fb-toolbar-divider" />
+
+        <button
+          type="button"
+          className={`fb-icon-btn ${showGrid ? 'active' : ''}`}
           onClick={onToggleGrid}
-          title="Figma/PPT 도트 그리드 토글"
+          title="8px 도트 그리드 및 스냅 가이드 토글"
         >
-          <Grid3x3 size={12} />
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() => actions.deserialize(EMPTY_CANVAS_JSON)}
-          title="캔버스 비우기"
-        >
-          <Eraser size={12} />
+          <Grid3x3 size={13} />
+          <span>그리드</span>
         </button>
       </div>
     </div>
   );
 };
 
+/* ==========================================================================
+   Left Panel: Hierarchical Layers + Categorized Figma Assets
+   ========================================================================== */
+interface LayerTreeEntry {
+  id: string;
+  name: string;
+  typeName: string;
+  compId: string;
+  depth: number;
+  hasChildren: boolean;
+  isDeletable: boolean;
+}
+
 const PaletteAndLayers: React.FC = () => {
-  const [tab, setTab] = useState<'palette' | 'layers'>('palette');
+  const [tab, setTab] = useState<'layers' | 'palette'>('layers');
   const [searchQuery, setSearchQuery] = useState('');
-  const { connectors, actions, query, selectedId, layers } = useEditor((state) => {
+  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+
+  const { connectors, actions, query, selectedId, nodesSnapshot } = useEditor((state) => {
     const [sel] = state.events.selected;
-    const list = Object.entries(state.nodes).map(([id, node]) => ({
-      id,
-      name: node.data.displayName || node.data.name,
-      compId: String(node.data.props?.compId || id),
-    }));
-    return { selectedId: sel || null, layers: list };
+    return {
+      selectedId: sel || null,
+      nodesSnapshot: state.nodes,
+    };
   });
+
+  const layerTree = useMemo<LayerTreeEntry[]>(() => {
+    const visited = new Set<string>();
+    const result: LayerTreeEntry[] = [];
+
+    const walk = (id: string, depth: number) => {
+      const node = nodesSnapshot[id];
+      if (!node || visited.has(id)) return;
+      visited.add(id);
+
+      const childIds = [
+        ...(node.data.nodes || []),
+        ...Object.values(node.data.linkedNodes || {}),
+      ].filter((cid) => Boolean(nodesSnapshot[cid]));
+
+      const displayName = node.data.displayName || node.data.name || id;
+      const typeName = node.data.name || displayName;
+      const compId = String(node.data.props?.compId || (id === 'ROOT' ? 'root' : id));
+      let deletable = false;
+      try {
+        deletable = id !== 'ROOT' && query.node(id).isDeletable();
+      } catch {
+        deletable = false;
+      }
+
+      result.push({
+        id,
+        name: displayName,
+        typeName,
+        compId,
+        depth,
+        hasChildren: childIds.length > 0,
+        isDeletable: deletable,
+      });
+
+      if (!collapsedIds[id]) {
+        for (const cid of childIds) {
+          walk(cid, depth + 1);
+        }
+      }
+    };
+
+    if (nodesSnapshot.ROOT) {
+      walk('ROOT', 0);
+    }
+    // Include any detached nodes if present
+    for (const id of Object.keys(nodesSnapshot)) {
+      if (!visited.has(id)) {
+        walk(id, 0);
+      }
+    }
+    return result;
+  }, [nodesSnapshot, collapsedIds, query]);
+
+  const totalNodeCount = Object.keys(nodesSnapshot).length;
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredDefs = normalizedQuery
@@ -338,105 +570,447 @@ const PaletteAndLayers: React.FC = () => {
     actions.addNodeTree(tree, targetParent);
   };
 
+  const toggleCollapse = (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   return (
-    <aside className="craft-sidebar" style={{ width: '100%' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+    <aside className="fb-left-panel">
+      <div className="fb-panel-tabs">
         <button
           type="button"
-          className={`btn btn-sm ${tab === 'palette' ? 'btn-primary' : ''}`}
-          onClick={() => setTab('palette')}
+          className={`fb-panel-tab ${tab === 'layers' ? 'active' : ''}`}
+          onClick={() => setTab('layers')}
         >
-          컴포넌트 ({PALETTE_DEFS.length})
+          <Layers size={13} />
+          <span>레이어</span>
+          <span className="fb-tab-count">{totalNodeCount}</span>
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${tab === 'layers' ? 'btn-primary' : ''}`}
-          onClick={() => setTab('layers')}
+          className={`fb-panel-tab ${tab === 'palette' ? 'active' : ''}`}
+          onClick={() => setTab('palette')}
         >
-          레이어 ({layers.length})
+          <Component size={13} />
+          <span>컴포넌트</span>
+          <span className="fb-tab-count">{PALETTE_DEFS.length}</span>
         </button>
       </div>
 
-      {tab === 'palette' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="palette-search-box">
-            <Search size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-            <input
-              type="text"
-              className="palette-search-input"
-              placeholder="컴포넌트 이름/카테고리 검색..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className="palette-search-clear"
-                onClick={() => setSearchQuery('')}
-                title="검색어 지우기"
-              >
-                <X size={12} />
-              </button>
-            )}
-          </div>
-
-          {filteredDefs.length === 0 ? (
-            <div style={{ color: 'var(--text-muted)', fontSize: 12, textAlign: 'center', padding: '16px 6px' }}>
-              일치하는 컴포넌트가 없습니다.
-            </div>
-          ) : (
-            CATEGORIES.map((cat) => {
-              const items = filteredDefs.filter((d) => d.category === cat);
-              if (items.length === 0) return null;
+      <div className="fb-panel-scroll">
+        {tab === 'layers' ? (
+          <div className="fb-layer-tree">
+            {layerTree.map((layer) => {
+              const isSelected = selectedId === layer.id;
+              const isCollapsed = Boolean(collapsedIds[layer.id]);
               return (
-                <div key={cat} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div className="panel-heading">{cat}</div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                    {items.map((def) => (
-                      <div
-                        key={def.key}
-                        className="palette-item"
-                        style={{ padding: '7px 8px', fontSize: 12 }}
-                        onClick={() => quickAdd(def)}
-                        title="클릭하거나 드래그해서 추가"
-                        ref={(ref) => {
-                          if (ref) {
-                            connectors.create(ref, () =>
-                              def.buildElement(makeUniqueCompId(def.prefix, query.getNodes()))
-                            );
-                          }
-                        }}
-                      >
-                        <span style={{ color: 'var(--cyan)', display: 'flex' }}>{def.icon}</span>
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {def.label}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                <div
+                  key={layer.id}
+                  role="button"
+                  tabIndex={0}
+                  className={`fb-layer-row ${isSelected ? 'selected' : ''}`}
+                  style={{ paddingLeft: `${8 + layer.depth * 14}px` }}
+                  onClick={() => actions.selectNode(layer.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      actions.selectNode(layer.id);
+                    }
+                  }}
+                >
+                  <button
+                    type="button"
+                    className={`fb-layer-toggle ${layer.hasChildren ? '' : 'fb-layer-toggle--leaf'}`}
+                    onClick={(e) => toggleCollapse(e, layer.id)}
+                    tabIndex={-1}
+                    title={isCollapsed ? '펼치기' : '접기'}
+                  >
+                    {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                  </button>
+                  <span className="fb-layer-icon">{getComponentIcon(layer.typeName)}</span>
+                  <span className="fb-layer-name">{layer.name}</span>
+                  <span className="fb-layer-id">{layer.compId}</span>
+                  {layer.isDeletable && (
+                    <button
+                      type="button"
+                      className="fb-layer-del"
+                      title="레이어 삭제"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        actions.delete(layer.id);
+                      }}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  )}
                 </div>
               );
-            })
-          )}
-        </div>
-      ) : (
-        <div className="layer-list">
-          {layers.map((layer) => (
-            <button
-              key={layer.id}
-              type="button"
-              className={`layer-item ${selectedId === layer.id ? 'active' : ''}`}
-              onClick={() => actions.selectNode(layer.id)}
-            >
-              <span>{layer.name}</span>
-              <span style={{ fontSize: 10.5, opacity: 0.7 }}>{layer.compId}</span>
-            </button>
-          ))}
-        </div>
-      )}
+            })}
+          </div>
+        ) : (
+          <>
+            <div className="fb-search-box">
+              <Search size={13} style={{ color: '#6B7280', flexShrink: 0 }} />
+              <input
+                type="text"
+                className="fb-search-input"
+                placeholder="컴포넌트 검색..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="fb-search-clear"
+                  onClick={() => setSearchQuery('')}
+                  title="검색어 지우기"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+
+            {filteredDefs.length === 0 ? (
+              <div style={{ color: '#6B7280', fontSize: 12, textAlign: 'center', padding: '24px 8px' }}>
+                일치하는 컴포넌트가 없습니다.
+              </div>
+            ) : (
+              CATEGORIES.map((cat) => {
+                const items = filteredDefs.filter((d) => d.category === cat);
+                if (items.length === 0) return null;
+                return (
+                  <div key={cat} className="fb-asset-section">
+                    <div className="fb-section-title">
+                      <span>{cat}</span>
+                      <span style={{ fontSize: 10, color: '#9CA3AF' }}>{items.length}</span>
+                    </div>
+                    <div className="fb-asset-grid">
+                      {items.map((def) => (
+                        <div
+                          key={def.key}
+                          className="fb-asset-card"
+                          onClick={() => quickAdd(def)}
+                          title="클릭하여 추가하거나 캔버스로 드래그하세요"
+                          ref={(ref) => {
+                            if (ref) {
+                              connectors.create(ref, () =>
+                                def.buildElement(makeUniqueCompId(def.prefix, query.getNodes()))
+                              );
+                            }
+                          }}
+                        >
+                          <span className="fb-asset-icon">{def.icon}</span>
+                          <span className="fb-asset-label">{def.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </>
+        )}
+      </div>
     </aside>
   );
 };
+
+/* ==========================================================================
+   Center Canvas Selection Overlay (Figma Corner Handles + Tag Pill + Guides)
+   ========================================================================== */
+interface OverlayBox {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  label: string;
+  parentBox: { top: number; left: number; width: number; height: number } | null;
+}
+
+const CanvasSelectionOverlay: React.FC<{
+  frameRef: React.RefObject<HTMLDivElement | null>;
+  zoom: number;
+  showGuides: boolean;
+}> = ({ frameRef, zoom, showGuides }) => {
+  const { selectedId, selectedNode, parentId, nodesVersion } = useEditor((state) => {
+    const [sel] = state.events.selected;
+    const node = sel ? state.nodes[sel] : null;
+    return {
+      selectedId: sel || null,
+      selectedNode: node || null,
+      parentId: node?.data?.parent || null,
+      nodesVersion: state.nodes,
+    };
+  });
+
+  const [box, setBox] = useState<OverlayBox | null>(null);
+
+  useEffect(() => {
+    const compute = () => {
+      const container = frameRef.current;
+      if (!container || !selectedId || !selectedNode) {
+        setBox(null);
+        return;
+      }
+      // FreeItem renders its own interactive Figma drag/resize handles
+      const isFreeItem =
+        selectedNode.data.type === FreeItem || selectedNode.data.name === 'FreeItem';
+      if (isFreeItem || selectedId === 'ROOT') {
+        setBox(null);
+        return;
+      }
+
+      const dom = selectedNode.dom;
+      if (!dom) {
+        setBox(null);
+        return;
+      }
+
+      const cRect = container.getBoundingClientRect();
+      const dRect = dom.getBoundingClientRect();
+      if (dRect.width === 0 && dRect.height === 0) {
+        setBox(null);
+        return;
+      }
+
+      const scale = zoom || 1;
+      const top = (dRect.top - cRect.top) / scale;
+      const left = (dRect.left - cRect.left) / scale;
+      const width = dRect.width / scale;
+      const height = dRect.height / scale;
+
+      let parentBox: OverlayBox['parentBox'] = null;
+      if (showGuides && parentId && nodesVersion[parentId]?.dom) {
+        const pRect = nodesVersion[parentId].dom!.getBoundingClientRect();
+        parentBox = {
+          top: (pRect.top - cRect.top) / scale,
+          left: (pRect.left - cRect.left) / scale,
+          width: pRect.width / scale,
+          height: pRect.height / scale,
+        };
+      }
+
+      const compId = String(selectedNode.data.props?.compId || '').trim();
+      const displayName = selectedNode.data.displayName || selectedNode.data.name || selectedId;
+      const label = compId ? `${displayName} · ${compId}` : displayName;
+
+      setBox({ top, left, width, height, label, parentBox });
+    };
+
+    const raf = window.requestAnimationFrame(compute);
+    window.addEventListener('resize', compute);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', compute);
+    };
+  }, [frameRef, selectedId, selectedNode, parentId, nodesVersion, zoom, showGuides]);
+
+  if (!box) return null;
+
+  const topDist = box.parentBox ? Math.round(box.top - box.parentBox.top) : 0;
+  const leftDist = box.parentBox ? Math.round(box.left - box.parentBox.left) : 0;
+  const rightDist = box.parentBox
+    ? Math.round(box.parentBox.left + box.parentBox.width - (box.left + box.width))
+    : 0;
+
+  return (
+    <>
+      {/* Subtle Figma-style margin/snap guides to parent edges */}
+      {showGuides && box.parentBox && topDist >= 4 && (
+        <div
+          className="fb-guide-line fb-guide-line--v"
+          style={{
+            left: `${box.left + box.width / 2}px`,
+            top: `${box.parentBox.top}px`,
+            height: `${topDist}px`,
+          }}
+        >
+          <span className="fb-guide-badge">{topDist}</span>
+        </div>
+      )}
+      {showGuides && box.parentBox && leftDist >= 4 && (
+        <div
+          className="fb-guide-line fb-guide-line--h"
+          style={{
+            top: `${box.top + box.height / 2}px`,
+            left: `${box.parentBox.left}px`,
+            width: `${leftDist}px`,
+          }}
+        >
+          <span className="fb-guide-badge">{leftDist}</span>
+        </div>
+      )}
+      {showGuides && box.parentBox && rightDist >= 4 && (
+        <div
+          className="fb-guide-line fb-guide-line--h"
+          style={{
+            top: `${box.top + box.height / 2}px`,
+            left: `${box.left + box.width}px`,
+            width: `${rightDist}px`,
+          }}
+        >
+          <span className="fb-guide-badge">{rightDist}</span>
+        </div>
+      )}
+
+      {/* Selection bounding box + corner handles + node tag pill */}
+      <div
+        className="fb-selection-overlay"
+        style={{
+          top: `${box.top}px`,
+          left: `${box.left}px`,
+          width: `${box.width}px`,
+          height: `${box.height}px`,
+        }}
+      >
+        <div className="fb-selection-pill">
+          <span>{box.label}</span>
+          <span className="fb-selection-pill-dims">
+            {Math.round(box.width)}×{Math.round(box.height)}
+          </span>
+        </div>
+        <span className="fb-corner-handle fb-corner-handle--tl" />
+        <span className="fb-corner-handle fb-corner-handle--tr" />
+        <span className="fb-corner-handle fb-corner-handle--bl" />
+        <span className="fb-corner-handle fb-corner-handle--br" />
+      </div>
+    </>
+  );
+};
+
+/* ==========================================================================
+   Artboard Header (Displays Frame Name & Dimensions, Figma-style)
+   ========================================================================== */
+const ArtboardHeader: React.FC<{
+  title: string;
+  dims: string;
+}> = ({ title, dims }) => {
+  const { isRootSelected, actions } = useEditor((state) => ({
+    isRootSelected: state.events.selected.has('ROOT'),
+  }));
+
+  return (
+    <div
+      className={`fb-artboard-header ${isRootSelected ? 'fb-artboard-header--selected' : ''}`}
+      onClick={() => actions.selectNode('ROOT')}
+      style={{ cursor: 'pointer' }}
+      title="클릭하여 루트 페이지 선택"
+    >
+      <span>{title}</span>
+      <span className="fb-artboard-dims">{dims}</span>
+    </div>
+  );
+};
+
+/* ==========================================================================
+   Reusable Figma Inspector Controls
+   ========================================================================== */
+const NumInput: React.FC<{
+  prefix: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  onChange: (v: number) => void;
+  title?: string;
+}> = ({ prefix, value, min = 0, max = 2000, step = 1, onChange, title }) => (
+  <label className="fb-num-box" title={title}>
+    <span className="fb-num-prefix">{prefix}</span>
+    <input
+      type="number"
+      className="fb-num-input"
+      value={Number.isFinite(value) ? value : 0}
+      min={min}
+      max={max}
+      step={step}
+      onChange={(e) => {
+        const parsed = Number(e.target.value);
+        if (!Number.isNaN(parsed)) onChange(parsed);
+      }}
+    />
+  </label>
+);
+
+const ColorField: React.FC<{
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}> = ({ label, value, onChange }) => {
+  const safeHex = /^#[0-9a-fA-F]{6}$/.test(value) ? value : '#0D99FF';
+  return (
+    <div className="fb-field">
+      <span className="fb-field-label">{label}</span>
+      <div className="fb-color-control">
+        <input
+          type="color"
+          className="fb-color-swatch"
+          value={safeHex}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <input
+          type="text"
+          className="fb-color-hex"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </div>
+      <div className="fb-preset-row">
+        {COLOR_PRESETS.map((c) => (
+          <button
+            key={c}
+            type="button"
+            className={`fb-preset-chip ${value.toLowerCase() === c.toLowerCase() ? 'active' : ''}`}
+            style={{ background: c }}
+            onClick={() => onChange(c)}
+            title={c}
+          />
+        ))}
+      </div>
+    </div>
+  );
+};
+
+/* ==========================================================================
+   Right Inspector Panel (Figma-style Property Sections)
+   ========================================================================== */
+const LAYOUT_TYPES = new Set(['PageContainer', 'CardBox', 'RowBox', 'ColumnBox']);
+const BORDER_TYPES = new Set([
+  'CardBox',
+  'FreeCanvas',
+  'FreeItem',
+  'RowBox',
+  'ColumnBox',
+  'CodockButton',
+  'CodockImage',
+  'CodockInput',
+  'CodockTextarea',
+  'CodockSelect',
+  'CodockStat',
+]);
+const TYPOGRAPHY_TYPES = new Set(['CodockText', 'FreeItem', 'CodockButton', 'CodockBadge']);
+const HANDLED_STYLE_KEYS = new Set([
+  'children',
+  'compId',
+  'x',
+  'y',
+  'width',
+  'height',
+  'zIndex',
+  'padding',
+  'margin',
+  'gap',
+  'align',
+  'justify',
+  'background',
+  'color',
+  'fontSize',
+  'bold',
+  'fontWeight',
+  'radius',
+  'borderWidth',
+  'borderColor',
+]);
 
 const Inspector: React.FC<{
   onJumpToCode?: (compId: string, eventType: 'click' | 'change') => void;
@@ -449,6 +1023,7 @@ const Inspector: React.FC<{
       selected: {
         id: currentNodeId,
         name: node.data.displayName || node.data.name,
+        typeName: node.data.name,
         props: node.data.props as Record<string, unknown>,
         isDeletable: query.node(currentNodeId).isDeletable(),
       },
@@ -457,285 +1032,520 @@ const Inspector: React.FC<{
 
   if (!selected) {
     return (
-      <aside className="craft-inspector">
-        <div className="panel-heading">속성 인스펙터</div>
-        <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.55 }}>
-          캔버스에서 요소를 클릭하면 <strong>컴포넌트 ID</strong>, 텍스트, 색상, 크기를 바로 편집할 수 있습니다.
-        </p>
+      <aside className="fb-inspector">
+        <div className="fb-inspector-header">
+          <span className="fb-inspector-title">
+            <SlidersHorizontal size={13} className="fb-inspector-title-icon" />
+            속성 인스펙터
+          </span>
+        </div>
+        <div className="fb-inspector-empty">
+          <span className="fb-inspector-empty-icon">
+            <MousePointerClick size={16} />
+          </span>
+          <strong style={{ fontSize: 12, color: '#111827' }}>선택된 레이어 없음</strong>
+          <p style={{ fontSize: 11.5, lineHeight: 1.5 }}>
+            캔버스나 레이어 트리에서 요소를 선택하면 위치, 간격, 색상, 타이포그래피, 이벤트를 편집할 수 있습니다.
+          </p>
+        </div>
       </aside>
     );
   }
 
+  const props = selected.props;
+  const typeName = selected.typeName;
+  const isRoot = selected.id === 'ROOT';
+
   const updateProp = (key: string, value: unknown) => {
-    actions.setProp(selected.id, (props: Record<string, unknown>) => {
-      props[key] = value;
+    actions.setProp(selected.id, (p: Record<string, unknown>) => {
+      p[key] = value;
     });
   };
 
+  const hasCompId = 'compId' in props;
+  const compIdStr = String(props.compId ?? '').trim();
+
+  const hasPositionOrSize =
+    typeof props.x === 'number' ||
+    typeof props.y === 'number' ||
+    typeof props.width === 'number' ||
+    typeof props.height === 'number' ||
+    typeof props.zIndex === 'number';
+
+  const isLayoutContainer = LAYOUT_TYPES.has(typeName);
+  const hasAlignOrJustify = typeName === 'RowBox' || 'justify' in props;
+  const showSpacingSection = isLayoutContainer || !isRoot;
+
+  const showFillSection =
+    'background' in props || 'color' in props || typeName === 'RowBox' || typeName === 'ColumnBox' || typeName === 'CodockStat';
+
+  const showTypographySection =
+    TYPOGRAPHY_TYPES.has(typeName) || 'fontSize' in props || 'bold' in props;
+
+  const showBorderSection =
+    BORDER_TYPES.has(typeName) || 'radius' in props || 'borderWidth' in props || 'borderColor' in props;
+
+  const extraPropEntries = Object.entries(props).filter(([k]) => !HANDLED_STYLE_KEYS.has(k));
+
   return (
-    <aside className="craft-inspector">
-      <div className="panel-heading">
-        <span style={{ color: 'var(--cyan)' }}>{selected.name}</span>
+    <aside className="fb-inspector">
+      {/* Header */}
+      <div className="fb-inspector-header">
+        <span className="fb-inspector-title">
+          <span className="fb-inspector-title-icon">{getComponentIcon(typeName)}</span>
+          <span>{selected.name}</span>
+        </span>
         {selected.isDeletable && (
           <button
             type="button"
-            className="btn btn-danger btn-sm"
+            className="fb-icon-btn danger"
             onClick={() => actions.delete(selected.id)}
+            title="선택 컴포넌트 삭제"
           >
-            <Trash2 size={12} /> 삭제
+            <Trash2 size={13} />
           </button>
         )}
       </div>
 
-      {Object.entries(selected.props).map(([key, val]) => {
-        if (key === 'children') return null;
-        const label = PROP_LABELS[key] || key;
-
-        if (key === 'compId') {
-          const idStr = String(val ?? '').trim();
-          return (
-            <div key={key} className="field-group">
-              <span className="field-label">{label}</span>
-              <div style={{ display: 'flex', gap: 4 }}>
-                <input
-                  type="text"
-                  className="field-input"
-                  value={String(val ?? '')}
-                  onChange={(e) => updateProp(key, e.target.value)}
-                />
+      <div className="fb-inspector-body fb-panel-scroll">
+        {/* 0. Component ID & Event Jump-to-Code */}
+        {hasCompId && (
+          <section className="fb-section">
+            <div className="fb-section-header">
+              <span>컴포넌트 ID & 이벤트</span>
+            </div>
+            <div className="fb-row">
+              <input
+                type="text"
+                className="fb-input"
+                style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' }}
+                value={String(props.compId ?? '')}
+                onChange={(e) => updateProp('compId', e.target.value)}
+                placeholder="comp_id"
+              />
+              <button
+                type="button"
+                className="fb-icon-btn"
+                onClick={() => void navigator.clipboard.writeText(compIdStr)}
+                title="컴포넌트 ID 복사"
+              >
+                <Copy size={13} />
+              </button>
+            </div>
+            {compIdStr && onJumpToCode && (
+              <div className="fb-row">
                 <button
                   type="button"
-                  className="btn btn-sm"
-                  onClick={() => void navigator.clipboard.writeText(idStr)}
-                  title="컴포넌트 ID 복사"
+                  className="fb-btn fb-btn--ghost-blue fb-btn--full"
+                  onClick={() => onJumpToCode(compIdStr, 'click')}
+                  title="이 컴포넌트의 클릭 이벤트 핸들러 생성 후 코드로 이동"
                 >
-                  <Copy size={12} />
+                  <Zap size={12} /> onClick 코딩
+                </button>
+                <button
+                  type="button"
+                  className="fb-btn fb-btn--full"
+                  onClick={() => onJumpToCode(compIdStr, 'change')}
+                  title="이 컴포넌트의 값 변경 이벤트 핸들러 생성 후 코드로 이동"
+                >
+                  onChange 코딩
                 </button>
               </div>
-              {idStr && onJumpToCode && (
-                <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
-                  <button
-                    type="button"
-                    className="btn btn-cyan btn-sm"
-                    style={{ flex: 1, justifyContent: 'center' }}
-                    onClick={() => onJumpToCode(idStr, 'click')}
-                    title="이 컴포넌트의 클릭 이벤트 핸들러 생성 후 코드로 이동"
-                  >
-                    <Zap size={12} /> 클릭 코딩
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ flex: 1, justifyContent: 'center' }}
-                    onClick={() => onJumpToCode(idStr, 'change')}
-                    title="이 컴포넌트의 값 변경 이벤트 핸들러 생성 후 코드로 이동"
-                  >
-                    변경 코딩
-                  </button>
-                </div>
+            )}
+          </section>
+        )}
+
+        {/* 1. 위치 및 크기 (Position & Size) */}
+        {hasPositionOrSize && (
+          <section className="fb-section">
+            <div className="fb-section-header">
+              <span>위치 및 크기</span>
+            </div>
+            <div className="fb-grid-2">
+              {typeof props.x === 'number' && (
+                <NumInput prefix="X" value={props.x} max={2000} onChange={(v) => updateProp('x', v)} title="X 좌표 (px)" />
               )}
-              {typeof selected.props.x === 'number' && typeof selected.props.y === 'number' && (
-                <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ flex: 1, justifyContent: 'center', fontSize: 11 }}
-                    onClick={() => updateProp('x', 0)}
-                    title="좌측 정렬 (X=0)"
-                  >
-                    좌측
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ flex: 1, justifyContent: 'center', fontSize: 11 }}
-                    onClick={() =>
-                      updateProp('x', Math.max(0, Math.round((720 - Number(selected.props.width || 180)) / 2 / 8) * 8))
-                    }
-                    title="가로 중앙 정렬"
-                  >
-                    가로중앙
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ flex: 1, justifyContent: 'center', fontSize: 11 }}
-                    onClick={() => updateProp('y', 0)}
-                    title="상단 정렬 (Y=0)"
-                  >
-                    상단
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ flex: 1, justifyContent: 'center', fontSize: 11 }}
-                    onClick={() =>
-                      updateProp('y', Math.max(0, Math.round((360 - Number(selected.props.height || 56)) / 2 / 8) * 8))
-                    }
-                    title="세로 중앙 정렬"
-                  >
-                    세로중앙
-                  </button>
-                </div>
+              {typeof props.y === 'number' && (
+                <NumInput prefix="Y" value={props.y} max={2000} onChange={(v) => updateProp('y', v)} title="Y 좌표 (px)" />
+              )}
+              {typeof props.width === 'number' && (
+                <NumInput prefix="W" value={props.width} min={24} max={1600} onChange={(v) => updateProp('width', v)} title="너비 (px)" />
+              )}
+              {typeof props.height === 'number' && (
+                <NumInput prefix="H" value={props.height} min={4} max={1600} onChange={(v) => updateProp('height', v)} title="높이 (px)" />
+              )}
+              {typeof props.zIndex === 'number' && (
+                <NumInput prefix="Z" value={props.zIndex} min={0} max={100} onChange={(v) => updateProp('zIndex', v)} title="레이어 순서 (z-index)" />
               )}
             </div>
-          );
-        }
+            {typeof props.x === 'number' && typeof props.y === 'number' && (
+              <div className="fb-segmented" style={{ width: '100%', justifyContent: 'space-between' }}>
+                <button
+                  type="button"
+                  className="fb-seg-btn"
+                  style={{ flex: 1 }}
+                  onClick={() => updateProp('x', 0)}
+                  title="좌측 정렬 (X=0)"
+                >
+                  좌측
+                </button>
+                <button
+                  type="button"
+                  className="fb-seg-btn"
+                  style={{ flex: 1 }}
+                  onClick={() =>
+                    updateProp('x', Math.max(0, Math.round((720 - Number(props.width || 180)) / 2 / 8) * 8))
+                  }
+                  title="가로 중앙 정렬"
+                >
+                  가로중앙
+                </button>
+                <button
+                  type="button"
+                  className="fb-seg-btn"
+                  style={{ flex: 1 }}
+                  onClick={() => updateProp('y', 0)}
+                  title="상단 정렬 (Y=0)"
+                >
+                  상단
+                </button>
+                <button
+                  type="button"
+                  className="fb-seg-btn"
+                  style={{ flex: 1 }}
+                  onClick={() =>
+                    updateProp('y', Math.max(0, Math.round((360 - Number(props.height || 56)) / 2 / 8) * 8))
+                  }
+                  title="세로 중앙 정렬"
+                >
+                  세로중앙
+                </button>
+              </div>
+            )}
+          </section>
+        )}
 
-        if (typeof val === 'boolean') {
-          return (
-            <label key={key} className="checkbox-pill">
-              <input
-                type="checkbox"
-                checked={val}
-                onChange={(e) => updateProp(key, e.target.checked)}
-              />
-              <span>{label}</span>
-            </label>
-          );
-        }
-
-        if (key === 'kind') {
-          return (
-            <div key={key} className="field-group">
-              <span className="field-label">{label}</span>
-              <select className="field-select" value={String(val)} onChange={(e) => updateProp(key, e.target.value)}>
-                <option value="box">박스 (Box)</option>
-                <option value="text">텍스트 (Text)</option>
-                <option value="button">버튼 (Button)</option>
-              </select>
+        {/* 2. 정렬 및 간격 (Alignment & Spacing) */}
+        {showSpacingSection && (
+          <section className="fb-section">
+            <div className="fb-section-header">
+              <span>정렬 및 간격</span>
             </div>
-          );
-        }
 
-        if (key === 'variant') {
-          return (
-            <div key={key} className="field-group">
-              <span className="field-label">{label}</span>
-              <select className="field-select" value={String(val)} onChange={(e) => updateProp(key, e.target.value)}>
-                <option value="primary">Primary (Blue)</option>
-                <option value="success">Success (Green)</option>
-                <option value="secondary">Secondary (Dark)</option>
-                <option value="danger">Danger (Red)</option>
-              </select>
-            </div>
-          );
-        }
+            {hasAlignOrJustify && (
+              <div className="fb-grid-2">
+                <div className="fb-field">
+                  <span className="fb-field-label">가로 배치</span>
+                  <div className="fb-segmented" style={{ width: '100%' }}>
+                    {[
+                      { val: 'flex-start', icon: <AlignHorizontalJustifyStart size={12} />, title: '왼쪽 정렬' },
+                      { val: 'center', icon: <AlignHorizontalJustifyCenter size={12} />, title: '가운데 정렬' },
+                      { val: 'flex-end', icon: <AlignHorizontalJustifyEnd size={12} />, title: '오른쪽 정렬' },
+                      { val: 'space-between', icon: <AlignHorizontalSpaceBetween size={12} />, title: '양끝 정렬' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        className={`fb-seg-btn ${String(props.justify || 'flex-start') === opt.val ? 'active' : ''}`}
+                        style={{ flex: 1, padding: 0 }}
+                        onClick={() => updateProp('justify', opt.val)}
+                        title={opt.title}
+                      >
+                        {opt.icon}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="fb-field">
+                  <span className="fb-field-label">세로 정렬</span>
+                  <select
+                    className="fb-select"
+                    value={String(props.align || 'center')}
+                    onChange={(e) => updateProp('align', e.target.value)}
+                  >
+                    <option value="flex-start">상단 (Start)</option>
+                    <option value="center">가운데 (Center)</option>
+                    <option value="flex-end">하단 (End)</option>
+                    <option value="stretch">채우기 (Stretch)</option>
+                  </select>
+                </div>
+              </div>
+            )}
 
-        if (key === 'tone') {
-          return (
-            <div key={key} className="field-group">
-              <span className="field-label">{label}</span>
-              <select className="field-select" value={String(val)} onChange={(e) => updateProp(key, e.target.value)}>
-                <option value="info">정보 (Blue)</option>
-                <option value="success">성공 (Green)</option>
-                <option value="warn">경고 (Amber)</option>
-                <option value="danger">위험 (Red)</option>
-              </select>
-            </div>
-          );
-        }
-
-        if (key === 'align' || key === 'justify') {
-          return (
-            <div key={key} className="field-group">
-              <span className="field-label">{label}</span>
-              <select className="field-select" value={String(val)} onChange={(e) => updateProp(key, e.target.value)}>
-                <option value="flex-start">시작 (Left/Top)</option>
-                <option value="center">가운데 (Center)</option>
-                <option value="flex-end">끝 (Right/Bottom)</option>
-                <option value="space-between">양끝 정렬</option>
-              </select>
-            </div>
-          );
-        }
-
-        if (key === 'color' || key === 'background') {
-          const hex = String(val || '#3B82F6');
-          return (
-            <div key={key} className="field-group">
-              <span className="field-label">{label}</span>
-              <div className="color-row">
-                <input
-                  type="color"
-                  className="color-swatch"
-                  value={/^#[0-9a-fA-F]{6}$/.test(hex) ? hex : '#3B82F6'}
-                  onChange={(e) => updateProp(key, e.target.value)}
+            <div className={isLayoutContainer ? 'fb-grid-3' : 'fb-grid-2'}>
+              {(isLayoutContainer || 'padding' in props || typeName === 'CodockStat') && (
+                <NumInput
+                  prefix="P"
+                  value={Number(props.padding ?? (typeName === 'PageContainer' ? 24 : typeName === 'CardBox' ? 18 : 4))}
+                  min={0}
+                  max={120}
+                  onChange={(v) => updateProp('padding', v)}
+                  title="안쪽 여백 (Padding, px)"
                 />
-                <input
-                  type="text"
-                  className="field-input"
-                  value={hex}
-                  onChange={(e) => updateProp(key, e.target.value)}
+              )}
+              {!isRoot && typeName !== 'FreeItem' && (
+                <NumInput
+                  prefix="M"
+                  value={Number(props.margin ?? 0)}
+                  min={0}
+                  max={120}
+                  onChange={(v) => updateProp('margin', v)}
+                  title="바깥 여백 (Margin, px)"
+                />
+              )}
+              {(isLayoutContainer || 'gap' in props) && (
+                <NumInput
+                  prefix="G"
+                  value={Number(props.gap ?? 10)}
+                  min={0}
+                  max={96}
+                  onChange={(v) => updateProp('gap', v)}
+                  title="요소 간격 (Gap, px)"
+                />
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* 3. 채우기 및 색상 (Fill & Color) */}
+        {showFillSection && (
+          <section className="fb-section">
+            <div className="fb-section-header">
+              <span>채우기 및 색상</span>
+            </div>
+            {('background' in props || typeName === 'RowBox' || typeName === 'ColumnBox' || typeName === 'CodockStat') && (
+              <ColorField
+                label="배경 색상"
+                value={String(props.background ?? (typeName === 'CodockStat' ? '#0F172A' : ''))}
+                onChange={(v) => updateProp('background', v)}
+              />
+            )}
+            {'color' in props && (
+              <ColorField
+                label="글자 / 포인트 색상"
+                value={String(props.color ?? '#F1F5F9')}
+                onChange={(v) => updateProp('color', v)}
+              />
+            )}
+          </section>
+        )}
+
+        {/* 4. 타이포그래피 (Typography) */}
+        {showTypographySection && (
+          <section className="fb-section">
+            <div className="fb-section-header">
+              <span>타이포그래피</span>
+            </div>
+            <div className="fb-grid-2">
+              <div className="fb-field">
+                <span className="fb-field-label">크기 (px)</span>
+                <NumInput
+                  prefix="T"
+                  value={Number(props.fontSize ?? (typeName === 'CodockBadge' ? 12 : 14))}
+                  min={10}
+                  max={72}
+                  onChange={(v) => updateProp('fontSize', v)}
+                  title="글자 크기 (px)"
                 />
               </div>
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
-                {COLOR_PRESETS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => updateProp(key, c)}
-                    style={{
-                      width: 20,
-                      height: 20,
-                      borderRadius: 5,
-                      background: c,
-                      border: hex.toLowerCase() === c.toLowerCase() ? '2px solid #fff' : '1px solid #334155',
-                      cursor: 'pointer',
-                    }}
-                    title={c}
-                  />
-                ))}
+              <div className="fb-field">
+                <span className="fb-field-label">굵기</span>
+                <select
+                  className="fb-select"
+                  value={String(
+                    props.fontWeight ??
+                      (props.bold ? 700 : typeName === 'CodockButton' ? 600 : 400)
+                  )}
+                  onChange={(e) => {
+                    const weight = Number(e.target.value);
+                    updateProp('fontWeight', weight);
+                    if ('bold' in props) updateProp('bold', weight >= 600);
+                  }}
+                >
+                  <option value="400">Regular (400)</option>
+                  <option value="500">Medium (500)</option>
+                  <option value="600">SemiBold (600)</option>
+                  <option value="700">Bold (700)</option>
+                </select>
               </div>
             </div>
-          );
-        }
 
-        if (typeof val === 'number') {
-          const maxVal =
-            key === 'value'
-              ? 100
-              : key === 'width' || key === 'x'
-                ? 800
-                : key === 'height' || key === 'y'
-                  ? 600
-                  : key === 'zIndex'
-                    ? 50
-                    : key === 'fontSize'
-                      ? 44
-                      : 48;
-          return (
-            <div key={key} className="field-group">
-              <span className="field-label">
-                {label}: <strong>{val}</strong>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={maxVal}
-                value={val}
-                onChange={(e) => updateProp(key, Number(e.target.value))}
-              />
+            {(typeName === 'CodockText' || typeName === 'FreeItem') && (
+              <div className="fb-field">
+                <span className="fb-field-label">텍스트 정렬</span>
+                <div className="fb-segmented" style={{ width: '100%' }}>
+                  {[
+                    { val: 'left', icon: <AlignLeft size={13} />, title: '왼쪽 정렬' },
+                    { val: 'center', icon: <AlignCenter size={13} />, title: '가운데 정렬' },
+                    { val: 'right', icon: <AlignRight size={13} />, title: '오른쪽 정렬' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      className={`fb-seg-btn ${String(props.align || 'left') === opt.val ? 'active' : ''}`}
+                      style={{ flex: 1 }}
+                      onClick={() => updateProp('align', opt.val)}
+                      title={opt.title}
+                    >
+                      {opt.icon}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 5. 테두리 및 모서리 (Border & Corner Radius) */}
+        {showBorderSection && (
+          <section className="fb-section">
+            <div className="fb-section-header">
+              <span>테두리 및 모서리</span>
             </div>
-          );
-        }
-
-        return (
-          <div key={key} className="field-group">
-            <span className="field-label">{label}</span>
-            <input
-              type="text"
-              className="field-input"
-              value={String(val ?? '')}
-              onChange={(e) => updateProp(key, e.target.value)}
+            <div className="fb-grid-2">
+              <div className="fb-field">
+                <span className="fb-field-label">모서리 (px)</span>
+                <NumInput
+                  prefix="R"
+                  value={Number(props.radius ?? 8)}
+                  min={0}
+                  max={999}
+                  onChange={(v) => updateProp('radius', v)}
+                  title="모서리 둥글기 (px)"
+                />
+              </div>
+              <div className="fb-field">
+                <span className="fb-field-label">테두리 두께</span>
+                <NumInput
+                  prefix="B"
+                  value={Number(props.borderWidth ?? (typeName === 'RowBox' || typeName === 'ColumnBox' ? 0 : 1))}
+                  min={0}
+                  max={12}
+                  onChange={(v) => updateProp('borderWidth', v)}
+                  title="테두리 두께 (px)"
+                />
+              </div>
+            </div>
+            <ColorField
+              label="테두리 색상"
+              value={String(props.borderColor ?? '#334155')}
+              onChange={(v) => updateProp('borderColor', v)}
             />
-          </div>
-        );
-      })}
+          </section>
+        )}
+
+        {/* 6. 컴포넌트 고유 속성 (Component-Specific Props) */}
+        {extraPropEntries.length > 0 && (
+          <section className="fb-section">
+            <div className="fb-section-header">
+              <span>컴포넌트 속성</span>
+            </div>
+            {extraPropEntries.map(([key, val]) => {
+              const label = PROP_LABELS[key] || key;
+
+              if (typeof val === 'boolean') {
+                return (
+                  <label key={key} className="fb-toggle-row">
+                    <span>{label}</span>
+                    <input
+                      type="checkbox"
+                      checked={val}
+                      onChange={(e) => updateProp(key, e.target.checked)}
+                    />
+                  </label>
+                );
+              }
+
+              if (key === 'kind') {
+                return (
+                  <div key={key} className="fb-field">
+                    <span className="fb-field-label">{label}</span>
+                    <select
+                      className="fb-select"
+                      value={String(val)}
+                      onChange={(e) => updateProp(key, e.target.value)}
+                    >
+                      <option value="box">박스 (Box)</option>
+                      <option value="text">텍스트 (Text)</option>
+                      <option value="button">버튼 (Button)</option>
+                    </select>
+                  </div>
+                );
+              }
+
+              if (key === 'variant') {
+                return (
+                  <div key={key} className="fb-field">
+                    <span className="fb-field-label">{label}</span>
+                    <select
+                      className="fb-select"
+                      value={String(val)}
+                      onChange={(e) => updateProp(key, e.target.value)}
+                    >
+                      <option value="primary">Primary (Blue)</option>
+                      <option value="success">Success (Green)</option>
+                      <option value="secondary">Secondary (Dark)</option>
+                      <option value="danger">Danger (Red)</option>
+                    </select>
+                  </div>
+                );
+              }
+
+              if (key === 'tone') {
+                return (
+                  <div key={key} className="fb-field">
+                    <span className="fb-field-label">{label}</span>
+                    <select
+                      className="fb-select"
+                      value={String(val)}
+                      onChange={(e) => updateProp(key, e.target.value)}
+                    >
+                      <option value="info">정보 (Blue)</option>
+                      <option value="success">성공 (Green)</option>
+                      <option value="warn">경고 (Amber)</option>
+                      <option value="danger">위험 (Red)</option>
+                    </select>
+                  </div>
+                );
+              }
+
+              if (typeof val === 'number') {
+                return (
+                  <div key={key} className="fb-field">
+                    <span className="fb-field-label">{label}</span>
+                    <NumInput
+                      prefix="#"
+                      value={val}
+                      min={0}
+                      max={key === 'value' ? 100 : 1000}
+                      onChange={(v) => updateProp(key, v)}
+                    />
+                  </div>
+                );
+              }
+
+              return (
+                <div key={key} className="fb-field">
+                  <span className="fb-field-label">{label}</span>
+                  <input
+                    type="text"
+                    className="fb-input"
+                    value={String(val ?? '')}
+                    onChange={(e) => updateProp(key, e.target.value)}
+                  />
+                </div>
+              );
+            })}
+          </section>
+        )}
+      </div>
     </aside>
   );
 };
 
+/* ==========================================================================
+   Keyboard Shortcuts & External JSON Sync Bridges
+   ========================================================================== */
 const KeyboardShortcutsBridge: React.FC = () => {
   const { actions, query, selectedId } = useEditor((state) => ({
     selectedId: state.events.selected.values().next().value as string | undefined,
@@ -828,6 +1638,9 @@ const ExternalSyncBridge: React.FC<{
   return null;
 };
 
+/* ==========================================================================
+   Main CraftCanvas Component
+   ========================================================================== */
 export const CraftCanvas: React.FC<CraftCanvasProps> = ({
   uiJson,
   widgetUiJson,
@@ -840,40 +1653,67 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
   const showWidgetTab = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
   const [surface, setSurface] = useState<'main' | 'widget'>('main');
   const [widgetPreset, setWidgetPreset] = useState<WidgetPreset>('medium');
-  const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [viewport, setViewport] = useState<ViewportPreset>('desktop');
   const [zoom, setZoom] = useState<number>(1);
   const [showGrid, setShowGrid] = useState<boolean>(true);
+  const artboardFrameRef = useRef<HTMLDivElement | null>(null);
 
   const activeSurface = showWidgetTab ? surface : 'main';
   const activeJson = activeSurface === 'widget' ? (widgetUiJson || STARTER_WIDGET_UI_JSON) : uiJson;
   const lastEmittedRef = useRef<string>(activeJson);
 
-  const frameMaxWidth =
+  const frameMaxWidth: number | string =
     activeSurface === 'widget'
       ? WIDGET_PRESET_WIDTHS[widgetPreset]
       : viewport === 'mobile'
         ? 390
         : viewport === 'tablet'
           ? 680
-          : 880;
+          : viewport === 'fit'
+            ? '100%'
+            : 880;
 
-  const stageBgStyle: React.CSSProperties = showGrid
-    ? {
-        flex: 1,
-        backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px)',
-        backgroundSize: '18px 18px',
-      }
-    : { flex: 1 };
+  const artboardLabel =
+    activeSurface === 'widget'
+      ? `홈 위젯 · ${widgetPreset}`
+      : viewport === 'mobile'
+        ? 'Mobile Frame'
+        : viewport === 'tablet'
+          ? 'Tablet Frame'
+          : viewport === 'fit'
+            ? 'Responsive Frame'
+            : 'Desktop Frame';
 
-  const frameTransformStyle: React.CSSProperties = {
+  const artboardDims =
+    typeof frameMaxWidth === 'number' ? `${frameMaxWidth}px` : '100% Fit';
+
+  const wrapTransformStyle: React.CSSProperties = {
     maxWidth: frameMaxWidth,
     transform: `scale(${zoom})`,
-    transformOrigin: 'top center',
-    transition: 'transform 0.12s ease, max-width 0.15s ease',
-    ...(activeSurface === 'widget'
-      ? { border: '2px dashed rgba(34, 211, 238, 0.55)', borderRadius: 16 }
-      : {}),
   };
+
+  const renderStage = () => (
+    <div className={`fb-stage ${showGrid ? 'fb-stage--grid' : ''}`}>
+      <div className="fb-artboard-wrap" style={wrapTransformStyle}>
+        <ArtboardHeader title={artboardLabel} dims={artboardDims} />
+        <div
+          ref={artboardFrameRef}
+          className={`fb-artboard-frame ${activeSurface === 'widget' ? 'fb-artboard-frame--widget' : ''}`}
+        >
+          <div className="fb-artboard-inner">
+            <Frame data={activeJson}>
+              <Element is={PageContainer} canvas />
+            </Frame>
+          </div>
+          <CanvasSelectionOverlay
+            frameRef={artboardFrameRef}
+            zoom={zoom}
+            showGuides={showGrid}
+          />
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <Editor
@@ -893,7 +1733,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
       <ExternalSyncBridge uiJson={activeJson} lastEmittedRef={lastEmittedRef} />
       <KeyboardShortcutsBridge />
       {compact ? (
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
+        <div className="fb-root fb-root--compact">
           <StageToolbar
             viewport={viewport}
             onViewport={setViewport}
@@ -907,18 +1747,12 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
             showGrid={showGrid}
             onToggleGrid={() => setShowGrid((g) => !g)}
           />
-          <div className="craft-stage" style={stageBgStyle}>
-            <div className="craft-canvas-frame" style={frameTransformStyle}>
-              <Frame data={activeJson}>
-                <Element is={PageContainer} canvas />
-              </Frame>
-            </div>
-          </div>
+          {renderStage()}
         </div>
       ) : (
-        <div className="craft-layout" style={{ gridTemplateColumns: '250px minmax(380px, 1fr) 275px' }}>
+        <div className="fb-root">
           <PaletteAndLayers />
-          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
+          <div className="fb-center-col">
             <StageToolbar
               viewport={viewport}
               onViewport={setViewport}
@@ -932,13 +1766,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
               showGrid={showGrid}
               onToggleGrid={() => setShowGrid((g) => !g)}
             />
-            <div className="craft-stage" style={stageBgStyle}>
-              <div className="craft-canvas-frame" style={frameTransformStyle}>
-                <Frame data={activeJson}>
-                  <Element is={PageContainer} canvas />
-                </Frame>
-              </div>
-            </div>
+            {renderStage()}
           </div>
           <Inspector onJumpToCode={onJumpToCode} />
         </div>

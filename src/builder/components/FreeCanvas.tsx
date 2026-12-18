@@ -23,11 +23,17 @@ export const FreeCanvas: React.FC<{
   height?: number;
   background?: string;
   radius?: number;
+  borderWidth?: number;
+  borderColor?: string;
+  margin?: number;
   children?: React.ReactNode;
 }> & { craft?: unknown } = ({
   height = 360,
   background = '#0B1220',
   radius = 14,
+  borderWidth = 1,
+  borderColor = '#1E293B',
+  margin = 0,
   children,
 }) => {
   const {
@@ -49,19 +55,21 @@ export const FreeCanvas: React.FC<{
           canvasRef.current = ref;
           if (ref) connect(drag(ref));
         }}
+        className={selected ? 'fb-node-selected' : hovered ? 'fb-node-hover' : ''}
         style={{
           position: 'relative',
           width: '100%',
           height: `${height}px`,
+          margin: margin ? `${margin}px 0` : undefined,
           background,
-          backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.25) 1px, transparent 1px)',
-          backgroundSize: '16px 16px',
+          backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px)',
+          backgroundSize: '8px 8px',
           borderRadius: `${radius}px`,
           border: selected
-            ? '2px solid #22D3EE'
+            ? '1.5px solid #0D99FF'
             : hovered
-              ? '1px dashed #38BDF8'
-              : '1px solid #1E293B',
+              ? '1px solid rgba(13, 153, 255, 0.7)'
+              : `${borderWidth}px solid ${borderColor}`,
           overflow: 'hidden',
         }}
       >
@@ -69,19 +77,19 @@ export const FreeCanvas: React.FC<{
           style={{
             position: 'absolute',
             top: 8,
-            right: 10,
+            right: 8,
             fontSize: 10,
             fontWeight: 700,
-            color: '#38BDF8',
+            color: '#0D99FF',
             background: 'rgba(15, 23, 42, 0.85)',
-            padding: '2px 7px',
+            padding: '2px 8px',
             borderRadius: 999,
             pointerEvents: 'none',
-            border: '1px solid rgba(56, 189, 248, 0.35)',
+            border: '1px solid rgba(13, 153, 255, 0.4)',
             zIndex: 20,
           }}
         >
-          자유 배치 보드 (Figma / PPT · 8px 스냅)
+          자유 배치 보드 · 8px 스냅
         </div>
 
         {/* Visual center alignment snap guides */}
@@ -93,8 +101,8 @@ export const FreeCanvas: React.FC<{
               top: 0,
               bottom: 0,
               width: 1,
-              background: '#F43F5E',
-              boxShadow: '0 0 6px rgba(244, 63, 94, 0.85)',
+              background: '#FF3B6B',
+              boxShadow: '0 0 4px rgba(255, 59, 107, 0.65)',
               pointerEvents: 'none',
               zIndex: 30,
             }}
@@ -108,8 +116,8 @@ export const FreeCanvas: React.FC<{
               left: 0,
               right: 0,
               height: 1,
-              background: '#F43F5E',
-              boxShadow: '0 0 6px rgba(244, 63, 94, 0.85)',
+              background: '#FF3B6B',
+              boxShadow: '0 0 4px rgba(255, 59, 107, 0.65)',
               pointerEvents: 'none',
               zIndex: 30,
             }}
@@ -144,9 +152,14 @@ export const FreeItem: React.FC<{
   background?: string;
   color?: string;
   fontSize?: number;
+  fontWeight?: number;
+  align?: string;
   radius?: number;
+  borderWidth?: number;
+  borderColor?: string;
   zIndex?: number;
 }> & { craft?: unknown } = ({
+  compId = 'free_item_1',
   kind = 'box',
   text = '자유 배치 요소',
   x = 24,
@@ -156,7 +169,11 @@ export const FreeItem: React.FC<{
   background = '#1E293B',
   color = '#F8FAFC',
   fontSize = 14,
+  fontWeight,
+  align,
   radius = 10,
+  borderWidth = 1,
+  borderColor = '#334155',
   zIndex = 1,
 }) => {
   const {
@@ -308,7 +325,28 @@ export const FreeItem: React.FC<{
   };
 
   const resolvedBg =
-    kind === 'button' ? '#3B82F6' : kind === 'text' ? 'transparent' : background;
+    kind === 'button' ? '#0D99FF' : kind === 'text' ? 'transparent' : background;
+  const resolvedWeight = fontWeight ?? (kind === 'button' ? 700 : 500);
+  const resolvedJustify =
+    align === 'left'
+      ? 'flex-start'
+      : align === 'right'
+        ? 'flex-end'
+        : align === 'center'
+          ? 'center'
+          : kind === 'text'
+            ? 'flex-start'
+            : 'center';
+
+  const cornerHandleStyle: React.CSSProperties = {
+    position: 'absolute',
+    width: 8,
+    height: 8,
+    background: '#FFFFFF',
+    border: '1.5px solid #0D99FF',
+    borderRadius: 1.5,
+    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.18)',
+  };
 
   return (
     <div
@@ -331,22 +369,22 @@ export const FreeItem: React.FC<{
         background: resolvedBg,
         color,
         fontSize: `${fontSize}px`,
-        fontWeight: kind === 'button' ? 700 : 500,
+        fontWeight: resolvedWeight,
         borderRadius: `${radius}px`,
         border: selected
-          ? '2px solid #22D3EE'
+          ? '1.5px solid #0D99FF'
           : hovered
-            ? '1px dashed #38BDF8'
+            ? '1px solid rgba(13, 153, 255, 0.75)'
             : kind === 'text'
               ? '1px dashed rgba(148,163,184,0.35)'
-              : '1px solid #334155',
+              : `${borderWidth}px solid ${borderColor}`,
         display: 'flex',
         alignItems: 'center',
-        justifyContent: kind === 'text' ? 'flex-start' : 'center',
+        justifyContent: resolvedJustify,
         padding: '6px 12px',
         cursor: editingText ? 'text' : dragging ? 'grabbing' : 'grab',
         userSelect: editingText ? 'text' : 'none',
-        boxShadow: selected ? '0 0 0 3px rgba(34, 211, 238, 0.2)' : undefined,
+        boxShadow: selected ? '0 0 0 2px rgba(13, 153, 255, 0.18)' : undefined,
       }}
     >
       {editingText ? (
@@ -368,12 +406,12 @@ export const FreeItem: React.FC<{
           style={{
             width: '100%',
             background: 'rgba(15, 23, 42, 0.65)',
-            border: '1px solid #22D3EE',
+            border: '1px solid #0D99FF',
             borderRadius: 4,
             color,
             fontSize: `${fontSize}px`,
-            fontWeight: kind === 'button' ? 700 : 500,
-            textAlign: kind === 'text' ? 'left' : 'center',
+            fontWeight: resolvedWeight,
+            textAlign: (align as 'left' | 'center' | 'right') || (kind === 'text' ? 'left' : 'center'),
             padding: '1px 4px',
             outline: 'none',
           }}
@@ -390,20 +428,25 @@ export const FreeItem: React.FC<{
             style={{
               position: 'absolute',
               top: -22,
-              left: 0,
+              left: -1,
               fontSize: 10,
-              fontFamily: 'monospace',
-              background: '#0F172A',
-              color: '#22D3EE',
+              fontWeight: 700,
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+              background: '#0D99FF',
+              color: '#FFFFFF',
               padding: '1px 6px',
-              borderRadius: 4,
-              border: '1px solid #22D3EE',
+              borderRadius: 3,
               whiteSpace: 'nowrap',
               pointerEvents: 'none',
+              boxShadow: '0 2px 6px rgba(13, 153, 255, 0.3)',
             }}
           >
-            X:{x} Y:{y} · {width}×{height}
+            {compId} · {width}×{height} ({x},{y})
           </div>
+          {/* Passive corner indicators (TL, TR, BL) */}
+          <div style={{ ...cornerHandleStyle, top: -4, left: -4, pointerEvents: 'none' }} />
+          <div style={{ ...cornerHandleStyle, top: -4, right: -4, pointerEvents: 'none' }} />
+          <div style={{ ...cornerHandleStyle, bottom: -4, left: -4, pointerEvents: 'none' }} />
           {/* Right edge resize handle */}
           <div
             onMouseDown={(e) => startResize(e, 'e')}
@@ -413,11 +456,11 @@ export const FreeItem: React.FC<{
               right: -4,
               top: '50%',
               transform: 'translateY(-50%)',
-              width: 7,
-              height: 18,
-              background: '#22D3EE',
-              border: '1.5px solid #0F172A',
-              borderRadius: 3,
+              width: 6,
+              height: 16,
+              background: '#FFFFFF',
+              border: '1.5px solid #0D99FF',
+              borderRadius: 2,
               cursor: 'ew-resize',
             }}
           />
@@ -430,11 +473,11 @@ export const FreeItem: React.FC<{
               bottom: -4,
               left: '50%',
               transform: 'translateX(-50%)',
-              width: 18,
-              height: 7,
-              background: '#22D3EE',
-              border: '1.5px solid #0F172A',
-              borderRadius: 3,
+              width: 16,
+              height: 6,
+              background: '#FFFFFF',
+              border: '1.5px solid #0D99FF',
+              borderRadius: 2,
               cursor: 'ns-resize',
             }}
           />
@@ -443,14 +486,9 @@ export const FreeItem: React.FC<{
             onMouseDown={(e) => startResize(e, 'se')}
             title="드래그하여 크기 조절"
             style={{
-              position: 'absolute',
-              right: -5,
-              bottom: -5,
-              width: 11,
-              height: 11,
-              background: '#22D3EE',
-              border: '2px solid #0F172A',
-              borderRadius: 3,
+              ...cornerHandleStyle,
+              right: -4,
+              bottom: -4,
               cursor: 'nwse-resize',
             }}
           />

@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as Blockly from 'blockly';
 import { javascriptGenerator } from 'blockly/javascript';
 import {
   CODOCK_BLOCKLY_THEME,
+  CODOCK_ENTRY_PALETTE,
   getCodockToolbox,
   registerCodockBlocks,
   setCodockCompIdOptions,
@@ -13,6 +14,7 @@ import {
 } from './blocklyAutoConnect';
 import type { ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
+import '../styles/blockly-entry.css';
 
 interface BlocklyWorkspaceProps {
   projectKind: ProjectKind;
@@ -32,6 +34,9 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
   const onSyncRef = useRef(onSyncFromBlocks);
   onSyncRef.current = onSyncFromBlocks;
 
+  const [isWorkspaceEmpty, setIsWorkspaceEmpty] = useState(true);
+  const [copiedCompId, setCopiedCompId] = useState<string | null>(null);
+
   useEffect(() => {
     setCodockCompIdOptions(compIds);
   }, [compIds]);
@@ -41,14 +46,35 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
     if (!containerRef.current) return;
 
     const ws = Blockly.inject(containerRef.current, {
+      renderer: 'zelos',
       toolbox: getCodockToolbox(projectKind),
       theme: CODOCK_BLOCKLY_THEME,
-      grid: { spacing: 22, length: 3, colour: '#1E293B', snap: true },
-      zoom: { controls: true, wheel: true, startScale: 0.92 },
+      grid: { spacing: 24, length: 2, colour: '#CBD5E1', snap: true },
+      zoom: {
+        controls: true,
+        wheel: true,
+        startScale: 0.9,
+        maxScale: 2,
+        minScale: 0.45,
+        scaleSpeed: 1.15,
+      },
+      move: {
+        scrollbars: { horizontal: true, vertical: true },
+        drag: true,
+        wheel: true,
+      },
       trashcan: true,
+      sounds: false,
     });
 
     workspaceRef.current = ws;
+
+    const updateEmptyState = () => {
+      const realBlockCount = ws
+        .getAllBlocks(false)
+        .filter((b) => !b.isShadow() && !b.isInsertionMarker()).length;
+      setIsWorkspaceEmpty(realBlockCount === 0);
+    };
 
     const autoConnect = createClickAutoConnectController(ws, {
       getSelectedBlock: () => {
@@ -83,9 +109,19 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
       }
     }
 
+    updateEmptyState();
+
     const listener = (ev: Blockly.Events.Abstract) => {
       autoConnect.handleEvent(ev as unknown as BlocklyEventLike);
+      if (
+        ev.type === Blockly.Events.BLOCK_CREATE ||
+        ev.type === Blockly.Events.BLOCK_DELETE ||
+        ev.type === Blockly.Events.FINISHED_LOADING
+      ) {
+        updateEmptyState();
+      }
       if (ev.isUiEvent) return;
+      updateEmptyState();
       const xmlDom = Blockly.Xml.workspaceToDom(ws);
       const xmlText = Blockly.Xml.domToText(xmlDom);
       const code = javascriptGenerator.workspaceToCode(ws);
@@ -108,49 +144,113 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
 
   const isBodock = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
 
+  const handleCopyCompId = (compId: string) => {
+    void navigator.clipboard.writeText(compId);
+    setCopiedCompId(compId);
+    window.setTimeout(() => {
+      setCopiedCompId((prev) => (prev === compId ? null : prev));
+    }, 1200);
+  };
+
   return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
-      <div className="code-tabs" style={{ padding: '5px 12px', flexWrap: 'wrap', gap: 6 }}>
-        <span style={{ fontSize: 12, fontWeight: 600, color: isBodock ? '#A78BFA' : '#38BDF8' }}>
-          {isBodock
-            ? 'Bo-dock 모듈 모드 — Bo-dock SDK v2.0 블록(학교 · 급식 · 시간표 · 테마 · 위젯) 활성화됨'
-            : '노트북 앱(Electron) 모드 — Node.js 파일/쉘 API & NPM 모듈 추가 블록 활성화됨'}
-        </span>
+    <div className="codock-blockly-shell">
+      <div className="codock-blockly-header">
+        <div className="codock-blockly-mode">
+          <span
+            className={`codock-blockly-mode-badge ${
+              isBodock
+                ? 'codock-blockly-mode-badge--bodock'
+                : 'codock-blockly-mode-badge--electron'
+            }`}
+          >
+            {isBodock ? 'Bo-dock SDK v2.0' : 'Electron · Node.js'}
+          </span>
+          <span className="codock-blockly-mode-desc">
+            {isBodock
+              ? 'Bo-dock 모듈 모드 — 학교 · 급식 · 시간표 · 테마 · 위젯 블록 활성화됨'
+              : '노트북 앱 모드 — Node.js 파일/쉘 API & NPM 모듈 추가 블록 활성화됨'}
+          </span>
+        </div>
         {compIds.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 11, color: '#94A3B8' }}>UI ID (클릭 복사):</span>
-            {compIds.slice(0, 8).map((c) => (
-              <button
-                key={c.compId}
-                type="button"
-                className="btn btn-sm"
-                style={{ padding: '1px 6px', fontSize: 11 }}
-                onClick={() => void navigator.clipboard.writeText(c.compId)}
-                title={`${c.type} — ${c.label}`}
-              >
-                {c.compId}
-              </button>
-            ))}
+          <div className="codock-blockly-comp-list">
+            <span className="codock-blockly-comp-label">UI ID (클릭 복사):</span>
+            {compIds.slice(0, 8).map((c) => {
+              const isCopied = copiedCompId === c.compId;
+              return (
+                <button
+                  key={c.compId}
+                  type="button"
+                  className={`codock-blockly-comp-chip ${
+                    isCopied ? 'codock-blockly-comp-chip--copied' : ''
+                  }`}
+                  onClick={() => handleCopyCompId(c.compId)}
+                  title={`${c.type} — ${c.label}`}
+                >
+                  {isCopied ? `${c.compId} ✓` : c.compId}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
-      <div
-        role="note"
-        style={{
-          padding: '4px 12px',
-          fontSize: 11,
-          color: 'var(--text-secondary, #64748B)',
-          background: 'var(--bg-panel, #F8FAFC)',
-          borderBottom: '1px solid var(--border, #E2E8F0)',
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-        }}
-      >
-        블록을 클릭해 추가하면 선택한 블록의 빈 칸에 자동으로 연결됩니다 (연결할 곳이 없으면 빈 영역에 배치됩니다)
+
+      <div role="note" className="codock-blockly-hint">
+        <span className="codock-blockly-hint-dot" aria-hidden="true" />
+        <span>
+          블록을 클릭해 추가하면 선택한 블록의 빈 칸에 자동으로 연결됩니다 (연결할 곳이 없으면 빈 영역에 배치됩니다)
+        </span>
       </div>
-      <div style={{ flex: 1, position: 'relative', minHeight: 0, width: '100%' }}>
-        <div ref={containerRef} style={{ position: 'absolute', inset: 0 }} />
+
+      <div className="codock-blockly-stage">
+        <div ref={containerRef} className="codock-blockly-canvas" />
+        {isWorkspaceEmpty && (
+          <div className="codock-blockly-empty" aria-hidden="true">
+            <div className="codock-blockly-empty-card">
+              <div className="codock-blockly-empty-blocks">
+                <span className="codock-blockly-empty-pill codock-blockly-empty-pill--event" />
+                <span className="codock-blockly-empty-pill codock-blockly-empty-pill--ui" />
+                <span className="codock-blockly-empty-pill codock-blockly-empty-pill--action" />
+                <span className="codock-blockly-empty-pill codock-blockly-empty-pill--control" />
+              </div>
+              <div className="codock-blockly-empty-title">
+                왼쪽 카테고리에서 블록을 클릭하거나 드래그해 시작해 보세요
+              </div>
+              <div className="codock-blockly-empty-sub">
+                이벤트 블록을 먼저 배치하면 이후 클릭한 블록이 순서대로 자동 연결됩니다.
+              </div>
+              <div className="codock-blockly-empty-tags">
+                <span className="codock-blockly-empty-tag">
+                  <span
+                    className="codock-blockly-empty-tag-dot"
+                    style={{ backgroundColor: CODOCK_ENTRY_PALETTE.events.primary }}
+                  />
+                  UI 이벤트
+                </span>
+                <span className="codock-blockly-empty-tag">
+                  <span
+                    className="codock-blockly-empty-tag-dot"
+                    style={{ backgroundColor: CODOCK_ENTRY_PALETTE.ui.primary }}
+                  />
+                  UI 조작
+                </span>
+                <span className="codock-blockly-empty-tag">
+                  <span
+                    className="codock-blockly-empty-tag-dot"
+                    style={{ backgroundColor: CODOCK_ENTRY_PALETTE.control.primary }}
+                  />
+                  제어 · 반복
+                </span>
+                <span className="codock-blockly-empty-tag">
+                  <span
+                    className="codock-blockly-empty-tag-dot"
+                    style={{ backgroundColor: CODOCK_ENTRY_PALETTE.system.primary }}
+                  />
+                  {isBodock ? 'Bo-dock SDK' : 'Node.js · NPM'}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

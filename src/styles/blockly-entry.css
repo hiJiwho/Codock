@@ -1,0 +1,448 @@
+/* Entry / Scratch-inspired Block Coding UI for Codock Studio (Light Theme) */
+
+.codock-blockly-shell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+  background: #F8FAFC;
+  font-family: 'Pretendard', 'Noto Sans KR', 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+/* Header Bar (Mode indicator + UI ID quick-copy pills) */
+.codock-blockly-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 14px;
+  background: #FFFFFF;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.codock-blockly-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.codock-blockly-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+}
+
+.codock-blockly-mode-badge--bodock {
+  background: rgba(15, 189, 140, 0.12);
+  color: #0B8E69;
+  border: 1px solid rgba(15, 189, 140, 0.28);
+}
+
+.codock-blockly-mode-badge--electron {
+  background: rgba(37, 99, 235, 0.1);
+  color: #1D4ED8;
+  border: 1px solid rgba(37, 99, 235, 0.24);
+}
+
+.codock-blockly-mode-desc {
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.codock-blockly-comp-list {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.codock-blockly-comp-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748B;
+  margin-right: 2px;
+}
+
+.codock-blockly-comp-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #E2E8F0;
+  background: #F8FAFC;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.codock-blockly-comp-chip:hover {
+  background: #EFF6FF;
+  border-color: #93C5FD;
+  color: #1D4ED8;
+  transform: translateY(-0.5px);
+}
+
+.codock-blockly-comp-chip--copied {
+  background: #ECFDF5;
+  border-color: #6EE7B7;
+  color: #047857;
+}
+
+/* One-line click-auto-connect hint bar */
+.codock-blockly-hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 14px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #475569;
+  background: #F8FAFC;
+  border-bottom: 1px solid #E2E8F0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.codock-blockly-hint-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #2563EB;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  flex-shrink: 0;
+}
+
+/* Canvas wrapper & Empty State Onboarding Card */
+.codock-blockly-stage {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  width: 100%;
+  background: #F8FAFC;
+}
+
+.codock-blockly-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.codock-blockly-empty {
+  position: absolute;
+  inset: 0;
+  padding-left: 172px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  user-select: none;
+  z-index: 12;
+}
+
+.codock-blockly-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  max-width: 380px;
+  padding: 24px 28px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #E2E8F0;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.03);
+  backdrop-filter: blur(6px);
+}
+
+.codock-blockly-empty-blocks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.codock-blockly-empty-pill {
+  height: 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 -2px 0 rgba(15, 23, 42, 0.14);
+}
+
+.codock-blockly-empty-pill--event {
+  width: 34px;
+  background: #FFAB19;
+}
+
+.codock-blockly-empty-pill--ui {
+  width: 44px;
+  background: #4C97FF;
+}
+
+.codock-blockly-empty-pill--action {
+  width: 30px;
+  background: #9966FF;
+}
+
+.codock-blockly-empty-pill--control {
+  width: 36px;
+  background: #FF8C1A;
+}
+
+.codock-blockly-empty-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0F172A;
+  letter-spacing: -0.015em;
+  line-height: 1.45;
+}
+
+.codock-blockly-empty-sub {
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748B;
+  line-height: 1.5;
+}
+
+.codock-blockly-empty-tags {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.codock-blockly-empty-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.codock-blockly-empty-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+/* ── Blockly Toolbox & Flyout (Entry / Scratch Light Aesthetic) ── */
+
+.codock-blockly-canvas .blocklyToolbox,
+.codock-blockly-canvas .blocklyToolboxDiv {
+  background: #FFFFFF !important;
+  border-right: 1px solid #E2E8F0 !important;
+  padding: 10px 8px !important;
+  min-width: 168px;
+  box-shadow: 1px 0 6px rgba(15, 23, 42, 0.03);
+}
+
+.codock-blockly-canvas .blocklyToolboxCategoryGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.codock-blockly-canvas .codock-entry-cat-container {
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.codock-blockly-canvas .codock-entry-cat-row,
+.codock-blockly-canvas .blocklyToolboxCategory,
+.codock-blockly-canvas .blocklyTreeRow {
+  display: flex !important;
+  align-items: center !important;
+  height: auto !important;
+  min-height: 36px;
+  line-height: 1.3 !important;
+  margin: 1px 2px !important;
+  padding: 7px 11px !important;
+  border-radius: 10px !important;
+  border-left: none !important;
+  border: 1px solid transparent !important;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease, box-shadow 0.14s ease;
+}
+
+.codock-blockly-canvas .codock-entry-cat-row:hover:not(.codock-entry-cat-selected) {
+  background-color: #F1F5F9 !important;
+  border-color: #E2E8F0 !important;
+}
+
+.codock-blockly-canvas .codock-entry-cat-content {
+  display: flex !important;
+  align-items: center !important;
+  gap: 9px;
+  width: 100%;
+}
+
+/* Color-coded circular category dots */
+.codock-blockly-canvas .codock-entry-cat-dot {
+  display: inline-block !important;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-shadow: inset 0 -1.5px 0 rgba(15, 23, 42, 0.18), 0 0 0 2px rgba(15, 23, 42, 0.05);
+  transition: transform 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.codock-blockly-canvas .codock-entry-cat-dot--events {
+  background-color: #FFAB19;
+}
+
+.codock-blockly-canvas .codock-entry-cat-dot--ui {
+  background-color: #4C97FF;
+}
+
+.codock-blockly-canvas .codock-entry-cat-dot--actions {
+  background-color: #9966FF;
+}
+
+.codock-blockly-canvas .codock-entry-cat-dot--network {
+  background-color: #4CBFE6;
+}
+
+.codock-blockly-canvas .codock-entry-cat-dot--system {
+  background-color: #0FBD8C;
+}
+
+.codock-blockly-canvas .codock-entry-cat-dot--control {
+  background-color: #FF8C1A;
+}
+
+.codock-blockly-canvas .codock-entry-cat-dot--operators {
+  background-color: #59C059;
+}
+
+.codock-blockly-canvas .codock-entry-cat-dot--textlist {
+  background-color: #5B67E8;
+}
+
+.codock-blockly-canvas .codock-entry-cat-dot--variables {
+  background-color: #FF6680;
+}
+
+.codock-blockly-canvas .codock-entry-cat-dot--procedures {
+  background-color: #CF63CF;
+}
+
+.codock-blockly-canvas .codock-entry-cat-label,
+.codock-blockly-canvas .blocklyToolboxCategoryLabel {
+  font-family: 'Pretendard', 'Noto Sans KR', 'Inter', system-ui, -apple-system, sans-serif !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  color: #1E293B !important;
+  letter-spacing: -0.015em;
+  padding: 0 !important;
+}
+
+/* Active / Selected category pill */
+.codock-blockly-canvas .codock-entry-cat-selected,
+.codock-blockly-canvas .blocklyToolboxSelected {
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
+}
+
+.codock-blockly-canvas .codock-entry-cat-selected .codock-entry-cat-label,
+.codock-blockly-canvas .blocklyToolboxSelected .blocklyToolboxCategoryLabel {
+  color: #FFFFFF !important;
+}
+
+.codock-blockly-canvas .codock-entry-cat-selected .codock-entry-cat-dot {
+  background-color: #FFFFFF !important;
+  box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.35);
+  transform: scale(1.06);
+}
+
+/* Flyout styling */
+.codock-blockly-canvas .blocklyFlyoutBackground {
+  fill: #F8FAFC !important;
+  fill-opacity: 0.97 !important;
+  stroke: #E2E8F0;
+  stroke-width: 1px;
+}
+
+.codock-blockly-canvas .blocklyFlyout {
+  filter: drop-shadow(4px 0 12px rgba(15, 23, 42, 0.06));
+}
+
+.codock-blockly-canvas .blocklyFlyoutButton {
+  fill: #2563EB;
+  rx: 8;
+  ry: 8;
+}
+
+.codock-blockly-canvas .blocklyFlyoutButton:hover {
+  fill: #1D4ED8;
+}
+
+.codock-blockly-canvas .blocklyFlyoutButton .blocklyText {
+  fill: #FFFFFF !important;
+  font-weight: 700 !important;
+  font-size: 12px !important;
+}
+
+/* Block typography & readability (Zelos rounded blocks) */
+.codock-blockly-canvas .blocklyText {
+  font-family: 'Pretendard', 'Noto Sans KR', 'Inter', system-ui, -apple-system, sans-serif !important;
+  font-weight: 600 !important;
+}
+
+.codock-blockly-canvas .blocklyEditableText > text,
+.codock-blockly-canvas .blocklyDropdownText {
+  font-family: 'Pretendard', 'Noto Sans KR', 'Inter', system-ui, -apple-system, sans-serif !important;
+  font-weight: 700 !important;
+}
+
+/* Crisp tooltip styling */
+.blocklyTooltipDiv {
+  background: #0F172A !important;
+  color: #F8FAFC !important;
+  border: 1px solid #334155 !important;
+  border-radius: 8px !important;
+  padding: 6px 10px !important;
+  font-family: 'Pretendard', 'Noto Sans KR', 'Inter', system-ui, -apple-system, sans-serif !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 1.45 !important;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.2) !important;
+}
+
+/* Subtle scrollbar & zoom controls */
+.codock-blockly-canvas .blocklyScrollbarHandle {
+  rx: 4;
+  ry: 4;
+}
+
+.codock-blockly-canvas .blocklyZoom > image,
+.codock-blockly-canvas .blocklyZoom > svg {
+  opacity: 0.72;
+  transition: opacity 0.14s ease;
+}
+
+.codock-blockly-canvas .blocklyZoom > image:hover,
+.codock-blockly-canvas .blocklyZoom > svg:hover {
+  opacity: 1;
+}

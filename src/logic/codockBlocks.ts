@@ -4,6 +4,35 @@ import type { ProjectKind } from '../types/project';
 
 let registered = false;
 
+/**
+ * Entry / Scratch-inspired category palette shared by toolbox indicators and blocks.
+ */
+export const CODOCK_ENTRY_PALETTE = {
+  events: { primary: '#FFAB19', secondary: '#EC9C13', tertiary: '#CF8B17' },
+  ui: { primary: '#4C97FF', secondary: '#4280D7', tertiary: '#3373CC' },
+  actions: { primary: '#9966FF', secondary: '#855CD6', tertiary: '#774DCB' },
+  network: { primary: '#4CBFE6', secondary: '#36A9D1', tertiary: '#288EB3' },
+  system: { primary: '#0FBD8C', secondary: '#0DA57A', tertiary: '#0B8E69' },
+  control: { primary: '#FF8C1A', secondary: '#EB7A0C', tertiary: '#CF6A08' },
+  operators: { primary: '#59C059', secondary: '#46B946', tertiary: '#389438' },
+  textlist: { primary: '#5B67E8', secondary: '#4B56D6', tertiary: '#3B45BA' },
+  variables: { primary: '#FF6680', secondary: '#FF4D6A', tertiary: '#E63956' },
+  procedures: { primary: '#CF63CF', secondary: '#BD42BD', tertiary: '#A334A3' },
+} as const;
+
+type EntryCategoryKey = keyof typeof CODOCK_ENTRY_PALETTE;
+
+function makeCategoryCssConfig(key: EntryCategoryKey) {
+  return {
+    container: 'codock-entry-cat-container',
+    row: `blocklyToolboxCategory codock-entry-cat-row codock-entry-cat--${key}`,
+    rowcontentcontainer: 'codock-entry-cat-content',
+    icon: `codock-entry-cat-dot codock-entry-cat-dot--${key}`,
+    label: 'blocklyToolboxCategoryLabel codock-entry-cat-label',
+    selected: 'blocklyToolboxSelected codock-entry-cat-selected',
+  };
+}
+
 let dynamicCompIdOptions: Array<[string, string]> = [
   ['btn_save', 'btn_save'],
   ['btn_copy', 'btn_copy'],
@@ -63,7 +92,8 @@ export function registerCodockBlocks(): void {
       type: 'codock_on_start',
       message0: '앱이 시작되었을 때 %1 %2',
       args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }],
-      colour: '#3B82F6',
+      colour: CODOCK_ENTRY_PALETTE.events.primary,
+      tooltip: '앱 화면이 처음 열릴 때 안쪽 블록을 자동으로 실행합니다.',
     },
     {
       type: 'codock_on_click',
@@ -73,7 +103,8 @@ export function registerCodockBlocks(): void {
         { type: 'input_dummy' },
         { type: 'input_statement', name: 'DO' },
       ],
-      colour: '#3B82F6',
+      colour: CODOCK_ENTRY_PALETTE.events.primary,
+      tooltip: '지정한 버튼 UI를 클릭할 때마다 안쪽 블록을 실행합니다.',
     },
     {
       type: 'codock_on_change',
@@ -83,7 +114,8 @@ export function registerCodockBlocks(): void {
         { type: 'input_dummy' },
         { type: 'input_statement', name: 'DO' },
       ],
-      colour: '#3B82F6',
+      colour: CODOCK_ENTRY_PALETTE.events.primary,
+      tooltip: '입력창이나 토글 스위치가 변경될 때 안쪽 블록을 실행합니다.',
     },
     {
       type: 'codock_interval',
@@ -93,7 +125,8 @@ export function registerCodockBlocks(): void {
         { type: 'input_dummy' },
         { type: 'input_statement', name: 'DO' },
       ],
-      colour: '#3B82F6',
+      colour: CODOCK_ENTRY_PALETTE.events.primary,
+      tooltip: '설정한 시간(밀리초) 간격으로 안쪽 블록을 주기적으로 반복 실행합니다.',
     },
 
     /* --- 2. UI 조작 --- */
@@ -106,21 +139,24 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#06B6D4',
+      colour: CODOCK_ENTRY_PALETTE.ui.primary,
+      tooltip: '지정한 UI 컴포넌트에 표시되는 텍스트나 수치를 바꿉니다.',
     },
     {
       type: 'codock_get_text',
       message0: 'UI %1 의 텍스트 가져오기',
       args0: [{ type: 'field_input', name: 'COMP_ID', text: 'txt_result' }],
       output: 'String',
-      colour: '#06B6D4',
+      colour: CODOCK_ENTRY_PALETTE.ui.primary,
+      tooltip: '지정한 UI 컴포넌트에 현재 표시된 텍스트를 읽어옵니다.',
     },
     {
       type: 'codock_get_value',
       message0: '입력/선택 %1 의 값 가져오기',
       args0: [{ type: 'field_input', name: 'COMP_ID', text: 'input_notice' }],
       output: 'String',
-      colour: '#06B6D4',
+      colour: CODOCK_ENTRY_PALETTE.ui.primary,
+      tooltip: '입력창, 드롭다운, 토글 등 사용자 입력 값을 가져옵니다.',
     },
     {
       type: 'codock_set_value',
@@ -131,7 +167,8 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#06B6D4',
+      colour: CODOCK_ENTRY_PALETTE.ui.primary,
+      tooltip: '지정한 입력창의 값을 새 텍스트로 채웁니다.',
     },
     {
       type: 'codock_set_visible',
@@ -149,7 +186,8 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#06B6D4',
+      colour: CODOCK_ENTRY_PALETTE.ui.primary,
+      tooltip: '지정한 UI 컴포넌트를 화면에 보이거나 숨깁니다.',
     },
     {
       type: 'codock_set_progress',
@@ -160,7 +198,8 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#06B6D4',
+      colour: CODOCK_ENTRY_PALETTE.ui.primary,
+      tooltip: '진행률 바(Progress)의 퍼센트(0~100) 값을 업데이트합니다.',
     },
     {
       type: 'codock_set_bg',
@@ -171,7 +210,8 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#06B6D4',
+      colour: CODOCK_ENTRY_PALETTE.ui.primary,
+      tooltip: '지정한 UI 컴포넌트의 배경 색상을 변경합니다 (예: #EFF6FF).',
     },
     {
       type: 'codock_set_image',
@@ -182,7 +222,8 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#06B6D4',
+      colour: CODOCK_ENTRY_PALETTE.ui.primary,
+      tooltip: '이미지 컴포넌트가 보여줄 이미지 URL을 변경합니다.',
     },
 
     /* --- 3. 앱 공용 기능 (Electron / Web 모두 동작) --- */
@@ -204,7 +245,8 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '화면 하단에 짧은 토스트 알림 메시지를 표시합니다.',
     },
     {
       type: 'codock_alert',
@@ -212,7 +254,8 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'input_value', name: 'MSG' }],
       previousStatement: null,
       nextStatement: null,
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '확인 버튼이 있는 안내 팝업 창을 띄웁니다.',
     },
     {
       type: 'codock_kv_set',
@@ -223,14 +266,16 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '앱을 다시 열어도 유지되도록 로컬 저장소에 값을 저장합니다.',
     },
     {
       type: 'codock_kv_get',
       message0: '로컬 저장소 키 %1 불러오기',
       args0: [{ type: 'field_input', name: 'KEY', text: 'latest_notice' }],
       output: 'String',
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '로컬 저장소에 저장된 키의 값을 불러옵니다.',
     },
     {
       type: 'codock_kv_remove',
@@ -238,7 +283,8 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'field_input', name: 'KEY', text: 'latest_notice' }],
       previousStatement: null,
       nextStatement: null,
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '로컬 저장소에서 지정한 키와 값을 삭제합니다.',
     },
     {
       type: 'codock_clipboard_set',
@@ -246,13 +292,15 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'input_value', name: 'TEXT' }],
       previousStatement: null,
       nextStatement: null,
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '지정한 텍스트를 시스템 클립보드에 복사합니다.',
     },
     {
       type: 'codock_clipboard_get',
       message0: '클립보드 텍스트 읽어오기',
       output: 'String',
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '시스템 클립보드에 들어 있는 텍스트를 가져옵니다.',
     },
     {
       type: 'codock_open_url',
@@ -260,7 +308,8 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'input_value', name: 'URL' }],
       previousStatement: null,
       nextStatement: null,
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '기본 웹 브라우저로 지정한 링크(URL)를 엽니다.',
     },
     {
       type: 'codock_now',
@@ -277,7 +326,8 @@ export function registerCodockBlocks(): void {
         },
       ],
       output: 'String',
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '현재 날짜 또는 시간을 읽기 쉬운 문자열로 가져옵니다.',
     },
     {
       type: 'codock_delay',
@@ -285,7 +335,8 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'field_number', name: 'MS', value: 1000, min: 0 }],
       previousStatement: null,
       nextStatement: null,
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '지정한 시간(밀리초)만큼 기다린 뒤 다음 블록을 실행합니다.',
     },
     {
       type: 'codock_console_log',
@@ -293,7 +344,8 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'input_value', name: 'MSG' }],
       previousStatement: null,
       nextStatement: null,
-      colour: '#10B981',
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '개발자 콘솔에 디버깅용 로그 메시지를 출력합니다.',
     },
 
     /* --- 4. 네트워크 & JSON --- */
@@ -302,14 +354,16 @@ export function registerCodockBlocks(): void {
       message0: 'HTTP GET 요청 URL %1 응답 텍스트',
       args0: [{ type: 'input_value', name: 'URL' }],
       output: 'String',
-      colour: '#F59E0B',
+      colour: CODOCK_ENTRY_PALETTE.network.primary,
+      tooltip: '지정한 URL에 HTTP GET 요청을 보내고 응답 본문을 텍스트로 받습니다.',
     },
     {
       type: 'codock_net_json',
       message0: 'HTTP GET JSON 요청 URL %1',
       args0: [{ type: 'input_value', name: 'URL' }],
       output: 'String',
-      colour: '#F59E0B',
+      colour: CODOCK_ENTRY_PALETTE.network.primary,
+      tooltip: '지정한 URL에서 JSON 데이터를 가져와 문자열로 반환합니다.',
     },
     {
       type: 'codock_json_pick',
@@ -319,7 +373,8 @@ export function registerCodockBlocks(): void {
         { type: 'field_input', name: 'KEY', text: 'title' },
       ],
       output: 'String',
-      colour: '#F59E0B',
+      colour: CODOCK_ENTRY_PALETTE.network.primary,
+      tooltip: 'JSON 문자열에서 지정한 키(경로)의 값을 추출합니다.',
     },
 
     /* --- 5. Bo-dock 전용 SDK (Bo-dock 웹/플러터 모드 전용) --- */
@@ -329,7 +384,8 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'field_input', name: 'MOD_ID', text: 'meals' }],
       previousStatement: null,
       nextStatement: null,
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: 'Bo-dock 런처에서 다른 모듈을 ID로 실행합니다.',
     },
     {
       type: 'codock_emit_event',
@@ -340,7 +396,8 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: '다른 Bo-dock 모듈에 토픽과 데이터를 이벤트 버스로 전송합니다.',
     },
     {
       type: 'codock_on_event',
@@ -350,26 +407,30 @@ export function registerCodockBlocks(): void {
         { type: 'input_dummy' },
         { type: 'input_statement', name: 'DO' },
       ],
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: '지정한 토픽의 Bo-dock 이벤트가 도착했을 때 안쪽 블록을 실행합니다.',
     },
     {
       type: 'codock_neis_meals',
       message0: '[Bo-dock NEIS] 오늘의 급식 메뉴 가져오기',
       output: 'String',
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: 'NEIS API로 오늘의 학교 급식 메뉴 목록을 가져옵니다.',
     },
     {
       type: 'codock_neis_timetable',
       message0: '[Bo-dock NEIS] 오늘의 시간표 가져오기',
       output: 'String',
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: 'NEIS API로 오늘의 학급 시간표를 가져옵니다.',
     },
     /* --- 6. Bo-dock SDK v2.0 확장 --- */
     {
       type: 'codock_bodock_school_profile',
       message0: '[Bo-dock] 학교/학급 프로필 가져오기',
       output: null,
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: '현재 설정된 학교명, 학년, 반 프로필 정보를 가져옵니다.',
     },
     {
       type: 'codock_bodock_meal_offset',
@@ -386,39 +447,45 @@ export function registerCodockBlocks(): void {
         },
       ],
       output: null,
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: '오늘, 내일 또는 어제 기준의 급식 데이터를 조회합니다.',
     },
     {
       type: 'codock_bodock_schedule',
       message0: '[Bo-dock NEIS] 이번 달 학사일정 가져오기',
       output: null,
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: '이번 달의 학교 학사일정 목록을 가져옵니다.',
     },
     {
       type: 'codock_bodock_theme_mode',
       message0: '[Bo-dock] 현재 테마 모드 (dark/light)',
       output: 'String',
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: 'Bo-dock 호스트의 현재 테마 모드(dark 또는 light)를 반환합니다.',
     },
     {
       type: 'codock_bodock_widget_size',
       message0: '[Bo-dock 위젯] 현재 크기 클래스 (micro~large)',
       output: 'String',
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: '대시보드 위젯의 현재 크기 클래스(micro~large)를 가져옵니다.',
     },
     {
       type: 'codock_bodock_widget_open_app',
       message0: '[Bo-dock 위젯] 메인 앱 열기',
       previousStatement: null,
       nextStatement: null,
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: '위젯에서 전체 Bo-dock 모듈 화면을 엽니다.',
     },
     {
       type: 'codock_bodock_widget_refresh',
       message0: '[Bo-dock 위젯] 새로고침 요청',
       previousStatement: null,
       nextStatement: null,
-      colour: '#8B5CF6',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: '위젯 데이터를 다시 불러오도록 새로고침을 요청합니다.',
     },
     /* --- 7. Electron 전용 Node.js & NPM 모듈 --- */
     {
@@ -426,7 +493,8 @@ export function registerCodockBlocks(): void {
       message0: '[Node.js] 로컬 파일 읽기 경로 %1',
       args0: [{ type: 'input_value', name: 'PATH' }],
       output: 'String',
-      colour: '#0EA5E9',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: 'Electron 앱에서 로컬 파일의 내용을 문자열로 읽어옵니다.',
     },
     {
       type: 'codock_node_write_file',
@@ -437,20 +505,23 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#0EA5E9',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: 'Electron 앱에서 지정한 경로에 텍스트 파일을 저장합니다.',
     },
     {
       type: 'codock_node_exec',
       message0: '[Node.js] 쉘 명령 실행 %1',
       args0: [{ type: 'input_value', name: 'CMD' }],
       output: 'String',
-      colour: '#0EA5E9',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: '시스템 쉘 명령을 실행하고 표준 출력(stdout)을 반환합니다.',
     },
     {
       type: 'codock_node_platform',
       message0: '[Node.js] 현재 OS 플랫폼 (win32/darwin/linux)',
       output: 'String',
-      colour: '#0EA5E9',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: '현재 실행 중인 운영체제 플랫폼 이름을 가져옵니다.',
     },
     {
       type: 'codock_npm_import',
@@ -462,7 +533,8 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#0EA5E9',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: 'Electron 빌드 시 사용할 NPM 패키지를 dependencies에 선언합니다.',
     },
     /* --- 8. 고급 UI & 예외 처리 --- */
     {
@@ -475,7 +547,8 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#06B6D4',
+      colour: CODOCK_ENTRY_PALETTE.ui.primary,
+      tooltip: '지정한 UI 컴포넌트에 원하는 CSS 스타일 속성을 직접 적용합니다.',
     },
     {
       type: 'codock_try_catch',
@@ -488,9 +561,20 @@ export function registerCodockBlocks(): void {
       ],
       previousStatement: null,
       nextStatement: null,
-      colour: '#6366F1',
+      colour: CODOCK_ENTRY_PALETTE.control.primary,
+      tooltip: '실행 중 오류가 발생해도 앱이 멈추지 않도록 예외를 잡아 처리합니다.',
     },
   ]);
+
+  // Match Entry/Scratch Control hue (#FF8C1A) on built-in controls_if block
+  const controlsIfDef = Blockly.Blocks['controls_if'];
+  if (controlsIfDef && typeof controlsIfDef.init === 'function') {
+    const origControlsIfInit = controlsIfDef.init;
+    controlsIfDef.init = function (this: Blockly.Block) {
+      origControlsIfInit.call(this);
+      this.setStyle('loop_blocks');
+    };
+  }
 
   /* Code Generators */
   javascriptGenerator.forBlock['codock_on_start'] = (b, g) =>
@@ -673,7 +757,8 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
       {
         kind: 'category',
         name: 'UI 이벤트',
-        colour: '#3B82F6',
+        colour: CODOCK_ENTRY_PALETTE.events.primary,
+        cssconfig: makeCategoryCssConfig('events'),
         contents: [
           { kind: 'block', type: 'codock_on_start' },
           { kind: 'block', type: 'codock_on_click' },
@@ -684,7 +769,8 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
       {
         kind: 'category',
         name: 'UI 조작',
-        colour: '#06B6D4',
+        colour: CODOCK_ENTRY_PALETTE.ui.primary,
+        cssconfig: makeCategoryCssConfig('ui'),
         contents: [
           { kind: 'block', type: 'codock_set_text' },
           { kind: 'block', type: 'codock_get_text' },
@@ -694,12 +780,14 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
           { kind: 'block', type: 'codock_set_progress' },
           { kind: 'block', type: 'codock_set_bg' },
           { kind: 'block', type: 'codock_set_image' },
+          { kind: 'block', type: 'codock_ui_set_style' },
         ],
       },
       {
         kind: 'category',
         name: '앱 기본 · 저장소 · OS',
-        colour: '#10B981',
+        colour: CODOCK_ENTRY_PALETTE.actions.primary,
+        cssconfig: makeCategoryCssConfig('actions'),
         contents: [
           { kind: 'block', type: 'codock_toast' },
           { kind: 'block', type: 'codock_alert' },
@@ -717,7 +805,8 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
       {
         kind: 'category',
         name: '네트워크 · JSON',
-        colour: '#F59E0B',
+        colour: CODOCK_ENTRY_PALETTE.network.primary,
+        cssconfig: makeCategoryCssConfig('network'),
         contents: [
           { kind: 'block', type: 'codock_net_fetch' },
           { kind: 'block', type: 'codock_net_json' },
@@ -729,7 +818,8 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
             {
               kind: 'category',
               name: 'Bo-dock SDK v2.0',
-              colour: '#8B5CF6',
+              colour: CODOCK_ENTRY_PALETTE.system.primary,
+              cssconfig: makeCategoryCssConfig('system'),
               contents: [
                 { kind: 'block', type: 'codock_bodock_school_profile' },
                 { kind: 'block', type: 'codock_bodock_meal_offset' },
@@ -750,7 +840,8 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
             {
               kind: 'category',
               name: 'Node.js · NPM (Electron)',
-              colour: '#0EA5E9',
+              colour: CODOCK_ENTRY_PALETTE.system.primary,
+              cssconfig: makeCategoryCssConfig('system'),
               contents: [
                 { kind: 'block', type: 'codock_node_read_file' },
                 { kind: 'block', type: 'codock_node_write_file' },
@@ -763,20 +854,21 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
       {
         kind: 'category',
         name: '제어 · 반복 · 예외',
-        colour: '#6366F1',
+        colour: CODOCK_ENTRY_PALETTE.control.primary,
+        cssconfig: makeCategoryCssConfig('control'),
         contents: [
           { kind: 'block', type: 'controls_if' },
           { kind: 'block', type: 'controls_repeat_ext' },
           { kind: 'block', type: 'controls_whileUntil' },
           { kind: 'block', type: 'controls_for' },
           { kind: 'block', type: 'codock_try_catch' },
-          { kind: 'block', type: 'codock_ui_set_style' },
         ],
       },
       {
         kind: 'category',
         name: '논리 · 수학',
-        colour: '#64748B',
+        colour: CODOCK_ENTRY_PALETTE.operators.primary,
+        cssconfig: makeCategoryCssConfig('operators'),
         contents: [
           { kind: 'block', type: 'logic_compare' },
           { kind: 'block', type: 'logic_operation' },
@@ -790,7 +882,8 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
       {
         kind: 'category',
         name: '텍스트 · 리스트',
-        colour: '#14B8A6',
+        colour: CODOCK_ENTRY_PALETTE.textlist.primary,
+        cssconfig: makeCategoryCssConfig('textlist'),
         contents: [
           { kind: 'block', type: 'text' },
           { kind: 'block', type: 'text_join' },
@@ -801,23 +894,102 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
           { kind: 'block', type: 'lists_getIndex' },
         ],
       },
-      { kind: 'category', name: '변수', custom: 'VARIABLE', colour: '#EC4899' },
-      { kind: 'category', name: '함수', custom: 'PROCEDURE', colour: '#A855F7' },
+      {
+        kind: 'category',
+        name: '변수',
+        custom: 'VARIABLE',
+        colour: CODOCK_ENTRY_PALETTE.variables.primary,
+        cssconfig: makeCategoryCssConfig('variables'),
+      },
+      {
+        kind: 'category',
+        name: '함수',
+        custom: 'PROCEDURE',
+        colour: CODOCK_ENTRY_PALETTE.procedures.primary,
+        cssconfig: makeCategoryCssConfig('procedures'),
+      },
     ],
   };
 }
 
-export const CODOCK_BLOCKLY_THEME = Blockly.Theme.defineTheme('codockDark', {
-  name: 'codockDark',
-  base: Blockly.Themes.Classic,
+export const CODOCK_BLOCKLY_THEME = Blockly.Theme.defineTheme('codock_entry', {
+  name: 'codock_entry',
+  base: Blockly.Themes.Zelos,
+  startHats: true,
+  fontStyle: {
+    family: "'Pretendard', 'Noto Sans KR', 'Inter', system-ui, -apple-system, sans-serif",
+    weight: '600',
+    size: 12,
+  },
+  blockStyles: {
+    hat_blocks: {
+      colourPrimary: CODOCK_ENTRY_PALETTE.events.primary,
+      colourSecondary: CODOCK_ENTRY_PALETTE.events.secondary,
+      colourTertiary: CODOCK_ENTRY_PALETTE.events.tertiary,
+      hat: 'cap',
+    },
+    loop_blocks: {
+      colourPrimary: CODOCK_ENTRY_PALETTE.control.primary,
+      colourSecondary: CODOCK_ENTRY_PALETTE.control.secondary,
+      colourTertiary: CODOCK_ENTRY_PALETTE.control.tertiary,
+    },
+    logic_blocks: {
+      colourPrimary: CODOCK_ENTRY_PALETTE.operators.primary,
+      colourSecondary: CODOCK_ENTRY_PALETTE.operators.secondary,
+      colourTertiary: CODOCK_ENTRY_PALETTE.operators.tertiary,
+    },
+    math_blocks: {
+      colourPrimary: CODOCK_ENTRY_PALETTE.operators.primary,
+      colourSecondary: CODOCK_ENTRY_PALETTE.operators.secondary,
+      colourTertiary: CODOCK_ENTRY_PALETTE.operators.tertiary,
+    },
+    text_blocks: {
+      colourPrimary: CODOCK_ENTRY_PALETTE.textlist.primary,
+      colourSecondary: CODOCK_ENTRY_PALETTE.textlist.secondary,
+      colourTertiary: CODOCK_ENTRY_PALETTE.textlist.tertiary,
+    },
+    list_blocks: {
+      colourPrimary: CODOCK_ENTRY_PALETTE.textlist.primary,
+      colourSecondary: CODOCK_ENTRY_PALETTE.textlist.secondary,
+      colourTertiary: CODOCK_ENTRY_PALETTE.textlist.tertiary,
+    },
+    variable_blocks: {
+      colourPrimary: CODOCK_ENTRY_PALETTE.variables.primary,
+      colourSecondary: CODOCK_ENTRY_PALETTE.variables.secondary,
+      colourTertiary: CODOCK_ENTRY_PALETTE.variables.tertiary,
+    },
+    variable_dynamic_blocks: {
+      colourPrimary: CODOCK_ENTRY_PALETTE.variables.primary,
+      colourSecondary: CODOCK_ENTRY_PALETTE.variables.secondary,
+      colourTertiary: CODOCK_ENTRY_PALETTE.variables.tertiary,
+    },
+    procedure_blocks: {
+      colourPrimary: CODOCK_ENTRY_PALETTE.procedures.primary,
+      colourSecondary: CODOCK_ENTRY_PALETTE.procedures.secondary,
+      colourTertiary: CODOCK_ENTRY_PALETTE.procedures.tertiary,
+    },
+  },
+  categoryStyles: {
+    logic_category: { colour: CODOCK_ENTRY_PALETTE.operators.primary },
+    loop_category: { colour: CODOCK_ENTRY_PALETTE.control.primary },
+    math_category: { colour: CODOCK_ENTRY_PALETTE.operators.primary },
+    text_category: { colour: CODOCK_ENTRY_PALETTE.textlist.primary },
+    list_category: { colour: CODOCK_ENTRY_PALETTE.textlist.primary },
+    variable_category: { colour: CODOCK_ENTRY_PALETTE.variables.primary },
+    variable_dynamic_category: { colour: CODOCK_ENTRY_PALETTE.variables.primary },
+    procedure_category: { colour: CODOCK_ENTRY_PALETTE.procedures.primary },
+  },
   componentStyles: {
     workspaceBackgroundColour: '#F8FAFC',
     toolboxBackgroundColour: '#FFFFFF',
-    toolboxForegroundColour: '#0F172A',
-    flyoutBackgroundColour: '#F1F5F9',
-    flyoutForegroundColour: '#0F172A',
-    flyoutOpacity: 0.96,
+    toolboxForegroundColour: '#1E293B',
+    flyoutBackgroundColour: '#F8FAFC',
+    flyoutForegroundColour: '#1E293B',
+    flyoutOpacity: 0.98,
     scrollbarColour: '#CBD5E1',
-    insertionMarkerColour: '#22D3EE',
+    scrollbarOpacity: 0.75,
+    insertionMarkerColour: '#2563EB',
+    insertionMarkerOpacity: 0.3,
+    cursorColour: '#2563EB',
   },
 });
