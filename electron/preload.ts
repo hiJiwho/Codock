@@ -3,6 +3,16 @@ import { contextBridge, ipcRenderer } from 'electron';
 contextBridge.exposeInMainWorld('codockElectron', {
   isElectron: true,
   platform: process.platform,
+  windowControls: {
+    toggleMaximize: () => ipcRenderer.invoke('window-controls', 'toggleMaximize'),
+    isMaximized: () => ipcRenderer.invoke('window-controls', 'isMaximized'),
+    close: () => ipcRenderer.invoke('window-controls', 'close'),
+    onMaximizedChanged: (cb: (maximized: boolean) => void) => {
+      const listener = (_: unknown, maximized: boolean) => cb(Boolean(maximized));
+      ipcRenderer.on('window-controls:maximized-changed', listener);
+      return () => ipcRenderer.removeListener('window-controls:maximized-changed', listener);
+    },
+  },
   preview: {
     open: (project: unknown) => ipcRenderer.invoke('preview:open', project),
   },

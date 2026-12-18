@@ -65,8 +65,8 @@ button, input, select, textarea {
   z-index: 40;
 }
 
-.codock-titlebar--win {
-  padding-right: 140px;
+.codock-titlebar--frameless {
+  padding-right: 0;
 }
 
 .codock-titlebar--mac {
@@ -114,10 +114,13 @@ button, input, select, textarea {
 }
 
 .codock-titlebar-studio {
-  font-size: 12.5px;
-  font-weight: 800;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-primary);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .codock-titlebar-center {
@@ -224,6 +227,39 @@ button, input, select, textarea {
   background: #FFFFFF;
   border: 1px solid #CBD5E1;
   color: #475569;
+}
+
+.codock-titlebar-wincontrols {
+  display: inline-flex;
+  align-items: stretch;
+  height: 40px;
+  flex-shrink: 0;
+  margin-left: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.codock-titlebar-winbtn {
+  width: 46px;
+  height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.12s ease, color 0.12s ease;
+  -webkit-app-region: no-drag;
+}
+
+.codock-titlebar-winbtn:hover {
+  background: var(--bg-surface);
+}
+
+.codock-titlebar-winbtn--close:hover {
+  background: #e81123;
+  color: #ffffff;
 }
 
 /* Monaco Slow-Load Fallback Notice Banner */

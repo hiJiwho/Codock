@@ -4,6 +4,7 @@ import os from 'os';
 import crypto from 'crypto';
 import JSZip from 'jszip';
 import { buildWebBundleFiles } from './irTranspiler';
+import { injectWebTitlebar } from '../../sdk/titlebar-spec';
 import type { ExporterProjectInput, ExporterResult } from './webBdmExporter';
 
 export type ElectronTargetPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
@@ -30,20 +31,38 @@ function writeKv(obj) {
 
 function createWindow() {
   Menu.setApplicationMenu(null);
+  const isMac = process.platform === 'darwin';
   const win = new BrowserWindow({
     width: 1120,
     height: 760,
     title: ${JSON.stringify(appName)},
     backgroundColor: '#0A0D14',
     autoHideMenuBar: true,
+    ...(isMac ? { titleBarStyle: 'hiddenInset' } : { frame: false }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
+  win.on('maximize', () => { if (!win.isDestroyed()) win.webContents.send('window-controls:maximized-changed', true); });
+  win.on('unmaximize', () => { if (!win.isDestroyed()) win.webContents.send('window-controls:maximized-changed', false); });
   win.loadFile(path.join(__dirname, 'index.html'));
+  win.maximize();
 }
+
+ipcMain.handle('window-controls', (event, action) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  if (action === 'toggleMaximize') {
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+    return win.isMaximized();
+  }
+  if (action === 'isMaximized') return win.isMaximized();
+  if (action === 'close') { win.close(); return true; }
+  return false;
+});
 
 ipcMain.handle('codock:kvGet', (_, k) => readKv()[k] ?? null);
 ipcMain.handle('codock:kvSet', (_, k, v) => { const d = readKv(); d[k] = String(v); writeKv(d); });
@@ -71,6 +90,16 @@ contextBridge.exposeInMainWorld('codockDesktop', {
   nodeWriteFile: (p, c) => ipcRenderer.invoke('codock:nodeWriteFile', p, c),
   nodeExec: (cmd) => ipcRenderer.invoke('codock:nodeExec', cmd),
   platform: process.platform,
+  windowControls: {
+    toggleMaximize: () => ipcRenderer.invoke('window-controls', 'toggleMaximize'),
+    isMaximized: () => ipcRenderer.invoke('window-controls', 'isMaximized'),
+    close: () => ipcRenderer.invoke('window-controls', 'close'),
+    onMaximizedChanged: (cb) => {
+      const listener = (_, v) => cb(Boolean(v));
+      ipcRenderer.on('window-controls:maximized-changed', listener);
+      return () => ipcRenderer.removeListener('window-controls:maximized-changed', listener);
+    },
+  },
 });
 `;
 }
@@ -145,7 +174,11 @@ export async function exportElectronApp(
   });
 
   const finalHtml = project.customHtml?.trim()
-    ? `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${project.meta.name}</title><link rel="stylesheet" href="./styles.css" /></head><body>${project.customHtml}<script src="./app.js"></script></body></html>`
+    ? injectWebTitlebar(
+        `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${project.meta.name}</title><link rel="stylesheet" href="./styles.css" /></head><body>${project.customHtml}<script src="./app.js"></script></body></html>`,
+        project.meta.name,
+        { isPreview: false }
+      )
     : html;
   const finalCss = project.customCss?.trim() ? project.customCss : css;
   const dependencies = parseNpmDependencies(project.tsCode, project.npmDependencies);

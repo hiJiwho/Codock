@@ -13,6 +13,7 @@ import { exportWebBdm } from './exporters/webBdmExporter';
 import { exportFlutterBdm } from './exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from './exporters/electronExporter';
 import { buildWebBundleFiles } from './exporters/irTranspiler';
+import { injectWebTitlebar } from '../sdk/titlebar-spec';
 
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
@@ -66,7 +67,6 @@ function isAppUrl(url: string): boolean {
 function createMainWindow(): void {
   Menu.setApplicationMenu(null);
 
-  const isWin = process.platform === 'win32';
   const isMac = process.platform === 'darwin';
 
   mainWindow = new BrowserWindow({
@@ -77,22 +77,14 @@ function createMainWindow(): void {
     title: 'Codock Studio — Bo-dock SDK & Builder',
     backgroundColor: '#F8FAFC',
     autoHideMenuBar: true,
-    ...(isWin
-      ? {
-          titleBarStyle: 'hidden' as const,
-          titleBarOverlay: {
-            color: '#FFFFFF',
-            symbolColor: '#0F172A',
-            height: 40,
-          },
-        }
-      : {}),
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset' as const,
           trafficLightPosition: { x: 14, y: 12 },
         }
-      : {}),
+      : {
+          frame: false,
+        }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -119,12 +111,25 @@ function createMainWindow(): void {
     return { action: 'deny' };
   });
 
+  mainWindow.on('maximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('window-controls:maximized-changed', true);
+    }
+  });
+  mainWindow.on('unmaximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('window-controls:maximized-changed', false);
+    }
+  });
+
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
     void mainWindow.loadURL(devUrl);
   } else {
     void mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
   }
+
+  mainWindow.maximize();
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -151,11 +156,12 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
   });
 
   const trimmedCustomHtml = project.customHtml?.trim();
-  const finalHtml = trimmedCustomHtml
+  const rawHtml = trimmedCustomHtml
     ? /^<!doctype\s+html|^<html[\s>]/i.test(trimmedCustomHtml)
       ? trimmedCustomHtml
       : `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtmlTitle(project.meta.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${trimmedCustomHtml}<script src="./app.js"></script></body></html>`
     : html;
+  const finalHtml = injectWebTitlebar(rawHtml, project.meta.name, { isPreview: true });
   const finalCss = project.customCss?.trim() ? project.customCss : css;
 
   fs.writeFileSync(path.join(previewDir, 'index.html'), finalHtml, 'utf8');
@@ -163,6 +169,7 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
   fs.writeFileSync(path.join(previewDir, 'app.js'), js, 'utf8');
 
   if (!previewWindow || previewWindow.isDestroyed()) {
+    const isMac = process.platform === 'darwin';
     previewWindow = new BrowserWindow({
       width: 960,
       height: 680,
@@ -170,11 +177,31 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
       backgroundColor: '#0A0D14',
       autoHideMenuBar: true,
       parent: mainWindow ?? undefined,
+      ...(isMac
+        ? {
+            titleBarStyle: 'hiddenInset' as const,
+            trafficLightPosition: { x: 14, y: 12 },
+          }
+        : {
+            frame: false,
+          }),
       webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
         contextIsolation: true,
         nodeIntegration: false,
       },
     });
+    previewWindow.on('maximize', () => {
+      if (previewWindow && !previewWindow.isDestroyed()) {
+        previewWindow.webContents.send('window-controls:maximized-changed', true);
+      }
+    });
+    previewWindow.on('unmaximize', () => {
+      if (previewWindow && !previewWindow.isDestroyed()) {
+        previewWindow.webContents.send('window-controls:maximized-changed', false);
+      }
+    });
+    previewWindow.maximize();
     previewWindow.on('closed', () => {
       previewWindow = null;
     });
@@ -206,6 +233,31 @@ function registerIpcHandlers(): void {
       mainWindow.webContents.send('cli:output', ev);
     }
   });
+
+  // Window Controls (Maximize/Restore + Close ONLY — NO minimize)
+  ipcMain.handle(
+    'window-controls',
+    async (event, action: 'toggleMaximize' | 'isMaximized' | 'close') => {
+      const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+      if (!win || win.isDestroyed()) return false;
+      if (action === 'toggleMaximize') {
+        if (win.isMaximized()) {
+          win.unmaximize();
+        } else {
+          win.maximize();
+        }
+        return win.isMaximized();
+      }
+      if (action === 'isMaximized') {
+        return win.isMaximized();
+      }
+      if (action === 'close') {
+        win.close();
+        return true;
+      }
+      throw new Error(`Unsupported window-controls action: ${String(action)}`);
+    }
+  );
 
   // Native Preview Popup Window
   ipcMain.handle('preview:open', async (_, project: StoredCodockProject) => {
