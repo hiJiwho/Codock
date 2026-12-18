@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "bodock"
+  },
+  "targets": {
+    "bodock": {
+      "hosting": {
+        "codock-edit-753210": [
+          "codock-edit-753210"
+        ]
+      }
+    }
+  }
+}
