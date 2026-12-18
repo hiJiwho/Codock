@@ -36,6 +36,7 @@ describe('buildFlutterStandaloneDartSource', () => {
     });
 
     assert.ok(dart.includes("import 'package:flutter/material.dart';"));
+    assert.ok(dart.includes('unused_element_parameter'), 'must suppress unused_element_parameter for _CodockTitleBar optional callbacks');
     assert.ok(!dart.includes('package:bodock_root'), 'must strip package:bodock_root import');
     assert.ok(dart.includes('void main('), 'must include void main() entrypoint');
     assert.ok(dart.includes('runApp('), 'must include runApp()');
