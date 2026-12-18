@@ -1,6 +1,6 @@
 {
   "name": "codock-studio",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Codock — Bo-dock Official Integrated SDK, Craft.js + TS/Blockly Studio, Bundled Cloudflare Tunnel MCP & Antigravity CLI",
   "private": true,
   "author": "hiJiwho",
@@ -17,7 +17,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "npm run build:electron && node --test tests/*.test.mjs",
     "mcp": "node dist-electron/electron/mcp/mcpServer.js",
-    "pack:bdm": "npm run build:web && node scripts/pack-self-bdm.mjs",
+    "pack:bdm": "node scripts/pack-self-bdm.mjs",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "dist:mac": "npm run build && electron-builder --mac --arm64 --publish never",
     "dist:mac:x64": "npm run build && electron-builder --mac --x64 --publish never",

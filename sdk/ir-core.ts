@@ -594,6 +594,124 @@ ${bodyHtml}
   return { html, css: CODOCK_BASE_CSS, js };
 }
 
+export function escapeInlineStyle(css: string): string {
+  return css.replace(/<\/style/gi, '<\\/style');
+}
+
+export function escapeInlineScript(js: string): string {
+  return js.replace(/<\/script/gi, '<\\/script');
+}
+
+export function inlineHtmlAssets(
+  html: string,
+  opts: {
+    css?: string;
+    js?: string;
+    injectCssIfMissing?: boolean;
+    injectJsIfMissing?: boolean;
+  }
+): string {
+  let cssMatched = false;
+  let out = html.replace(
+    /<link\b[^>]*\bhref\s*=\s*["'](?:\.\/)?(?:styles|widget)\.css["'][^>]*\/?>/gi,
+    () => {
+      cssMatched = true;
+      return opts.css ? `<style>\n${escapeInlineStyle(opts.css)}\n</style>` : '';
+    }
+  );
+
+  let jsMatched = false;
+  out = out.replace(
+    /<script\b[^>]*\bsrc\s*=\s*["'](?:\.\/)?app\.js["'][^>]*>\s*<\/script>/gi,
+    () => {
+      jsMatched = true;
+      return opts.js ? `<script>\n${escapeInlineScript(opts.js)}\n</script>` : '';
+    }
+  );
+
+  if (!cssMatched && opts.injectCssIfMissing && opts.css?.trim()) {
+    const styleTag = `<style>\n${escapeInlineStyle(opts.css)}\n</style>`;
+    if (/<\/head>/i.test(out)) {
+      out = out.replace(/<\/head>/i, (m) => `${styleTag}\n${m}`);
+    } else if (/<head[^>]*>/i.test(out)) {
+      out = out.replace(/<head[^>]*>/i, (m) => `${m}\n${styleTag}`);
+    } else {
+      out = `${styleTag}\n${out}`;
+    }
+  }
+
+  if (!jsMatched && opts.injectJsIfMissing && opts.js?.trim()) {
+    const scriptTag = `<script>\n${escapeInlineScript(opts.js)}\n</script>`;
+    if (/<\/body>/i.test(out)) {
+      out = out.replace(/<\/body>/i, (m) => `${scriptTag}\n${m}`);
+    } else if (/<\/html>/i.test(out)) {
+      out = out.replace(/<\/html>/i, (m) => `${scriptTag}\n${m}`);
+    } else {
+      out = `${out}\n${scriptTag}`;
+    }
+  }
+
+  return out;
+}
+
+export function buildWebBdmIndexHtml(opts: {
+  name: string;
+  bundleHtml: string;
+  finalCss: string;
+  js: string;
+  customHtml?: string;
+  customCss?: string;
+}): string {
+  const trimmedCustomHtml = opts.customHtml?.trim();
+  if (!trimmedCustomHtml) {
+    return inlineHtmlAssets(opts.bundleHtml, {
+      css: opts.finalCss,
+      js: opts.js,
+      injectCssIfMissing: true,
+      injectJsIfMissing: true,
+    });
+  }
+
+  const isFullDocument = /^<!doctype\s+html|^<html[\s>]/i.test(trimmedCustomHtml);
+  if (isFullDocument) {
+    return inlineHtmlAssets(trimmedCustomHtml, {
+      css: opts.finalCss,
+      js: opts.js,
+      injectCssIfMissing: Boolean(opts.customCss?.trim()),
+      injectJsIfMissing: false,
+    });
+  }
+
+  const wrappedHtml = `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtml(opts.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${trimmedCustomHtml}<script src="./app.js"></script></body></html>`;
+  return inlineHtmlAssets(wrappedHtml, {
+    css: opts.finalCss,
+    js: opts.js,
+    injectCssIfMissing: true,
+    injectJsIfMissing: true,
+  });
+}
+
+export function buildWebBdmWidgetHtml(opts: {
+  moduleId: string;
+  widgetBundleHtml: string;
+  widgetCss: string;
+  mainJs: string;
+}): string {
+  const widgetModeScript = `<script>window.__BODOCK_WIDGET_MODE__=true;window.__BODOCK_MODULE_ID__=${JSON.stringify(
+    opts.moduleId
+  ).replace(/</g, '\\u003c')};</script>`;
+  const withMode = /<head[^>]*>/i.test(opts.widgetBundleHtml)
+    ? opts.widgetBundleHtml.replace(/<head[^>]*>/i, (m) => `${m}${widgetModeScript}`)
+    : `${widgetModeScript}${opts.widgetBundleHtml}`;
+
+  return inlineHtmlAssets(withMode, {
+    css: opts.widgetCss,
+    js: opts.mainJs,
+    injectCssIfMissing: true,
+    injectJsIfMissing: true,
+  });
+}
+
 export function assembleLivePreviewHtml(input: TranspileInput, runnableJs: string): string {
   const bodyHtml = buildHtmlBodyFromUiJson(input.uiJson);
   const safeInlineJs = buildRuntimeScript(input, runnableJs, { isPreview: true }).replace(
