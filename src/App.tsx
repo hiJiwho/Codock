@@ -598,7 +598,7 @@ export const App: React.FC = () => {
     void wc.close().catch(() => undefined);
   };
 
-  const customTitleBar = (
+  const customTitleBar = isElectron ? (
     <div
       className={`codock-titlebar ${titleBarPlatformClass}`}
       role="banner"
@@ -686,7 +686,7 @@ export const App: React.FC = () => {
         )}
       </div>
     </div>
-  );
+  ) : null;
 
   if (screen === 'home') {
     return (
