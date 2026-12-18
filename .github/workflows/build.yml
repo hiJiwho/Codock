@@ -279,4 +279,4 @@ jobs:
             exit 0
           fi
           ls -lh "${files[@]}"
-          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          gh release upload "$RELEASE_TAG" "${files[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
