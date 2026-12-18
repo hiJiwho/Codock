@@ -22,6 +22,11 @@ export {
   buildFlutterDartSource,
   assembleWebBundleFiles,
   assembleLivePreviewHtml,
+  escapeInlineStyle,
+  escapeInlineScript,
+  inlineHtmlAssets,
+  buildWebBdmIndexHtml,
+  buildWebBdmWidgetHtml,
 } from '../../sdk/ir-core';
 
 export function transpileCodockTs(tsCode: string): string {

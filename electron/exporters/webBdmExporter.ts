@@ -9,7 +9,11 @@ import {
   validateBdmManifest,
   validateForStorePr,
 } from '../../sdk/bdm-manifest';
-import { buildWebBundleFiles } from './irTranspiler';
+import {
+  buildWebBdmIndexHtml,
+  buildWebBdmWidgetHtml,
+  buildWebBundleFiles,
+} from './irTranspiler';
 
 export interface ExporterProjectInput {
   meta: {
@@ -42,10 +46,6 @@ export interface ExporterResult {
   warnings?: string[];
 }
 
-function escapeHtmlTitle(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
 export async function exportWebBdm(
   project: ExporterProjectInput,
   outDir: string,
@@ -73,18 +73,22 @@ export async function exportWebBdm(
   const { html, css, js } = buildWebBundleFiles({
     id: project.meta.id,
     name: project.meta.name,
-    projectKind: (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind,
+    projectKind:
+      (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind ??
+      'bodock-web',
     uiJson: project.uiJson,
     tsCode: project.tsCode,
   });
 
-  const trimmedCustomHtml = project.customHtml?.trim();
-  const finalHtml = trimmedCustomHtml
-    ? /^<!doctype\s+html|^<html[\s>]/i.test(trimmedCustomHtml)
-      ? trimmedCustomHtml
-      : `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtmlTitle(manifest.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${trimmedCustomHtml}<script src="./app.js"></script></body></html>`
-    : html;
   const finalCss = project.customCss?.trim() ? project.customCss : css;
+  const finalHtml = buildWebBdmIndexHtml({
+    name: manifest.name,
+    bundleHtml: html,
+    finalCss,
+    js,
+    customHtml: project.customHtml,
+    customCss: project.customCss,
+  });
 
   const zip = new JSZip();
   zip.file('manifest.json', serializeBdmManifest(manifest));
@@ -100,13 +104,12 @@ export async function exportWebBdm(
       uiJson: project.widgetUiJson,
       tsCode: project.tsCode,
     });
-    const widgetModeScript = `<script>window.__BODOCK_WIDGET_MODE__=true;window.__BODOCK_MODULE_ID__=${JSON.stringify(
-      manifest.id
-    ).replace(/</g, '\\u003c')};</script>`;
-    let widgetHtml = widgetBundle.html.replace('href="./styles.css"', 'href="./widget.css"');
-    widgetHtml = /<head[^>]*>/i.test(widgetHtml)
-      ? widgetHtml.replace(/<head[^>]*>/i, (m) => `${m}${widgetModeScript}`)
-      : `${widgetModeScript}${widgetHtml}`;
+    const widgetHtml = buildWebBdmWidgetHtml({
+      moduleId: manifest.id,
+      widgetBundleHtml: widgetBundle.html,
+      widgetCss: widgetBundle.css,
+      mainJs: js,
+    });
     zip.file('widget.html', widgetHtml);
     zip.file('widget.css', widgetBundle.css);
   }

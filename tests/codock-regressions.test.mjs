@@ -17,6 +17,11 @@ const {
   transpileCodockTs,
   buildWebBundleFiles,
   buildLivePreviewHtml,
+  escapeInlineStyle,
+  escapeInlineScript,
+  inlineHtmlAssets,
+  buildWebBdmIndexHtml,
+  buildWebBdmWidgetHtml,
 } = require('../dist-electron/electron/exporters/irTranspiler.js');
 const {
   transpileCodockTsAsync,
@@ -32,6 +37,8 @@ const {
 const {
   createMealNotifierProject,
 } = require('../dist-electron/sdk/starter-templates.js');
+
+const RELATIVE_ASSET_REF_RE = /\b(?:href|src)\s*=\s*["']\.\/[^"']*["']/i;
 
 function extractInlineScript(html) {
   const match = html.match(/<script>([\s\S]*?)<\/script>/i);
@@ -178,7 +185,7 @@ describe('D5 Regression: Browser vs Desktop Manifest Builder Parity & Determinis
     'minKernelVersion',
   ];
 
-  it('produces identical manifest.json field set and exact JSON across browser and desktop .web.BDM exporters (widget enabled)', async () => {
+  it('produces identical manifest.json and archive files byte-for-byte across browser and desktop .web.BDM exporters (widget enabled)', async () => {
     const project = createMealNotifierProject();
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-manifest-parity-'));
 
@@ -221,6 +228,21 @@ describe('D5 Regression: Browser vs Desktop Manifest Builder Parity & Determinis
       const desktopFiles = Object.keys(desktopZip.files).sort();
       const browserFiles = Object.keys(browserZip.files).sort();
       assert.deepEqual(browserFiles, desktopFiles);
+
+      // Byte-for-byte equality across all package files
+      for (const fileName of ['manifest.json', 'index.html', 'widget.html', 'styles.css', 'app.js', 'widget.css']) {
+        const desktopEntry = desktopZip.file(fileName);
+        const browserEntry = browserZip.file(fileName);
+        assert.ok(desktopEntry, `Desktop archive missing ${fileName}`);
+        assert.ok(browserEntry, `Browser archive missing ${fileName}`);
+        const desktopBytes = await desktopEntry.async('nodebuffer');
+        const browserBytes = await browserEntry.async('nodebuffer');
+        assert.equal(
+          Buffer.compare(browserBytes, desktopBytes),
+          0,
+          `Browser and desktop ${fileName} must be byte-for-byte identical`
+        );
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -242,5 +264,195 @@ describe('D5 Regression: Browser vs Desktop Manifest Builder Parity & Determinis
     const n2 = buildBdmManifest(projectNoWidget);
     assert.equal(serializeBdmManifest(n1), serializeBdmManifest(n2));
     assert.equal('widget' in n1, false);
+  });
+});
+
+describe('Self-contained inlined HTML in .web.BDM packages', () => {
+  it('inlines styles.css and app.js into index.html, and widget.css and app.js into widget.html, while keeping separate asset files in ZIP', async () => {
+    const project = createMealNotifierProject();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-inline-bdm-'));
+
+    try {
+      const desktopRes = await exportWebBdm(project, tmpDir);
+      assert.equal(desktopRes.ok, true, desktopRes.message);
+      const desktopZip = await JSZip.loadAsync(fs.readFileSync(desktopRes.outputPath));
+
+      const browserPkg = await buildBrowserWebBdmPackage(project);
+      assert.equal(browserPkg.ok, true);
+      const browserZip = await JSZip.loadAsync(
+        await browserPkg.zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+      );
+
+      for (const [label, zip] of [
+        ['desktop', desktopZip],
+        ['browser', browserZip],
+      ]) {
+        // Backwards-compatible separated files must still be present
+        assert.ok(zip.file('styles.css'), `${label} ZIP must retain styles.css`);
+        assert.ok(zip.file('app.js'), `${label} ZIP must retain app.js`);
+        assert.ok(zip.file('widget.css'), `${label} ZIP must retain widget.css`);
+
+        const indexHtml = await zip.file('index.html').async('string');
+        const stylesCss = await zip.file('styles.css').async('string');
+        const appJs = await zip.file('app.js').async('string');
+        const widgetHtml = await zip.file('widget.html').async('string');
+        const widgetCss = await zip.file('widget.css').async('string');
+
+        // index.html has inline <style> with styles.css content and inline <script> with app.js content
+        assert.ok(
+          indexHtml.includes(`<style>\n${escapeInlineStyle(stylesCss)}\n</style>`),
+          `${label} index.html must inline styles.css inside <style>`
+        );
+        assert.ok(
+          indexHtml.includes(`<script>\n${escapeInlineScript(appJs)}\n</script>`),
+          `${label} index.html must inline app.js inside <script>`
+        );
+        assert.equal(
+          RELATIVE_ASSET_REF_RE.test(indexHtml),
+          false,
+          `${label} index.html must have zero relative ./ href/src references`
+        );
+
+        // widget.html has widget mode marker, inline <style> with widget.css, and inline <script> with app.js
+        assert.ok(
+          widgetHtml.includes('window.__BODOCK_WIDGET_MODE__=true;'),
+          `${label} widget.html must inject widget mode flag`
+        );
+        assert.ok(
+          widgetHtml.includes(`<style>\n${escapeInlineStyle(widgetCss)}\n</style>`),
+          `${label} widget.html must inline widget.css inside <style>`
+        );
+        assert.ok(
+          widgetHtml.includes(`<script>\n${escapeInlineScript(appJs)}\n</script>`),
+          `${label} widget.html must inline app.js inside <script>`
+        );
+        assert.equal(
+          RELATIVE_ASSET_REF_RE.test(widgetHtml),
+          false,
+          `${label} widget.html must have zero relative ./ href/src references`
+        );
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('produces self-contained inlined index.html for both fragment and full-document customHtml with zero relative ./ references', async () => {
+    const base = createMealNotifierProject();
+    const customCss = '.custom-box { color: #22d3ee; /* $& </style> */ }';
+
+    const fragmentProject = {
+      ...base,
+      customHtml: '<div class="custom-box">Fragment Content</div>',
+      customCss,
+    };
+
+    const fullDocProject = {
+      ...base,
+      customHtml: `<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>Custom Full Doc</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <section class="custom-box">Full Doc Content</section>
+  <script src="./app.js"></script>
+</body>
+</html>`,
+      customCss,
+    };
+
+    const fullDocNoLinksProject = {
+      ...base,
+      customHtml: `<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>Standalone Full Doc</title>
+</head>
+<body>
+  <section class="custom-box">No External Links</section>
+</body>
+</html>`,
+      customCss,
+    };
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-custom-html-'));
+    try {
+      for (const [name, proj, expectScript] of [
+        ['fragment customHtml', fragmentProject, true],
+        ['full-document customHtml with links', fullDocProject, true],
+        ['full-document customHtml without links', fullDocNoLinksProject, false],
+      ]) {
+        const subDir = path.join(tmpDir, name.replace(/\s+/g, '-'));
+        const desktopRes = await exportWebBdm(proj, subDir);
+        assert.equal(desktopRes.ok, true, desktopRes.message);
+        const desktopZip = await JSZip.loadAsync(fs.readFileSync(desktopRes.outputPath));
+
+        const browserPkg = await buildBrowserWebBdmPackage(proj);
+        assert.equal(browserPkg.ok, true);
+        const browserZip = await JSZip.loadAsync(
+          await browserPkg.zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+        );
+
+        const desktopIndex = await desktopZip.file('index.html').async('string');
+        const browserIndex = await browserZip.file('index.html').async('string');
+        const appJs = await desktopZip.file('app.js').async('string');
+
+        assert.equal(browserIndex, desktopIndex, `${name}: browser and desktop index.html must match`);
+        assert.equal(
+          RELATIVE_ASSET_REF_RE.test(desktopIndex),
+          false,
+          `${name}: index.html must have zero relative ./ references`
+        );
+        assert.ok(
+          desktopIndex.includes(`<style>\n${escapeInlineStyle(customCss)}\n</style>`),
+          `${name}: index.html must inline escaped customCss (preserving $& and escaping </style>)`
+        );
+        if (expectScript) {
+          assert.ok(
+            desktopIndex.includes(`<script>\n${escapeInlineScript(appJs)}\n</script>`),
+            `${name}: index.html must inline app.js`
+          );
+        }
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('exports and runs helper functions safely with special replacement patterns and closing tags', () => {
+    assert.equal(escapeInlineStyle('body { content: "</STYLE>"; }'), 'body { content: "<\\/style>"; }');
+    assert.equal(escapeInlineScript('const s = "</SCRIPT>";'), 'const s = "<\\/script>";');
+
+    const inlined = inlineHtmlAssets(
+      '<html><head><link rel="stylesheet" href="./widget.css"></head><body><script src="./app.js"></script></body></html>',
+      { css: 'a::after { content: "$&"; }', js: 'const price = "$$100</script>";' }
+    );
+    assert.ok(inlined.includes('content: "$&";'));
+    assert.ok(inlined.includes('const price = "$$100<\\/script>";'));
+    assert.equal(RELATIVE_ASSET_REF_RE.test(inlined), false);
+
+    const directIndex = buildWebBdmIndexHtml({
+      name: 'Test',
+      bundleHtml: '<!doctype html><html><head></head><body></body></html>',
+      finalCss: 'body{color:red}',
+      js: 'console.log(1);',
+    });
+    assert.ok(directIndex.includes('<style>\nbody{color:red}\n</style>'));
+    assert.ok(directIndex.includes('<script>\nconsole.log(1);\n</script>'));
+
+    const directWidget = buildWebBdmWidgetHtml({
+      moduleId: 'mod-1',
+      widgetBundleHtml: '<!doctype html><html><head><link href="./styles.css" rel="stylesheet"></head><body><script src="./app.js"></script></body></html>',
+      widgetCss: '.w{display:flex}',
+      mainJs: 'console.log("w");',
+    });
+    assert.ok(directWidget.includes('window.__BODOCK_WIDGET_MODE__=true;window.__BODOCK_MODULE_ID__="mod-1";'));
+    assert.ok(directWidget.includes('<style>\n.w{display:flex}\n</style>'));
+    assert.ok(directWidget.includes('<script>\nconsole.log("w");\n</script>'));
+    assert.equal(RELATIVE_ASSET_REF_RE.test(directWidget), false);
   });
 });
