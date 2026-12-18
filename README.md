@@ -37,3 +37,8 @@ npm run dev              # 웹 모드 실행
 npm run typecheck        # TypeScript 타입 검증
 npm test                 # 단위 테스트 실행 (Store PR 검증 · IR 트랜스파일러)
 ```
+
+## Firebase Hosting 배포
+```bash
+npm run build:web && firebase deploy --only hosting:codock-edit-753210
+```
