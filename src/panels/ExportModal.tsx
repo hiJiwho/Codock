@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import JSZip from 'jszip';
-import { buildLiveFlutterDartPreview, buildWebBundleFilesAsync } from '../utils/liveTranspiler';
+import {
+  buildLiveFlutterDartPreview,
+  buildLiveFlutterStandaloneDartPreview,
+  buildWebBundleFilesAsync,
+} from '../utils/liveTranspiler';
 import { Copy, Download, FolderOpen, GitPullRequest, Globe, Layers, Monitor, X } from 'lucide-react';
 import {
   buildBdmManifest,
@@ -151,9 +155,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
   const runFlutterStandaloneApp = async () => {
     setBusy(true);
     try {
-      const dart = project.dartCode?.trim()
-        ? project.dartCode
-        : buildLiveFlutterDartPreview(project.meta.name, project.uiJson);
+      const dart = buildLiveFlutterStandaloneDartPreview(
+        project.meta.name,
+        project.uiJson,
+        project.widgetUiJson,
+        project.dartCode?.trim() ? project.dartCode : undefined
+      );
       const zip = new JSZip();
       zip.file(
         'pubspec.yaml',
@@ -178,6 +185,19 @@ jobs:
       - run: flutter create --platforms=android . && flutter pub get && flutter build apk --release
       - uses: actions/upload-artifact@v4
         with: { name: app-android, path: build/app/outputs/flutter-apk/app-release.apk }
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter create --platforms=windows .
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath app-windows.zip -Force
+      - uses: actions/upload-artifact@v4
+        with: { name: app-windows, path: app-windows.zip }
   build-macos:
     runs-on: macos-latest
     steps:

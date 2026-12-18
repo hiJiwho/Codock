@@ -20,6 +20,7 @@ export {
   buildHtmlBodyFromUiJson,
   renderNodeToDart,
   buildFlutterDartSource,
+  buildFlutterStandaloneDartSource,
   assembleWebBundleFiles,
   assembleLivePreviewHtml,
   escapeInlineStyle,
