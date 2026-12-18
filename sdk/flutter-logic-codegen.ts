@@ -1115,6 +1115,7 @@ interface EmitFlags {
   usesToText: boolean;
   usesToNum: boolean;
   usesIsTruthy: boolean;
+  usesTypeof: boolean;
   usesAdd: boolean;
   usesSetText: boolean;
   usesGetText: boolean;
@@ -1137,6 +1138,7 @@ class DartEmitter {
     usesToText: false,
     usesToNum: false,
     usesIsTruthy: false,
+    usesTypeof: false,
     usesAdd: false,
     usesSetText: false,
     usesGetText: false,
@@ -1313,7 +1315,8 @@ class DartEmitter {
           return `_toNum(${this.emitExpr(expr.arg)})`;
         }
         if (expr.op === 'typeof') {
-          return `${this.emitExpr(expr.arg)}.runtimeType.toString()`;
+          this.flags.usesTypeof = true;
+          return `_typeof(${this.emitExpr(expr.arg)})`;
         }
         return `${expr.op}(${this.emitExpr(expr.arg)})`;
       }
@@ -1925,6 +1928,18 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `    if (v is num) return v != 0 && !v.isNaN;\n` +
         `    if (v is String) return v.isNotEmpty;\n` +
         `    return true;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesTypeof) {
+    helpers.push(
+      `  String _typeof(dynamic v) {\n` +
+        `    if (v == null) return 'undefined';\n` +
+        `    if (v is num) return 'number';\n` +
+        `    if (v is String) return 'string';\n` +
+        `    if (v is bool) return 'boolean';\n` +
+        `    if (v is Function) return 'function';\n` +
+        `    return 'object';\n` +
         `  }`
     );
   }

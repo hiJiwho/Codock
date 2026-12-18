@@ -1,0 +1,116 @@
+/**
+ * Browser- and Node-safe helpers for generating valid Flutter standalone `pubspec.yaml` files.
+ */
+
+const FLUTTER_SDK_RESERVED_PACKAGES = new Set<string>([
+  'flutter',
+  'flutter_test',
+  'flutter_driver',
+  'flutter_web_plugins',
+  'flutter_localizations',
+  'sky_engine',
+  'test',
+  'dart',
+]);
+
+const DART_RESERVED_WORDS = new Set<string>([
+  'assert',
+  'break',
+  'case',
+  'catch',
+  'class',
+  'const',
+  'continue',
+  'default',
+  'do',
+  'else',
+  'enum',
+  'extends',
+  'false',
+  'final',
+  'finally',
+  'for',
+  'if',
+  'in',
+  'is',
+  'new',
+  'null',
+  'rethrow',
+  'return',
+  'super',
+  'switch',
+  'this',
+  'throw',
+  'true',
+  'try',
+  'var',
+  'void',
+  'while',
+  'with',
+]);
+
+/**
+ * Sanitizes an arbitrary project ID or title into a valid Dart/Flutter package name.
+ */
+export function sanitizeDartPackageName(raw: string): string {
+  const normalized = String(raw ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
+  if (!normalized) {
+    return 'codock_app';
+  }
+
+  if (/^[0-9]/.test(normalized)) {
+    return `app_${normalized}`;
+  }
+
+  if (FLUTTER_SDK_RESERVED_PACKAGES.has(normalized) || DART_RESERVED_WORDS.has(normalized)) {
+    return `codock_${normalized}`;
+  }
+
+  return normalized;
+}
+
+/**
+ * Formats a string as a safe double-quoted YAML scalar so colons, quotes,
+ * backslashes, and line breaks can never break YAML parsing.
+ */
+export function formatYamlScalar(raw: string): string {
+  return JSON.stringify(String(raw ?? ''))
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+export interface FlutterStandalonePubspecOptions {
+  packageName: string;
+  description?: string;
+  sdkConstraint?: string;
+}
+
+/**
+ * Builds a valid standalone Flutter `pubspec.yaml` document.
+ */
+export function buildFlutterStandalonePubspecYaml(options: FlutterStandalonePubspecOptions): string {
+  const safeName = sanitizeDartPackageName(options.packageName);
+  const rawDescription = String(options.description ?? '').trim() || safeName;
+  const safeDescription = formatYamlScalar(rawDescription);
+  const sdkConstraint = options.sdkConstraint ?? '>=3.0.0 <4.0.0';
+
+  return [
+    `name: ${safeName}`,
+    `description: ${safeDescription}`,
+    'publish_to: none',
+    'environment:',
+    `  sdk: ${formatYamlScalar(sdkConstraint)}`,
+    'dependencies:',
+    '  flutter:',
+    '    sdk: flutter',
+    '  http: any',
+    'flutter:',
+    '  uses-material-design: true',
+    '',
+  ].join('\n');
+}

@@ -232,6 +232,28 @@ codock.ui.onClick('btn_save', async (): Promise<void> => {
     assert.ok(standaloneDart.includes('void main()'));
   });
 
+  it('emits _typeof helper for typeof expressions (Blockly math_change) and omits it when unused', () => {
+    const typeofTs = `
+let x = 0;
+codock.ui.onClick('btn', () => {
+  x = (typeof x === 'number' ? x : 0) + 1;
+});
+`;
+    const compiled = compileTsToFlutterDart(typeofTs);
+    const combined = `${compiled.helperMethodsDart}\n${compiled.handlersDart}`;
+
+    assert.ok(combined.includes('_typeof(x)'), 'must emit _typeof(x)');
+    assert.ok(compiled.helperMethodsDart.includes('String _typeof(dynamic v)'), 'must emit _typeof helper method');
+    assert.ok(combined.includes("_typeof(x) == 'number'"), "must emit _typeof(x) == 'number'");
+    assert.ok(!combined.includes('.runtimeType.toString()'), 'must NOT emit .runtimeType.toString()');
+
+    const noTypeofCompiled = compileTsToFlutterDart(counterTsCode);
+    assert.ok(
+      !noTypeofCompiled.helperMethodsDart.includes('String _typeof(dynamic v)'),
+      'must NOT emit _typeof helper when typeof is unused'
+    );
+  });
+
   it('liveTranspiler passes optional 5th tsCode parameter into both Flutter preview builders', () => {
     const liveSrc = fs.readFileSync(
       new URL('../src/utils/liveTranspiler.ts', import.meta.url),
