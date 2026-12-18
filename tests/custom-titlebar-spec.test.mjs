@@ -72,8 +72,10 @@ describe('Single-Spec Custom Titlebar Helper (sdk/titlebar-spec.ts)', () => {
     assert.ok(css.includes('background: #e81123;'));
     assert.ok(css.includes('-webkit-app-region: drag;'));
     assert.ok(css.includes('-webkit-app-region: no-drag;'));
+    assert.ok(css.includes('.codock-app-titlebar--desktop-only'));
 
     assert.ok(html.includes('id="codock-app-titlebar"'));
+    assert.ok(html.includes('codock-app-titlebar--desktop-only'));
     assert.ok(html.includes('data-action="maximize"'));
     assert.ok(html.includes('data-action="close"'));
     assert.ok(html.includes('title="최대화"'));
@@ -83,6 +85,9 @@ describe('Single-Spec Custom Titlebar Helper (sdk/titlebar-spec.ts)', () => {
     assert.ok(script.includes('window.self !== window.top'));
     assert.ok(script.includes('bodock_embed'));
     assert.ok(script.includes('window.BodockSDK'));
+    assert.ok(script.includes('window.codockElectron && window.codockElectron.windowControls'));
+    assert.ok(script.includes('window.codockDesktop && window.codockDesktop.windowControls'));
+    assert.ok(script.includes("bar.classList.remove('codock-app-titlebar--desktop-only')"));
     assert.ok(script.includes('requestFullscreen'));
     assert.ok(script.includes('window.close()'));
     assert.ok(script.includes('복원'));
@@ -226,6 +231,7 @@ describe('Codock Studio Electron & UI Titlebar Verification', () => {
     assert.ok(appSrc.includes('TITLEBAR_ICON_SIZE'));
     assert.ok(appSrc.includes('TITLEBAR_TOOLTIPS'));
     assert.ok(appSrc.includes("const showWindowControls = isElectron && electronPlatform !== 'darwin';"));
+    assert.ok(appSrc.includes('const customTitleBar = isElectron ? ('));
     assert.ok(appSrc.includes('isMaximized'));
     assert.ok(appSrc.includes("data-maximized={isMaximized ? 'true' : 'false'}"));
     assert.ok(!appSrc.includes('data-action="minimize"'));

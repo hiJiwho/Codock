@@ -16,7 +16,7 @@ export const GOOGLE_AUTH_STORAGE_KEY = 'codock_google_auth';
 export const GOOGLE_ACCESS_TOKEN_KEY = 'codock_google_access_token';
 export const GOOGLE_EMAIL_KEY = 'codock_google_email';
 
-const LOGIN_ORIGIN_BASE = 'https://login.753210.xyz/';
+const LOGIN_ORIGIN_BASE = 'https://login.bodock.753210.xyz/';
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
 
@@ -145,14 +145,14 @@ function isAllowedOAuthOrigin(origin: string): boolean {
   if (typeof window !== 'undefined' && origin === window.location.origin) return true;
   try {
     const host = new URL(origin).hostname.toLowerCase();
-    return host === 'login.753210.xyz' || host.endsWith('.753210.xyz');
+    return host === 'login.bodock.753210.xyz' || host.endsWith('.753210.xyz');
   } catch {
     return false;
   }
 }
 
 /**
- * Opens https://login.753210.xyz/?role=teacher&target=web&redirect=<currentUrl>
+ * Opens https://login.bodock.753210.xyz/?role=teacher&target=web&redirect=<currentUrl>
  * in a popup and resolves when `bodock-oauth-result` postMessage arrives.
  * Falls back to full-page redirect if popups are blocked.
  */
