@@ -51,7 +51,7 @@ import {
   type DriveProjectFile,
   type GoogleAuthSession,
 } from './utils/googleDriveSync';
-import { TITLEBAR_HEIGHT, TITLEBAR_ICON_SIZE, TITLEBAR_TOOLTIPS } from '../sdk/titlebar-spec';
+import { TITLEBAR_HEIGHT, TITLEBAR_ICON_SIZE, TITLEBAR_TOOLTIPS, injectWebTitlebar } from '../sdk/titlebar-spec';
 import type { CodockProject, CodockProjectMeta, EditorMode } from './types/project';
 
 const STARTER_TS_CODE = `// Codock TypeScript — 일반 앱 / Bo-dock 공용 로직 (안전 권한: storage, toast)
@@ -487,7 +487,11 @@ export const App: React.FC = () => {
       return;
     }
     const html = project.customHtml?.trim()
-      ? `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${project.meta.name}</title><style>${project.customCss || ''}</style></head><body>${project.customHtml}</body></html>`
+      ? injectWebTitlebar(
+          `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${project.meta.name}</title><style>${project.customCss || ''}</style></head><body>${project.customHtml}</body></html>`,
+          project.meta.name,
+          { isPreview: true }
+        )
       : await buildLivePreviewHtml(
           project.meta.id,
           project.meta.name,
@@ -660,6 +664,7 @@ export const App: React.FC = () => {
               title={isMaximized ? TITLEBAR_TOOLTIPS.restore : TITLEBAR_TOOLTIPS.maximize}
               aria-label={isMaximized ? TITLEBAR_TOOLTIPS.restore : TITLEBAR_TOOLTIPS.maximize}
               data-action="maximize"
+              data-maximized={isMaximized ? 'true' : 'false'}
             >
               {isMaximized ? (
                 <Copy size={TITLEBAR_ICON_SIZE} />

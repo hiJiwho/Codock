@@ -64,6 +64,17 @@ function isAppUrl(url: string): boolean {
   return url.startsWith('file://');
 }
 
+function attachMaximizedStateSync(win: BrowserWindow): void {
+  const sendState = () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('window-controls:maximized-changed', win.isMaximized());
+    }
+  };
+  win.on('maximize', sendState);
+  win.on('unmaximize', sendState);
+  win.webContents.on('did-finish-load', sendState);
+}
+
 function createMainWindow(): void {
   Menu.setApplicationMenu(null);
 
@@ -111,16 +122,7 @@ function createMainWindow(): void {
     return { action: 'deny' };
   });
 
-  mainWindow.on('maximize', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('window-controls:maximized-changed', true);
-    }
-  });
-  mainWindow.on('unmaximize', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('window-controls:maximized-changed', false);
-    }
-  });
+  attachMaximizedStateSync(mainWindow);
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -191,16 +193,7 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
         nodeIntegration: false,
       },
     });
-    previewWindow.on('maximize', () => {
-      if (previewWindow && !previewWindow.isDestroyed()) {
-        previewWindow.webContents.send('window-controls:maximized-changed', true);
-      }
-    });
-    previewWindow.on('unmaximize', () => {
-      if (previewWindow && !previewWindow.isDestroyed()) {
-        previewWindow.webContents.send('window-controls:maximized-changed', false);
-      }
-    });
+    attachMaximizedStateSync(previewWindow);
     previewWindow.maximize();
     previewWindow.on('closed', () => {
       previewWindow = null;

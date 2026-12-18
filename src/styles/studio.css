@@ -56,10 +56,11 @@ button, input, select, textarea {
   border-bottom: 1px solid var(--border);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
   align-items: center;
   padding: 0 14px;
   gap: 10px;
+  overflow: hidden;
   user-select: none;
   -webkit-app-region: drag;
   z-index: 40;
@@ -90,6 +91,8 @@ button, input, select, textarea {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
+  max-width: 100%;
   background: transparent;
   border: none;
   padding: 3px 6px 3px 2px;
@@ -102,7 +105,13 @@ button, input, select, textarea {
   background: var(--bg-surface);
 }
 
+.codock-titlebar-brand:focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: 1px;
+}
+
 .codock-titlebar-badge {
+  flex-shrink: 0;
   background: linear-gradient(135deg, #2563EB, #06B6D4);
   color: #FFFFFF;
   padding: 2px 8px;
@@ -155,6 +164,11 @@ button, input, select, textarea {
   box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
 }
 
+.codock-titlebar-pill:focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: 1px;
+}
+
 .codock-titlebar-pill--home {
   cursor: default;
   -webkit-app-region: drag;
@@ -196,6 +210,7 @@ button, input, select, textarea {
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
+  min-width: 0;
 }
 
 .codock-titlebar-cmd {
@@ -209,6 +224,8 @@ button, input, select, textarea {
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
@@ -217,6 +234,11 @@ button, input, select, textarea {
   background: #EFF6FF;
   border-color: #BFDBFE;
   color: #1D4ED8;
+}
+
+.codock-titlebar-cmd:focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: 1px;
 }
 
 .codock-titlebar-cmd kbd {
@@ -257,9 +279,55 @@ button, input, select, textarea {
   background: var(--bg-surface);
 }
 
+.codock-titlebar-winbtn:active {
+  background: #E2E8F0;
+}
+
+.codock-titlebar-winbtn:focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: -2px;
+}
+
 .codock-titlebar-winbtn--close:hover {
   background: #e81123;
   color: #ffffff;
+}
+
+.codock-titlebar-winbtn--close:active {
+  background: #c50f1f;
+  color: #ffffff;
+}
+
+.codock-titlebar-winbtn--close:focus-visible {
+  outline: 2px solid #FCA5A5;
+  outline-offset: -2px;
+}
+
+@media (max-width: 960px) {
+  .codock-titlebar {
+    gap: 6px;
+    padding-left: 10px;
+  }
+
+  .codock-titlebar-pill {
+    max-width: 240px;
+    padding: 4px 10px;
+  }
+
+  .codock-titlebar-cmd span,
+  .codock-titlebar-cmd kbd {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .codock-titlebar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .codock-titlebar-center {
+    display: none;
+  }
 }
 
 /* Monaco Slow-Load Fallback Notice Banner */

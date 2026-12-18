@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { buildLivePreviewHtml } from '../utils/liveTranspiler';
+import { injectWebTitlebar } from '../../sdk/titlebar-spec';
 import type { CodockProject } from '../types/project';
 
 interface PreviewPaneProps {
@@ -34,6 +35,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ project }) => {
           /<body>[\s\S]*?<div id="__codock_toast"><\/div>/,
           () => `<body>\n${customHtml}\n<div id="__codock_toast"></div>`
         );
+        doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
       }
       setSrcDoc(doc);
     })();

@@ -184,15 +184,18 @@ describe('Generated Web / .web.BDM & Flutter Outputs Titlebar Integration', () =
 });
 
 describe('Codock Studio Electron & UI Titlebar Verification', () => {
-  it('configures frameless maximized window, window-controls IPC (no minimize), and Studio React UI', () => {
+  it('configures frameless maximized main & preview windows, did-finish-load sync, and window-controls IPC (no minimize)', () => {
     const mainSrc = fs.readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8');
     const preloadSrc = fs.readFileSync(new URL('../electron/preload.ts', import.meta.url), 'utf8');
-    const appSrc = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-    const cssSrc = fs.readFileSync(new URL('../src/styles/studio.css', import.meta.url), 'utf8');
+    const typesSrc = fs.readFileSync(new URL('../src/types/project.ts', import.meta.url), 'utf8');
 
     assert.ok(mainSrc.includes('frame: false'));
     assert.ok(!mainSrc.includes('titleBarOverlay'), 'must remove native titleBarOverlay');
     assert.ok(mainSrc.includes('mainWindow.maximize()'));
+    assert.ok(mainSrc.includes('previewWindow.maximize()'));
+    assert.ok(mainSrc.includes('attachMaximizedStateSync(mainWindow)'));
+    assert.ok(mainSrc.includes('attachMaximizedStateSync(previewWindow)'));
+    assert.ok(mainSrc.includes("win.webContents.on('did-finish-load'"));
     assert.ok(mainSrc.includes("'window-controls'"));
     assert.ok(mainSrc.includes('toggleMaximize'));
     assert.ok(mainSrc.includes('isMaximized'));
@@ -202,17 +205,62 @@ describe('Codock Studio Electron & UI Titlebar Verification', () => {
     assert.ok(preloadSrc.includes('windowControls'));
     assert.ok(preloadSrc.includes('toggleMaximize'));
     assert.ok(preloadSrc.includes('isMaximized'));
+    assert.ok(preloadSrc.includes('close'));
     assert.ok(preloadSrc.includes('onMaximizedChanged'));
     assert.ok(!preloadSrc.includes('minimize'), 'Electron preload must never expose minimize');
+
+    assert.ok(typesSrc.includes('interface CodockWindowControlsAPI'));
+    assert.ok(typesSrc.includes('toggleMaximize(): Promise<boolean>'));
+    assert.ok(typesSrc.includes('isMaximized(): Promise<boolean>'));
+    assert.ok(typesSrc.includes('close(): Promise<void>'));
+    assert.ok(typesSrc.includes('onMaximizedChanged(cb: (maximized: boolean) => void): () => void'));
+    assert.ok(!/minimize/i.test(typesSrc), 'project.ts types must never expose minimize');
+  });
+
+  it('renders customTitleBar on Home & Studio screens, hides controls on Web, and enforces CSS drag/focus/narrow-width polish', () => {
+    const appSrc = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+    const previewPaneSrc = fs.readFileSync(new URL('../src/panels/PreviewPane.tsx', import.meta.url), 'utf8');
+    const cssSrc = fs.readFileSync(new URL('../src/styles/studio.css', import.meta.url), 'utf8');
 
     assert.ok(appSrc.includes('TITLEBAR_HEIGHT'));
     assert.ok(appSrc.includes('TITLEBAR_ICON_SIZE'));
     assert.ok(appSrc.includes('TITLEBAR_TOOLTIPS'));
-    assert.ok(appSrc.includes('showWindowControls'));
+    assert.ok(appSrc.includes("const showWindowControls = isElectron && electronPlatform !== 'darwin';"));
     assert.ok(appSrc.includes('isMaximized'));
+    assert.ok(appSrc.includes("data-maximized={isMaximized ? 'true' : 'false'}"));
     assert.ok(!appSrc.includes('data-action="minimize"'));
+    // customTitleBar rendered on both home and studio screens
+    const renderCount = (appSrc.match(/\{customTitleBar\}/g) || []).length;
+    assert.ok(renderCount >= 2, `Expected customTitleBar on Home and Studio screens, found ${renderCount}`);
+    // customHtml popup preview injects single-spec titlebar
+    assert.ok(appSrc.includes('injectWebTitlebar('));
+    // PreviewPane preserves titlebar when customHtml replaces body
+    assert.ok(previewPaneSrc.includes('injectWebTitlebar(doc, project.meta.name'));
 
+    assert.ok(cssSrc.includes('height: 40px;'));
+    assert.ok(cssSrc.includes('-webkit-app-region: drag;'));
+    assert.ok(cssSrc.includes('-webkit-app-region: no-drag;'));
+    assert.ok(cssSrc.includes('.codock-titlebar-winbtn:focus-visible'));
     assert.ok(cssSrc.includes('.codock-titlebar-winbtn--close:hover'));
     assert.ok(cssSrc.includes('#e81123'));
+    assert.ok(cssSrc.includes('@media (max-width: 960px)'));
+    assert.ok(cssSrc.includes('@media (max-width: 720px)'));
+  });
+
+  it('enforces single-spec titlebar across Electron standalone exporter, webBdmExporter, flutterBdmExporter, and ExportModal', () => {
+    const electronExpSrc = fs.readFileSync(new URL('../electron/exporters/electronExporter.ts', import.meta.url), 'utf8');
+    const webBdmExpSrc = fs.readFileSync(new URL('../electron/exporters/webBdmExporter.ts', import.meta.url), 'utf8');
+    const flutterBdmExpSrc = fs.readFileSync(new URL('../electron/exporters/flutterBdmExporter.ts', import.meta.url), 'utf8');
+    const exportModalSrc = fs.readFileSync(new URL('../src/panels/ExportModal.tsx', import.meta.url), 'utf8');
+
+    assert.ok(electronExpSrc.includes('frame: false'));
+    assert.ok(electronExpSrc.includes('win.maximize()'));
+    assert.ok(electronExpSrc.includes("win.webContents.on('did-finish-load'"));
+    assert.ok(electronExpSrc.includes('injectWebTitlebar('));
+    assert.ok(!electronExpSrc.includes('.minimize()'));
+
+    assert.ok(webBdmExpSrc.includes('buildWebBdmIndexHtml('));
+    assert.ok(flutterBdmExpSrc.includes('buildFlutterDartSource('));
+    assert.ok(exportModalSrc.includes('injectWebTitlebar('));
   });
 });

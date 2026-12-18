@@ -110,9 +110,24 @@ export function buildWebTitlebarCss(): string {
   background: rgba(148, 163, 184, 0.18);
   color: #FFFFFF;
 }
+.codock-app-titlebar-btn:active {
+  background: rgba(148, 163, 184, 0.28);
+}
+.codock-app-titlebar-btn:focus-visible {
+  outline: 2px solid #38BDF8;
+  outline-offset: -2px;
+}
 .codock-app-titlebar-btn--close:hover {
   background: ${TITLEBAR_CLOSE_HOVER_BG};
   color: ${TITLEBAR_CLOSE_HOVER_FG};
+}
+.codock-app-titlebar-btn--close:active {
+  background: #c50f1f;
+  color: ${TITLEBAR_CLOSE_HOVER_FG};
+}
+.codock-app-titlebar-btn--close:focus-visible {
+  outline: 2px solid #FCA5A5;
+  outline-offset: -2px;
 }
 .codock-app-titlebar-btn svg {
   width: ${TITLEBAR_ICON_SIZE}px;

@@ -45,8 +45,10 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  win.on('maximize', () => { if (!win.isDestroyed()) win.webContents.send('window-controls:maximized-changed', true); });
-  win.on('unmaximize', () => { if (!win.isDestroyed()) win.webContents.send('window-controls:maximized-changed', false); });
+  const syncMaximized = () => { if (!win.isDestroyed()) win.webContents.send('window-controls:maximized-changed', win.isMaximized()); };
+  win.on('maximize', syncMaximized);
+  win.on('unmaximize', syncMaximized);
+  win.webContents.on('did-finish-load', syncMaximized);
   win.loadFile(path.join(__dirname, 'index.html'));
   win.maximize();
 }
