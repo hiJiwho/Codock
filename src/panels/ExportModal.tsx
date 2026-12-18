@@ -16,6 +16,7 @@ import {
 import { canExportTarget, CONVERSION_RULES_SUMMARY } from '../../sdk/conversion-rules';
 import { buildBrowserWebBdmPackage } from '../../sdk/web-bdm-browser';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
+import { buildFlutterStandalonePubspecYaml, sanitizeDartPackageName } from '../../sdk/flutter-pubspec';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
 
 interface ExportModalProps {
@@ -352,9 +353,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
         project.tsCode,
       );
       const zip = new JSZip();
+      const safePackageName = sanitizeDartPackageName(project.meta.id || project.meta.name);
       zip.file(
         'pubspec.yaml',
-        `name: ${project.meta.id.replace(/[^a-z0-9_]/gi, '_')}\ndescription: ${project.meta.description || project.meta.name}\npublish_to: none\nenvironment:\n  sdk: ">=3.0.0 <4.0.0"\ndependencies:\n  flutter:\n    sdk: flutter\n  http: any\nflutter:\n  uses-material-design: true\n`,
+        buildFlutterStandalonePubspecYaml({
+          packageName: safePackageName,
+          description: project.meta.description || project.meta.name,
+        }),
       );
       zip.file('lib/main.dart', dart);
       zip.file('ui_ir.json', project.uiJson);
