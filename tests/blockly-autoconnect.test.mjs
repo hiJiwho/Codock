@@ -480,4 +480,180 @@ describe('Blockly Click Auto-Connect & Non-Overlapping Placement', () => {
     assert.match(content, /createClickAutoConnectController/);
     assert.match(content, /블록을 클릭해 추가하면 선택한 블록의 빈 칸에 자동으로 연결됩니다/);
   });
+
+  it('(a) connects next statement to parent statement nextConnection even when Blockly selects newly inserted value block', () => {
+    const ws = createWorkspace();
+    try {
+      let selectedBlock = null;
+      const controller = createClickAutoConnectController(ws, {
+        getSelectedBlock: () => selectedBlock,
+      });
+
+      const onClick = createBlock(ws, 'test_codock_on_click', 40, 40);
+      const setText = createBlock(ws, 'test_codock_set_text', 40, 40);
+      onClick.getInput('DO').connection.connect(setText.previousConnection);
+
+      let parentSelectCalls = 0;
+      setText.select = () => {
+        parentSelectCalls += 1;
+        selectedBlock = setText;
+      };
+
+      selectedBlock = setText;
+      controller.handleEvent({ type: 'selected', isUiEvent: true, newElementId: setText.id });
+
+      // Insert leaf value block into setText.VALUE
+      const numVal = createBlock(ws, 'test_codock_num', 11, 11);
+      const r1 = controller.handleEvent({
+        type: 'create',
+        recordUndo: true,
+        blockId: numVal.id,
+        ids: [numVal.id],
+      });
+      assert.equal(r1?.outcome, 'connected');
+      assert.equal(r1?.slotKind, 'value-input');
+      assert.equal(setText.getInput('VALUE').connection.targetBlock(), numVal);
+      assert.equal(controller.getLastTargetBlockId(), setText.id);
+      assert.ok(parentSelectCalls >= 1, 'expected parent statement block select() to be called');
+
+      // Simulate Blockly doBlockClick focusing the newly created value block after creation
+      selectedBlock = numVal;
+      controller.handleEvent({ type: 'selected', isUiEvent: true, newElementId: numVal.id });
+
+      // Next clicked statement block should fall back to parent statement block nextConnection
+      const nextStmt = createBlock(ws, 'test_codock_set_text', 11, 11);
+      const r2 = controller.handleEvent({
+        type: 'create',
+        recordUndo: true,
+        blockId: nextStmt.id,
+        ids: [nextStmt.id],
+      });
+      assert.equal(r2?.outcome, 'connected');
+      assert.equal(r2?.slotKind, 'next');
+      assert.equal(r2?.targetBlockId, setText.id);
+      assert.equal(setText.nextConnection.targetBlock(), nextStmt);
+    } finally {
+      ws.dispose();
+    }
+  });
+
+  it('(b) appends next statement to the tail of the chain when a middle or front block is selected', () => {
+    const ws = createWorkspace();
+    try {
+      let selectedBlock = null;
+      const controller = createClickAutoConnectController(ws, {
+        getSelectedBlock: () => selectedBlock,
+      });
+
+      const onClick = createBlock(ws, 'test_codock_on_click', 40, 40);
+      const stmt1 = createBlock(ws, 'test_codock_toast', 40, 40);
+      const stmt2 = createBlock(ws, 'test_codock_toast', 40, 40);
+      const stmt3 = createBlock(ws, 'test_codock_toast', 40, 40);
+      onClick.getInput('DO').connection.connect(stmt1.previousConnection);
+      stmt1.nextConnection.connect(stmt2.previousConnection);
+      stmt2.nextConnection.connect(stmt3.previousConnection);
+
+      // Select front block of chain (stmt1)
+      selectedBlock = stmt1;
+      controller.handleEvent({ type: 'selected', isUiEvent: true, newElementId: stmt1.id });
+
+      const stmt4 = createBlock(ws, 'test_codock_toast', 40, 40);
+      const r1 = controller.handleEvent({
+        type: 'create',
+        recordUndo: true,
+        blockId: stmt4.id,
+        ids: [stmt4.id],
+      });
+      assert.equal(r1?.outcome, 'connected');
+      assert.equal(r1?.slotKind, 'next');
+      assert.equal(r1?.targetBlockId, stmt3.id);
+      assert.equal(stmt3.nextConnection.targetBlock(), stmt4);
+
+      // Select middle block of chain (stmt2)
+      selectedBlock = stmt2;
+      controller.handleEvent({ type: 'selected', isUiEvent: true, newElementId: stmt2.id });
+
+      const stmt5 = createBlock(ws, 'test_codock_toast', 40, 40);
+      const r2 = controller.handleEvent({
+        type: 'create',
+        recordUndo: true,
+        blockId: stmt5.id,
+        ids: [stmt5.id],
+      });
+      assert.equal(r2?.outcome, 'connected');
+      assert.equal(r2?.slotKind, 'next');
+      assert.equal(r2?.targetBlockId, stmt4.id);
+      assert.equal(stmt4.nextConnection.targetBlock(), stmt5);
+    } finally {
+      ws.dispose();
+    }
+  });
+
+  it('(c) preserves auto-connect target across toolbox_item_select followed by empty selected event', () => {
+    const ws = createWorkspace();
+    try {
+      let selectedBlock = null;
+      const controller = createClickAutoConnectController(ws, {
+        getSelectedBlock: () => selectedBlock,
+      });
+
+      const onClick = createBlock(ws, 'test_codock_on_click', 40, 40);
+      selectedBlock = onClick;
+      controller.handleEvent({ type: 'selected', isUiEvent: true, newElementId: onClick.id });
+
+      // Clicking a toolbox category emits toolbox_item_select followed by selected(none)
+      controller.handleEvent({ type: 'toolbox_item_select', isUiEvent: true });
+      selectedBlock = null;
+      controller.handleEvent({ type: 'selected', isUiEvent: true, newElementId: undefined });
+
+      assert.equal(controller.getLastTargetBlockId(), onClick.id);
+
+      const stmt = createBlock(ws, 'test_codock_toast', 40, 40);
+      const res = controller.handleEvent({
+        type: 'create',
+        recordUndo: true,
+        blockId: stmt.id,
+        ids: [stmt.id],
+      });
+      assert.equal(res?.outcome, 'connected');
+      assert.equal(res?.slotKind, 'statement-input');
+      assert.equal(onClick.getInput('DO').connection.targetBlock(), stmt);
+    } finally {
+      ws.dispose();
+    }
+  });
+
+  it('(d) clears auto-connect target and places in empty space when deselected outside toolbox', () => {
+    const ws = createWorkspace();
+    try {
+      let selectedBlock = null;
+      const controller = createClickAutoConnectController(ws, {
+        getSelectedBlock: () => selectedBlock,
+      });
+
+      const onClick = createBlock(ws, 'test_codock_on_click', 40, 40);
+      selectedBlock = onClick;
+      controller.handleEvent({ type: 'selected', isUiEvent: true, newElementId: onClick.id });
+
+      // Clicking empty workspace emits selected(none) without toolbox_item_select
+      selectedBlock = null;
+      controller.handleEvent({ type: 'selected', isUiEvent: true, newElementId: undefined });
+
+      assert.equal(controller.getLastTargetBlockId(), null);
+
+      const stmt = createBlock(ws, 'test_codock_toast', 40, 40);
+      const res = controller.handleEvent({
+        type: 'create',
+        recordUndo: true,
+        blockId: stmt.id,
+        ids: [stmt.id],
+      });
+      assert.equal(res?.outcome, 'placed');
+      assert.equal(res?.moved, true);
+      assert.equal(onClick.getInput('DO').connection.targetBlock(), null);
+      assert.equal(boxesOverlap(getBlockBoundingBox(onClick), getBlockBoundingBox(stmt), 0), false);
+    } finally {
+      ws.dispose();
+    }
+  });
 });

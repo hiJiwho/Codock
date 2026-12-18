@@ -70,7 +70,7 @@ export interface BlocklyEventLike {
   group?: string;
   blockId?: string;
   ids?: string[];
-  newElementId?: string;
+  newElementId?: string | null;
   isStart?: boolean;
 }
 
@@ -80,6 +80,7 @@ export interface CompatibleConnectionMatch {
   targetConnection: ConnectableConnection;
   newConnection: ConnectableConnection;
   slotKind: AutoConnectSlotKind;
+  targetBlock?: ConnectableBlock;
 }
 
 export type AutoConnectResult =
@@ -152,7 +153,7 @@ export function canConnectSafely(
  * Priority:
  * 1. If newBlock is a statement block (has previousConnection):
  *    a) Empty compatible statement inputs (e.g. DO) in inputList order
- *    b) Empty compatible nextConnection
+ *    b) Empty compatible nextConnection (walking down the nextConnection chain to its tail)
  * 2. If newBlock is a value block (has outputConnection):
  *    a) Empty compatible value inputs in inputList order
  */
@@ -179,16 +180,37 @@ export function findCompatibleTargetConnection(
           targetConnection: input.connection,
           newConnection: prevConn,
           slotKind: 'statement-input',
+          targetBlock,
         };
       }
     }
 
-    if (canConnectSafely(workspace, targetBlock.nextConnection, prevConn)) {
-      return {
-        targetConnection: targetBlock.nextConnection!,
-        newConnection: prevConn,
-        slotKind: 'next',
-      };
+    // Walk down the nextConnection chain to find the tail block with an available nextConnection.
+    const visited = new Set<string>();
+    let current: ConnectableBlock | null | undefined = targetBlock;
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id);
+      if (
+        current.id !== newBlock.id &&
+        !current.isDisposed?.() &&
+        !current.isShadow?.() &&
+        canConnectSafely(workspace, current.nextConnection, prevConn)
+      ) {
+        return {
+          targetConnection: current.nextConnection!,
+          newConnection: prevConn,
+          slotKind: 'next',
+          targetBlock: current,
+        };
+      }
+      if (!current.nextConnection || !current.nextConnection.isConnected()) {
+        break;
+      }
+      const nextBlock: ConnectableBlock | null | undefined = current.nextConnection.targetBlock?.();
+      if (!nextBlock || nextBlock.isDisposed?.() || nextBlock.isShadow?.()) {
+        break;
+      }
+      current = nextBlock;
     }
   }
 
@@ -204,6 +226,7 @@ export function findCompatibleTargetConnection(
           targetConnection: input.connection,
           newConnection: outConn,
           slotKind: 'value-input',
+          targetBlock,
         };
       }
     }
@@ -357,28 +380,38 @@ export function placeBlockInEmptySpace(
 }
 
 /**
- * Attempts to auto-connect newBlock to an empty compatible slot on targetBlock.
+ * Attempts to auto-connect newBlock to an empty compatible slot on targetBlock (or the first
+ * matching block in a prioritized candidate list).
  * Falls back to placing newBlock in a non-overlapping empty area if no slot is available.
  */
 export function tryAutoConnectOrPlace(
   workspace: AutoConnectWorkspace,
   newBlock: ConnectableBlock,
-  targetBlock: ConnectableBlock | null,
+  targetBlockOrCandidates: ConnectableBlock | ConnectableBlock[] | null,
   options: PlacementOptions = {}
 ): AutoConnectResult {
-  const match = findCompatibleTargetConnection(workspace, targetBlock, newBlock);
-  if (match && targetBlock) {
-    match.targetConnection.connect(match.newConnection);
-    const nextTargetBlockId = canAcceptFurtherConnections(newBlock)
-      ? newBlock.id
-      : targetBlock.id;
-    return {
-      outcome: 'connected',
-      slotKind: match.slotKind,
-      targetBlockId: targetBlock.id,
-      newBlockId: newBlock.id,
-      nextTargetBlockId,
-    };
+  const candidates = Array.isArray(targetBlockOrCandidates)
+    ? targetBlockOrCandidates
+    : targetBlockOrCandidates
+      ? [targetBlockOrCandidates]
+      : [];
+
+  for (const candidate of candidates) {
+    const match = findCompatibleTargetConnection(workspace, candidate, newBlock);
+    if (match) {
+      match.targetConnection.connect(match.newConnection);
+      const resolvedTarget = match.targetBlock ?? candidate;
+      const nextTargetBlockId = canAcceptFurtherConnections(newBlock)
+        ? newBlock.id
+        : resolvedTarget.id;
+      return {
+        outcome: 'connected',
+        slotKind: match.slotKind,
+        targetBlockId: resolvedTarget.id,
+        newBlockId: newBlock.id,
+        nextTargetBlockId,
+      };
+    }
   }
 
   const placed = placeBlockInEmptySpace(workspace, newBlock, options);
@@ -403,6 +436,7 @@ export function createClickAutoConnectController(
   let isLoading = false;
   let isDraggingEvent = false;
   let lastTargetBlockId: string | null = null;
+  let keepLastTargetOnDeselect = false;
 
   const isValidWorkspaceBlock = (
     block: ConnectableBlock | null | undefined
@@ -414,18 +448,49 @@ export function createClickAutoConnectController(
     return workspace.getBlockById(block.id) === block;
   };
 
-  const resolveTargetBlock = (excludeId: string): ConnectableBlock | null => {
+  const resolveTargetCandidates = (excludeId: string): ConnectableBlock[] => {
+    const candidates: ConnectableBlock[] = [];
+    const seen = new Set<string>([excludeId]);
+
+    const addCandidate = (block: ConnectableBlock | null | undefined) => {
+      if (!isValidWorkspaceBlock(block) || seen.has(block.id)) {
+        return;
+      }
+      seen.add(block.id);
+      candidates.push(block);
+    };
+
+    const addAncestors = (block: ConnectableBlock | null | undefined) => {
+      const visited = new Set<string>();
+      let current = block?.getParent?.();
+      while (current && !visited.has(current.id)) {
+        visited.add(current.id);
+        addCandidate(current);
+        current = current.getParent?.();
+      }
+    };
+
     const selected = options.getSelectedBlock?.();
     if (isValidWorkspaceBlock(selected) && selected.id !== excludeId) {
-      return selected;
+      addCandidate(selected);
     }
-    if (lastTargetBlockId && lastTargetBlockId !== excludeId) {
-      const prev = workspace.getBlockById(lastTargetBlockId);
-      if (isValidWorkspaceBlock(prev)) {
-        return prev;
-      }
+
+    const lastTarget =
+      lastTargetBlockId && lastTargetBlockId !== excludeId
+        ? workspace.getBlockById(lastTargetBlockId)
+        : null;
+    if (isValidWorkspaceBlock(lastTarget)) {
+      addCandidate(lastTarget);
     }
-    return null;
+
+    if (isValidWorkspaceBlock(selected) && selected.id !== excludeId) {
+      addAncestors(selected);
+    }
+    if (isValidWorkspaceBlock(lastTarget)) {
+      addAncestors(lastTarget);
+    }
+
+    return candidates;
   };
 
   const handleEvent = (ev: BlocklyEventLike): AutoConnectResult | null => {
@@ -439,12 +504,22 @@ export function createClickAutoConnectController(
       return null;
     }
 
+    if (ev.type === 'toolbox_item_select') {
+      keepLastTargetOnDeselect = true;
+      return null;
+    }
+
     if (ev.type === 'selected') {
       if (ev.newElementId) {
+        keepLastTargetOnDeselect = false;
         const selected = workspace.getBlockById(ev.newElementId);
         if (isValidWorkspaceBlock(selected)) {
           lastTargetBlockId = selected.id;
         }
+      } else if (keepLastTargetOnDeselect) {
+        keepLastTargetOnDeselect = false;
+      } else {
+        lastTargetBlockId = null;
       }
       return null;
     }
@@ -489,11 +564,12 @@ export function createClickAutoConnectController(
       return null;
     }
 
-    const targetBlock = resolveTargetBlock(newBlock.id);
+    keepLastTargetOnDeselect = false;
+    const targetCandidates = resolveTargetCandidates(newBlock.id);
     let result: AutoConnectResult | null = null;
 
     const execute = () => {
-      result = tryAutoConnectOrPlace(workspace, newBlock, targetBlock, {
+      result = tryAutoConnectOrPlace(workspace, newBlock, targetCandidates, {
         margin: options.margin,
       });
     };
@@ -507,8 +583,9 @@ export function createClickAutoConnectController(
     if (result) {
       const finalResult = result as AutoConnectResult;
       lastTargetBlockId = finalResult.nextTargetBlockId;
-      if (finalResult.nextTargetBlockId === newBlock.id) {
-        newBlock.select?.();
+      const nextTargetBlock = workspace.getBlockById(finalResult.nextTargetBlockId);
+      if (isValidWorkspaceBlock(nextTargetBlock)) {
+        nextTargetBlock.select?.();
       }
     }
 
@@ -525,6 +602,7 @@ export function createClickAutoConnectController(
     },
     setLastTargetBlockId(id: string | null) {
       lastTargetBlockId = id;
+      keepLastTargetOnDeselect = false;
     },
   };
 }
