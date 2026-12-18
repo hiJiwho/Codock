@@ -1,9 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import JSZip from 'jszip';
-import { buildWebBundleFiles } from '../../electron/exporters/irTranspiler';
-import { buildLiveFlutterDartPreview } from '../utils/liveTranspiler';
+import { buildLiveFlutterDartPreview, buildWebBundleFilesAsync } from '../utils/liveTranspiler';
 import { Copy, Download, FolderOpen, GitPullRequest, Globe, Layers, Monitor, X } from 'lucide-react';
-import { inferPermissionsFromCode, validateForStorePr } from '../../sdk/bdm-manifest';
+import {
+  buildBdmManifest,
+  getMissingRequiredBdmMeta,
+  serializeBdmManifest,
+  validateBdmManifest,
+  validateForStorePr,
+} from '../../sdk/bdm-manifest';
+import { buildBrowserWebBdmPackage } from '../../sdk/web-bdm-browser';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
 
 interface ExportModalProps {
@@ -26,21 +32,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
 
   const isFlutterTarget = project.meta.projectKind === 'bodock-flutter';
   const storeValidation = useMemo(() => {
-    const perms = inferPermissionsFromCode(`${project.tsCode}\n${project.dartCode}`);
+    const manifest = buildBdmManifest(project, {
+      kind: isFlutterTarget ? 'flutter' : 'web',
+    });
     return {
-      perms,
-      result: validateForStorePr({
-        schemaVersion: 3,
-        id: project.meta.id,
-        name: project.meta.name,
-        version: project.meta.version,
-        tier: isFlutterTarget ? 'second' : 'third',
-        kind: isFlutterTarget ? 'flutter' : 'web',
-        entry: isFlutterTarget ? 'module.evc' : 'index.html',
-        permissions: perms,
-      }),
+      perms: manifest.permissions,
+      result: validateForStorePr(manifest),
     };
-  }, [project.meta, project.tsCode, project.dartCode, isFlutterTarget]);
+  }, [project, isFlutterTarget]);
 
   const copyStorePrCmd = () => {
     const ext = isFlutterTarget ? 'flutter.BDM' : 'web.BDM';
@@ -87,39 +86,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
         setResults([res]);
         onNotify(res.message);
       } else {
-        const zip = new JSZip();
-        zip.file(
-          'manifest.json',
-          JSON.stringify(
-            {
-              schemaVersion: 3,
-              id: project.meta.id,
-              name: project.meta.name,
-              version: project.meta.version,
-              tier: 'third',
-              kind: 'web',
-              entry: 'index.html',
-            },
-            null,
-            2
-          )
-        );
-        const bundle = buildWebBundleFiles({
-          id: project.meta.id,
-          name: project.meta.name,
-          projectKind: 'bodock-web',
-          uiJson: project.uiJson,
-          tsCode: project.tsCode,
-        });
-        zip.file('index.html', project.customHtml?.trim() ? project.customHtml : bundle.html);
-        zip.file('styles.css', project.customCss?.trim() ? project.customCss : bundle.css);
-        zip.file('app.js', bundle.js);
-        zip.file('ui_ir.json', project.uiJson);
-        zip.file('app.ts', project.tsCode);
-        const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-        downloadBlob(blob, `${project.meta.id}.web.BDM`);
-        setResults([{ ok: true, target: 'web-bdm', message: `${project.meta.id}.web.BDM 다운로드 완료` }]);
+        const pkg = await buildBrowserWebBdmPackage(project);
+        if (!pkg.ok) {
+          setResults([{ ok: false, target: 'web-bdm', message: pkg.message }]);
+          onNotify(pkg.message);
+          return;
+        }
+        const blob = await pkg.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+        downloadBlob(blob, `${pkg.manifest.id}.web.BDM`);
+        const msg = `${pkg.manifest.id}.web.BDM 다운로드 완료 (${(blob.size / 1024).toFixed(1)} KB)`;
+        setResults([{ ok: true, target: 'web-bdm', message: msg, warnings: pkg.warnings }]);
+        onNotify(msg);
       }
+    } catch (e) {
+      setResults([{ ok: false, target: 'web-bdm', message: String(e) }]);
     } finally {
       setBusy(false);
     }
@@ -133,31 +113,35 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
         setResults([res]);
         onNotify(res.message);
       } else {
-        const zip = new JSZip();
-        zip.file(
-          'manifest.json',
-          JSON.stringify(
-            {
-              schemaVersion: 3,
-              id: project.meta.id,
-              name: project.meta.name,
-              version: project.meta.version,
-              tier: 'second',
-              kind: 'flutter',
-              entry: 'lib/main.dart',
-            },
-            null,
-            2
-          )
-        );
+        const missing = getMissingRequiredBdmMeta(project.meta);
+        if (missing.length > 0) {
+          const msg = `BDM 필수 메타데이터 누락: ${missing.join(', ')}`;
+          setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
+          onNotify(msg);
+          return;
+        }
         const generatedDart = project.dartCode?.trim()
           ? project.dartCode
           : buildLiveFlutterDartPreview(project.meta.name, project.uiJson);
+        const manifest = buildBdmManifest(project, {
+          kind: 'flutter',
+          extraCode: generatedDart,
+          entryOverride: 'lib/main.dart',
+        });
+        const errors = validateBdmManifest(manifest);
+        if (errors.length > 0) {
+          const msg = `매니페스트 오류: ${errors.join(' / ')}`;
+          setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
+          onNotify(msg);
+          return;
+        }
+        const zip = new JSZip();
+        zip.file('manifest.json', serializeBdmManifest(manifest));
         zip.file('ui_ir.json', project.uiJson);
         zip.file('lib/main.dart', generatedDart);
         const blob = await zip.generateAsync({ type: 'blob' });
-        downloadBlob(blob, `${project.meta.id}.flutter.BDM`);
-        setResults([{ ok: true, target: 'flutter-bdm', message: `${project.meta.id}.flutter.BDM 다운로드 완료` }]);
+        downloadBlob(blob, `${manifest.id}.flutter.BDM`);
+        setResults([{ ok: true, target: 'flutter-bdm', message: `${manifest.id}.flutter.BDM 다운로드 완료` }]);
       }
     } finally {
       setBusy(false);
@@ -219,7 +203,7 @@ jobs:
   const runWebDeployBundle = async () => {
     setBusy(true);
     try {
-      const bundle = buildWebBundleFiles({
+      const bundle = await buildWebBundleFilesAsync({
         id: project.meta.id,
         name: project.meta.name,
         projectKind: 'bodock-web',

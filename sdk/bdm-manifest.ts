@@ -347,7 +347,7 @@ export function inferPermissionsFromCode(code: string): string[] {
     perms.add('os');
   }
 
-  return Array.from(perms);
+  return Array.from(perms).sort();
 }
 
 /** Returns privileged API namespaces (codock.node.*, codock.net.*, codock.os.*) used by the code. */
@@ -357,4 +357,102 @@ export function detectPrivilegedApis(code: string): string[] {
   let m: RegExpExecArray | null;
   while ((m = re.exec(code)) !== null) found.add(m[0]);
   return Array.from(found);
+}
+
+export const DEFAULT_BDM_MODES: readonly BodockMode[] = ['classroom', 'teacher', 'student'];
+export const DEFAULT_MIN_KERNEL_VERSION = '0.8.0.0';
+
+export interface BdmManifestProjectInput {
+  meta: {
+    id: string;
+    name: string;
+    version: string;
+    author?: string;
+    description?: string;
+    category?: string;
+    widgetEnabled?: boolean;
+    defaultSpanX?: number;
+    defaultSpanY?: number;
+  };
+  widgetUiJson?: string;
+  tsCode: string;
+  dartCode?: string;
+}
+
+export interface BuildBdmManifestOptions {
+  kind?: 'web' | 'flutter';
+  extraCode?: string;
+  entryOverride?: string;
+  hasCustomWidget?: boolean;
+  modes?: BodockMode[];
+  minKernelVersion?: string;
+}
+
+export function getMissingRequiredBdmMeta(meta: BdmManifestProjectInput['meta']): string[] {
+  const missing: string[] = [];
+  if (!meta.id?.trim()) missing.push('id');
+  if (!meta.name?.trim()) missing.push('name');
+  if (!meta.version?.trim()) missing.push('version');
+  if (!meta.description?.trim()) missing.push('description');
+  if (!meta.author?.trim()) missing.push('author');
+  if (!meta.category?.trim()) missing.push('category');
+  return missing;
+}
+
+export function buildBdmManifest(
+  project: BdmManifestProjectInput,
+  options: BuildBdmManifestOptions = {}
+): BodockModuleManifest {
+  const kind: 'web' | 'flutter' = options.kind ?? 'web';
+  const tier: BodockTier = kind === 'flutter' ? 'second' : 'third';
+  const format: 'flutter.BDM' | 'web.BDM' = kind === 'flutter' ? 'flutter.BDM' : 'web.BDM';
+  const entry = options.entryOverride ?? (kind === 'flutter' ? 'module.evc' : 'index.html');
+  const author = (project.meta.author ?? '').trim();
+  const permissions = inferPermissionsFromCode(
+    kind === 'flutter'
+      ? `${project.tsCode ?? ''}\n${options.extraCode ?? project.dartCode ?? ''}`
+      : (project.tsCode ?? '')
+  );
+  const hasCustomWidget =
+    options.hasCustomWidget ?? Boolean(project.meta.widgetEnabled && project.widgetUiJson?.trim());
+
+  const manifest: BodockModuleManifest = {
+    schemaVersion: 3,
+    id: (project.meta.id ?? '').trim(),
+    name: (project.meta.name ?? '').trim(),
+    version: (project.meta.version ?? '').trim(),
+    tier,
+    format,
+    kind,
+    category: (project.meta.category ?? '').trim(),
+    description: (project.meta.description ?? '').trim(),
+    author,
+    developer: { name: author },
+    entry,
+    permissions,
+    modes: options.modes ? [...options.modes] : [...DEFAULT_BDM_MODES],
+    minKernelVersion: options.minKernelVersion ?? DEFAULT_MIN_KERNEL_VERSION,
+  };
+
+  if (project.meta.widgetEnabled) {
+    manifest.widget = {
+      id: 'default',
+      name: (project.meta.name ?? '').trim(),
+      enabled: true,
+      entry: kind === 'flutter' ? 'buildWidget' : hasCustomWidget ? 'widget.html' : 'index.html',
+      defaultSpanX: project.meta.defaultSpanX || 2,
+      defaultSpanY: project.meta.defaultSpanY || 2,
+      minSpanX: 1,
+      minSpanY: 1,
+      maxSpanX: 6,
+      maxSpanY: 6,
+      refreshSec: 300,
+    };
+  }
+
+  return manifest;
+}
+
+export function serializeBdmManifest(manifest: BodockModuleManifest): string {
+  return JSON.stringify(manifest, null, 2);
 }

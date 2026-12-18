@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "sourceMap": true
   },
-  "include": ["electron/**/*.ts", "sdk/bdm-manifest.ts"]
+  "include": ["electron/**/*.ts", "sdk/*.ts"]
 }
