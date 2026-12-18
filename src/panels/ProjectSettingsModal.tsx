@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { canConvertProjectKind, type ConversionProjectKind } from '../../sdk/conversion-rules';
 import type { CodockProjectMeta } from '../types/project';
 
 interface ProjectSettingsModalProps {
@@ -11,13 +12,34 @@ interface ProjectSettingsModalProps {
 const SEMVER4_RE = /^\d+\.\d+\.\d+\.\d+$/;
 const clampSpan = (v: number) => Math.max(1, Math.min(6, Math.round(v) || 1));
 
+const PROJECT_KIND_OPTIONS: Array<{ value: ConversionProjectKind; label: string }> = [
+  { value: 'bodock-web', label: 'Bo-dock Web 모듈 (bodock-web)' },
+  { value: 'electron-app', label: 'Electron 독립 앱 (electron-app)' },
+  { value: 'bodock-flutter', label: 'Flutter 앱 / BDM (bodock-flutter)' },
+];
+
 export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
   meta,
   onChange,
   onClose,
 }) => {
+  const [conversionError, setConversionError] = useState<string | null>(null);
+
   const patch = <K extends keyof CodockProjectMeta>(key: K, val: CodockProjectMeta[K]) => {
     onChange({ ...meta, [key]: val });
+  };
+
+  const handleProjectKindChange = (nextKind: ConversionProjectKind) => {
+    const check = canConvertProjectKind(meta.projectKind, nextKind);
+    if (!check.allowed) {
+      setConversionError(
+        check.reason ??
+          '웹 프로젝트는 Flutter 프로젝트로 전환할 수 없습니다. 처음부터 Flutter 프로젝트로 생성해 주세요.',
+      );
+      return;
+    }
+    setConversionError(null);
+    patch('projectKind', nextKind);
   };
 
   useEffect(() => {
@@ -31,6 +53,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
   const versionValid = SEMVER4_RE.test((meta.version || '').trim());
   const spanX = clampSpan(meta.defaultSpanX);
   const spanY = clampSpan(meta.defaultSpanY);
+  const currentProjectKind: ConversionProjectKind = meta.projectKind ?? 'bodock-web';
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -90,6 +113,33 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               placeholder="Developer"
             />
           </div>
+        </div>
+
+        <div className="field-group">
+          <span className="field-label">프로젝트 유형 (Project Kind)</span>
+          <select
+            className="field-select"
+            value={currentProjectKind}
+            onChange={(e) => handleProjectKindChange(e.target.value as ConversionProjectKind)}
+          >
+            {PROJECT_KIND_OPTIONS.map((opt) => {
+              const check = canConvertProjectKind(meta.projectKind, opt.value);
+              return (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                  {!check.allowed ? ' (전환 불가)' : ''}
+                </option>
+              );
+            })}
+          </select>
+          <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4 }}>
+            웹 ↔ Electron 전환 가능 · 웹 → Flutter 전환 차단 (Flutter는 새 프로젝트로 생성)
+          </div>
+          {conversionError && (
+            <div style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4, fontWeight: 600 }}>
+              ✕ {conversionError}
+            </div>
+          )}
         </div>
 
         <div className="field-group">

@@ -1,0 +1,2111 @@
+/**
+ * Pure TypeScript/Blockly logic -> Flutter StatefulWidget Dart codegen.
+ * 100% browser- and Node-safe: ZERO `typescript` import, ZERO Node-only imports.
+ */
+
+export interface CompiledFlutterLogic {
+  hasLogic: boolean;
+  hasRealHandlers: boolean;
+  extraImports: string[];
+  stateFieldsDart: string;
+  lifecycleDart: string;
+  helperMethodsDart: string;
+  userFunctionsDart: string;
+  handlersDart: string;
+}
+
+/* ============================================================================
+ * 1. Lexer
+ * ========================================================================== */
+
+type TokenKind =
+  | 'ident'
+  | 'number'
+  | 'string'
+  | 'template'
+  | 'op'
+  | 'punc'
+  | 'eof';
+
+interface TemplatePart {
+  type: 'text' | 'expr';
+  value: string;
+}
+
+interface Token {
+  kind: TokenKind;
+  value: string;
+  parts?: TemplatePart[];
+}
+
+const MULTI_OPS = new Set([
+  '===',
+  '!==',
+  '==',
+  '!=',
+  '<=',
+  '>=',
+  '&&',
+  '||',
+  '??',
+  '=>',
+  '++',
+  '--',
+  '+=',
+  '-=',
+  '*=',
+  '/=',
+  '%=',
+  '?.',
+]);
+
+const SINGLE_OPS = new Set(['+', '-', '*', '/', '%', '=', '<', '>', '!', '?', ':']);
+const PUNCS = new Set(['(', ')', '{', '}', '[', ']', ',', '.', ';']);
+
+function tokenize(src: string): Token[] {
+  const tokens: Token[] = [];
+  let i = 0;
+  const n = src.length;
+
+  while (i < n) {
+    const ch = src[i];
+
+    // Whitespace
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+
+    // Line comment
+    if (ch === '/' && src[i + 1] === '/') {
+      i += 2;
+      while (i < n && src[i] !== '\n') i++;
+      continue;
+    }
+
+    // Block comment
+    if (ch === '/' && src[i + 1] === '*') {
+      i += 2;
+      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i++;
+      i += 2;
+      continue;
+    }
+
+    // String literal ('...' or "...")
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      i++;
+      let out = '';
+      while (i < n && src[i] !== quote) {
+        if (src[i] === '\\' && i + 1 < n) {
+          const next = src[i + 1];
+          if (next === 'n') out += '\n';
+          else if (next === 'r') out += '\r';
+          else if (next === 't') out += '\t';
+          else if (next === 'u' && i + 5 < n) {
+            const hex = src.slice(i + 2, i + 6);
+            if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+              out += String.fromCharCode(parseInt(hex, 16));
+              i += 6;
+              continue;
+            }
+            out += 'u';
+          } else {
+            out += next;
+          }
+          i += 2;
+        } else {
+          out += src[i++];
+        }
+      }
+      if (i < n) i++; // closing quote
+      tokens.push({ kind: 'string', value: out });
+      continue;
+    }
+
+    // Template literal (`...`)
+    if (ch === '`') {
+      i++;
+      const parts: TemplatePart[] = [];
+      let textBuf = '';
+      while (i < n && src[i] !== '`') {
+        if (src[i] === '\\' && i + 1 < n) {
+          const next = src[i + 1];
+          if (next === 'n') textBuf += '\n';
+          else if (next === 'r') textBuf += '\r';
+          else if (next === 't') textBuf += '\t';
+          else textBuf += next;
+          i += 2;
+        } else if (src[i] === '$' && src[i + 1] === '{') {
+          if (textBuf.length > 0) {
+            parts.push({ type: 'text', value: textBuf });
+            textBuf = '';
+          }
+          i += 2;
+          let depth = 1;
+          let exprBuf = '';
+          while (i < n && depth > 0) {
+            const c = src[i];
+            if (c === "'" || c === '"' || c === '`') {
+              const q = c;
+              exprBuf += src[i++];
+              while (i < n && src[i] !== q) {
+                if (src[i] === '\\' && i + 1 < n) {
+                  exprBuf += src[i] + src[i + 1];
+                  i += 2;
+                } else {
+                  exprBuf += src[i++];
+                }
+              }
+              if (i < n) exprBuf += src[i++];
+              continue;
+            }
+            if (c === '{') depth++;
+            else if (c === '}') {
+              depth--;
+              if (depth === 0) {
+                i++;
+                break;
+              }
+            }
+            exprBuf += src[i++];
+          }
+          parts.push({ type: 'expr', value: exprBuf });
+        } else {
+          textBuf += src[i++];
+        }
+      }
+      if (textBuf.length > 0 || parts.length === 0) {
+        parts.push({ type: 'text', value: textBuf });
+      }
+      if (i < n) i++; // closing backtick
+      tokens.push({ kind: 'template', value: '', parts });
+      continue;
+    }
+
+    // Number literal
+    if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(src[i + 1] || ''))) {
+      let start = i;
+      if (ch === '0' && (src[i + 1] === 'x' || src[i + 1] === 'X')) {
+        i += 2;
+        while (i < n && /[0-9a-fA-F]/.test(src[i])) i++;
+      } else {
+        while (i < n && /[0-9]/.test(src[i])) i++;
+        if (src[i] === '.' && /[0-9]/.test(src[i + 1] || '')) {
+          i++;
+          while (i < n && /[0-9]/.test(src[i])) i++;
+        }
+      }
+      tokens.push({ kind: 'number', value: src.slice(start, i) });
+      continue;
+    }
+
+    // Identifier / keyword
+    if (/[a-zA-Z_$]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < n && /[a-zA-Z0-9_$]/.test(src[i])) i++;
+      tokens.push({ kind: 'ident', value: src.slice(start, i) });
+      continue;
+    }
+
+    // 3-char operator
+    const three = src.slice(i, i + 3);
+    if (MULTI_OPS.has(three)) {
+      tokens.push({ kind: 'op', value: three });
+      i += 3;
+      continue;
+    }
+
+    // 2-char operator
+    const two = src.slice(i, i + 2);
+    if (MULTI_OPS.has(two)) {
+      tokens.push({ kind: 'op', value: two });
+      i += 2;
+      continue;
+    }
+
+    if (SINGLE_OPS.has(ch)) {
+      tokens.push({ kind: 'op', value: ch });
+      i++;
+      continue;
+    }
+
+    if (PUNCS.has(ch)) {
+      tokens.push({ kind: 'punc', value: ch });
+      i++;
+      continue;
+    }
+
+    // Unknown char: skip safely
+    i++;
+  }
+
+  tokens.push({ kind: 'eof', value: '' });
+  return tokens;
+}
+
+/* ============================================================================
+ * 2. AST & Recursive-Descent Parser
+ * ========================================================================== */
+
+type Stmt =
+  | { type: 'VarDecl'; kind: 'let' | 'const' | 'var'; name: string; init: Expr | null }
+  | { type: 'FuncDecl'; name: string; params: string[]; isAsync: boolean; body: Stmt[] }
+  | { type: 'IfStmt'; test: Expr; consequent: Stmt[]; alternate: Stmt[] | null }
+  | { type: 'ForStmt'; init: Stmt | Expr | null; test: Expr | null; update: Expr | null; body: Stmt[] }
+  | { type: 'ForOfStmt'; varName: string; iterable: Expr; body: Stmt[] }
+  | { type: 'WhileStmt'; test: Expr; body: Stmt[] }
+  | { type: 'DoWhileStmt'; body: Stmt[]; test: Expr }
+  | { type: 'TryStmt'; tryBody: Stmt[]; catchParam: string | null; catchBody: Stmt[]; finallyBody: Stmt[] | null }
+  | { type: 'ReturnStmt'; argument: Expr | null }
+  | { type: 'BreakStmt' }
+  | { type: 'ContinueStmt' }
+  | { type: 'BlockStmt'; body: Stmt[] }
+  | { type: 'ExprStmt'; expr: Expr };
+
+type Expr =
+  | { type: 'Literal'; value: string | number | boolean | null }
+  | { type: 'Template'; parts: Array<{ type: 'text'; value: string } | { type: 'expr'; expr: Expr }> }
+  | { type: 'Identifier'; name: string }
+  | { type: 'ArrayExpr'; elements: Expr[] }
+  | { type: 'ObjectExpr'; properties: Array<{ key: string; value: Expr }> }
+  | { type: 'ArrowFunc'; params: string[]; isAsync: boolean; body: Stmt[] | Expr }
+  | { type: 'UnaryExpr'; op: string; arg: Expr }
+  | { type: 'UpdateExpr'; op: '++' | '--'; arg: Expr; prefix: boolean }
+  | { type: 'BinaryExpr'; op: string; left: Expr; right: Expr }
+  | { type: 'LogicalExpr'; op: '&&' | '||' | '??'; left: Expr; right: Expr }
+  | { type: 'AssignExpr'; op: string; left: Expr; right: Expr }
+  | { type: 'ConditionalExpr'; test: Expr; consequent: Expr; alternate: Expr }
+  | { type: 'AwaitExpr'; arg: Expr }
+  | { type: 'CallExpr'; callee: Expr; args: Expr[] }
+  | { type: 'MemberExpr'; object: Expr; property: string; computed: boolean; indexExpr?: Expr }
+  | { type: 'NewExpr'; callee: Expr; args: Expr[] };
+
+class Parser {
+  private pos = 0;
+
+  constructor(private readonly tokens: Token[]) {}
+
+  private peek(offset = 0): Token {
+    return this.tokens[this.pos + offset] || { kind: 'eof', value: '' };
+  }
+
+  private next(): Token {
+    const t = this.peek();
+    if (t.kind !== 'eof') this.pos++;
+    return t;
+  }
+
+  private is(kind: TokenKind, value?: string): boolean {
+    const t = this.peek();
+    if (t.kind !== kind) return false;
+    return value === undefined || t.value === value;
+  }
+
+  private match(kind: TokenKind, value?: string): boolean {
+    if (this.is(kind, value)) {
+      this.next();
+      return true;
+    }
+    return false;
+  }
+
+  private expect(kind: TokenKind, value?: string): Token {
+    if (this.is(kind, value)) return this.next();
+    return this.peek();
+  }
+
+  /** Skip TypeScript type annotations such as `: number`, `: string[]`, `: Promise<void>`, `: Record<string, unknown>` */
+  private skipTypeAnnotation(): void {
+    if (!this.match('op', ':')) return;
+    this.skipTypeExpr();
+  }
+
+  private skipTypeExpr(): void {
+    let angleDepth = 0;
+    let parenDepth = 0;
+    let braceDepth = 0;
+    let bracketDepth = 0;
+    while (!this.is('eof')) {
+      const t = this.peek();
+      if (angleDepth === 0 && parenDepth === 0 && braceDepth === 0 && bracketDepth === 0) {
+        if (
+          (t.kind === 'op' && (t.value === '=' || t.value === '=>')) ||
+          (t.kind === 'punc' && (t.value === ',' || t.value === ')' || t.value === ';' || t.value === '{' || t.value === '}'))
+        ) {
+          break;
+        }
+      }
+      if (t.kind === 'op' && t.value === '<') angleDepth++;
+      else if (t.kind === 'op' && t.value === '>' && angleDepth > 0) angleDepth--;
+      else if (t.kind === 'punc' && t.value === '(') parenDepth++;
+      else if (t.kind === 'punc' && t.value === ')' && parenDepth > 0) parenDepth--;
+      else if (t.kind === 'punc' && t.value === '{') braceDepth++;
+      else if (t.kind === 'punc' && t.value === '}' && braceDepth > 0) braceDepth--;
+      else if (t.kind === 'punc' && t.value === '[') bracketDepth++;
+      else if (t.kind === 'punc' && t.value === ']' && bracketDepth > 0) bracketDepth--;
+      this.next();
+    }
+  }
+
+  parseProgram(): Stmt[] {
+    const body: Stmt[] = [];
+    while (!this.is('eof')) {
+      if (this.match('punc', ';')) continue;
+      // Skip `import ...` or `export` keywords cleanly
+      if (this.is('ident', 'export')) {
+        this.next();
+        continue;
+      }
+      if (this.is('ident', 'import')) {
+        while (!this.is('eof') && !this.is('punc', ';')) this.next();
+        this.match('punc', ';');
+        continue;
+      }
+      const before = this.pos;
+      const stmts = this.parseStatementListItem();
+      body.push(...stmts);
+      if (this.pos === before) {
+        this.next(); // prevent infinite loop on unexpected token
+      }
+    }
+    return body;
+  }
+
+  private parseStatementListItem(): Stmt[] {
+    const t = this.peek();
+    if (t.kind === 'ident' && (t.value === 'let' || t.value === 'const' || t.value === 'var')) {
+      return this.parseVarDecl(true);
+    }
+    const stmt = this.parseStatement();
+    return stmt ? [stmt] : [];
+  }
+
+  private parseBlock(): Stmt[] {
+    if (this.match('punc', '{')) {
+      const body: Stmt[] = [];
+      while (!this.is('eof') && !this.is('punc', '}')) {
+        if (this.match('punc', ';')) continue;
+        const before = this.pos;
+        body.push(...this.parseStatementListItem());
+        if (this.pos === before) this.next();
+      }
+      this.match('punc', '}');
+      return body;
+    }
+    const single = this.parseStatementListItem();
+    return single;
+  }
+
+  private parseVarDecl(consumeSemi: boolean): Stmt[] {
+    const kind = this.next().value as 'let' | 'const' | 'var';
+    const decls: Stmt[] = [];
+    while (!this.is('eof')) {
+      const nameTok = this.expect('ident');
+      const name = nameTok.value || '_tmp';
+      this.skipTypeAnnotation();
+      let init: Expr | null = null;
+      if (this.match('op', '=')) {
+        init = this.parseExpression();
+      }
+      decls.push({ type: 'VarDecl', kind, name, init });
+      if (!this.match('punc', ',')) break;
+    }
+    if (consumeSemi) this.match('punc', ';');
+    return decls;
+  }
+
+  private parseParamList(): string[] {
+    const params: string[] = [];
+    this.expect('punc', '(');
+    while (!this.is('eof') && !this.is('punc', ')')) {
+      // Optional rest `...`
+      if (this.is('punc', '.')) {
+        while (this.match('punc', '.')) { /* skip */ }
+      }
+      if (this.is('ident')) {
+        params.push(this.next().value);
+        this.match('op', '?');
+        this.skipTypeAnnotation();
+        if (this.match('op', '=')) {
+          this.parseAssignment();
+        }
+      } else {
+        this.next();
+      }
+      if (!this.match('punc', ',')) break;
+    }
+    this.match('punc', ')');
+    this.skipTypeAnnotation();
+    return params;
+  }
+
+  private parseStatement(): Stmt | null {
+    const t = this.peek();
+
+    if (t.kind === 'punc' && t.value === '{') {
+      return { type: 'BlockStmt', body: this.parseBlock() };
+    }
+
+    if (t.kind === 'ident') {
+      if (t.value === 'async' && this.peek(1).kind === 'ident' && this.peek(1).value === 'function') {
+        this.next();
+        return this.parseFuncDecl(true);
+      }
+      if (t.value === 'function') {
+        return this.parseFuncDecl(false);
+      }
+      if (t.value === 'if') return this.parseIfStmt();
+      if (t.value === 'for') return this.parseForStmt();
+      if (t.value === 'while') return this.parseWhileStmt();
+      if (t.value === 'do') return this.parseDoWhileStmt();
+      if (t.value === 'try') return this.parseTryStmt();
+      if (t.value === 'return') {
+        this.next();
+        let argument: Expr | null = null;
+        if (!this.is('punc', ';') && !this.is('punc', '}') && !this.is('eof')) {
+          argument = this.parseExpression();
+        }
+        this.match('punc', ';');
+        return { type: 'ReturnStmt', argument };
+      }
+      if (t.value === 'break') {
+        this.next();
+        this.match('punc', ';');
+        return { type: 'BreakStmt' };
+      }
+      if (t.value === 'continue') {
+        this.next();
+        this.match('punc', ';');
+        return { type: 'ContinueStmt' };
+      }
+    }
+
+    const expr = this.parseExpression();
+    this.match('punc', ';');
+    return { type: 'ExprStmt', expr };
+  }
+
+  private parseFuncDecl(isAsync: boolean): Stmt {
+    this.expect('ident', 'function');
+    const name = this.is('ident') ? this.next().value : '_fn';
+    const params = this.parseParamList();
+    const body = this.parseBlock();
+    return { type: 'FuncDecl', name, params, isAsync, body };
+  }
+
+  private parseIfStmt(): Stmt {
+    this.expect('ident', 'if');
+    this.expect('punc', '(');
+    const test = this.parseExpression();
+    this.match('punc', ')');
+    const consequent = this.parseBlock();
+    let alternate: Stmt[] | null = null;
+    if (this.match('ident', 'else')) {
+      alternate = this.parseBlock();
+    }
+    return { type: 'IfStmt', test, consequent, alternate };
+  }
+
+  private parseForStmt(): Stmt {
+    this.expect('ident', 'for');
+    this.expect('punc', '(');
+
+    // Check for `for (const/let/var x of iterable)`
+    const savePos = this.pos;
+    if (
+      this.is('ident') &&
+      (this.peek().value === 'const' || this.peek().value === 'let' || this.peek().value === 'var') &&
+      this.peek(1).kind === 'ident'
+    ) {
+      this.next(); // kind
+      const varName = this.next().value;
+      this.skipTypeAnnotation();
+      if (this.match('ident', 'of')) {
+        const iterable = this.parseExpression();
+        this.match('punc', ')');
+        const body = this.parseBlock();
+        return { type: 'ForOfStmt', varName, iterable, body };
+      }
+      this.pos = savePos;
+    }
+
+    let init: Stmt | Expr | null = null;
+    if (!this.is('punc', ';')) {
+      if (
+        this.is('ident') &&
+        (this.peek().value === 'let' || this.peek().value === 'const' || this.peek().value === 'var')
+      ) {
+        const decls = this.parseVarDecl(false);
+        init = decls[0] || null;
+      } else {
+        init = this.parseExpression();
+      }
+    }
+    this.match('punc', ';');
+
+    let test: Expr | null = null;
+    if (!this.is('punc', ';')) {
+      test = this.parseExpression();
+    }
+    this.match('punc', ';');
+
+    let update: Expr | null = null;
+    if (!this.is('punc', ')')) {
+      update = this.parseExpression();
+    }
+    this.match('punc', ')');
+
+    const body = this.parseBlock();
+    return { type: 'ForStmt', init, test, update, body };
+  }
+
+  private parseWhileStmt(): Stmt {
+    this.expect('ident', 'while');
+    this.expect('punc', '(');
+    const test = this.parseExpression();
+    this.match('punc', ')');
+    const body = this.parseBlock();
+    return { type: 'WhileStmt', test, body };
+  }
+
+  private parseDoWhileStmt(): Stmt {
+    this.expect('ident', 'do');
+    const body = this.parseBlock();
+    this.expect('ident', 'while');
+    this.expect('punc', '(');
+    const test = this.parseExpression();
+    this.match('punc', ')');
+    this.match('punc', ';');
+    return { type: 'DoWhileStmt', body, test };
+  }
+
+  private parseTryStmt(): Stmt {
+    this.expect('ident', 'try');
+    const tryBody = this.parseBlock();
+    let catchParam: string | null = null;
+    let catchBody: Stmt[] = [];
+    let finallyBody: Stmt[] | null = null;
+
+    if (this.match('ident', 'catch')) {
+      if (this.match('punc', '(')) {
+        if (this.is('ident')) {
+          catchParam = this.next().value;
+          this.skipTypeAnnotation();
+        }
+        this.match('punc', ')');
+      }
+      catchBody = this.parseBlock();
+    }
+    if (this.match('ident', 'finally')) {
+      finallyBody = this.parseBlock();
+    }
+    return { type: 'TryStmt', tryBody, catchParam, catchBody, finallyBody };
+  }
+
+  /* --- Expressions --- */
+
+  parseExpression(): Expr {
+    return this.parseAssignment();
+  }
+
+  private parseAssignment(): Expr {
+    // Check for arrow function first: `async (...) =>` or `(...) =>` or `x =>`
+    const arrow = this.tryParseArrowFunction();
+    if (arrow) return arrow;
+
+    const left = this.parseConditional();
+    const t = this.peek();
+    if (
+      t.kind === 'op' &&
+      (t.value === '=' || t.value === '+=' || t.value === '-=' || t.value === '*=' || t.value === '/=' || t.value === '%=')
+    ) {
+      this.next();
+      const right = this.parseAssignment();
+      return { type: 'AssignExpr', op: t.value, left, right };
+    }
+    return left;
+  }
+
+  private tryParseArrowFunction(): Expr | null {
+    const save = this.pos;
+    let isAsync = false;
+    if (this.is('ident', 'async')) {
+      isAsync = true;
+      this.next();
+    }
+
+    // Single param without parens: `x => ...`
+    if (this.is('ident') && this.peek(1).kind === 'op' && this.peek(1).value === '=>') {
+      const param = this.next().value;
+      this.next(); // =>
+      const body = this.is('punc', '{') ? this.parseBlock() : this.parseAssignment();
+      return { type: 'ArrowFunc', params: [param], isAsync, body };
+    }
+
+    // Parenthesized params: `(a, b): Promise<void> => ...`
+    if (this.is('punc', '(')) {
+      let depth = 0;
+      let j = this.pos;
+      let matched = false;
+      while (j < this.tokens.length) {
+        const tk = this.tokens[j];
+        if (tk.kind === 'punc' && tk.value === '(') depth++;
+        else if (tk.kind === 'punc' && tk.value === ')') {
+          depth--;
+          if (depth === 0) {
+            j++;
+            break;
+          }
+        }
+        j++;
+      }
+      // Optional return type annotation before `=>`
+      if (j < this.tokens.length && this.tokens[j].kind === 'op' && this.tokens[j].value === ':') {
+        let aDepth = 0;
+        j++;
+        while (j < this.tokens.length) {
+          const tk = this.tokens[j];
+          if (aDepth === 0 && tk.kind === 'op' && tk.value === '=>') {
+            matched = true;
+            break;
+          }
+          if (aDepth === 0 && tk.kind === 'punc' && (tk.value === ';' || tk.value === '{' || tk.value === ')')) {
+            break;
+          }
+          if (tk.kind === 'op' && tk.value === '<') aDepth++;
+          else if (tk.kind === 'op' && tk.value === '>' && aDepth > 0) aDepth--;
+          j++;
+        }
+      } else if (j < this.tokens.length && this.tokens[j].kind === 'op' && this.tokens[j].value === '=>') {
+        matched = true;
+      }
+
+      if (matched) {
+        const params = this.parseParamList();
+        if (this.match('op', '=>')) {
+          const body = this.is('punc', '{') ? this.parseBlock() : this.parseAssignment();
+          return { type: 'ArrowFunc', params, isAsync, body };
+        }
+      }
+    }
+
+    this.pos = save;
+    return null;
+  }
+
+  private parseConditional(): Expr {
+    const test = this.parseNullish();
+    if (this.match('op', '?')) {
+      const consequent = this.parseAssignment();
+      this.expect('op', ':');
+      const alternate = this.parseAssignment();
+      return { type: 'ConditionalExpr', test, consequent, alternate };
+    }
+    return test;
+  }
+
+  private parseNullish(): Expr {
+    let left = this.parseLogicalOr();
+    while (this.match('op', '??')) {
+      const right = this.parseLogicalOr();
+      left = { type: 'LogicalExpr', op: '??', left, right };
+    }
+    return left;
+  }
+
+  private parseLogicalOr(): Expr {
+    let left = this.parseLogicalAnd();
+    while (this.match('op', '||')) {
+      const right = this.parseLogicalAnd();
+      left = { type: 'LogicalExpr', op: '||', left, right };
+    }
+    return left;
+  }
+
+  private parseLogicalAnd(): Expr {
+    let left = this.parseEquality();
+    while (this.match('op', '&&')) {
+      const right = this.parseEquality();
+      left = { type: 'LogicalExpr', op: '&&', left, right };
+    }
+    return left;
+  }
+
+  private parseEquality(): Expr {
+    let left = this.parseRelational();
+    while (
+      this.is('op', '===') ||
+      this.is('op', '!==') ||
+      this.is('op', '==') ||
+      this.is('op', '!=')
+    ) {
+      const op = this.next().value;
+      const right = this.parseRelational();
+      left = { type: 'BinaryExpr', op, left, right };
+    }
+    return left;
+  }
+
+  private parseRelational(): Expr {
+    let left = this.parseAdditive();
+    while (
+      this.is('op', '<') ||
+      this.is('op', '<=') ||
+      this.is('op', '>') ||
+      this.is('op', '>=')
+    ) {
+      const op = this.next().value;
+      const right = this.parseAdditive();
+      left = { type: 'BinaryExpr', op, left, right };
+    }
+    return left;
+  }
+
+  private parseAdditive(): Expr {
+    let left = this.parseMultiplicative();
+    while (this.is('op', '+') || this.is('op', '-')) {
+      const op = this.next().value;
+      const right = this.parseMultiplicative();
+      left = { type: 'BinaryExpr', op, left, right };
+    }
+    return left;
+  }
+
+  private parseMultiplicative(): Expr {
+    let left = this.parseUnary();
+    while (this.is('op', '*') || this.is('op', '/') || this.is('op', '%')) {
+      const op = this.next().value;
+      const right = this.parseUnary();
+      left = { type: 'BinaryExpr', op, left, right };
+    }
+    return left;
+  }
+
+  private parseUnary(): Expr {
+    if (this.match('ident', 'await')) {
+      return { type: 'AwaitExpr', arg: this.parseUnary() };
+    }
+    if (this.match('ident', 'typeof')) {
+      return { type: 'UnaryExpr', op: 'typeof', arg: this.parseUnary() };
+    }
+    if (this.is('op', '++') || this.is('op', '--')) {
+      const op = this.next().value as '++' | '--';
+      return { type: 'UpdateExpr', op, arg: this.parseUnary(), prefix: true };
+    }
+    if (this.is('op', '!') || this.is('op', '-') || this.is('op', '+')) {
+      const op = this.next().value;
+      return { type: 'UnaryExpr', op, arg: this.parseUnary() };
+    }
+    if (this.match('ident', 'new')) {
+      const callee = this.parsePrimary();
+      let args: Expr[] = [];
+      if (this.is('punc', '(')) {
+        args = this.parseCallArgs();
+      }
+      return { type: 'NewExpr', callee, args };
+    }
+    return this.parsePostfix();
+  }
+
+  private parsePostfix(): Expr {
+    let expr = this.parsePrimary();
+    while (true) {
+      if (this.match('punc', '.') || this.match('op', '?.')) {
+        const prop = this.is('ident') ? this.next().value : '';
+        expr = { type: 'MemberExpr', object: expr, property: prop, computed: false };
+      } else if (this.match('punc', '[')) {
+        const indexExpr = this.parseExpression();
+        this.match('punc', ']');
+        expr = { type: 'MemberExpr', object: expr, property: '', computed: true, indexExpr };
+      } else if (this.is('punc', '(')) {
+        const args = this.parseCallArgs();
+        expr = { type: 'CallExpr', callee: expr, args };
+      } else if (this.is('op', '++') || this.is('op', '--')) {
+        const op = this.next().value as '++' | '--';
+        expr = { type: 'UpdateExpr', op, arg: expr, prefix: false };
+      } else if (this.is('ident', 'as')) {
+        this.next();
+        this.skipTypeExpr();
+      } else {
+        break;
+      }
+    }
+    return expr;
+  }
+
+  private parseCallArgs(): Expr[] {
+    const args: Expr[] = [];
+    this.expect('punc', '(');
+    while (!this.is('eof') && !this.is('punc', ')')) {
+      args.push(this.parseExpression());
+      if (!this.match('punc', ',')) break;
+    }
+    this.match('punc', ')');
+    return args;
+  }
+
+  private parsePrimary(): Expr {
+    const t = this.peek();
+
+    if (t.kind === 'number') {
+      this.next();
+      return { type: 'Literal', value: Number(t.value) };
+    }
+    if (t.kind === 'string') {
+      this.next();
+      return { type: 'Literal', value: t.value };
+    }
+    if (t.kind === 'template') {
+      this.next();
+      const parts = (t.parts || []).map((part) => {
+        if (part.type === 'text') {
+          return { type: 'text' as const, value: part.value };
+        }
+        const subParser = new Parser(tokenize(part.value));
+        return { type: 'expr' as const, expr: subParser.parseExpression() };
+      });
+      return { type: 'Template', parts };
+    }
+    if (t.kind === 'ident') {
+      if (t.value === 'true') {
+        this.next();
+        return { type: 'Literal', value: true };
+      }
+      if (t.value === 'false') {
+        this.next();
+        return { type: 'Literal', value: false };
+      }
+      if (t.value === 'null' || t.value === 'undefined') {
+        this.next();
+        return { type: 'Literal', value: null };
+      }
+      if (t.value === 'function' || (t.value === 'async' && this.peek(1).value === 'function')) {
+        let isAsync = false;
+        if (t.value === 'async') {
+          isAsync = true;
+          this.next();
+        }
+        this.expect('ident', 'function');
+        if (this.is('ident')) this.next(); // optional function name
+        const params = this.parseParamList();
+        const body = this.parseBlock();
+        return { type: 'ArrowFunc', params, isAsync, body };
+      }
+      this.next();
+      return { type: 'Identifier', name: t.value };
+    }
+
+    if (this.match('punc', '(')) {
+      const inner = this.parseExpression();
+      this.match('punc', ')');
+      return inner;
+    }
+
+    if (this.match('punc', '[')) {
+      const elements: Expr[] = [];
+      while (!this.is('eof') && !this.is('punc', ']')) {
+        elements.push(this.parseExpression());
+        if (!this.match('punc', ',')) break;
+      }
+      this.match('punc', ']');
+      return { type: 'ArrayExpr', elements };
+    }
+
+    if (this.match('punc', '{')) {
+      const properties: Array<{ key: string; value: Expr }> = [];
+      while (!this.is('eof') && !this.is('punc', '}')) {
+        let key = '';
+        if (this.is('ident') || this.is('string') || this.is('number')) {
+          key = this.next().value;
+        } else {
+          this.next();
+          continue;
+        }
+        let value: Expr;
+        if (this.match('op', ':')) {
+          value = this.parseExpression();
+        } else {
+          // shorthand `{ x }`
+          value = { type: 'Identifier', name: key };
+        }
+        properties.push({ key, value });
+        if (!this.match('punc', ',')) break;
+      }
+      this.match('punc', '}');
+      return { type: 'ObjectExpr', properties };
+    }
+
+    this.next();
+    return { type: 'Literal', value: null };
+  }
+}
+
+/* ============================================================================
+ * 3. Analyzer & Dart Emitter
+ * ========================================================================== */
+
+const DART_RESERVED = new Set([
+  'abstract', 'as', 'assert', 'async', 'await', 'base', 'break', 'case', 'catch',
+  'class', 'const', 'continue', 'covariant', 'default', 'deferred', 'do', 'dynamic',
+  'else', 'enum', 'export', 'extends', 'extension', 'external', 'factory', 'false',
+  'final', 'finally', 'for', 'Function', 'get', 'hide', 'if', 'implements', 'import',
+  'in', 'interface', 'is', 'late', 'library', 'mixin', 'new', 'null', 'of', 'on',
+  'operator', 'part', 'required', 'rethrow', 'return', 'sealed', 'set', 'show',
+  'static', 'super', 'switch', 'sync', 'this', 'throw', 'true', 'try', 'typedef',
+  'var', 'void', 'when', 'while', 'with', 'yield',
+  // Flutter State member names to avoid shadowing
+  'context', 'widget', 'mounted', 'setState', 'build', 'initState', 'dispose',
+]);
+
+function safeDartIdent(name: string): string {
+  if (!name) return '_v';
+  if (DART_RESERVED.has(name)) return `_v_${name}`;
+  return name;
+}
+
+function escapeDartStr(s: string): string {
+  return s
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\$/g, '\\$')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\t/g, '\\t');
+}
+
+function safeMethodSuffix(id: string): string {
+  const clean = id.replace(/[^a-zA-Z0-9_]/g, '_');
+  return clean || 'comp';
+}
+
+function getMemberChain(expr: Expr): string[] | null {
+  if (expr.type === 'Identifier') return [expr.name];
+  if (expr.type === 'MemberExpr' && !expr.computed) {
+    const base = getMemberChain(expr.object);
+    if (base) return [...base, expr.property];
+  }
+  return null;
+}
+
+function containsAwaitInExpr(expr: Expr | null | undefined): boolean {
+  if (!expr) return false;
+  switch (expr.type) {
+    case 'AwaitExpr':
+      return true;
+    case 'Template':
+      return expr.parts.some((p) => p.type === 'expr' && containsAwaitInExpr(p.expr));
+    case 'ArrayExpr':
+      return expr.elements.some((e) => containsAwaitInExpr(e));
+    case 'ObjectExpr':
+      return expr.properties.some((p) => containsAwaitInExpr(p.value));
+    case 'UnaryExpr':
+    case 'UpdateExpr':
+      return containsAwaitInExpr(expr.arg);
+    case 'BinaryExpr':
+    case 'LogicalExpr':
+    case 'AssignExpr':
+      return containsAwaitInExpr(expr.left) || containsAwaitInExpr(expr.right);
+    case 'ConditionalExpr':
+      return (
+        containsAwaitInExpr(expr.test) ||
+        containsAwaitInExpr(expr.consequent) ||
+        containsAwaitInExpr(expr.alternate)
+      );
+    case 'CallExpr':
+    case 'NewExpr':
+      return (
+        containsAwaitInExpr(expr.callee) ||
+        expr.args.some((a) => containsAwaitInExpr(a))
+      );
+    case 'MemberExpr':
+      return containsAwaitInExpr(expr.object) || containsAwaitInExpr(expr.indexExpr);
+    case 'ArrowFunc':
+      return false; // inner arrow has its own async scope
+    default:
+      return false;
+  }
+}
+
+function containsAwaitInStmts(stmts: Stmt[] | null | undefined): boolean {
+  if (!stmts) return false;
+  for (const s of stmts) {
+    switch (s.type) {
+      case 'VarDecl':
+        if (containsAwaitInExpr(s.init)) return true;
+        break;
+      case 'ExprStmt':
+        if (containsAwaitInExpr(s.expr)) return true;
+        break;
+      case 'ReturnStmt':
+        if (containsAwaitInExpr(s.argument)) return true;
+        break;
+      case 'IfStmt':
+        if (
+          containsAwaitInExpr(s.test) ||
+          containsAwaitInStmts(s.consequent) ||
+          containsAwaitInStmts(s.alternate)
+        ) {
+          return true;
+        }
+        break;
+      case 'ForStmt':
+        if (
+          (s.init && 'type' in s.init && s.init.type === 'VarDecl'
+            ? containsAwaitInExpr(s.init.init)
+            : containsAwaitInExpr(s.init as Expr | null)) ||
+          containsAwaitInExpr(s.test) ||
+          containsAwaitInExpr(s.update) ||
+          containsAwaitInStmts(s.body)
+        ) {
+          return true;
+        }
+        break;
+      case 'ForOfStmt':
+        if (containsAwaitInExpr(s.iterable) || containsAwaitInStmts(s.body)) return true;
+        break;
+      case 'WhileStmt':
+      case 'DoWhileStmt':
+        if (containsAwaitInExpr(s.test) || containsAwaitInStmts(s.body)) return true;
+        break;
+      case 'TryStmt':
+        if (
+          containsAwaitInStmts(s.tryBody) ||
+          containsAwaitInStmts(s.catchBody) ||
+          containsAwaitInStmts(s.finallyBody)
+        ) {
+          return true;
+        }
+        break;
+      case 'BlockStmt':
+        if (containsAwaitInStmts(s.body)) return true;
+        break;
+      default:
+        break;
+    }
+  }
+  return false;
+}
+
+function isBooleanExpr(expr: Expr): boolean {
+  if (expr.type === 'Literal' && typeof expr.value === 'boolean') return true;
+  if (expr.type === 'UnaryExpr' && expr.op === '!') return true;
+  if (
+    expr.type === 'BinaryExpr' &&
+    ['===', '!==', '==', '!=', '<', '<=', '>', '>='].includes(expr.op)
+  ) {
+    return true;
+  }
+  if (expr.type === 'LogicalExpr' && (expr.op === '&&' || expr.op === '||')) {
+    return isBooleanExpr(expr.left) && isBooleanExpr(expr.right);
+  }
+  return false;
+}
+
+function isNumericLiteral(expr: Expr): boolean {
+  if (expr.type === 'Literal' && typeof expr.value === 'number') return true;
+  if (expr.type === 'UnaryExpr' && expr.op === '-' && isNumericLiteral(expr.arg)) return true;
+  return false;
+}
+
+interface EmitFlags {
+  usesMath: boolean;
+  usesAsyncTimer: boolean;
+  usesToText: boolean;
+  usesToNum: boolean;
+  usesIsTruthy: boolean;
+  usesAdd: boolean;
+  usesSetText: boolean;
+  usesGetText: boolean;
+  usesSetVisible: boolean;
+  usesSetValue: boolean;
+  usesGetValue: boolean;
+  usesSetProgress: boolean;
+  usesToast: boolean;
+  usesKv: boolean;
+  usesNeis: boolean;
+  usesSysApi: boolean;
+  usesNow: boolean;
+  usesBodockSyncDirect: boolean;
+}
+
+class DartEmitter {
+  readonly flags: EmitFlags = {
+    usesMath: false,
+    usesAsyncTimer: false,
+    usesToText: false,
+    usesToNum: false,
+    usesIsTruthy: false,
+    usesAdd: false,
+    usesSetText: false,
+    usesGetText: false,
+    usesSetVisible: false,
+    usesSetValue: false,
+    usesGetValue: false,
+    usesSetProgress: false,
+    usesToast: false,
+    usesKv: false,
+    usesNeis: false,
+    usesSysApi: false,
+    usesNow: false,
+    usesBodockSyncDirect: false,
+  };
+
+  emitBoolCondition(expr: Expr): string {
+    if (isBooleanExpr(expr)) {
+      return this.emitExpr(expr);
+    }
+    this.flags.usesIsTruthy = true;
+    return `_isTruthy(${this.emitExpr(expr)})`;
+  }
+
+  emitStmts(stmts: Stmt[], indent: number): string {
+    return stmts
+      .map((s) => this.emitStmt(s, indent))
+      .filter((s) => s.length > 0)
+      .join('\n');
+  }
+
+  emitStmt(stmt: Stmt, indent: number): string {
+    const pad = ' '.repeat(indent);
+    switch (stmt.type) {
+      case 'VarDecl': {
+        const dartName = safeDartIdent(stmt.name);
+        if (stmt.init) {
+          return `${pad}dynamic ${dartName} = ${this.emitExpr(stmt.init)};`;
+        }
+        return `${pad}dynamic ${dartName};`;
+      }
+      case 'FuncDecl': {
+        const dartName = safeDartIdent(stmt.name);
+        const params = stmt.params.map((p) => `dynamic ${safeDartIdent(p)}`).join(', ');
+        const needAsync = stmt.isAsync || containsAwaitInStmts(stmt.body);
+        const ret = needAsync ? 'Future<dynamic>' : 'dynamic';
+        const asyncKw = needAsync ? ' async' : '';
+        const body = this.emitStmts(stmt.body, indent + 2);
+        return `${pad}${ret} ${dartName}(${params})${asyncKw} {\n${body}\n${pad}}`;
+      }
+      case 'IfStmt': {
+        const cond = this.emitBoolCondition(stmt.test);
+        const cons = this.emitStmts(stmt.consequent, indent + 2);
+        let out = `${pad}if (${cond}) {\n${cons}\n${pad}}`;
+        if (stmt.alternate && stmt.alternate.length > 0) {
+          if (stmt.alternate.length === 1 && stmt.alternate[0].type === 'IfStmt') {
+            const elseIfStr = this.emitStmt(stmt.alternate[0], indent).trimStart();
+            out += ` else ${elseIfStr}`;
+          } else {
+            const alt = this.emitStmts(stmt.alternate, indent + 2);
+            out += ` else {\n${alt}\n${pad}}`;
+          }
+        }
+        return out;
+      }
+      case 'ForStmt': {
+        let initStr = '';
+        if (stmt.init) {
+          if ('type' in stmt.init && stmt.init.type === 'VarDecl') {
+            const vName = safeDartIdent(stmt.init.name);
+            const isIntInit =
+              stmt.init.init &&
+              stmt.init.init.type === 'Literal' &&
+              typeof stmt.init.init.value === 'number' &&
+              Number.isInteger(stmt.init.init.value);
+            const initVal = stmt.init.init ? this.emitExpr(stmt.init.init) : '0';
+            initStr = `${isIntInit ? 'var' : 'dynamic'} ${vName} = ${initVal}`;
+          } else {
+            initStr = this.emitExpr(stmt.init as Expr);
+          }
+        }
+        const testStr = stmt.test ? this.emitBoolCondition(stmt.test) : '';
+        const updateStr = stmt.update ? this.emitExpr(stmt.update) : '';
+        const body = this.emitStmts(stmt.body, indent + 2);
+        return `${pad}for (${initStr}; ${testStr}; ${updateStr}) {\n${body}\n${pad}}`;
+      }
+      case 'ForOfStmt': {
+        const vName = safeDartIdent(stmt.varName);
+        const iter = this.emitExpr(stmt.iterable);
+        const body = this.emitStmts(stmt.body, indent + 2);
+        return `${pad}for (final ${vName} in (${iter} as Iterable)) {\n${body}\n${pad}}`;
+      }
+      case 'WhileStmt': {
+        const cond = this.emitBoolCondition(stmt.test);
+        const body = this.emitStmts(stmt.body, indent + 2);
+        return `${pad}while (${cond}) {\n${body}\n${pad}}`;
+      }
+      case 'DoWhileStmt': {
+        const cond = this.emitBoolCondition(stmt.test);
+        const body = this.emitStmts(stmt.body, indent + 2);
+        return `${pad}do {\n${body}\n${pad}} while (${cond});`;
+      }
+      case 'TryStmt': {
+        const tryBody = this.emitStmts(stmt.tryBody, indent + 2);
+        const catchVar = safeDartIdent(stmt.catchParam || '_err');
+        const catchBody = this.emitStmts(stmt.catchBody, indent + 2);
+        let out = `${pad}try {\n${tryBody}\n${pad}} catch (${catchVar}) {\n${catchBody}\n${pad}}`;
+        if (stmt.finallyBody) {
+          const finBody = this.emitStmts(stmt.finallyBody, indent + 2);
+          out += ` finally {\n${finBody}\n${pad}}`;
+        }
+        return out;
+      }
+      case 'ReturnStmt':
+        return stmt.argument
+          ? `${pad}return ${this.emitExpr(stmt.argument)};`
+          : `${pad}return;`;
+      case 'BreakStmt':
+        return `${pad}break;`;
+      case 'ContinueStmt':
+        return `${pad}continue;`;
+      case 'BlockStmt':
+        return `${pad}{\n${this.emitStmts(stmt.body, indent + 2)}\n${pad}}`;
+      case 'ExprStmt':
+        return `${pad}${this.emitExpr(stmt.expr)};`;
+    }
+  }
+
+  emitExpr(expr: Expr): string {
+    switch (expr.type) {
+      case 'Literal': {
+        if (expr.value === null) return 'null';
+        if (typeof expr.value === 'boolean') return expr.value ? 'true' : 'false';
+        if (typeof expr.value === 'number') return String(expr.value);
+        return `'${escapeDartStr(expr.value)}'`;
+      }
+      case 'Template': {
+        this.flags.usesToText = true;
+        const segments = expr.parts.map((p) => {
+          if (p.type === 'text') return escapeDartStr(p.value);
+          return `\${_toText(${this.emitExpr(p.expr)})}`;
+        });
+        return `'${segments.join('')}'`;
+      }
+      case 'Identifier':
+        return safeDartIdent(expr.name);
+      case 'ArrayExpr':
+        return `<dynamic>[${expr.elements.map((e) => this.emitExpr(e)).join(', ')}]`;
+      case 'ObjectExpr': {
+        const entries = expr.properties
+          .map((p) => `'${escapeDartStr(p.key)}': ${this.emitExpr(p.value)}`)
+          .join(', ');
+        return `<String, dynamic>{${entries}}`;
+      }
+      case 'ArrowFunc': {
+        const params = expr.params.map((p) => `dynamic ${safeDartIdent(p)}`).join(', ');
+        if (Array.isArray(expr.body)) {
+          const needAsync = expr.isAsync || containsAwaitInStmts(expr.body);
+          const asyncKw = needAsync ? ' async' : '';
+          return `(${params})${asyncKw} {\n${this.emitStmts(expr.body, 6)}\n    }`;
+        }
+        const needAsync = expr.isAsync || containsAwaitInExpr(expr.body);
+        const asyncKw = needAsync ? ' async' : '';
+        return `(${params})${asyncKw} => ${this.emitExpr(expr.body)}`;
+      }
+      case 'UnaryExpr': {
+        if (expr.op === '!') {
+          if (isBooleanExpr(expr.arg)) return `!(${this.emitExpr(expr.arg)})`;
+          this.flags.usesIsTruthy = true;
+          return `!_isTruthy(${this.emitExpr(expr.arg)})`;
+        }
+        if (expr.op === '-') return `(-${this.emitExpr(expr.arg)})`;
+        if (expr.op === '+') {
+          this.flags.usesToNum = true;
+          return `_toNum(${this.emitExpr(expr.arg)})`;
+        }
+        if (expr.op === 'typeof') {
+          return `${this.emitExpr(expr.arg)}.runtimeType.toString()`;
+        }
+        return `${expr.op}(${this.emitExpr(expr.arg)})`;
+      }
+      case 'UpdateExpr': {
+        const target = this.emitExpr(expr.arg);
+        return expr.prefix ? `${expr.op}${target}` : `${target}${expr.op}`;
+      }
+      case 'BinaryExpr': {
+        const l = this.emitExpr(expr.left);
+        const r = this.emitExpr(expr.right);
+        if (expr.op === '===') return `(${l} == ${r})`;
+        if (expr.op === '!==') return `(${l} != ${r})`;
+        if (expr.op === '+') {
+          if (isNumericLiteral(expr.left) && isNumericLiteral(expr.right)) {
+            return `(${l} + ${r})`;
+          }
+          this.flags.usesAdd = true;
+          this.flags.usesToText = true;
+          return `_add(${l}, ${r})`;
+        }
+        if (expr.op === '-' || expr.op === '*' || expr.op === '/' || expr.op === '%') {
+          return `(${l} ${expr.op} ${r})`;
+        }
+        return `(${l} ${expr.op} ${r})`;
+      }
+      case 'LogicalExpr': {
+        if (expr.op === '??') {
+          return `(${this.emitExpr(expr.left)} ?? ${this.emitExpr(expr.right)})`;
+        }
+        return `(${this.emitBoolCondition(expr.left)} ${expr.op} ${this.emitBoolCondition(expr.right)})`;
+      }
+      case 'AssignExpr': {
+        const l = this.emitExpr(expr.left);
+        const r = this.emitExpr(expr.right);
+        if (expr.op === '+=') {
+          this.flags.usesAdd = true;
+          this.flags.usesToText = true;
+          return `${l} = _add(${l}, ${r})`;
+        }
+        return `${l} ${expr.op} ${r}`;
+      }
+      case 'ConditionalExpr':
+        return `(${this.emitBoolCondition(expr.test)} ? ${this.emitExpr(expr.consequent)} : ${this.emitExpr(expr.alternate)})`;
+      case 'AwaitExpr':
+        return `(await ${this.emitExpr(expr.arg)})`;
+      case 'MemberExpr': {
+        if (expr.computed && expr.indexExpr) {
+          const obj = this.emitExpr(expr.object);
+          const idx = this.emitExpr(expr.indexExpr);
+          return `${obj}[${idx}]`;
+        }
+        return `${this.emitExpr(expr.object)}.${expr.property}`;
+      }
+      case 'NewExpr': {
+        const args = expr.args.map((a) => this.emitExpr(a)).join(', ');
+        return `${this.emitExpr(expr.callee)}(${args})`;
+      }
+      case 'CallExpr':
+        return this.emitCallExpr(expr);
+    }
+  }
+
+  private emitCallExpr(expr: Extract<Expr, { type: 'CallExpr' }>): string {
+    const chain = getMemberChain(expr.callee);
+    const args = expr.args;
+
+    if (chain) {
+      const joined = chain.join('.');
+
+      // Built-in conversions
+      if (joined === 'String') {
+        this.flags.usesToText = true;
+        return `_toText(${args[0] ? this.emitExpr(args[0]) : "''"})`;
+      }
+      if (joined === 'Number') {
+        this.flags.usesToNum = true;
+        return `_toNum(${args[0] ? this.emitExpr(args[0]) : '0'})`;
+      }
+      if (joined === 'Boolean') {
+        this.flags.usesIsTruthy = true;
+        return `_isTruthy(${args[0] ? this.emitExpr(args[0]) : 'false'})`;
+      }
+      if (joined === 'parseInt') {
+        this.flags.usesToText = true;
+        return `(int.tryParse(_toText(${args[0] ? this.emitExpr(args[0]) : "'0'"}).trim()) ?? 0)`;
+      }
+      if (joined === 'parseFloat') {
+        this.flags.usesToText = true;
+        return `(double.tryParse(_toText(${args[0] ? this.emitExpr(args[0]) : "'0'"}).trim()) ?? 0.0)`;
+      }
+      if (joined === 'console.log' || joined === 'console.warn' || joined === 'console.error') {
+        this.flags.usesToText = true;
+        return `debugPrint(_toText(${args[0] ? this.emitExpr(args[0]) : "''"}))`;
+      }
+
+      // Math.*
+      if (chain[0] === 'Math' && chain.length === 2) {
+        const fn = chain[1];
+        if (fn === 'floor' || fn === 'ceil' || fn === 'round' || fn === 'abs') {
+          this.flags.usesToNum = true;
+          return `_toNum(${args[0] ? this.emitExpr(args[0]) : '0'}).${fn}()`;
+        }
+        if (fn === 'min' || fn === 'max') {
+          this.flags.usesMath = true;
+          this.flags.usesToNum = true;
+          const a = args[0] ? this.emitExpr(args[0]) : '0';
+          const b = args[1] ? this.emitExpr(args[1]) : '0';
+          return `_math.${fn}(_toNum(${a}), _toNum(${b}))`;
+        }
+        if (fn === 'random') {
+          this.flags.usesMath = true;
+          return `_math.Random().nextDouble()`;
+        }
+      }
+
+      // codock.ui.*
+      if (chain[0] === 'codock' && chain[1] === 'ui' && chain.length === 3) {
+        const m = chain[2];
+        const idArg = args[0] ? this.emitExpr(args[0]) : "''";
+        const valArg = args[1] ? this.emitExpr(args[1]) : "''";
+        if (m === 'setText') {
+          this.flags.usesSetText = true;
+          this.flags.usesToText = true;
+          return `_setText(${idArg}, ${valArg})`;
+        }
+        if (m === 'getText') {
+          this.flags.usesGetText = true;
+          return `_getText(${idArg})`;
+        }
+        if (m === 'setVisible') {
+          this.flags.usesSetVisible = true;
+          this.flags.usesIsTruthy = true;
+          return `_setVisible(${idArg}, ${valArg})`;
+        }
+        if (m === 'setValue') {
+          this.flags.usesSetValue = true;
+          this.flags.usesToText = true;
+          return `_setValue(${idArg}, ${valArg})`;
+        }
+        if (m === 'getValue') {
+          this.flags.usesGetValue = true;
+          return `_getValue(${idArg})`;
+        }
+        if (m === 'setProgress') {
+          this.flags.usesSetProgress = true;
+          this.flags.usesToNum = true;
+          return `_setProgress(${idArg}, ${valArg})`;
+        }
+        if (m === 'setBg' || m === 'setImage' || m === 'setStyle') {
+          this.flags.usesToText = true;
+          return `debugPrint('codock.ui.${m}: ' + _toText(${idArg}))`;
+        }
+      }
+
+      // codock.toast / codock.alert / codock.now / codock.delay
+      if (joined === 'codock.toast') {
+        this.flags.usesToast = true;
+        this.flags.usesToText = true;
+        const msg = args[0] ? this.emitExpr(args[0]) : "''";
+        const lvl = args[1] ? this.emitExpr(args[1]) : "'info'";
+        return `_bodockToast(${msg}, ${lvl})`;
+      }
+      if (joined === 'codock.alert') {
+        this.flags.usesToast = true;
+        this.flags.usesToText = true;
+        const msg = args[0] ? this.emitExpr(args[0]) : "''";
+        return `_bodockToast(${msg}, 'info')`;
+      }
+      if (joined === 'codock.now') {
+        this.flags.usesNow = true;
+        const fmt = args[0] ? this.emitExpr(args[0]) : "'datetime'";
+        return `_codockNow(${fmt})`;
+      }
+      if (joined === 'codock.delay') {
+        this.flags.usesToNum = true;
+        const ms = args[0] ? this.emitExpr(args[0]) : '0';
+        return `Future<void>.delayed(Duration(milliseconds: _toNum(${ms}).toInt()))`;
+      }
+
+      // codock.kv.*
+      if (chain[0] === 'codock' && chain[1] === 'kv' && chain.length === 3) {
+        this.flags.usesKv = true;
+        this.flags.usesToText = true;
+        const m = chain[2];
+        const k = args[0] ? this.emitExpr(args[0]) : "''";
+        if (m === 'set') {
+          const v = args[1] ? this.emitExpr(args[1]) : "''";
+          return `_bodockKvSet(${k}, ${v})`;
+        }
+        if (m === 'get') {
+          return `_bodockKvGet(${k})`;
+        }
+        if (m === 'remove') {
+          return `_bodockKvRemove(${k})`;
+        }
+      }
+
+      // codock.neis.*
+      if (chain[0] === 'codock' && chain[1] === 'neis' && chain.length === 3) {
+        this.flags.usesNeis = true;
+        const m = chain[2];
+        const params = args[0] ? this.emitExpr(args[0]) : 'const <String, dynamic>{}';
+        return `_bodockNeisCall('${escapeDartStr(m)}', ${params})`;
+      }
+
+      // codock.sysApi.*
+      if (chain[0] === 'codock' && chain[1] === 'sysApi' && chain.length === 3) {
+        this.flags.usesSysApi = true;
+        const m = chain[2];
+        const params = args[0] ? this.emitExpr(args[0]) : 'const <String, dynamic>{}';
+        return `_bodockSysApiCall('${escapeDartStr(m)}', ${params})`;
+      }
+
+      // codock.module.open / codock.event.emit
+      if (joined === 'codock.module.open') {
+        this.flags.usesBodockSyncDirect = true;
+        this.flags.usesToText = true;
+        const id = args[0] ? this.emitExpr(args[0]) : "''";
+        return `_bodockSync('module.open', <String, dynamic>{'moduleId': _toText(${id})})`;
+      }
+      if (joined === 'codock.event.emit') {
+        this.flags.usesBodockSyncDirect = true;
+        this.flags.usesToText = true;
+        const topic = args[0] ? this.emitExpr(args[0]) : "''";
+        const payload = args[1] ? this.emitExpr(args[1]) : "''";
+        return `_bodockSync('event.emit', <String, dynamic>{'topic': _toText(${topic}), 'payload': _toText(${payload})})`;
+      }
+    }
+
+    // Method calls on expressions: `.push(...)`, `.pop()`, `.includes(...)`, etc.
+    if (expr.callee.type === 'MemberExpr' && !expr.callee.computed) {
+      const obj = this.emitExpr(expr.callee.object);
+      const prop = expr.callee.property;
+      const emittedArgs = args.map((a) => this.emitExpr(a));
+
+      if (prop === 'push') {
+        if (emittedArgs.length === 1) return `${obj}.add(${emittedArgs[0]})`;
+        return `${obj}.addAll(<dynamic>[${emittedArgs.join(', ')}])`;
+      }
+      if (prop === 'pop') return `${obj}.removeLast()`;
+      if (prop === 'includes') return `${obj}.contains(${emittedArgs[0] ?? 'null'})`;
+      if (prop === 'join') return `${obj}.join(${emittedArgs[0] ?? "','"})`;
+      return `${obj}.${prop}(${emittedArgs.join(', ')})`;
+    }
+
+    const calleeDart = this.emitExpr(expr.callee);
+    const argsDart = args.map((a) => this.emitExpr(a)).join(', ');
+    return `${calleeDart}(${argsDart})`;
+  }
+}
+
+/* ============================================================================
+ * 4. Top-Level Program Compiler
+ * ========================================================================== */
+
+interface ClickHandlerEntry {
+  compId: string;
+  body: Stmt[];
+  isAsync: boolean;
+}
+
+interface ChangeHandlerEntry {
+  compId: string;
+  paramName: string | null;
+  body: Stmt[];
+  isAsync: boolean;
+}
+
+interface StartBlockEntry {
+  body: Stmt[];
+  isAsync: boolean;
+}
+
+interface IntervalEntry {
+  ms: Expr;
+  body: Stmt[];
+  isAsync: boolean;
+}
+
+function extractCallbackBody(fnExpr: Expr | undefined): {
+  params: string[];
+  body: Stmt[];
+  isAsync: boolean;
+} | null {
+  if (!fnExpr || fnExpr.type !== 'ArrowFunc') return null;
+  const body = Array.isArray(fnExpr.body)
+    ? fnExpr.body
+    : [{ type: 'ExprStmt' as const, expr: fnExpr.body }];
+  const hasAwait = containsAwaitInStmts(body);
+  return {
+    params: fnExpr.params,
+    body,
+    isAsync: hasAwait,
+  };
+}
+
+export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
+  const trimmed = (tsCode || '').trim();
+  const emitter = new DartEmitter();
+
+  const stateVars: Array<{ name: string; init: Expr | null }> = [];
+  const helperFuncs: Array<{ name: string; params: string[]; isAsync: boolean; body: Stmt[] }> = [];
+  const clickHandlers: ClickHandlerEntry[] = [];
+  const changeHandlers: ChangeHandlerEntry[] = [];
+  const startBlocks: StartBlockEntry[] = [];
+  const intervals: IntervalEntry[] = [];
+
+  if (trimmed.length > 0) {
+    const tokens = tokenize(trimmed);
+    const parser = new Parser(tokens);
+    const program = parser.parseProgram();
+
+    for (const stmt of program) {
+      if (stmt.type === 'VarDecl') {
+        if (stmt.init && stmt.init.type === 'ArrowFunc') {
+          const cb = extractCallbackBody(stmt.init)!;
+          helperFuncs.push({
+            name: stmt.name,
+            params: cb.params,
+            isAsync: cb.isAsync,
+            body: cb.body,
+          });
+        } else {
+          stateVars.push({ name: stmt.name, init: stmt.init });
+        }
+        continue;
+      }
+
+      if (stmt.type === 'FuncDecl') {
+        helperFuncs.push({
+          name: stmt.name,
+          params: stmt.params,
+          isAsync: containsAwaitInStmts(stmt.body),
+          body: stmt.body,
+        });
+        continue;
+      }
+
+      if (stmt.type === 'ExprStmt' && stmt.expr.type === 'CallExpr') {
+        const call = stmt.expr;
+        const chain = getMemberChain(call.callee);
+
+        // codock.ui.onClick('id', () => { ... })
+        if (chain && chain.join('.') === 'codock.ui.onClick') {
+          const idArg = call.args[0];
+          const compId = idArg && idArg.type === 'Literal' ? String(idArg.value ?? '') : '';
+          const cb = extractCallbackBody(call.args[1]);
+          if (compId && cb) {
+            clickHandlers.push({ compId, body: cb.body, isAsync: cb.isAsync });
+            continue;
+          }
+        }
+
+        // codock.ui.onChange('id', (val) => { ... })
+        if (chain && chain.join('.') === 'codock.ui.onChange') {
+          const idArg = call.args[0];
+          const compId = idArg && idArg.type === 'Literal' ? String(idArg.value ?? '') : '';
+          const cb = extractCallbackBody(call.args[1]);
+          if (compId && cb) {
+            changeHandlers.push({
+              compId,
+              paramName: cb.params[0] || null,
+              body: cb.body,
+              isAsync: cb.isAsync,
+            });
+            continue;
+          }
+        }
+
+        // setInterval(() => { ... }, ms)
+        if (chain && chain.join('.') === 'setInterval') {
+          const cb = extractCallbackBody(call.args[0]);
+          const msExpr = call.args[1] || { type: 'Literal' as const, value: 1000 };
+          if (cb) {
+            intervals.push({ ms: msExpr, body: cb.body, isAsync: cb.isAsync });
+            continue;
+          }
+        }
+
+        // Blockly on_start IIFE: (async () => { ... })()
+        if (call.callee.type === 'ArrowFunc') {
+          const cb = extractCallbackBody(call.callee);
+          if (cb && cb.body.length > 0) {
+            startBlocks.push({ body: cb.body, isAsync: cb.isAsync });
+            continue;
+          }
+        }
+      }
+
+      // Any other top-level executable statement runs on start
+      startBlocks.push({
+        body: [stmt],
+        isAsync: containsAwaitInStmts([stmt]),
+      });
+    }
+  }
+
+  const hasRealHandlers =
+    clickHandlers.length > 0 ||
+    changeHandlers.length > 0 ||
+    startBlocks.length > 0 ||
+    intervals.length > 0;
+  const hasLogic = hasRealHandlers || stateVars.length > 0 || helperFuncs.length > 0;
+
+  // 1) Emit state variable declarations
+  const stateVarLines = stateVars.map((v) => {
+    const dartName = safeDartIdent(v.name);
+    if (v.init) {
+      return `  dynamic ${dartName} = ${emitter.emitExpr(v.init)};`;
+    }
+    return `  dynamic ${dartName};`;
+  });
+
+  // 2) Emit user helper functions
+  const userFuncBlocks = helperFuncs.map((fn) => {
+    const dartName = safeDartIdent(fn.name);
+    const params = fn.params.map((p) => `dynamic ${safeDartIdent(p)}`).join(', ');
+    const ret = fn.isAsync ? 'Future<dynamic>' : 'dynamic';
+    const asyncKw = fn.isAsync ? ' async' : '';
+    const body = emitter.emitStmts(fn.body, 4);
+    return `  ${ret} ${dartName}(${params})${asyncKw} {\n${body}\n  }`;
+  });
+
+  // 3) Group click handlers by compId
+  const clickGroups = new Map<string, ClickHandlerEntry[]>();
+  for (const h of clickHandlers) {
+    const list = clickGroups.get(h.compId) || [];
+    list.push(h);
+    clickGroups.set(h.compId, list);
+  }
+
+  const clickMethodBlocks: string[] = [];
+  const clickCases: string[] = [];
+  let clickIdx = 0;
+  for (const [compId, entries] of clickGroups.entries()) {
+    const methodName = `_onClick_${safeMethodSuffix(compId)}${clickIdx > 0 ? `_${clickIdx}` : ''}`;
+    clickIdx++;
+    const anyAsync = entries.some((e) => e.isAsync);
+    const mergedBody = entries
+      .map((e) => emitter.emitStmts(e.body, 4))
+      .filter(Boolean)
+      .join('\n');
+    const ret = anyAsync ? 'Future<void>' : 'void';
+    const asyncKw = anyAsync ? ' async' : '';
+    clickMethodBlocks.push(`  ${ret} ${methodName}()${asyncKw} {\n${mergedBody}\n  }`);
+    clickCases.push(`      case '${escapeDartStr(compId)}':\n        ${methodName}();\n        break;`);
+  }
+
+  // 4) Group change handlers by compId
+  const changeGroups = new Map<string, ChangeHandlerEntry[]>();
+  for (const h of changeHandlers) {
+    const list = changeGroups.get(h.compId) || [];
+    list.push(h);
+    changeGroups.set(h.compId, list);
+  }
+
+  const changeMethodBlocks: string[] = [];
+  const changeCases: string[] = [];
+  let changeIdx = 0;
+  for (const [compId, entries] of changeGroups.entries()) {
+    const methodName = `_onChange_${safeMethodSuffix(compId)}${changeIdx > 0 ? `_${changeIdx}` : ''}`;
+    changeIdx++;
+    const anyAsync = entries.some((e) => e.isAsync);
+    const paramName = entries.find((e) => e.paramName)?.paramName;
+    const dartParam = paramName ? safeDartIdent(paramName) : '_value';
+    const mergedBody = entries
+      .map((e) => emitter.emitStmts(e.body, 4))
+      .filter(Boolean)
+      .join('\n');
+    const ret = anyAsync ? 'Future<void>' : 'void';
+    const asyncKw = anyAsync ? ' async' : '';
+    changeMethodBlocks.push(
+      `  ${ret} ${methodName}(String ${dartParam})${asyncKw} {\n${mergedBody}\n  }`
+    );
+    changeCases.push(
+      `      case '${escapeDartStr(compId)}':\n        ${methodName}(value);\n        break;`
+    );
+  }
+
+  // 5) Emit onStart & intervals
+  let onStartMethod = '';
+  if (startBlocks.length > 0) {
+    const anyAsync = startBlocks.some((b) => b.isAsync);
+    const mergedBody = startBlocks
+      .map((b) => emitter.emitStmts(b.body, 4))
+      .filter(Boolean)
+      .join('\n');
+    const ret = anyAsync ? 'Future<void>' : 'void';
+    const asyncKw = anyAsync ? ' async' : '';
+    onStartMethod = `  ${ret} _onStart()${asyncKw} {\n${mergedBody}\n  }`;
+  }
+
+  const intervalInits: string[] = [];
+  if (intervals.length > 0) {
+    emitter.flags.usesAsyncTimer = true;
+    emitter.flags.usesToNum = true;
+    intervals.forEach((iv, idx) => {
+      const msCode = emitter.emitExpr(iv.ms);
+      const body = emitter.emitStmts(iv.body, 6);
+      const asyncKw = iv.isAsync ? ' async' : '';
+      intervalInits.push(
+        `    _timers.add(Timer.periodic(Duration(milliseconds: _toNum(${msCode}).toInt()), (_)${asyncKw} {\n` +
+          `      if (!mounted) return;\n` +
+          `${body}\n` +
+          `    }));`
+      );
+      void idx;
+    });
+  }
+
+  // Fallback when no real handlers exist: keep safe toast + stateText feedback
+  if (!hasRealHandlers) {
+    emitter.flags.usesToast = true;
+    emitter.flags.usesToText = true;
+    emitter.flags.usesSetText = true;
+  }
+
+  // 6) Assemble _handleAction & _handleChange
+  const handleActionDart = hasRealHandlers
+    ? clickCases.length > 0
+      ? `  void _handleAction(String componentId) {\n    switch (componentId) {\n${clickCases.join('\n')}\n      default:\n        break;\n    }\n  }`
+      : `  void _handleAction(String componentId) {\n    // No click handler bound for componentId\n  }`
+    : `  void _handleAction(String componentId) {\n` +
+      `    _bodockToast('Action triggered: ' + componentId, 'info');\n` +
+      `    _setText(componentId, 'Triggered: ' + componentId);\n` +
+      `  }`;
+
+  const handleChangeDart =
+    changeCases.length > 0
+      ? `  void _handleChange(String componentId, String value) {\n` +
+        `    setState(() {\n` +
+        `      _inputValues[componentId] = value;\n` +
+        `      if (value == 'true' || value == 'false') {\n` +
+        `        _switchValues[componentId] = value == 'true';\n` +
+        `      }\n` +
+        `    });\n` +
+        `    switch (componentId) {\n${changeCases.join('\n')}\n      default:\n        break;\n    }\n` +
+        `  }`
+      : `  void _handleChange(String componentId, String value) {\n` +
+        `    setState(() {\n` +
+        `      _inputValues[componentId] = value;\n` +
+        `      if (value == 'true' || value == 'false') {\n` +
+        `        _switchValues[componentId] = value == 'true';\n` +
+        `      }\n` +
+        `    });\n` +
+        `  }`;
+
+  // 7) Assemble state fields
+  const stateFieldLines: string[] = [
+    '  final Map<String, String> _stateText = {};',
+    '  final Map<String, String> _inputValues = {};',
+    '  final Map<String, bool> _switchValues = {};',
+    '  final Map<String, bool> _visibleMap = {};',
+  ];
+  if (emitter.flags.usesSetProgress) {
+    stateFieldLines.push('  final Map<String, double> _progressValues = {};');
+  }
+  if (emitter.flags.usesKv) {
+    stateFieldLines.push('  final Map<String, String> _localKv = {};');
+  }
+  if (emitter.flags.usesAsyncTimer) {
+    stateFieldLines.push('  final List<Timer> _timers = [];');
+  }
+  if (stateVarLines.length > 0) {
+    stateFieldLines.push(...stateVarLines);
+  }
+
+  // 8) Assemble lifecycle methods (initState / dispose)
+  const lifecycleParts: string[] = [];
+  if (startBlocks.length > 0 || intervalInits.length > 0) {
+    const initLines: string[] = ['    super.initState();'];
+    if (startBlocks.length > 0) {
+      initLines.push('    WidgetsBinding.instance.addPostFrameCallback((_) {');
+      initLines.push('      if (mounted) _onStart();');
+      initLines.push('    });');
+    }
+    if (intervalInits.length > 0) {
+      initLines.push(...intervalInits);
+    }
+    lifecycleParts.push(`  @override\n  void initState() {\n${initLines.join('\n')}\n  }`);
+  }
+  if (emitter.flags.usesAsyncTimer) {
+    lifecycleParts.push(
+      `  @override\n  void dispose() {\n    for (final t in _timers) {\n      t.cancel();\n    }\n    super.dispose();\n  }`
+    );
+  }
+
+  // 9) Assemble helper methods (only emit what is referenced so `flutter analyze` stays clean)
+  const helpers: string[] = [];
+  helpers.push('  bool _isVisible(String id) => _visibleMap[id] ?? true;');
+
+  if (emitter.flags.usesToText) {
+    helpers.push("  String _toText(dynamic v) => v == null ? '' : v.toString();");
+  }
+  if (emitter.flags.usesToNum) {
+    helpers.push(
+      `  num _toNum(dynamic v) {\n` +
+        `    if (v is num) return v;\n` +
+        `    if (v is bool) return v ? 1 : 0;\n` +
+        `    if (v is String) return num.tryParse(v.trim()) ?? 0;\n` +
+        `    return 0;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesIsTruthy) {
+    helpers.push(
+      `  bool _isTruthy(dynamic v) {\n` +
+        `    if (v == null || v == false) return false;\n` +
+        `    if (v is num) return v != 0 && !v.isNaN;\n` +
+        `    if (v is String) return v.isNotEmpty;\n` +
+        `    return true;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesAdd) {
+    helpers.push(
+      `  dynamic _add(dynamic a, dynamic b) {\n` +
+        `    if (a is num && b is num) return a + b;\n` +
+        `    return '\${_toText(a)}\${_toText(b)}';\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesSetText) {
+    helpers.push(
+      `  void _setText(String id, dynamic value) {\n` +
+        `    if (!mounted) return;\n` +
+        `    setState(() => _stateText[id] = _toText(value));\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesGetText) {
+    helpers.push("  String _getText(String id) => _stateText[id] ?? '';");
+  }
+  if (emitter.flags.usesSetVisible) {
+    helpers.push(
+      `  void _setVisible(String id, dynamic visible) {\n` +
+        `    if (!mounted) return;\n` +
+        `    setState(() => _visibleMap[id] = _isTruthy(visible));\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesSetValue) {
+    helpers.push(
+      `  void _setValue(String id, dynamic value) {\n` +
+        `    if (!mounted) return;\n` +
+        `    setState(() {\n` +
+        `      if (value is bool) {\n` +
+        `        _switchValues[id] = value;\n` +
+        `        _inputValues[id] = value.toString();\n` +
+        `      } else {\n` +
+        `        final text = _toText(value);\n` +
+        `        _inputValues[id] = text;\n` +
+        `        if (text == 'true' || text == 'false') {\n` +
+        `          _switchValues[id] = text == 'true';\n` +
+        `        }\n` +
+        `      }\n` +
+        `    });\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesGetValue) {
+    helpers.push(
+      `  String _getValue(String id) {\n` +
+        `    if (_inputValues.containsKey(id)) return _inputValues[id] ?? '';\n` +
+        `    if (_switchValues.containsKey(id)) return (_switchValues[id] ?? false).toString();\n` +
+        `    return '';\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesSetProgress) {
+    helpers.push(
+      `  void _setProgress(String id, dynamic pct) {\n` +
+        `    if (!mounted) return;\n` +
+        `    setState(() => _progressValues[id] = (_toNum(pct).clamp(0, 100)) / 100.0);\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesToast) {
+    helpers.push(
+      `  void _bodockToast(dynamic message, [dynamic level = 'info']) {\n` +
+        `    final msg = _toText(message);\n` +
+        `    final lvl = _toText(level);\n` +
+        `    if (_kCodockEmbeddedHost) {\n` +
+        `      bodockCallSync('toast.show', <String, dynamic>{'message': msg, 'level': lvl});\n` +
+        `    } else if (mounted) {\n` +
+        `      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));\n` +
+        `    }\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesBodockSyncDirect) {
+    helpers.push(
+      `  void _bodockSync(String method, Map<String, dynamic> params) {\n` +
+        `    if (_kCodockEmbeddedHost) {\n` +
+        `      bodockCallSync(method, params);\n` +
+        `    } else {\n` +
+        `      debugPrint('[Codock Standalone] \$method \$params');\n` +
+        `    }\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesKv) {
+    helpers.push(
+      `  Future<void> _bodockKvSet(dynamic key, dynamic value) async {\n` +
+        `    final k = _toText(key);\n` +
+        `    final v = _toText(value);\n` +
+        `    if (_kCodockEmbeddedHost) {\n` +
+        `      await bodockCall('kv.set', <String, dynamic>{'key': k, 'value': v});\n` +
+        `    } else {\n` +
+        `      _localKv[k] = v;\n` +
+        `    }\n` +
+        `  }\n\n` +
+        `  Future<String?> _bodockKvGet(dynamic key) async {\n` +
+        `    final k = _toText(key);\n` +
+        `    if (_kCodockEmbeddedHost) {\n` +
+        `      final res = await bodockCall('kv.get', <String, dynamic>{'key': k});\n` +
+        `      return res == null ? null : _toText(res);\n` +
+        `    }\n` +
+        `    return _localKv[k];\n` +
+        `  }\n\n` +
+        `  Future<void> _bodockKvRemove(dynamic key) async {\n` +
+        `    final k = _toText(key);\n` +
+        `    if (_kCodockEmbeddedHost) {\n` +
+        `      await bodockCall('kv.remove', <String, dynamic>{'key': k});\n` +
+        `    } else {\n` +
+        `      _localKv.remove(k);\n` +
+        `    }\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesNeis) {
+    helpers.push(
+      `  Future<dynamic> _bodockNeisCall(String method, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
+        `    if (_kCodockEmbeddedHost) {\n` +
+        `      return await bodockCall('neis.\$method', params);\n` +
+        `    }\n` +
+        `    if (method == 'getTodayMeals') {\n` +
+        `      return <dynamic>['친환경쌀밥', '미역국', '돈까스', '배추김치'];\n` +
+        `    }\n` +
+        `    if (method == 'getTimetable') {\n` +
+        `      return <dynamic>['1교시 국어', '2교시 수학', '3교시 영어', '4교시 정보'];\n` +
+        `    }\n` +
+        `    return <String, dynamic>{};\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesSysApi) {
+    helpers.push(
+      `  Future<dynamic> _bodockSysApiCall(String method, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
+        `    if (_kCodockEmbeddedHost) {\n` +
+        `      return await bodockCall('sysApi.\$method', params);\n` +
+        `    }\n` +
+        `    return null;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesNow) {
+    helpers.push(
+      `  String _codockNow(dynamic fmt) {\n` +
+        `    final now = DateTime.now();\n` +
+        `    final f = fmt?.toString() ?? 'datetime';\n` +
+        `    if (f == 'date') return '\${now.year}-\${now.month.toString().padLeft(2, '0')}-\${now.day.toString().padLeft(2, '0')}';\n` +
+        `    if (f == 'time') return '\${now.hour.toString().padLeft(2, '0')}:\${now.minute.toString().padLeft(2, '0')}:\${now.second.toString().padLeft(2, '0')}';\n` +
+        `    return now.toIso8601String();\n` +
+        `  }`
+    );
+  }
+
+  const extraImports: string[] = [];
+  if (emitter.flags.usesAsyncTimer) {
+    extraImports.push("import 'dart:async';");
+  }
+  if (emitter.flags.usesMath) {
+    extraImports.push("import 'dart:math' as _math;");
+  }
+
+  const handlerParts = [
+    ...clickMethodBlocks,
+    ...changeMethodBlocks,
+    ...(onStartMethod ? [onStartMethod] : []),
+    handleActionDart,
+    handleChangeDart,
+  ];
+
+  return {
+    hasLogic,
+    hasRealHandlers,
+    extraImports,
+    stateFieldsDart: stateFieldLines.join('\n'),
+    lifecycleDart: lifecycleParts.join('\n\n'),
+    helperMethodsDart: helpers.join('\n\n'),
+    userFunctionsDart: userFuncBlocks.join('\n\n'),
+    handlersDart: handlerParts.join('\n\n'),
+  };
+}

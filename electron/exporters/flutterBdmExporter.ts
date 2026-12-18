@@ -10,6 +10,7 @@ import {
   serializeBdmManifest,
   validateBdmManifest,
 } from '../../sdk/bdm-manifest';
+import { canExportTarget, type ConversionProjectKind } from '../../sdk/conversion-rules';
 import { buildFlutterDartSource } from './irTranspiler';
 import type { ExporterProjectInput, ExporterResult } from './webBdmExporter';
 
@@ -26,6 +27,18 @@ export async function exportFlutterBdm(
   project: ExporterProjectInput,
   outDir: string
 ): Promise<ExporterResult> {
+  const projectKind = (project.meta as { projectKind?: ConversionProjectKind }).projectKind;
+  const conversionCheck = canExportTarget(projectKind, 'flutter-bdm');
+  if (!conversionCheck.allowed) {
+    return {
+      ok: false,
+      target: 'flutter-bdm',
+      message:
+        conversionCheck.reason ??
+        '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.',
+    };
+  }
+
   const missingFields = getMissingRequiredBdmMeta(project.meta);
   if (missingFields.length > 0) {
     return {
