@@ -6,6 +6,7 @@
 import {
   CODOCK_BASE_CSS,
   buildFlutterDartSource,
+  buildFlutterStandaloneDartSource,
   buildHtmlBodyFromUiJson,
   type TranspileInput,
 } from '../../sdk/ir-core';
@@ -16,6 +17,7 @@ import {
 } from '../../sdk/ts-transpiler-browser';
 
 export {
+  buildFlutterStandaloneDartSource,
   CODOCK_BASE_CSS as DEFAULT_CODOCK_PREVIEW_CSS,
   buildHtmlBodyFromUiJson as buildLiveHtmlBodyFromUiJson,
   buildWebBundleFilesAsync,
@@ -29,6 +31,23 @@ export function buildLiveFlutterDartPreview(
   dartCodeOverride?: string
 ): string {
   return buildFlutterDartSource({
+    id: 'preview',
+    name: projectName,
+    projectKind: 'bodock-flutter',
+    uiJson,
+    widgetUiJson,
+    tsCode: '',
+    dartCodeOverride,
+  });
+}
+
+export function buildLiveFlutterStandaloneDartPreview(
+  projectName: string,
+  uiJson: string,
+  widgetUiJson?: string,
+  dartCodeOverride?: string
+): string {
+  return buildFlutterStandaloneDartSource({
     id: 'preview',
     name: projectName,
     projectKind: 'bodock-flutter',
