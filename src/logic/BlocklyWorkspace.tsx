@@ -7,6 +7,10 @@ import {
   registerCodockBlocks,
   setCodockCompIdOptions,
 } from './codockBlocks';
+import {
+  createClickAutoConnectController,
+  type BlocklyEventLike,
+} from './blocklyAutoConnect';
 import type { ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
 
@@ -46,16 +50,41 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
 
     workspaceRef.current = ws;
 
+    const autoConnect = createClickAutoConnectController(ws, {
+      getSelectedBlock: () => {
+        const selected = Blockly.common.getSelected();
+        if (selected && selected instanceof Blockly.BlockSvg) {
+          return selected;
+        }
+        return null;
+      },
+      runInEventGroup: (group, fn) => {
+        const prevGroup = Blockly.Events.getGroup();
+        Blockly.Events.setGroup(group);
+        try {
+          fn();
+        } finally {
+          Blockly.Events.setGroup(prevGroup);
+        }
+      },
+    });
+
     if (blocksXml) {
+      autoConnect.setLoading(true);
+      Blockly.Events.disable();
       try {
         const dom = Blockly.utils.xml.textToDom(blocksXml);
         Blockly.Xml.domToWorkspace(dom, ws);
       } catch {
         // Ignore malformed XML
+      } finally {
+        Blockly.Events.enable();
+        autoConnect.setLoading(false);
       }
     }
 
     const listener = (ev: Blockly.Events.Abstract) => {
+      autoConnect.handleEvent(ev as unknown as BlocklyEventLike);
       if (ev.isUiEvent) return;
       const xmlDom = Blockly.Xml.workspaceToDom(ws);
       const xmlText = Blockly.Xml.domToText(xmlDom);
@@ -104,6 +133,21 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
             ))}
           </div>
         )}
+      </div>
+      <div
+        role="note"
+        style={{
+          padding: '4px 12px',
+          fontSize: 11,
+          color: 'var(--text-secondary, #64748B)',
+          background: 'var(--bg-panel, #F8FAFC)',
+          borderBottom: '1px solid var(--border, #E2E8F0)',
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}
+      >
+        블록을 클릭해 추가하면 선택한 블록의 빈 칸에 자동으로 연결됩니다 (연결할 곳이 없으면 빈 영역에 배치됩니다)
       </div>
       <div style={{ flex: 1, position: 'relative', minHeight: 0, width: '100%' }}>
         <div ref={containerRef} style={{ position: 'absolute', inset: 0 }} />
