@@ -477,22 +477,25 @@ export const App: React.FC = () => {
       notify(`새 팝업 창에서 '${project.meta.name}' 실행됨`);
       return;
     }
+    const popup = window.open('', 'codock_live_popup', 'width=960,height=680,resizable=yes');
+    if (!popup) {
+      notify('브라우저 팝업 차단을 해제한 뒤 다시 실행해주세요.');
+      return;
+    }
     const html = project.customHtml?.trim()
       ? `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${project.meta.name}</title><style>${project.customCss || ''}</style></head><body>${project.customHtml}</body></html>`
-      : buildLivePreviewHtml(
+      : await buildLivePreviewHtml(
           project.meta.id,
           project.meta.name,
           project.uiJson,
-          project.tsCode
+          project.tsCode,
+          project.meta.projectKind
         );
-    const popup = window.open('', 'codock_live_popup', 'width=960,height=680,resizable=yes');
-    if (popup) {
+    if (!popup.closed) {
       popup.document.open();
       popup.document.write(html);
       popup.document.close();
       popup.focus();
-    } else {
-      notify('브라우저 팝업 차단을 해제한 뒤 다시 실행해주세요.');
     }
   };
 

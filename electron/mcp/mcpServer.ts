@@ -7,7 +7,7 @@ import { CloudflareTunnelManager } from './tunnelManager';
 import { exportWebBdm, type ExporterProjectInput } from '../exporters/webBdmExporter';
 import { exportFlutterBdm } from '../exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from '../exporters/electronExporter';
-import { inferPermissionsFromCode, validateForStorePr } from '../../sdk/bdm-manifest';
+import { buildBdmManifest, validateForStorePr } from '../../sdk/bdm-manifest';
 
 export interface McpServerStatus {
   running: boolean;
@@ -519,19 +519,12 @@ export class CodockMcpServer {
       }
 
       case 'validate_store_pr': {
-        const perms = inferPermissionsFromCode(`${project.tsCode}\n${project.dartCode}`);
         const isFlutter = (project.meta as { projectKind?: string }).projectKind === 'bodock-flutter';
-        const validation = validateForStorePr({
-          schemaVersion: 3,
-          id: project.meta.id,
-          name: project.meta.name,
-          version: project.meta.version,
-          tier: isFlutter ? 'second' : 'third',
+        const manifest = buildBdmManifest(project, {
           kind: isFlutter ? 'flutter' : 'web',
-          entry: isFlutter ? 'module.evc' : 'index.html',
-          permissions: perms,
         });
-        return wrap({ permissions: perms, ...validation });
+        const validation = validateForStorePr(manifest);
+        return wrap({ permissions: manifest.permissions, ...validation });
       }
 
       case 'update_manifest': {

@@ -5,8 +5,9 @@ import crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import JSZip from 'jszip';
 import {
-  BodockModuleManifest,
-  inferPermissionsFromCode,
+  buildBdmManifest,
+  getMissingRequiredBdmMeta,
+  serializeBdmManifest,
   validateBdmManifest,
 } from '../../sdk/bdm-manifest';
 import { buildFlutterDartSource } from './irTranspiler';
@@ -25,13 +26,7 @@ export async function exportFlutterBdm(
   project: ExporterProjectInput,
   outDir: string
 ): Promise<ExporterResult> {
-  const missingFields: string[] = [];
-  if (!project.meta.id?.trim()) missingFields.push('id');
-  if (!project.meta.name?.trim()) missingFields.push('name');
-  if (!project.meta.version?.trim()) missingFields.push('version');
-  if (!project.meta.description?.trim()) missingFields.push('description');
-  if (!project.meta.author?.trim()) missingFields.push('author');
-  if (!project.meta.category?.trim()) missingFields.push('category');
+  const missingFields = getMissingRequiredBdmMeta(project.meta);
   if (missingFields.length > 0) {
     return {
       ok: false,
@@ -49,41 +44,10 @@ export async function exportFlutterBdm(
     dartCodeOverride: project.dartCode,
   });
 
-  const permissions = inferPermissionsFromCode(`${project.tsCode}\n${dartSource}`);
-  const manifest: BodockModuleManifest = {
-    schemaVersion: 3,
-    id: project.meta.id.trim(),
-    name: project.meta.name.trim(),
-    version: project.meta.version.trim(),
-    tier: 'second',
+  const manifest = buildBdmManifest(project, {
     kind: 'flutter',
-    format: 'flutter.BDM',
-    category: project.meta.category.trim(),
-    description: project.meta.description.trim(),
-    author: project.meta.author.trim(),
-    developer: { name: project.meta.author.trim() },
-    entry: 'module.evc',
-    permissions,
-    modes: ['classroom', 'teacher', 'student'],
-    minKernelVersion: '0.8.0.0',
-    ...(project.meta.widgetEnabled
-      ? {
-          widget: {
-            id: 'default',
-            name: project.meta.name,
-            enabled: true,
-            entry: 'buildWidget',
-            defaultSpanX: project.meta.defaultSpanX || 2,
-            defaultSpanY: project.meta.defaultSpanY || 2,
-            minSpanX: 1,
-            minSpanY: 1,
-            maxSpanX: 6,
-            maxSpanY: 6,
-            refreshSec: 300,
-          },
-        }
-      : {}),
-  };
+    extraCode: dartSource,
+  });
 
   const errors = validateBdmManifest(manifest);
   if (errors.length > 0) {
@@ -126,7 +90,7 @@ export async function exportFlutterBdm(
   }
 
   const zip = new JSZip();
-  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+  zip.file('manifest.json', serializeBdmManifest(manifest));
   zip.file('module.evc', evcBytes);
   zip.file('lib/main.dart', dartSource);
   zip.file('ui_ir.json', project.uiJson);

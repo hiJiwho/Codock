@@ -3,8 +3,9 @@ import path from 'path';
 import crypto from 'crypto';
 import JSZip from 'jszip';
 import {
-  BodockModuleManifest,
-  inferPermissionsFromCode,
+  buildBdmManifest,
+  getMissingRequiredBdmMeta,
+  serializeBdmManifest,
   validateBdmManifest,
   validateForStorePr,
 } from '../../sdk/bdm-manifest';
@@ -50,13 +51,7 @@ export async function exportWebBdm(
   outDir: string,
   opts?: { storePrFolder?: boolean }
 ): Promise<ExporterResult> {
-  const missingFields: string[] = [];
-  if (!project.meta.id?.trim()) missingFields.push('id');
-  if (!project.meta.name?.trim()) missingFields.push('name');
-  if (!project.meta.version?.trim()) missingFields.push('version');
-  if (!project.meta.description?.trim()) missingFields.push('description');
-  if (!project.meta.author?.trim()) missingFields.push('author');
-  if (!project.meta.category?.trim()) missingFields.push('category');
+  const missingFields = getMissingRequiredBdmMeta(project.meta);
   if (missingFields.length > 0) {
     return {
       ok: false,
@@ -65,42 +60,8 @@ export async function exportWebBdm(
     };
   }
 
-  const permissions = inferPermissionsFromCode(project.tsCode);
   const hasCustomWidget = Boolean(project.meta.widgetEnabled && project.widgetUiJson?.trim());
-  const manifest: BodockModuleManifest = {
-    schemaVersion: 3,
-    id: project.meta.id.trim(),
-    name: project.meta.name.trim(),
-    version: project.meta.version.trim(),
-    tier: 'third',
-    kind: 'web',
-    format: 'web.BDM',
-    category: project.meta.category.trim(),
-    description: project.meta.description.trim(),
-    author: project.meta.author.trim(),
-    developer: { name: project.meta.author.trim() },
-    entry: 'index.html',
-    permissions,
-    modes: ['classroom', 'teacher', 'student'],
-    minKernelVersion: '0.8.0.0',
-    ...(project.meta.widgetEnabled
-      ? {
-          widget: {
-            id: 'default',
-            name: project.meta.name,
-            enabled: true,
-            entry: hasCustomWidget ? 'widget.html' : 'index.html',
-            defaultSpanX: project.meta.defaultSpanX || 2,
-            defaultSpanY: project.meta.defaultSpanY || 2,
-            minSpanX: 1,
-            minSpanY: 1,
-            maxSpanX: 6,
-            maxSpanY: 6,
-            refreshSec: 300,
-          },
-        }
-      : {}),
-  };
+  const manifest = buildBdmManifest(project, { kind: 'web', hasCustomWidget });
 
   const errors = validateBdmManifest(manifest);
   if (errors.length > 0) {
@@ -126,7 +87,7 @@ export async function exportWebBdm(
   const finalCss = project.customCss?.trim() ? project.customCss : css;
 
   const zip = new JSZip();
-  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+  zip.file('manifest.json', serializeBdmManifest(manifest));
   zip.file('index.html', finalHtml);
   zip.file('styles.css', finalCss);
   zip.file('app.js', js);
