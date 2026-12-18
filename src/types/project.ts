@@ -109,9 +109,17 @@ export interface ExportResult {
   warnings?: string[];
 }
 
+export interface CodockWindowControlsAPI {
+  toggleMaximize(): Promise<boolean>;
+  isMaximized(): Promise<boolean>;
+  close(): Promise<void>;
+  onMaximizedChanged(cb: (maximized: boolean) => void): () => void;
+}
+
 export interface CodockElectronAPI {
   isElectron: true;
   platform: string;
+  windowControls?: CodockWindowControlsAPI;
   preview: {
     open(project: CodockProject): Promise<{ ok: boolean }>;
   };

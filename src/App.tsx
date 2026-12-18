@@ -8,6 +8,7 @@ import {
   Code2,
   Columns2,
   Command,
+  Copy,
   Download,
   FolderOpen,
   Home,
@@ -20,7 +21,9 @@ import {
   Save,
   Search,
   Settings,
+  Square,
   Terminal,
+  X,
 } from 'lucide-react';
 import { CraftCanvas } from './builder/CraftCanvas';
 import { STARTER_UI_JSON } from './builder/components';
@@ -48,6 +51,7 @@ import {
   type DriveProjectFile,
   type GoogleAuthSession,
 } from './utils/googleDriveSync';
+import { TITLEBAR_HEIGHT, TITLEBAR_ICON_SIZE, TITLEBAR_TOOLTIPS } from '../sdk/titlebar-spec';
 import type { CodockProject, CodockProjectMeta, EditorMode } from './types/project';
 
 const STARTER_TS_CODE = `// Codock TypeScript — 일반 앱 / Bo-dock 공용 로직 (안전 권한: storage, toast)
@@ -536,11 +540,33 @@ export const App: React.FC = () => {
 
   const isElectron = Boolean(window.codockElectron?.isElectron);
   const electronPlatform = window.codockElectron?.platform ?? '';
+  const showWindowControls = isElectron && electronPlatform !== 'darwin';
+  const [isMaximized, setIsMaximized] = useState(true);
+
+  useEffect(() => {
+    const wc = window.codockElectron?.windowControls;
+    if (!wc) return;
+    let active = true;
+    void wc
+      .isMaximized()
+      .then((maximized) => {
+        if (active) setIsMaximized(Boolean(maximized));
+      })
+      .catch(() => undefined);
+    const unsubscribe = wc.onMaximizedChanged((maximized) => {
+      setIsMaximized(Boolean(maximized));
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
   const titleBarPlatformClass =
-    isElectron && electronPlatform === 'win32'
-      ? 'codock-titlebar--win'
-      : isElectron && electronPlatform === 'darwin'
+    isElectron && electronPlatform === 'darwin'
       ? 'codock-titlebar--mac'
+      : showWindowControls
+      ? 'codock-titlebar--frameless'
       : '';
 
   const kindLabel = formatProjectBranchLabel(project.meta);
@@ -553,8 +579,27 @@ export const App: React.FC = () => {
       ? '동기화 오류'
       : 'Drive 연결됨';
 
+  const handleToggleMaximize = () => {
+    const wc = window.codockElectron?.windowControls;
+    if (!wc) return;
+    void wc
+      .toggleMaximize()
+      .then((maximized) => setIsMaximized(Boolean(maximized)))
+      .catch(() => undefined);
+  };
+
+  const handleCloseWindow = () => {
+    const wc = window.codockElectron?.windowControls;
+    if (!wc) return;
+    void wc.close().catch(() => undefined);
+  };
+
   const customTitleBar = (
-    <div className={`codock-titlebar ${titleBarPlatformClass}`} role="banner">
+    <div
+      className={`codock-titlebar ${titleBarPlatformClass}`}
+      role="banner"
+      style={{ height: TITLEBAR_HEIGHT, minHeight: TITLEBAR_HEIGHT }}
+    >
       <div className="codock-titlebar-left">
         <button
           type="button"
@@ -563,7 +608,9 @@ export const App: React.FC = () => {
           title="Codock Studio 홈"
         >
           <span className="codock-titlebar-badge">CODOCK</span>
-          <span className="codock-titlebar-studio">Studio</span>
+          <span className="codock-titlebar-studio">
+            {screen === 'studio' ? `Studio · ${project.meta.name || '새 프로젝트'}` : 'Studio'}
+          </span>
         </button>
       </div>
 
@@ -603,6 +650,34 @@ export const App: React.FC = () => {
             <span>빠른 실행</span>
             <kbd>⌘K</kbd>
           </button>
+        )}
+        {showWindowControls && (
+          <div className="codock-titlebar-wincontrols" role="group" aria-label="창 제어">
+            <button
+              type="button"
+              className="codock-titlebar-winbtn"
+              onClick={handleToggleMaximize}
+              title={isMaximized ? TITLEBAR_TOOLTIPS.restore : TITLEBAR_TOOLTIPS.maximize}
+              aria-label={isMaximized ? TITLEBAR_TOOLTIPS.restore : TITLEBAR_TOOLTIPS.maximize}
+              data-action="maximize"
+            >
+              {isMaximized ? (
+                <Copy size={TITLEBAR_ICON_SIZE} />
+              ) : (
+                <Square size={TITLEBAR_ICON_SIZE} />
+              )}
+            </button>
+            <button
+              type="button"
+              className="codock-titlebar-winbtn codock-titlebar-winbtn--close"
+              onClick={handleCloseWindow}
+              title={TITLEBAR_TOOLTIPS.close}
+              aria-label={TITLEBAR_TOOLTIPS.close}
+              data-action="close"
+            >
+              <X size={TITLEBAR_ICON_SIZE} />
+            </button>
+          </div>
         )}
       </div>
     </div>

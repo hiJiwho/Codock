@@ -14,6 +14,7 @@ import {
   validateForStorePr,
 } from '../../sdk/bdm-manifest';
 import { buildBrowserWebBdmPackage } from '../../sdk/web-bdm-browser';
+import { injectWebTitlebar } from '../../sdk/titlebar-spec';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
 
 interface ExportModalProps {
@@ -231,7 +232,7 @@ jobs:
         tsCode: project.tsCode,
       });
       const zip = new JSZip();
-      zip.file('index.html', project.customHtml?.trim() ? project.customHtml : bundle.html);
+      zip.file('index.html', project.customHtml?.trim() ? injectWebTitlebar(project.customHtml, project.meta.name, { isPreview: false }) : bundle.html);
       zip.file('app.js', bundle.js);
       if (project.customCss?.trim()) zip.file('styles.css', project.customCss);
       zip.file(
