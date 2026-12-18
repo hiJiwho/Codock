@@ -28,7 +28,8 @@ export function buildLiveFlutterDartPreview(
   projectName: string,
   uiJson: string,
   widgetUiJson?: string,
-  dartCodeOverride?: string
+  dartCodeOverride?: string,
+  tsCode = ''
 ): string {
   return buildFlutterDartSource({
     id: 'preview',
@@ -36,7 +37,7 @@ export function buildLiveFlutterDartPreview(
     projectKind: 'bodock-flutter',
     uiJson,
     widgetUiJson,
-    tsCode: '',
+    tsCode,
     dartCodeOverride,
   });
 }
@@ -45,7 +46,8 @@ export function buildLiveFlutterStandaloneDartPreview(
   projectName: string,
   uiJson: string,
   widgetUiJson?: string,
-  dartCodeOverride?: string
+  dartCodeOverride?: string,
+  tsCode = ''
 ): string {
   return buildFlutterStandaloneDartSource({
     id: 'preview',
@@ -53,7 +55,7 @@ export function buildLiveFlutterStandaloneDartPreview(
     projectKind: 'bodock-flutter',
     uiJson,
     widgetUiJson,
-    tsCode: '',
+    tsCode,
     dartCodeOverride,
   });
 }

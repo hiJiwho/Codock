@@ -13,6 +13,7 @@ import {
   validateBdmManifest,
   validateForStorePr,
 } from '../../sdk/bdm-manifest';
+import { canExportTarget, CONVERSION_RULES_SUMMARY } from '../../sdk/conversion-rules';
 import { buildBrowserWebBdmPackage } from '../../sdk/web-bdm-browser';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
@@ -29,13 +30,166 @@ const ALL_PLATFORMS: Array<{ id: ElectronPlatform; label: string }> = [
   { id: 'linux-x64', label: 'Linux (x64)' },
 ];
 
+function buildLocalWindowsPs1(appName: string): string {
+  return `# Minimal Local Flutter Build Script (Windows) — ${appName}
+param(
+  [ValidateSet("windows", "apk", "web")]
+  [string]$Target = "windows"
+)
+
+$ErrorActionPreference = "Stop"
+
+Write-Host "[Codock] Flutter 로컬 빌드 환경 확인 중 (타깃: $Target)..." -ForegroundColor Cyan
+
+if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
+  Write-Host "[오류] flutter 명령어를 찾을 수 없습니다." -ForegroundColor Red
+  Write-Host ""
+  Write-Host "최소 설치 단계 (Windows):" -ForegroundColor Yellow
+  Write-Host "  1) winget install --id Git.Git -e"
+  Write-Host "  2) winget install --id Google.Flutter -e"
+  Write-Host "  3) Windows 앱 빌드 시: Visual Studio Build Tools ('Desktop development with C++' 워크로드만 선택)"
+  Write-Host "     winget install --id Microsoft.VisualStudio.2022.BuildTools -e"
+  Write-Host ""
+  Write-Host "로컬 설치 없이 빌드하려면 .github/workflows/build.yml (GitHub Actions)을 사용하세요." -ForegroundColor Green
+  exit 1
+}
+
+if ($Target -eq "windows") {
+  $vsWhere = "\${env:ProgramFiles(x86)}\\Microsoft Visual Studio\\Installer\\vswhere.exe"
+  if (-not (Test-Path $vsWhere)) {
+    Write-Host "[경고] Visual Studio Build Tools (C++ 워크로드)가 감지되지 않았습니다." -ForegroundColor Yellow
+    Write-Host "  설치: winget install --id Microsoft.VisualStudio.2022.BuildTools -e (C++ 데스크톱 개발 워크로드)"
+    Write-Host "  또는 로컬 설치 없이 .github/workflows/build.yml (GitHub Actions)로 빌드할 수 있습니다."
+  }
+}
+
+$Platform = if ($Target -eq "apk") { "android" } else { $Target }
+Write-Host "[Codock] flutter create --platforms=$Platform ." -ForegroundColor Cyan
+flutter create --platforms=$Platform .
+
+Write-Host "[Codock] flutter pub get" -ForegroundColor Cyan
+flutter pub get
+
+Write-Host "[Codock] flutter build $Target --release" -ForegroundColor Cyan
+flutter build $Target --release
+
+Write-Host "[Codock] 빌드 완료! 출력 경로: build\\" -ForegroundColor Green
+`;
+}
+
+function buildLocalPosixSh(appName: string): string {
+  return `#!/usr/bin/env bash
+# Minimal Local Flutter Build Script (macOS / Linux) — ${appName}
+set -euo pipefail
+
+OS_NAME="$(uname -s)"
+DEFAULT_TARGET="linux"
+if [ "$OS_NAME" = "Darwin" ]; then
+  DEFAULT_TARGET="macos"
+fi
+TARGET="\${1:-$DEFAULT_TARGET}"
+
+echo "[Codock] Flutter 로컬 빌드 환경 확인 중 (OS: $OS_NAME, 타깃: $TARGET)..."
+
+if ! command -v flutter >/dev/null 2>&1; then
+  echo "[오류] flutter 명령어를 찾을 수 없습니다."
+  echo ""
+  if [ "$OS_NAME" = "Darwin" ]; then
+    echo "최소 설치 단계 (macOS):"
+    echo "  1) xcode-select --install"
+    echo "  2) brew install --cask flutter"
+  else
+    echo "최소 설치 단계 (Linux):"
+    echo "  1) sudo apt-get update && sudo apt-get install -y git curl clang cmake ninja-build pkg-config libgtk-3-dev"
+    echo "  2) https://docs.flutter.dev/get-started/install/linux 에서 Flutter SDK 설치 후 PATH 등록"
+  fi
+  echo ""
+  echo "로컬 설치 없이 빌드하려면 .github/workflows/build.yml (GitHub Actions)을 사용하세요."
+  exit 1
+fi
+
+if [ "$OS_NAME" = "Darwin" ] && [ "$TARGET" = "macos" ]; then
+  if ! xcode-select -p >/dev/null 2>&1; then
+    echo "[오류] Xcode Command Line Tools가 필요합니다: xcode-select --install"
+    echo "로컬 설치 없이 빌드하려면 .github/workflows/build.yml (GitHub Actions)을 사용하세요."
+    exit 1
+  fi
+elif [ "$OS_NAME" = "Linux" ] && [ "$TARGET" = "linux" ]; then
+  for bin in clang cmake ninja pkg-config; do
+    if ! command -v "$bin" >/dev/null 2>&1; then
+      echo "[경고] 필수 도구 누락: $bin"
+      echo "  설치: sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev"
+    fi
+  done
+fi
+
+PLATFORM="$TARGET"
+if [ "$TARGET" = "apk" ]; then
+  PLATFORM="android"
+fi
+
+echo "[Codock] flutter create --platforms=$PLATFORM ."
+flutter create --platforms="$PLATFORM" .
+
+echo "[Codock] flutter pub get"
+flutter pub get
+
+echo "[Codock] flutter build $TARGET --release"
+flutter build "$TARGET" --release
+
+echo "[Codock] 빌드 완료! 출력 경로: build/"
+`;
+}
+
+function buildLocalReadmeMd(appName: string): string {
+  return `# ${appName} — 최소 로컬 Flutter 빌드 가이드
+
+이 패키지는 Codock에서 생성된 독립 Flutter 앱 프로젝트입니다.
+
+## 1. 로컬에서 바로 빌드하기
+
+- **Windows (PowerShell)**:
+  \`\`\`powershell
+  .\\build-local.ps1          # 기본값: windows
+  .\\build-local.ps1 -Target apk
+  \`\`\`
+- **macOS / Linux (Bash)**:
+  \`\`\`bash
+  chmod +x ./build-local.sh
+  ./build-local.sh            # macOS는 macos, Linux는 linux 자동 선택
+  ./build-local.sh apk        # Android APK 빌드
+  \`\`\`
+
+### OS별 최소 필수 도구
+- **공통**: Git + Flutter SDK (Dart 포함)
+- **Windows**: Visual Studio Build Tools (\`Desktop development with C++\` 워크로드만 선택) 또는 Android SDK(APK 빌드 시)
+- **macOS**: \`xcode-select --install\` (Xcode Command Line Tools)
+- **Linux**: \`clang\`, \`cmake\`, \`ninja-build\`, \`pkg-config\`, \`libgtk-3-dev\`
+
+## 2. 로컬 설치 없이 빌드하기 (GitHub Actions Fallback)
+
+로컬에 Flutter SDK를 설치하지 않아도 \`.github/workflows/build.yml\`을 통해 클라우드에서 자동 빌드할 수 있습니다.
+1. 이 폴더를 GitHub 저장소에 push합니다.
+2. GitHub 저장소의 **Actions → workflow_dispatch (Run workflow)** 를 실행합니다.
+3. 완료 후 Artifacts에서 \`app-android\`(APK), \`app-windows\`(ZIP), \`app-macos\`(ZIP)를 다운로드합니다.
+`;
+}
+
 export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNotify }) => {
   const [selectedPlatforms, setSelectedPlatforms] = useState<ElectronPlatform[]>(['win32-x64']);
   const [autoDownloadRuntime, setAutoDownloadRuntime] = useState(true);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<ExportResult[]>([]);
 
-  const isFlutterTarget = project.meta.projectKind === 'bodock-flutter';
+  const projectKind = project.meta.projectKind;
+  const isFlutterTarget = projectKind === 'bodock-flutter';
+
+  const webBdmCheck = useMemo(() => canExportTarget(projectKind, 'web-bdm'), [projectKind]);
+  const flutterBdmCheck = useMemo(() => canExportTarget(projectKind, 'flutter-bdm'), [projectKind]);
+  const electronCheck = useMemo(() => canExportTarget(projectKind, 'electron'), [projectKind]);
+  const flutterAppCheck = useMemo(() => canExportTarget(projectKind, 'flutter-app'), [projectKind]);
+  const webDeployCheck = useMemo(() => canExportTarget(projectKind, 'web-deploy'), [projectKind]);
+
   const storeValidation = useMemo(() => {
     const manifest = buildBdmManifest(project, {
       kind: isFlutterTarget ? 'flutter' : 'web',
@@ -69,6 +223,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
   };
 
   const runStorePrFolder = async () => {
+    const check = canExportTarget(project.meta.projectKind, 'web-bdm');
+    if (!check.allowed) {
+      const msg = check.reason ?? '현재 프로젝트 유형에서는 Web BDM 내보내기를 지원하지 않습니다.';
+      setResults([{ ok: false, target: 'web-bdm', message: msg }]);
+      onNotify(msg);
+      return;
+    }
     if (!window.codockElectron) {
       onNotify('Store PR 폴더 내보내기는 데스크톱 앱에서만 가능합니다.');
       return;
@@ -84,6 +245,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
   };
 
   const runWebBdm = async () => {
+    const check = canExportTarget(project.meta.projectKind, 'web-bdm');
+    if (!check.allowed) {
+      const msg = check.reason ?? '현재 프로젝트 유형에서는 .web.BDM 내보내기를 지원하지 않습니다.';
+      setResults([{ ok: false, target: 'web-bdm', message: msg }]);
+      onNotify(msg);
+      return;
+    }
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -111,6 +279,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
   };
 
   const runFlutterBdm = async () => {
+    const check = canExportTarget(project.meta.projectKind, 'flutter-bdm');
+    if (!check.allowed) {
+      const msg = check.reason ?? '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.';
+      setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
+      onNotify(msg);
+      return;
+    }
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -127,7 +302,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
         }
         const generatedDart = project.dartCode?.trim()
           ? project.dartCode
-          : buildLiveFlutterDartPreview(project.meta.name, project.uiJson);
+          : buildLiveFlutterDartPreview(
+              project.meta.name,
+              project.uiJson,
+              project.meta.widgetEnabled ? project.widgetUiJson : undefined,
+              undefined,
+              project.tsCode,
+            );
         const manifest = buildBdmManifest(project, {
           kind: 'flutter',
           extraCode: generatedDart,
@@ -154,13 +335,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
   };
 
   const runFlutterStandaloneApp = async () => {
+    const check = canExportTarget(project.meta.projectKind, 'flutter-app');
+    if (!check.allowed) {
+      const msg = check.reason ?? '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.';
+      setResults([{ ok: false, target: 'flutter-app', message: msg }]);
+      onNotify(msg);
+      return;
+    }
     setBusy(true);
     try {
       const dart = buildLiveFlutterStandaloneDartPreview(
         project.meta.name,
         project.uiJson,
         project.widgetUiJson,
-        project.dartCode?.trim() ? project.dartCode : undefined
+        project.dartCode?.trim() ? project.dartCode : undefined,
+        project.tsCode,
       );
       const zip = new JSZip();
       zip.file(
@@ -169,6 +358,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
       );
       zip.file('lib/main.dart', dart);
       zip.file('ui_ir.json', project.uiJson);
+      zip.file('build-local.ps1', buildLocalWindowsPs1(project.meta.name));
+      zip.file('build-local.sh', buildLocalPosixSh(project.meta.name), { unixPermissions: '755' });
+      zip.file('BUILD_LOCAL.md', buildLocalReadmeMd(project.meta.name));
       zip.file(
         '.github/workflows/build.yml',
         `name: Build ${project.meta.name} (Android · Windows · macOS)
@@ -222,6 +414,13 @@ jobs:
   };
 
   const runWebDeployBundle = async () => {
+    const check = canExportTarget(project.meta.projectKind, 'web-deploy');
+    if (!check.allowed) {
+      const msg = check.reason ?? '현재 프로젝트 유형에서는 웹 배포 번들 내보내기를 지원하지 않습니다.';
+      setResults([{ ok: false, target: 'web-deploy', message: msg }]);
+      onNotify(msg);
+      return;
+    }
     setBusy(true);
     try {
       const bundle = await buildWebBundleFilesAsync({
@@ -250,6 +449,13 @@ jobs:
   };
 
   const runElectronExport = async () => {
+    const check = canExportTarget(project.meta.projectKind, 'electron');
+    if (!check.allowed) {
+      const msg = check.reason ?? '현재 프로젝트 유형에서는 Electron 내보내기를 지원하지 않습니다.';
+      setResults([{ ok: false, target: 'electron', message: msg }]);
+      onNotify(msg);
+      return;
+    }
     if (selectedPlatforms.length === 0) return;
     setBusy(true);
     try {
@@ -290,7 +496,42 @@ jobs:
           </button>
         </div>
 
-        <div className="export-option-card">
+        <div
+          className="export-option-card"
+          style={{
+            background: 'rgba(248, 250, 252, 0.9)',
+            borderColor: 'rgba(59, 130, 246, 0.35)',
+            padding: '10px 12px',
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <strong style={{ fontSize: 12, marginRight: 4 }}>전환 규칙:</strong>
+            {CONVERSION_RULES_SUMMARY.map((rule) => (
+              <span
+                key={rule.id}
+                title={rule.detail}
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  background: rule.allowed ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.12)',
+                  color: rule.allowed ? '#047857' : '#B91C1C',
+                  border: `1px solid ${rule.allowed ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
+                }}
+              >
+                {rule.allowed ? '✓' : '✕'} {rule.label}
+              </span>
+            ))}
+          </div>
+          {(!flutterBdmCheck.allowed || !webBdmCheck.allowed) && (
+            <div style={{ fontSize: 11.5, color: '#B45309', marginTop: 6 }}>
+              {!flutterBdmCheck.allowed ? flutterBdmCheck.reason : webBdmCheck.reason}
+            </div>
+          )}
+        </div>
+
+        <div className="export-option-card" style={!webBdmCheck.allowed ? { opacity: 0.6 } : undefined}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Globe size={16} color="#0284C7" />
@@ -301,13 +542,22 @@ jobs:
                 </div>
               </div>
             </div>
-            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={runWebBdm}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy || !webBdmCheck.allowed}
+              title={webBdmCheck.reason}
+              onClick={runWebBdm}
+            >
               <Download size={13} /> 빌드
             </button>
           </div>
+          {!webBdmCheck.allowed && (
+            <div style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}>✕ {webBdmCheck.reason}</div>
+          )}
         </div>
 
-        <div className="export-option-card">
+        <div className="export-option-card" style={!flutterBdmCheck.allowed ? { opacity: 0.6 } : undefined}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Layers size={16} color="#3B82F6" />
@@ -318,13 +568,22 @@ jobs:
                 </div>
               </div>
             </div>
-            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={runFlutterBdm}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy || !flutterBdmCheck.allowed}
+              title={flutterBdmCheck.reason}
+              onClick={runFlutterBdm}
+            >
               <Download size={13} /> 빌드
             </button>
           </div>
+          {!flutterBdmCheck.allowed && (
+            <div style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}>✕ {flutterBdmCheck.reason}</div>
+          )}
         </div>
 
-        <div className="export-option-card">
+        <div className="export-option-card" style={!electronCheck.allowed ? { opacity: 0.6 } : undefined}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Monitor size={16} color="#10B981" />
@@ -338,7 +597,8 @@ jobs:
             <button
               type="button"
               className="btn btn-cyan btn-sm"
-              disabled={busy || selectedPlatforms.length === 0}
+              disabled={busy || selectedPlatforms.length === 0 || !electronCheck.allowed}
+              title={electronCheck.reason}
               onClick={runElectronExport}
             >
               <Download size={13} /> 멀티 OS 빌드
@@ -350,6 +610,7 @@ jobs:
               <label key={p.id} className="checkbox-pill">
                 <input
                   type="checkbox"
+                  disabled={!electronCheck.allowed}
                   checked={selectedPlatforms.includes(p.id)}
                   onChange={() => togglePlatform(p.id)}
                 />
@@ -361,31 +622,44 @@ jobs:
           <label className="checkbox-pill" style={{ width: 'fit-content' }}>
             <input
               type="checkbox"
+              disabled={!electronCheck.allowed}
               checked={autoDownloadRuntime}
               onChange={(e) => setAutoDownloadRuntime(e.target.checked)}
             />
             <span>Electron 런타임 자동 다운로드 (체크 시 바로 실행 가능한 앱 폴더 생성)</span>
           </label>
+          {!electronCheck.allowed && (
+            <div style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}>✕ {electronCheck.reason}</div>
+          )}
         </div>
 
-        <div className="export-option-card">
+        <div className="export-option-card" style={!flutterAppCheck.allowed ? { opacity: 0.6 } : undefined}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Layers size={16} color="#8B5CF6" />
               <div>
                 <strong>Flutter 외부 독립 앱 (*-flutter-app.zip)</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  pubspec.yaml + lib/main.dart · 독립 Flutter 프로젝트(Android/Windows/Web 빌드용)
+                  pubspec.yaml + lib/main.dart + build-local 스크립트 · 독립 Flutter 프로젝트(Android/Windows/macOS 빌드용)
                 </div>
               </div>
             </div>
-            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={runFlutterStandaloneApp}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy || !flutterAppCheck.allowed}
+              title={flutterAppCheck.reason}
+              onClick={runFlutterStandaloneApp}
+            >
               <Download size={13} /> 패키지 빌드
             </button>
           </div>
+          {!flutterAppCheck.allowed && (
+            <div style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}>✕ {flutterAppCheck.reason}</div>
+          )}
         </div>
 
-        <div className="export-option-card">
+        <div className="export-option-card" style={!webDeployCheck.allowed ? { opacity: 0.6 } : undefined}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Globe size={16} color="#F59E0B" />
@@ -396,10 +670,19 @@ jobs:
                 </div>
               </div>
             </div>
-            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={runWebDeployBundle}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy || !webDeployCheck.allowed}
+              title={webDeployCheck.reason}
+              onClick={runWebDeployBundle}
+            >
               <Download size={13} /> 웹 번들 빌드
             </button>
           </div>
+          {!webDeployCheck.allowed && (
+            <div style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}>✕ {webDeployCheck.reason}</div>
+          )}
         </div>
 
         <div className="export-option-card" style={{ borderColor: storeValidation.result.valid ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.5)' }}>
@@ -417,7 +700,7 @@ jobs:
             <button
               type="button"
               className="btn btn-sm"
-              disabled={!storeValidation.result.valid || busy}
+              disabled={!storeValidation.result.valid || busy || !webBdmCheck.allowed}
               onClick={runStorePrFolder}
               title="store-pr/<id>/ 폴더로 내보내기"
             >

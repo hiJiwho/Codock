@@ -10,6 +10,7 @@ import {
   buildWebTitlebarScript,
   injectWebTitlebar,
 } from './titlebar-spec';
+import { compileTsToFlutterDart } from './flutter-logic-codegen';
 
 export interface CraftSerializedNode {
   type: { resolvedName: string } | string;
@@ -769,6 +770,10 @@ function hexToDartColor(hex: string, fallback = '0xFF0A0D14'): string {
   return fallback;
 }
 
+function wrapVisibilityDart(compId: string, expr: string, pad: string): string {
+  return `${pad}Visibility(visible: _isVisible('${compId}'), child: ${expr})`;
+}
+
 export function renderNodeToDart(tree: CraftSerializedTree, nodeId: string, indent = 6): string {
   const pad = ' '.repeat(indent);
   const node = tree[nodeId];
@@ -783,27 +788,63 @@ export function renderNodeToDart(tree: CraftSerializedTree, nodeId: string, inde
     case 'PageContainer':
       return `${pad}Container(\n${pad}  color: const Color(${hexToDartColor(String(p.background || '#0A0D14'))}),\n${pad}  padding: const EdgeInsets.all(${Number(p.padding ?? 24)}.0),\n${pad}  child: SingleChildScrollView(\n${pad}    child: Column(\n${pad}      crossAxisAlignment: CrossAxisAlignment.stretch,\n${pad}      children: [\n${childrenDart}\n${pad}      ],\n${pad}    ),\n${pad}  ),\n${pad})`;
     case 'RowBox':
-      return `${pad}Wrap(spacing: ${Number(p.gap ?? 12)}.0, runSpacing: ${Number(p.gap ?? 12)}.0, children: [\n${childrenDart}\n${pad}])`;
+      return wrapVisibilityDart(
+        compId,
+        `Wrap(spacing: ${Number(p.gap ?? 12)}.0, runSpacing: ${Number(p.gap ?? 12)}.0, children: [\n${childrenDart}\n${pad}])`,
+        pad
+      );
     case 'ColumnBox':
-      return `${pad}Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [\n${childrenDart}\n${pad}])`;
+      return wrapVisibilityDart(
+        compId,
+        `Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [\n${childrenDart}\n${pad}])`,
+        pad
+      );
     case 'CardBox':
-      return `${pad}Card(color: const Color(${hexToDartColor(String(p.background || '#111827'), '0xFF111827')}), margin: const EdgeInsets.symmetric(vertical: 6), child: Padding(padding: const EdgeInsets.all(${Number(p.padding ?? 18)}.0), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [\n${p.title ? `${pad}  const Text('${escapeDart(String(p.title))}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF22D3EE))),\n${pad}  const SizedBox(height: 8),\n` : ''}${childrenDart}\n${pad}])))`;
+      return wrapVisibilityDart(
+        compId,
+        `Card(color: const Color(${hexToDartColor(String(p.background || '#111827'), '0xFF111827')}), margin: const EdgeInsets.symmetric(vertical: 6), child: Padding(padding: const EdgeInsets.all(${Number(p.padding ?? 18)}.0), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [\n${p.title ? `${pad}  const Text('${escapeDart(String(p.title))}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF22D3EE))),\n${pad}  const SizedBox(height: 8),\n` : ''}${childrenDart}\n${pad}])))`,
+        pad
+      );
     case 'DividerBox':
-      return `${pad}const Divider(color: Color(${hexToDartColor(String(p.color || '#1F2937'), '0xFF1F2937')}))`;
+      return wrapVisibilityDart(
+        compId,
+        `const Divider(color: Color(${hexToDartColor(String(p.color || '#1F2937'), '0xFF1F2937')}))`,
+        pad
+      );
     case 'SpacerBox':
-      return `${pad}const SizedBox(height: ${Number(p.height ?? 16)}.0)`;
+      return wrapVisibilityDart(compId, `const SizedBox(height: ${Number(p.height ?? 16)}.0)`, pad);
     case 'CodockText':
-      return `${pad}Text(_stateText['${compId}'] ?? '${escapeDart(String(p.text ?? '텍스트'))}', style: const TextStyle(fontSize: ${Number(p.fontSize ?? 15)}.0, fontWeight: ${p.bold ? 'FontWeight.bold' : 'FontWeight.normal'}, color: Color(${hexToDartColor(String(p.color || '#F1F5F9'), '0xFFF1F5F9')})))`;
+      return wrapVisibilityDart(
+        compId,
+        `Text(_stateText['${compId}'] ?? '${escapeDart(String(p.text ?? '텍스트'))}', style: const TextStyle(fontSize: ${Number(p.fontSize ?? 15)}.0, fontWeight: ${p.bold ? 'FontWeight.bold' : 'FontWeight.normal'}, color: Color(${hexToDartColor(String(p.color || '#F1F5F9'), '0xFFF1F5F9')})))`,
+        pad
+      );
     case 'CodockButton': {
       const bg = p.variant === 'danger' ? '0xFFEF4444' : p.variant === 'success' ? '0xFF10B981' : p.variant === 'secondary' ? '0xFF1E293B' : '0xFF3B82F6';
-      return `${pad}ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(${bg}), foregroundColor: Colors.white), onPressed: () => _handleAction('${compId}'), child: const Text('${escapeDart(String(p.label ?? '버튼'))}'))`;
+      return wrapVisibilityDart(
+        compId,
+        `ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(${bg}), foregroundColor: Colors.white), onPressed: () => _handleAction('${compId}'), child: Text(_stateText['${compId}'] ?? '${escapeDart(String(p.label ?? '버튼'))}'))`,
+        pad
+      );
     }
     case 'CodockInput':
-      return `${pad}TextField(style: const TextStyle(color: Colors.white), decoration: const InputDecoration(hintText: '${escapeDart(String(p.placeholder ?? '입력하세요...'))}', filled: true, fillColor: Color(0xFF0F172A), border: OutlineInputBorder()), onChanged: (v) => _inputValues['${compId}'] = v)`;
+      return wrapVisibilityDart(
+        compId,
+        `TextField(style: const TextStyle(color: Colors.white), decoration: const InputDecoration(hintText: '${escapeDart(String(p.placeholder ?? '입력하세요...'))}', filled: true, fillColor: Color(0xFF0F172A), border: OutlineInputBorder()), onChanged: (v) => _handleChange('${compId}', v))`,
+        pad
+      );
     case 'CodockTextarea':
-      return `${pad}TextField(maxLines: ${Number(p.rows ?? 3)}, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(hintText: '${escapeDart(String(p.placeholder ?? '여러 줄 입력...'))}', filled: true, fillColor: Color(0xFF0F172A), border: OutlineInputBorder()), onChanged: (v) => _inputValues['${compId}'] = v)`;
+      return wrapVisibilityDart(
+        compId,
+        `TextField(maxLines: ${Number(p.rows ?? 3)}, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(hintText: '${escapeDart(String(p.placeholder ?? '여러 줄 입력...'))}', filled: true, fillColor: Color(0xFF0F172A), border: OutlineInputBorder()), onChanged: (v) => _handleChange('${compId}', v))`,
+        pad
+      );
     case 'CodockSwitch':
-      return `${pad}SwitchListTile(title: const Text('${escapeDart(String(p.label ?? '옵션 켜기'))}', style: TextStyle(color: Colors.white)), value: _switchValues['${compId}'] ?? ${Boolean(p.checked)}, onChanged: (v) => setState(() => _switchValues['${compId}'] = v))`;
+      return wrapVisibilityDart(
+        compId,
+        `SwitchListTile(title: const Text('${escapeDart(String(p.label ?? '옵션 켜기'))}', style: TextStyle(color: Colors.white)), value: _switchValues['${compId}'] ?? ${Boolean(p.checked)}, onChanged: (v) => _handleChange('${compId}', v.toString()))`,
+        pad
+      );
     case 'CodockSelect': {
       const opts = String(p.options ?? '옵션 1,옵션 2,옵션 3')
         .split(',')
@@ -813,26 +854,54 @@ export function renderNodeToDart(tree: CraftSerializedTree, nodeId: string, inde
       const itemsDart = opts
         .map((o) => `DropdownMenuItem(value: '${escapeDart(o)}', child: Text('${escapeDart(o)}'))`)
         .join(', ');
-      return `${pad}DropdownButton<String>(dropdownColor: const Color(0xFF0F172A), style: const TextStyle(color: Colors.white), value: _inputValues['${compId}'] ?? '${firstOpt}', items: const [${itemsDart}], onChanged: (v) { if (v != null) setState(() => _inputValues['${compId}'] = v); })`;
+      return wrapVisibilityDart(
+        compId,
+        `DropdownButton<String>(dropdownColor: const Color(0xFF0F172A), style: const TextStyle(color: Colors.white), value: _inputValues['${compId}'] ?? '${firstOpt}', items: const [${itemsDart}], onChanged: (v) { if (v != null) _handleChange('${compId}', v); })`,
+        pad
+      );
     }
     case 'CodockBadge':
-      return `${pad}Chip(backgroundColor: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')}), label: const Text('${escapeDart(String(p.text ?? 'LIVE'))}', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)))`;
+      return wrapVisibilityDart(
+        compId,
+        `Chip(backgroundColor: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')}), label: Text(_stateText['${compId}'] ?? '${escapeDart(String(p.text ?? 'LIVE'))}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)))`,
+        pad
+      );
     case 'CodockAlert': {
       const tone = String(p.tone || 'info');
       const bg = tone === 'danger' ? '0x33EF4444' : tone === 'warn' ? '0x33F59E0B' : tone === 'success' ? '0x3310B981' : '0x333B82F6';
       const fg = tone === 'danger' ? '0xFFFCA5A5' : tone === 'warn' ? '0xFFFCD34D' : tone === 'success' ? '0xFF6EE7B7' : '0xFF93C5FD';
-      return `${pad}Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(${bg}), borderRadius: BorderRadius.circular(10)), child: Text(_stateText['${compId}'] ?? '${escapeDart(String(p.text ?? '안내 메시지입니다.'))}', style: const TextStyle(color: Color(${fg}))))`;
+      return wrapVisibilityDart(
+        compId,
+        `Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(${bg}), borderRadius: BorderRadius.circular(10)), child: Text(_stateText['${compId}'] ?? '${escapeDart(String(p.text ?? '안내 메시지입니다.'))}', style: const TextStyle(color: Color(${fg}))))`,
+        pad
+      );
     }
     case 'CodockImage':
-      return `${pad}ClipRRect(borderRadius: BorderRadius.circular(${Number(p.radius ?? 10)}.0), child: Image.network('${escapeDart(String(p.src || 'https://placehold.co/600x260/111827/22D3EE?text=Codock+Image'))}', height: ${Number(p.height ?? 180)}.0, width: double.infinity, fit: BoxFit.cover))`;
+      return wrapVisibilityDart(
+        compId,
+        `ClipRRect(borderRadius: BorderRadius.circular(${Number(p.radius ?? 10)}.0), child: Image.network('${escapeDart(String(p.src || 'https://placehold.co/600x260/111827/22D3EE?text=Codock+Image'))}', height: ${Number(p.height ?? 180)}.0, width: double.infinity, fit: BoxFit.cover))`,
+        pad
+      );
     case 'CodockStat':
-      return `${pad}Card(color: const Color(0xFF0F172A), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '지표'))}', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)), Text(_stateText['${compId}'] ?? '${escapeDart(String(p.value ?? '0'))}', style: const TextStyle(color: Color(${hexToDartColor(String(p.color || '#22D3EE'), '0xFF22D3EE')}), fontSize: 24, fontWeight: FontWeight.bold))])))`;
+      return wrapVisibilityDart(
+        compId,
+        `Card(color: const Color(0xFF0F172A), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '지표'))}', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)), Text(_stateText['${compId}'] ?? '${escapeDart(String(p.value ?? '0'))}', style: const TextStyle(color: Color(${hexToDartColor(String(p.color || '#22D3EE'), '0xFF22D3EE')}), fontSize: 24, fontWeight: FontWeight.bold))])))`,
+        pad
+      );
     case 'CodockProgress': {
       const pct = (Math.max(0, Math.min(100, Number(p.value ?? 60))) / 100).toFixed(2);
-      return `${pad}Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '진행률'))}', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12)), const SizedBox(height: 6), LinearProgressIndicator(value: ${pct}, color: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')}), backgroundColor: const Color(0xFF1E293B))])`;
+      return wrapVisibilityDart(
+        compId,
+        `Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '진행률'))}', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12)), const SizedBox(height: 6), LinearProgressIndicator(value: ${pct}, color: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')}), backgroundColor: const Color(0xFF1E293B))])`,
+        pad
+      );
     }
     case 'FreeCanvas':
-      return `${pad}SizedBox(\n${pad}  height: ${Number(p.height ?? 360)}.0,\n${pad}  child: Container(\n${pad}    decoration: BoxDecoration(\n${pad}      color: const Color(${hexToDartColor(String(p.background || '#0B1220'), '0xFF0B1220')}),\n${pad}      borderRadius: BorderRadius.circular(${Number(p.radius ?? 14)}.0),\n${pad}    ),\n${pad}    child: Stack(\n${pad}      children: [\n${childrenDart}\n${pad}      ],\n${pad}    ),\n${pad}  ),\n${pad})`;
+      return wrapVisibilityDart(
+        compId,
+        `SizedBox(\n${pad}  height: ${Number(p.height ?? 360)}.0,\n${pad}  child: Container(\n${pad}    decoration: BoxDecoration(\n${pad}      color: const Color(${hexToDartColor(String(p.background || '#0B1220'), '0xFF0B1220')}),\n${pad}      borderRadius: BorderRadius.circular(${Number(p.radius ?? 14)}.0),\n${pad}    ),\n${pad}    child: Stack(\n${pad}      children: [\n${childrenDart}\n${pad}      ],\n${pad}    ),\n${pad}  ),\n${pad})`,
+        pad
+      );
     case 'FreeItem': {
       const x = Number(p.x ?? 0);
       const y = Number(p.y ?? 0);
@@ -843,13 +912,25 @@ export function renderNodeToDart(tree: CraftSerializedTree, nodeId: string, inde
       const bg = p.kind === 'button' ? '0xFF3B82F6' : p.kind === 'text' ? '0x00000000' : hexToDartColor(String(p.background || '#1E293B'), '0xFF1E293B');
       const inner =
         p.kind === 'button'
-          ? `ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(${bg}), foregroundColor: const Color(${fg})), onPressed: () => _handleAction('${compId}'), child: const Text('${text}'))`
+          ? `ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(${bg}), foregroundColor: const Color(${fg})), onPressed: () => _handleAction('${compId}'), child: Text(_stateText['${compId}'] ?? '${text}'))`
           : `Container(alignment: ${p.kind === 'text' ? 'Alignment.centerLeft' : 'Alignment.center'}, decoration: BoxDecoration(color: const Color(${bg}), borderRadius: BorderRadius.circular(${Number(p.radius ?? 10)}.0)), child: Text(_stateText['${compId}'] ?? '${text}', style: const TextStyle(color: Color(${fg}), fontSize: ${Number(p.fontSize ?? 14)}.0)))`;
-      return `${pad}Positioned(left: ${x}.0, top: ${y}.0, width: ${w}.0, height: ${h}.0, child: ${inner})`;
+      return `${pad}Positioned(left: ${x}.0, top: ${y}.0, width: ${w}.0, height: ${h}.0, child: Visibility(visible: _isVisible('${compId}'), child: ${inner}))`;
     }
     default:
       return `${pad}const SizedBox.shrink()`;
   }
+}
+
+function buildStateBodyFromLogic(logic: ReturnType<typeof compileTsToFlutterDart>): string {
+  return [
+    logic.stateFieldsDart,
+    logic.lifecycleDart,
+    logic.helperMethodsDart,
+    logic.userFunctionsDart,
+    logic.handlersDart,
+  ]
+    .filter((section) => section && section.trim().length > 0)
+    .join('\n\n');
 }
 
 export function buildFlutterDartSource(input: TranspileInput): string {
@@ -858,6 +939,10 @@ export function buildFlutterDartSource(input: TranspileInput): string {
   }
   const tree = parseCraftTree(input.uiJson);
   const bodyWidget = renderNodeToDart(tree, 'ROOT', 8);
+  const logic = compileTsToFlutterDart(input.tsCode || '');
+  const stateBody = buildStateBodyFromLogic(logic);
+  const extraImportsBlock =
+    logic.extraImports.length > 0 ? logic.extraImports.join('\n') + '\n' : '';
 
   const hasCustomWidget = Boolean(input.widgetUiJson && input.widgetUiJson.trim().length > 0);
   const widgetBodyDart = hasCustomWidget
@@ -873,14 +958,7 @@ class _CodockGeneratedWidget extends StatefulWidget {
 }
 
 class _CodockGeneratedWidgetState extends State<_CodockGeneratedWidget> {
-  final Map<String, String> _stateText = {};
-  final Map<String, String> _inputValues = {};
-  final Map<String, bool> _switchValues = {};
-
-  void _handleAction(String componentId) {
-    bodockCallSync('toast.show', {'message': 'Widget action: ' + componentId, 'level': 'info'});
-    setState(() => _stateText[componentId] = 'Triggered: ' + componentId);
-  }
+${stateBody}
 
   @override
   Widget build(BuildContext context) {
@@ -894,8 +972,9 @@ ${widgetBodyDart};
   const titleBarClass = buildFlutterTitlebarDartSource();
 
   return `// Auto-generated by Codock Studio for Bo-dock dart_eval (.flutter.BDM)
+// ignore_for_file: unused_element, unused_field, dead_code
 import 'package:flutter/material.dart';
-import 'package:bodock_root/bridge.dart';
+${extraImportsBlock}import 'package:bodock_root/bridge.dart';
 
 const bool _kCodockEmbeddedHost = true;
 
@@ -911,14 +990,7 @@ class _CodockGeneratedApp extends StatefulWidget {
 }
 
 class _CodockGeneratedAppState extends State<_CodockGeneratedApp> {
-  final Map<String, String> _stateText = {};
-  final Map<String, String> _inputValues = {};
-  final Map<String, bool> _switchValues = {};
-
-  void _handleAction(String componentId) {
-    bodockCallSync('toast.show', {'message': 'Action triggered: ' + componentId, 'level': 'info'});
-    setState(() => _stateText[componentId] = 'Triggered: ' + componentId);
-  }
+${stateBody}
 
   @override
   Widget build(BuildContext context) {

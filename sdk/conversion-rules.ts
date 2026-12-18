@@ -1,0 +1,138 @@
+/**
+ * Codock Project Kind & Export Target Conversion Rules.
+ *
+ * Enforces runtime boundary integrity:
+ * - Web projects (`bodock-web`, `electron-app`): Web BDM, Web Deploy, Electron allowed; Flutter blocked.
+ * - Flutter projects (`bodock-flutter`): Flutter BDM, Flutter Standalone App allowed; Web/Electron blocked.
+ * - Legacy callers with `projectKind === undefined` remain allowed for backwards compatibility.
+ */
+
+export type ConversionProjectKind = 'bodock-web' | 'electron-app' | 'bodock-flutter';
+export type ConversionExportTarget =
+  | 'web-bdm'
+  | 'web-deploy'
+  | 'electron'
+  | 'flutter-bdm'
+  | 'flutter-app';
+
+export interface ConversionRuleCheck {
+  allowed: boolean;
+  reason?: string;
+}
+
+export const WEB_TO_FLUTTER_BLOCKED_REASON =
+  '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다. 웹 → Electron 또는 .web.BDM 내보내기를 사용하거나, 처음부터 Flutter 프로젝트로 생성해 주세요.';
+
+export const FLUTTER_TO_WEB_BLOCKED_REASON =
+  'Flutter 프로젝트는 웹(.web.BDM / 웹 배포 / Electron)으로 전환할 수 없습니다. Flutter 독립 앱 ↔ .flutter.BDM 내보내기를 사용하거나, 처음부터 웹 프로젝트로 생성해 주세요.';
+
+export const CONVERSION_RULES_SUMMARY = [
+  {
+    id: 'web-to-electron',
+    allowed: true,
+    label: '웹 → 일렉트론 허용',
+    detail: '웹 모듈(.web.BDM)과 Electron 독립 앱은 동일한 웹 런타임을 공유하므로 상호 전환 및 내보내기가 가능합니다.',
+  },
+  {
+    id: 'flutter-parity',
+    allowed: true,
+    label: '플러터 앱 ↔ 플러터 BDM 허용',
+    detail: 'Flutter 프로젝트는 Flutter 독립 앱(*-flutter-app.zip)과 Bo-dock Flutter 모듈(.flutter.BDM) 모두로 내보낼 수 있습니다.',
+  },
+  {
+    id: 'web-to-flutter-blocked',
+    allowed: false,
+    label: '웹 → 플러터 전환 차단',
+    detail: '웹/Electron 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다. 처음부터 Flutter 프로젝트로 생성해 주세요.',
+  },
+] as const;
+
+const ALLOWED_TARGETS_BY_KIND: Record<ConversionProjectKind, ReadonlySet<ConversionExportTarget>> = {
+  'bodock-web': new Set<ConversionExportTarget>(['web-bdm', 'web-deploy', 'electron']),
+  'electron-app': new Set<ConversionExportTarget>(['electron', 'web-bdm', 'web-deploy']),
+  'bodock-flutter': new Set<ConversionExportTarget>(['flutter-app', 'flutter-bdm']),
+};
+
+/**
+ * Checks whether a project of `projectKind` is allowed to export to `target`.
+ * Legacy callers with `projectKind === undefined` are allowed for backwards compatibility.
+ */
+export function canExportTarget(
+  projectKind: ConversionProjectKind | undefined,
+  target: ConversionExportTarget,
+): ConversionRuleCheck {
+  if (!projectKind) {
+    return { allowed: true };
+  }
+
+  const allowedSet = ALLOWED_TARGETS_BY_KIND[projectKind];
+  if (!allowedSet) {
+    return { allowed: true };
+  }
+
+  if (allowedSet.has(target)) {
+    return { allowed: true };
+  }
+
+  if (projectKind === 'bodock-web' || projectKind === 'electron-app') {
+    return {
+      allowed: false,
+      reason: WEB_TO_FLUTTER_BLOCKED_REASON,
+    };
+  }
+
+  return {
+    allowed: false,
+    reason: FLUTTER_TO_WEB_BLOCKED_REASON,
+  };
+}
+
+/**
+ * Throws an Error with a localized Korean reason if exporting `projectKind` to `target` is blocked.
+ */
+export function assertExportTargetAllowed(
+  projectKind: ConversionProjectKind | undefined,
+  target: ConversionExportTarget,
+): void {
+  const check = canExportTarget(projectKind, target);
+  if (!check.allowed) {
+    throw new Error(
+      check.reason ??
+        `현재 프로젝트 유형(${projectKind})에서는 ${target} 내보내기를 지원하지 않습니다.`,
+    );
+  }
+}
+
+/**
+ * Checks whether a project can change its `projectKind` from `fromKind` to `toKind`.
+ * - `bodock-web` ↔ `electron-app`: ALLOWED
+ * - `bodock-web` / `electron-app` → `bodock-flutter`: BLOCKED
+ * - `bodock-flutter` → `bodock-web` / `electron-app`: BLOCKED
+ */
+export function canConvertProjectKind(
+  fromKind: ConversionProjectKind | undefined,
+  toKind: ConversionProjectKind,
+): ConversionRuleCheck {
+  if (!fromKind || fromKind === toKind) {
+    return { allowed: true };
+  }
+
+  const isFromWeb = fromKind === 'bodock-web' || fromKind === 'electron-app';
+  const isToWeb = toKind === 'bodock-web' || toKind === 'electron-app';
+
+  if (isFromWeb && isToWeb) {
+    return { allowed: true };
+  }
+
+  if (isFromWeb && toKind === 'bodock-flutter') {
+    return {
+      allowed: false,
+      reason: WEB_TO_FLUTTER_BLOCKED_REASON,
+    };
+  }
+
+  return {
+    allowed: false,
+    reason: FLUTTER_TO_WEB_BLOCKED_REASON,
+  };
+}

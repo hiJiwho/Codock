@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+/**
+ * Codock Minimal Local Flutter Build Helper
+ *
+ * Auto-detects `flutter`, `dart`, `git`, and OS-specific minimal build toolchains:
+ * - Windows: Visual Studio Build Tools (C++ desktop workload) or Android SDK (for APK)
+ * - macOS:   Xcode Command Line Tools (`xcode-select -p`)
+ * - Linux:   clang, cmake, ninja, pkg-config, GTK3 (`gtk+-3.0`)
+ *
+ * Usage:
+ *   node scripts/build-flutter-local.mjs [--project <dir>] [--target windows|macos|linux|apk|web] [--check-only]
+ */
+
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { spawnSync } from 'node:child_process';
+
+function printHelp() {
+  console.log(`Codock Minimal Local Flutter Build Helper
+
+사용법:
+  node scripts/build-flutter-local.mjs [옵션]
+
+옵션:
+  --project <dir>   Flutter 프로젝트 디렉터리 (기본값: 현재 디렉터리)
+  --target <name>   빌드 타깃: windows | macos | linux | apk | web (기본값: 현재 OS 자동 선택)
+  --check-only      실제 빌드는 실행하지 않고 로컬 환경 및 최소 설치 명령어만 점검
+  --help, -h        도움말 출력
+
+로컬 설치 없이 빌드하려면 내보낸 *-flutter-app.zip 내의 .github/workflows/build.yml (GitHub Actions)을 사용하세요.
+`);
+}
+
+function parseArgs(argv) {
+  const opts = {
+    projectDir: process.cwd(),
+    target: '',
+    checkOnly: false,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') {
+      opts.help = true;
+    } else if (arg === '--check-only' || arg === '--dry-run') {
+      opts.checkOnly = true;
+    } else if (arg === '--project' && argv[i + 1]) {
+      opts.projectDir = path.resolve(argv[i + 1]);
+      i += 1;
+    } else if (arg === '--target' && argv[i + 1]) {
+      opts.target = argv[i + 1].trim().toLowerCase();
+      i += 1;
+    }
+  }
+  if (!opts.target) {
+    if (process.platform === 'win32') opts.target = 'windows';
+    else if (process.platform === 'darwin') opts.target = 'macos';
+    else opts.target = 'linux';
+  }
+  return opts;
+}
+
+function commandExists(cmd, args = ['--version']) {
+  const res = spawnSync(cmd, args, {
+    stdio: 'pipe',
+    shell: process.platform === 'win32',
+    encoding: 'utf8',
+  });
+  return res.status === 0;
+}
+
+function detectWindowsVsCpp() {
+  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const vswhere = path.join(programFilesX86, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+  if (existsSync(vswhere)) {
+    const res = spawnSync(
+      vswhere,
+      ['-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'],
+      { stdio: 'pipe', encoding: 'utf8' },
+    );
+    if (res.status === 0 && (res.stdout || '').trim().length > 0) {
+      return true;
+    }
+  }
+  return commandExists('cl', []) || commandExists('cmake', ['--version']);
+}
+
+function detectAndroidSdk() {
+  const sdkRoot = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+  if (sdkRoot && existsSync(sdkRoot)) return true;
+  return commandExists('adb', ['version']);
+}
+
+function detectEnvironment(target) {
+  const platform = process.platform;
+  const checks = [
+    { name: 'git', ok: commandExists('git', ['--version']) },
+    { name: 'flutter', ok: commandExists('flutter', ['--version']) },
+    { name: 'dart', ok: commandExists('dart', ['--version']) },
+  ];
+
+  const missingInstallHints = [];
+
+  if (!checks.find((c) => c.name === 'git').ok) {
+    if (platform === 'win32') missingInstallHints.push('winget install --id Git.Git -e');
+    else if (platform === 'darwin') missingInstallHints.push('xcode-select --install');
+    else missingInstallHints.push('sudo apt-get update && sudo apt-get install -y git');
+  }
+
+  if (!checks.find((c) => c.name === 'flutter').ok || !checks.find((c) => c.name === 'dart').ok) {
+    if (platform === 'win32') {
+      missingInstallHints.push('winget install --id Google.Flutter -e');
+    } else if (platform === 'darwin') {
+      missingInstallHints.push('brew install --cask flutter');
+    } else {
+      missingInstallHints.push(
+        'Flutter SDK 설치 (Linux): https://docs.flutter.dev/get-started/install/linux 후 flutter/bin 을 PATH에 추가',
+      );
+    }
+  }
+
+  if (platform === 'win32') {
+    if (target === 'windows') {
+      const hasVsCpp = detectWindowsVsCpp();
+      checks.push({ name: 'VS Build Tools (C++ 워크로드)', ok: hasVsCpp });
+      if (!hasVsCpp) {
+        missingInstallHints.push(
+          'winget install --id Microsoft.VisualStudio.2022.BuildTools -e  # 설치 시 "Desktop development with C++" 워크로드만 선택',
+        );
+      }
+    } else if (target === 'apk') {
+      const hasAndroid = detectAndroidSdk();
+      checks.push({ name: 'Android SDK / adb', ok: hasAndroid });
+      if (!hasAndroid) {
+        missingInstallHints.push(
+          'Android Command-line Tools 설치 후 ANDROID_SDK_ROOT 설정 및 flutter doctor --android-licenses 실행',
+        );
+      }
+    }
+  } else if (platform === 'darwin') {
+    if (target === 'macos') {
+      const hasXcodeClt = commandExists('xcode-select', ['-p']);
+      checks.push({ name: 'Xcode Command Line Tools', ok: hasXcodeClt });
+      if (!hasXcodeClt) {
+        missingInstallHints.push('xcode-select --install');
+      }
+    } else if (target === 'apk') {
+      const hasAndroid = detectAndroidSdk();
+      checks.push({ name: 'Android SDK / adb', ok: hasAndroid });
+      if (!hasAndroid) {
+        missingInstallHints.push('brew install --cask android-commandlinetools');
+      }
+    }
+  } else {
+    if (target === 'linux') {
+      const hasClang = commandExists('clang', ['--version']);
+      const hasCmake = commandExists('cmake', ['--version']);
+      const hasNinja = commandExists('ninja', ['--version']);
+      const hasGtk = commandExists('pkg-config', ['--exists', 'gtk+-3.0']);
+      checks.push(
+        { name: 'clang', ok: hasClang },
+        { name: 'cmake', ok: hasCmake },
+        { name: 'ninja', ok: hasNinja },
+        { name: 'gtk+-3.0 (libgtk-3-dev)', ok: hasGtk },
+      );
+      if (!hasClang || !hasCmake || !hasNinja || !hasGtk) {
+        missingInstallHints.push(
+          'sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev',
+        );
+      }
+    } else if (target === 'apk') {
+      const hasAndroid = detectAndroidSdk();
+      checks.push({ name: 'Android SDK / adb', ok: hasAndroid });
+      if (!hasAndroid) {
+        missingInstallHints.push(
+          'Android Command-line Tools 설치 후 ANDROID_SDK_ROOT 설정 및 flutter doctor --android-licenses 실행',
+        );
+      }
+    }
+  }
+
+  return { platform, checks, missingInstallHints };
+}
+
+function runStep(cmd, args, cwd) {
+  console.log(`\n[Codock] 실행: ${cmd} ${args.join(' ')}`);
+  const res = spawnSync(cmd, args, {
+    cwd,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
+  if (res.status !== 0) {
+    process.exit(res.status ?? 1);
+  }
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.help) {
+    printHelp();
+    return;
+  }
+
+  const validTargets = new Set(['windows', 'macos', 'linux', 'apk', 'web']);
+  if (!validTargets.has(opts.target)) {
+    console.error(`[오류] 지원하지 않는 타깃입니다: ${opts.target} (허용: windows, macos, linux, apk, web)`);
+    process.exit(1);
+  }
+
+  const { platform, checks, missingInstallHints } = detectEnvironment(opts.target);
+  console.log(`[Codock] 로컬 Flutter 빌드 환경 점검 (OS: ${platform}, 타깃: ${opts.target})`);
+  for (const item of checks) {
+    console.log(`  ${item.ok ? '✓' : '✕'} ${item.name}`);
+  }
+
+  const hasMissing = checks.some((c) => !c.ok);
+  if (hasMissing) {
+    console.log('\n[안내] 누락된 최소 설치 명령어:');
+    for (const hint of missingInstallHints) {
+      console.log(`  - ${hint}`);
+    }
+    console.log(
+      '\n[대안 — 로컬 설치 없이 빌드] 내보낸 *-flutter-app.zip 안의 .github/workflows/build.yml 을 GitHub Actions에서 실행하면 Android/Windows/macOS 릴리즈를 자동 빌드할 수 있습니다.',
+    );
+    process.exit(opts.checkOnly ? 0 : 1);
+  }
+
+  if (opts.checkOnly) {
+    console.log('\n[Codock] 모든 최소 로컬 Flutter 빌드 도구가 준비되어 있습니다.');
+    return;
+  }
+
+  const pubspecPath = path.join(opts.projectDir, 'pubspec.yaml');
+  if (!existsSync(pubspecPath)) {
+    console.error(`[오류] pubspec.yaml을 찾을 수 없습니다: ${pubspecPath}`);
+    console.error('Codock에서 내보낸 *-flutter-app.zip 압축 해제 폴더를 --project로 지정하세요.');
+    process.exit(1);
+  }
+
+  const createPlatform = opts.target === 'apk' ? 'android' : opts.target;
+  runStep('flutter', ['create', `--platforms=${createPlatform}`, '.'], opts.projectDir);
+  runStep('flutter', ['pub', 'get'], opts.projectDir);
+  runStep('flutter', ['build', opts.target, '--release'], opts.projectDir);
+
+  console.log(`\n[Codock] Flutter 로컬 빌드 완료! 출력 경로: ${path.join(opts.projectDir, 'build')}`);
+}
+
+main();
