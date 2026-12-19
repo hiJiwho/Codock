@@ -434,6 +434,7 @@ export function buildBdmManifest(
     minKernelVersion: options.minKernelVersion ?? DEFAULT_MIN_KERNEL_VERSION,
   };
 
+  manifest.hasWidget = Boolean(project.meta.widgetEnabled);
   if (project.meta.widgetEnabled) {
     manifest.widget = {
       id: 'default',

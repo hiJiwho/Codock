@@ -29,6 +29,8 @@ export function buildGoogleLoginUrl(currentUrl?: string): string {
   const params = new URLSearchParams({
     role: 'teacher',
     target: 'web',
+    app: 'codock',
+    scope: 'drive.appdata',
     redirect: targetUrl,
   });
   return `${LOGIN_ORIGIN_BASE}?${params.toString()}`;
