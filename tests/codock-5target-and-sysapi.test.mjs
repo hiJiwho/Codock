@@ -191,7 +191,7 @@ describe('Codock 2x2 Branching, Light Theme, Drive Sync & sysApi Domain Mapping'
     const driveSrc = readFileSync(path.join(__dirname, '../src/utils/googleDriveSync.ts'), 'utf8');
     const homeSrc = readFileSync(path.join(__dirname, '../src/panels/HomeScreen.tsx'), 'utf8');
     const appSrc = readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
-    assert.ok(driveSrc.includes('https://login.753210.xyz/'));
+    assert.ok(driveSrc.includes('https://login.bodock.753210.xyz/'));
     assert.ok(driveSrc.includes('bodock-oauth-result'));
     assert.ok(driveSrc.includes('history.replaceState'));
     assert.ok(driveSrc.includes('spaces=appDataFolder'));

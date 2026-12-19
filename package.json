@@ -1,6 +1,6 @@
 {
   "name": "codock-studio",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "description": "Codock — Bo-dock Official Integrated SDK, Craft.js + TS/Blockly Studio, Bundled Cloudflare Tunnel MCP & Antigravity CLI",
   "private": true,
   "author": "hiJiwho",

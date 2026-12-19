@@ -691,7 +691,7 @@ export const App: React.FC = () => {
   if (screen === 'home') {
     return (
       <div className="app-frame">
-        {customTitleBar}
+        {isElectron && customTitleBar}
         <HomeScreen
           onCreateProject={handleCreateProject}
           onSelectTemplate={handleSelectTemplate}
@@ -711,7 +711,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-frame">
-      {customTitleBar}
+      {isElectron && customTitleBar}
       <div className="studio-shell">
       <header className="studio-topbar">
         <div className="brand-group">

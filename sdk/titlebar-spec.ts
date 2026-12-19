@@ -72,7 +72,8 @@ export function buildWebTitlebarCss(): string {
   box-sizing: border-box;
   z-index: 9000;
 }
-.codock-app-titlebar--hidden {
+.codock-app-titlebar--hidden,
+.codock-app-titlebar--desktop-only {
   display: none !important;
 }
 .codock-app-titlebar-title {
@@ -143,7 +144,7 @@ const CLOSE_SVG = `<svg width="${TITLEBAR_ICON_SIZE}" height="${TITLEBAR_ICON_SI
 
 export function buildWebTitlebarHtml(title: string): string {
   const safeTitle = escapeHtmlText(title || 'Codock App');
-  return `<header id="codock-app-titlebar" class="codock-app-titlebar" role="banner" data-titlebar-height="${TITLEBAR_HEIGHT}">
+  return `<header id="codock-app-titlebar" class="codock-app-titlebar codock-app-titlebar--desktop-only" role="banner" data-titlebar-height="${TITLEBAR_HEIGHT}">
   <span class="codock-app-titlebar-title">${safeTitle}</span>
   <div class="codock-app-titlebar-controls">
     <button type="button" id="codock-tb-max" class="codock-app-titlebar-btn codock-app-titlebar-btn--max" data-action="maximize" title="${TITLEBAR_TOOLTIPS.maximize}" aria-label="${TITLEBAR_TOOLTIPS.maximize}">${MAXIMIZE_SVG}</button>
@@ -174,10 +175,16 @@ export function buildWebTitlebarScript(options?: { isPreview?: boolean }): strin
   }
   var hasBodockHost = Boolean(window.BodockSDK);
 
-  if (isWidget || (!isPreview && (inIframe || hasEmbedParam || hasBodockHost))) {
+  var nativeControls =
+    (window.codockElectron && window.codockElectron.windowControls) ||
+    (window.codockDesktop && window.codockDesktop.windowControls) ||
+    null;
+
+  if (isWidget || (!isPreview && (inIframe || hasEmbedParam || hasBodockHost)) || !nativeControls) {
     bar.classList.add('codock-app-titlebar--hidden');
     return;
   }
+  bar.classList.remove('codock-app-titlebar--desktop-only');
 
   var maxBtn = document.getElementById('codock-tb-max');
   var closeBtn = document.getElementById('codock-tb-close');
@@ -185,11 +192,6 @@ export function buildWebTitlebarScript(options?: { isPreview?: boolean }): strin
   var RESTORE_SVG = ${JSON.stringify(RESTORE_SVG)};
   var TIP_MAX = ${JSON.stringify(TITLEBAR_TOOLTIPS.maximize)};
   var TIP_RESTORE = ${JSON.stringify(TITLEBAR_TOOLTIPS.restore)};
-
-  var nativeControls =
-    (window.codockElectron && window.codockElectron.windowControls) ||
-    (window.codockDesktop && window.codockDesktop.windowControls) ||
-    null;
 
   function setMaxUi(maximized) {
     if (!maxBtn) return;
