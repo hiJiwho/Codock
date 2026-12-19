@@ -456,3 +456,31 @@ describe('Self-contained inlined HTML in .web.BDM packages', () => {
     assert.equal(RELATIVE_ASSET_REF_RE.test(directWidget), false);
   });
 });
+
+describe('web.BDM widget export parity & empty widgetUiJson warning', () => {
+  it('buildBrowserWebBdmPackage emits widget.html when widgetUiJson exists and warns when empty', async () => {
+    const { buildBrowserWebBdmPackage } = require('../dist-electron/sdk/web-bdm-browser.js');
+    const baseProject = createMealNotifierProject();
+
+    const withWidget = await buildBrowserWebBdmPackage(baseProject);
+    assert.equal(withWidget.ok, true, withWidget.message);
+    assert.equal(withWidget.manifest.hasWidget, true);
+    assert.equal(withWidget.manifest.widget?.entry, 'widget.html');
+    assert.ok(withWidget.zip.file('widget.html'), 'widget.html must exist in ZIP');
+    const widgetHtml = await withWidget.zip.file('widget.html').async('string');
+    assert.match(widgetHtml, /__BODOCK_WIDGET_MODE__/);
+
+    const emptyWidget = await buildBrowserWebBdmPackage({
+      ...baseProject,
+      widgetUiJson: '   ',
+    });
+    assert.equal(emptyWidget.ok, true, emptyWidget.message);
+    assert.equal(emptyWidget.manifest.hasWidget, true);
+    assert.equal(emptyWidget.manifest.widget?.entry, 'index.html');
+    assert.equal(emptyWidget.zip.file('widget.html'), null);
+    assert.ok(
+      emptyWidget.warnings.some((w) => w.includes('widgetUiJson이 비어 있어')),
+      'expected explicit warning when widgetUiJson is empty',
+    );
+  });
+});
