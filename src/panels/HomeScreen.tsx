@@ -63,10 +63,19 @@ export interface CreateProjectOptions {
   permissionScope: PermissionScope;
 }
 
+export interface LocalDraftSummary {
+  name: string;
+  kindLabel: string;
+  savedAt?: number | null;
+}
+
 interface HomeScreenProps {
   onCreateProject: (opts: CreateProjectOptions) => void;
   onSelectTemplate: (template: StarterTemplate) => void;
   onOpenFolder: () => void;
+  localDraft?: LocalDraftSummary | null;
+  onResumeDraft?: () => void;
+  onDiscardDraft?: () => void;
   googleAuth: GoogleAuthSession | null;
   driveFiles: DriveProjectFile[];
   driveBusy: boolean;
@@ -967,6 +976,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onCreateProject,
   onSelectTemplate,
   onOpenFolder,
+  localDraft,
+  onResumeDraft,
+  onDiscardDraft,
   googleAuth,
   driveFiles,
   driveBusy,
@@ -1102,6 +1114,86 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Restorable Local Browser Draft Resume Card (CDX-1 follow-up) */}
+        {localDraft && onResumeDraft && (
+          <div
+            data-testid="codock-local-draft-card"
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 14,
+              padding: '16px 20px',
+              borderRadius: 18,
+              background: 'linear-gradient(135deg, #EFF6FF 0%, #F0FDF4 100%)',
+              border: '2px solid #3B82F6',
+              boxShadow: '0 8px 24px rgba(59, 130, 246, 0.12)',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 800,
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    background: '#DBEAFE',
+                    color: '#1D4ED8',
+                  }}
+                >
+                  로컬 드래프트 복원 가능
+                </span>
+                <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
+                  {localDraft.kindLabel}
+                  {localDraft.savedAt
+                    ? ` · ${
+                        Date.now() - localDraft.savedAt < 60_000
+                          ? '방금 자동 저장됨'
+                          : `${new Date(localDraft.savedAt).toLocaleString('ko-KR')} 저장됨`
+                      }`
+                    : ' · 이 브라우저에 자동 저장됨'}
+                </span>
+              </div>
+              <div style={{ fontSize: 17, fontWeight: 900, color: '#0F172A' }}>
+                이어서 작업하기 — {localDraft.name || '새 프로젝트'}
+              </div>
+              <div style={{ fontSize: 12.5, color: '#475569' }}>
+                새로고침 전 작업하던 초안이 안전하게 보관되어 있습니다. 클릭하면 에디터에서 바로 이어서 편집합니다.
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                data-testid="codock-resume-draft-btn"
+                className="btn btn-primary"
+                style={{ padding: '10px 16px', fontWeight: 800 }}
+                onClick={onResumeDraft}
+              >
+                이어서 작업하기 — {localDraft.name || '새 프로젝트'} <ArrowRight size={14} />
+              </button>
+              {onDiscardDraft && (
+                <button
+                  type="button"
+                  data-testid="codock-discard-draft-btn"
+                  className="btn"
+                  style={{
+                    padding: '10px 14px',
+                    background: '#FFFFFF',
+                    color: '#475569',
+                    border: '1px solid #CBD5E1',
+                    fontWeight: 700,
+                  }}
+                  onClick={onDiscardDraft}
+                >
+                  새로 시작
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Project Name + Coding Preference Bar */}
         <div

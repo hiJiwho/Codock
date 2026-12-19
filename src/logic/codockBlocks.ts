@@ -5,6 +5,39 @@ import type { ProjectKind } from '../types/project';
 let registered = false;
 
 /**
+ * Tooltip label and block types that emit privileged APIs triggering
+ * BODOCK_FORBIDDEN_PERMISSIONS (fs, net, os) in Bo-dock Store PR validation.
+ * Hidden from Blockly toolbox in bodock-web / bodock-flutter projects and
+ * exposed only in Electron standalone projects.
+ */
+export const BODOCK_FORBIDDEN_BLOCK_TOOLTIP = 'Bo-dock 스토어 제출 불가 API';
+
+export const BODOCK_STORE_FORBIDDEN_BLOCK_TYPES: readonly string[] = [
+  'codock_clipboard_set',
+  'codock_clipboard_get',
+  'codock_open_url',
+  'codock_net_fetch',
+  'codock_net_json',
+  'codock_json_pick',
+  'codock_node_read_file',
+  'codock_node_write_file',
+  'codock_node_exec',
+  'codock_node_platform',
+];
+
+const BODOCK_FORBIDDEN_BLOCK_SET = new Set<string>(BODOCK_STORE_FORBIDDEN_BLOCK_TYPES);
+
+/**
+ * Default starter block stack pre-placed into an empty Blockly workspace
+ * so first-time users immediately see a working "On Start -> Toast '안녕하세요'" flow.
+ */
+export const STARTER_BLOCKS_XML = `<xml xmlns="https://developers.google.com/blockly/xml"><block type="codock_on_start" x="32" y="32"><statement name="DO"><block type="codock_toast"><field name="LEVEL">info</field><value name="MSG"><shadow type="text"><field name="TEXT">안녕하세요</field></shadow></value></block></statement></block></xml>`;
+
+export function resolveInitialBlocksXml(blocksXml: string | undefined | null): string {
+  return blocksXml && blocksXml.trim() ? blocksXml : STARTER_BLOCKS_XML;
+}
+
+/**
  * Entry / Scratch-inspired category palette shared by toolbox indicators and blocks.
  */
 export const CODOCK_ENTRY_PALETTE = {
@@ -293,14 +326,14 @@ export function registerCodockBlocks(): void {
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.actions.primary,
-      tooltip: '지정한 텍스트를 시스템 클립보드에 복사합니다.',
+      tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — 지정한 텍스트를 시스템 클립보드에 복사합니다.`,
     },
     {
       type: 'codock_clipboard_get',
       message0: '클립보드 텍스트 읽어오기',
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.actions.primary,
-      tooltip: '시스템 클립보드에 들어 있는 텍스트를 가져옵니다.',
+      tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — 시스템 클립보드에 들어 있는 텍스트를 가져옵니다.`,
     },
     {
       type: 'codock_open_url',
@@ -309,7 +342,7 @@ export function registerCodockBlocks(): void {
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.actions.primary,
-      tooltip: '기본 웹 브라우저로 지정한 링크(URL)를 엽니다.',
+      tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — 기본 웹 브라우저로 지정한 링크(URL)를 엽니다.`,
     },
     {
       type: 'codock_now',
@@ -355,7 +388,7 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'input_value', name: 'URL' }],
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.network.primary,
-      tooltip: '지정한 URL에 HTTP GET 요청을 보내고 응답 본문을 텍스트로 받습니다.',
+      tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — 지정한 URL에 HTTP GET 요청을 보내고 응답 본문을 텍스트로 받습니다.`,
     },
     {
       type: 'codock_net_json',
@@ -363,7 +396,7 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'input_value', name: 'URL' }],
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.network.primary,
-      tooltip: '지정한 URL에서 JSON 데이터를 가져와 문자열로 반환합니다.',
+      tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — 지정한 URL에서 JSON 데이터를 가져와 문자열로 반환합니다.`,
     },
     {
       type: 'codock_json_pick',
@@ -374,7 +407,7 @@ export function registerCodockBlocks(): void {
       ],
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.network.primary,
-      tooltip: 'JSON 문자열에서 지정한 키(경로)의 값을 추출합니다.',
+      tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — JSON 문자열에서 지정한 키(경로)의 값을 추출합니다.`,
     },
 
     /* --- 5. Bo-dock 전용 SDK (Bo-dock 웹/플러터 모드 전용) --- */
@@ -523,7 +556,7 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'input_value', name: 'PATH' }],
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: 'Electron 앱에서 로컬 파일의 내용을 문자열로 읽어옵니다.',
+      tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — Electron 앱에서 로컬 파일의 내용을 문자열로 읽어옵니다.`,
     },
     {
       type: 'codock_node_write_file',
@@ -535,7 +568,7 @@ export function registerCodockBlocks(): void {
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: 'Electron 앱에서 지정한 경로에 텍스트 파일을 저장합니다.',
+      tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — Electron 앱에서 지정한 경로에 텍스트 파일을 저장합니다.`,
     },
     {
       type: 'codock_node_exec',
@@ -543,14 +576,14 @@ export function registerCodockBlocks(): void {
       args0: [{ type: 'input_value', name: 'CMD' }],
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: '시스템 쉘 명령을 실행하고 표준 출력(stdout)을 반환합니다.',
+      tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — 시스템 쉘 명령을 실행하고 표준 출력(stdout)을 반환합니다.`,
     },
     {
       type: 'codock_node_platform',
       message0: '[Node.js] 현재 OS 플랫폼 (win32/darwin/linux)',
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: '현재 실행 중인 운영체제 플랫폼 이름을 가져옵니다.',
+      tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — 현재 실행 중인 운영체제 플랫폼 이름을 가져옵니다.`,
     },
     {
       type: 'codock_npm_import',
@@ -837,19 +870,23 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
           { kind: 'block', type: 'codock_now' },
           { kind: 'block', type: 'codock_delay' },
           { kind: 'block', type: 'codock_console_log' },
-        ],
+        ].filter((item) => !isBodock || !BODOCK_FORBIDDEN_BLOCK_SET.has(item.type)),
       },
-      {
-        kind: 'category',
-        name: '네트워크 · JSON',
-        colour: CODOCK_ENTRY_PALETTE.network.primary,
-        cssconfig: makeCategoryCssConfig('network'),
-        contents: [
-          { kind: 'block', type: 'codock_net_fetch' },
-          { kind: 'block', type: 'codock_net_json' },
-          { kind: 'block', type: 'codock_json_pick' },
-        ],
-      },
+      ...(!isBodock
+        ? [
+            {
+              kind: 'category',
+              name: '네트워크 · JSON',
+              colour: CODOCK_ENTRY_PALETTE.network.primary,
+              cssconfig: makeCategoryCssConfig('network'),
+              contents: [
+                { kind: 'block', type: 'codock_net_fetch' },
+                { kind: 'block', type: 'codock_net_json' },
+                { kind: 'block', type: 'codock_json_pick' },
+              ],
+            },
+          ]
+        : []),
       ...(isBodock
         ? [
             {

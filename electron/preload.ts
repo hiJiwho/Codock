@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('codockElectron', {
     openPath: (targetPath: string) => ipcRenderer.invoke('shell:openPath', targetPath),
   },
   export: {
+    getCapabilities: () => ipcRenderer.invoke('export:getCapabilities'),
     webBdm: (project: unknown, outDir?: string, opts?: { storePrFolder?: boolean }) =>
       ipcRenderer.invoke('export:webBdm', project, outDir, opts),
     flutterBdm: (project: unknown, outDir?: string) =>

@@ -292,6 +292,12 @@ function registerIpcHandlers(): void {
   });
 
   // Exporters (3 targets)
+  ipcMain.handle('export:getCapabilities', async () => {
+    return {
+      evcCompilerConfigured: Boolean(process.env.CODOCK_EVC_COMPILER?.trim()),
+    };
+  });
+
   ipcMain.handle('export:webBdm', async (_, project: StoredCodockProject, outDir?: string, opts?: { storePrFolder?: boolean }) => {
     return exportWebBdm(project, outDir || getDefaultOutDir(project), opts);
   });
