@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -234,7 +236,7 @@ describe('irTranspiler', () => {
     assert.ok(dart.includes('child: Stack('));
     assert.ok(dart.includes('Positioned(left: 24.0, top: 36.0, width: 200.0, height: 44.0,'));
     assert.ok(dart.includes('Positioned(left: 120.0, top: 160.0, width: 140.0, height: 48.0,'));
-    assert.ok(dart.includes('Widget buildWidget(Map<String, dynamic> params) => const _CodockGeneratedApp();'));
+    assert.ok(dart.includes('Widget buildWidget([Map<String, dynamic> params = const <String, dynamic>{}]) => const _CodockGeneratedApp();'));
     assert.ok(!dart.includes('class _CodockGeneratedWidget'));
   });
 
@@ -249,8 +251,13 @@ describe('irTranspiler', () => {
     });
 
     assert.ok(dart.includes('class _CodockGeneratedWidget extends StatefulWidget'));
-    assert.ok(dart.includes('Widget buildWidget(Map<String, dynamic> params) => const _CodockGeneratedWidget();'));
+    assert.ok(dart.includes('Widget buildWidget([Map<String, dynamic> params = const <String, dynamic>{}]) => const _CodockGeneratedWidget();'));
     assert.ok(dart.includes('Home Widget Summary'));
+  });
+
+  it('ExportModal.tsx includes widget_ir.json in browser .flutter.BDM export when widgetEnabled is true', () => {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/panels/ExportModal.tsx'), 'utf8');
+    assert.ok(src.includes("zip.file('widget_ir.json', project.widgetUiJson)"));
   });
 });
 

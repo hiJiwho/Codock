@@ -117,6 +117,7 @@ export async function buildBrowserWebBdmPackage(
     warnings: [
       `Store PR 심사 예상: ${storeCheck.reviewPolicy}`,
       ...storeCheck.warnings,
+      ...(project.meta.widgetEnabled && !hasCustomWidget ? ['widgetUiJson이 비어 있어 widget.html 대신 index.html이 홈 위젯으로 표시됩니다.'] : []),
     ],
   };
 }

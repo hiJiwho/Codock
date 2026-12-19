@@ -325,6 +325,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
         const zip = new JSZip();
         zip.file('manifest.json', serializeBdmManifest(manifest));
         zip.file('ui_ir.json', project.uiJson);
+        if (project.meta.widgetEnabled && project.widgetUiJson?.trim()) {
+          zip.file('widget_ir.json', project.widgetUiJson);
+        }
         zip.file('lib/main.dart', generatedDart);
         const blob = await zip.generateAsync({ type: 'blob' });
         downloadBlob(blob, `${manifest.id}.flutter.BDM`);

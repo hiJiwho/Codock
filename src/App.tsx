@@ -546,6 +546,25 @@ export const App: React.FC = () => {
   const electronPlatform = window.codockElectron?.platform ?? '';
   const showWindowControls = isElectron && electronPlatform !== 'darwin';
   const [isMaximized, setIsMaximized] = useState(true);
+  const [storageMode, setStorageMode] = useState<'cloud' | 'local' | null>(() => {
+    try {
+      const saved = window.localStorage.getItem('codock_storage_mode');
+      return saved === 'cloud' || saved === 'local' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const handleSelectStorageMode = (mode: 'cloud' | 'local') => {
+    setStorageMode(mode);
+    try {
+      window.localStorage.setItem('codock_storage_mode', mode);
+    } catch {
+      // ignore storage quota errors
+    }
+    if (mode === 'cloud' && !googleAuth) {
+      void handleGoogleLogin();
+    }
+  };
 
   useEffect(() => {
     const wc = window.codockElectron?.windowControls;
@@ -598,7 +617,7 @@ export const App: React.FC = () => {
     void wc.close().catch(() => undefined);
   };
 
-  const customTitleBar = (
+  const customTitleBar = isElectron ? (
     <div
       className={`codock-titlebar ${titleBarPlatformClass}`}
       role="banner"
@@ -686,7 +705,157 @@ export const App: React.FC = () => {
         )}
       </div>
     </div>
-  );
+  ) : null;
+
+  if (!isElectron && !googleAuth) {
+    return (
+      <div className="app-frame" data-testid="codock-web-login-gate">
+        <div
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            background: 'linear-gradient(135deg, #0b1220 0%, #162238 100%)',
+            color: '#f8fafc',
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 460,
+              width: '100%',
+              background: '#111827',
+              border: '1px solid #263248',
+              borderRadius: 20,
+              padding: '32px 28px',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.45)',
+              textAlign: 'center',
+            }}
+          >
+            <div
+              style={{
+                display: 'inline-block',
+                padding: '4px 12px',
+                borderRadius: 999,
+                background: 'rgba(59,130,246,0.16)',
+                color: '#93c5fd',
+                fontSize: 12,
+                fontWeight: 700,
+                marginBottom: 14,
+              }}
+            >
+              CODOCK WEB STUDIO
+            </div>
+            <h1 style={{ fontSize: 24, fontWeight: 800, margin: '0 0 10px' }}>
+              Google 로그인 후 시작해 주세요
+            </h1>
+            <p style={{ fontSize: 14, lineHeight: 1.6, color: '#94a3b8', margin: '0 0 22px' }}>
+              웹 에디터는 프로젝트를 안전하게 자동 저장하기 위해 로그인이 필요합니다.
+              모든 파일은 일반 Google 드라이브에 보이지 않는 앱 전용 공간(<code>appDataFolder</code>)에만 보관됩니다.
+            </p>
+            <button
+              type="button"
+              data-testid="codock-web-login-button"
+              onClick={() => void handleGoogleLogin()}
+              style={{
+                width: '100%',
+                padding: '13px 18px',
+                borderRadius: 12,
+                border: 'none',
+                background: '#3b82f6',
+                color: '#ffffff',
+                fontSize: 15,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Google 계정으로 로그인 (appDataFolder 전용)
+            </button>
+          </div>
+        </div>
+        {toast && <div className="toast-bar">{toast}</div>}
+      </div>
+    );
+  }
+
+  if (isElectron && storageMode === null) {
+    return (
+      <div className="app-frame" data-testid="codock-storage-choice">
+        {customTitleBar}
+        <div
+          style={{
+            minHeight: 'calc(100vh - 40px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            background: '#0f172a',
+            color: '#f8fafc',
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 520,
+              width: '100%',
+              background: '#111827',
+              border: '1px solid #263248',
+              borderRadius: 20,
+              padding: '30px 26px',
+            }}
+          >
+            <h1 style={{ fontSize: 22, fontWeight: 800, margin: '0 0 8px' }}>
+              프로젝트 저장 위치를 선택하세요
+            </h1>
+            <p style={{ fontSize: 13.5, color: '#94a3b8', margin: '0 0 20px', lineHeight: 1.55 }}>
+              데스크톱 앱에서는 클라우드 동기화 또는 내 PC 로컬 폴더 중 원하는 저장 방식을 선택할 수 있습니다.
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <button
+                type="button"
+                data-testid="codock-storage-cloud"
+                onClick={() => handleSelectStorageMode('cloud')}
+                style={{
+                  padding: '18px 14px',
+                  borderRadius: 14,
+                  border: '1px solid #3b82f6',
+                  background: 'rgba(59,130,246,0.14)',
+                  color: '#f8fafc',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 6 }}>클라우드 (Drive)</div>
+                <div style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.45 }}>
+                  Google 로그인 후 숨김 앱 전용 공간(appDataFolder)에 동기화
+                </div>
+              </button>
+              <button
+                type="button"
+                data-testid="codock-storage-local"
+                onClick={() => handleSelectStorageMode('local')}
+                style={{
+                  padding: '18px 14px',
+                  borderRadius: 14,
+                  border: '1px solid #334155',
+                  background: '#1e293b',
+                  color: '#f8fafc',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 6 }}>로컬 저장 (내 PC)</div>
+                <div style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.45 }}>
+                  로그인 없이 내 컴퓨터 폴더에 직접 프로젝트 저장
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+        {toast && <div className="toast-bar">{toast}</div>}
+      </div>
+    );
+  }
 
   if (screen === 'home') {
     return (
