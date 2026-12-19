@@ -11,6 +11,8 @@ import {
   injectWebTitlebar,
 } from './titlebar-spec';
 import { compileTsToFlutterDart } from './flutter-logic-codegen';
+import { inlineAssetDataUris, type CodockAsset } from './asset-utils';
+import type { PreviewScenarioId } from './preview-scenarios';
 
 export interface CraftSerializedNode {
   type: { resolvedName: string } | string;
@@ -30,6 +32,8 @@ export interface TranspileInput {
   widgetUiJson?: string;
   tsCode: string;
   dartCodeOverride?: string;
+  assets?: CodockAsset[];
+  previewScenario?: PreviewScenarioId;
 }
 
 function escapeHtml(s: string): string {
@@ -67,6 +71,12 @@ export function parseCraftTree(uiJson: string): CraftSerializedTree {
   };
 }
 
+function formatBgImageCss(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return '';
+  return `background-image:url('${escapeHtml(s)}');background-size:cover;background-position:center;`;
+}
+
 export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string): string {
   const node = tree[nodeId];
   if (!node) return '';
@@ -77,13 +87,13 @@ export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string): str
 
   switch (type) {
     case 'PageContainer':
-      return `<main id="${compId}" class="cd-page" style="background:${escapeHtml(String(p.background || '#0A0D14'))};padding:${Number(p.padding ?? 24)}px;gap:${Number(p.gap ?? 14)}px;">\n${childrenHtml}\n</main>`;
+      return `<main id="${compId}" class="cd-page" style="background:${escapeHtml(String(p.background || '#0A0D14'))};${formatBgImageCss(p.backgroundImage)}padding:${Number(p.padding ?? 24)}px;gap:${Number(p.gap ?? 14)}px;">\n${childrenHtml}\n</main>`;
     case 'RowBox':
       return `<div id="${compId}" class="cd-row" style="gap:${Number(p.gap ?? 12)}px;align-items:${escapeHtml(String(p.align || 'center'))};justify-content:${escapeHtml(String(p.justify || 'flex-start'))};">\n${childrenHtml}\n</div>`;
     case 'ColumnBox':
       return `<div id="${compId}" class="cd-col" style="gap:${Number(p.gap ?? 10)}px;">\n${childrenHtml}\n</div>`;
     case 'CardBox':
-      return `<section id="${compId}" class="cd-card" style="padding:${Number(p.padding ?? 18)}px;background:${escapeHtml(String(p.background || '#111827'))};border-radius:${Number(p.radius ?? 14)}px;">\n${p.title ? `<h3 class="cd-card-title">${escapeHtml(String(p.title))}</h3>` : ''}\n${childrenHtml}\n</section>`;
+      return `<section id="${compId}" class="cd-card" style="padding:${Number(p.padding ?? 18)}px;background:${escapeHtml(String(p.background || '#111827'))};${formatBgImageCss(p.backgroundImage)}border-radius:${Number(p.radius ?? 14)}px;">\n${p.title ? `<h3 class="cd-card-title">${escapeHtml(String(p.title))}</h3>` : ''}\n${childrenHtml}\n</section>`;
     case 'DividerBox':
       return `<hr id="${compId}" class="cd-divider" style="border-color:${escapeHtml(String(p.color || '#1F2937'))};" />`;
     case 'SpacerBox':
@@ -93,7 +103,8 @@ export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string): str
     case 'CodockButton': {
       const variant = String(p.variant || 'primary');
       const fullWidth = p.fullWidth ? 'width:100%;' : '';
-      return `<button id="${compId}" class="cd-btn cd-btn-${escapeHtml(variant)}" style="${fullWidth}">${escapeHtml(String(p.label ?? '버튼'))}</button>`;
+      const bgImg = formatBgImageCss(p.backgroundImage);
+      return `<button id="${compId}" class="cd-btn cd-btn-${escapeHtml(variant)}" style="${fullWidth}${bgImg}">${escapeHtml(String(p.label ?? '버튼'))}</button>`;
     }
     case 'CodockInput':
       return `<input id="${compId}" class="cd-input" type="${escapeHtml(String(p.inputType || 'text'))}" placeholder="${escapeHtml(String(p.placeholder ?? '입력하세요...'))}" value="${escapeHtml(String(p.defaultValue ?? ''))}" />`;
@@ -227,6 +238,7 @@ function buildRuntimeScript(
 ): string {
   const isStandaloneApp = input.projectKind === 'electron-app';
   const isPreview = options.isPreview;
+  const previewScenario = input.previewScenario || 'meal-ok';
   const kvPrefix = (isPreview ? 'codock_preview_' : 'codock_kv_') + input.id + '_';
   const storagePrefix = 'codock_storage_' + input.id + '_';
 
@@ -237,8 +249,47 @@ const codock = (() => {
   const hasDesktop = typeof window !== 'undefined' && !!window.codockDesktop;
   const IS_STANDALONE = ${JSON.stringify(isStandaloneApp)};
   const IS_PREVIEW = ${JSON.stringify(isPreview)};
+  const PREVIEW_SCENARIO = ${JSON.stringify(previewScenario)};
   const KV_PREFIX = ${JSON.stringify(kvPrefix)};
   const STORAGE_PREFIX = ${JSON.stringify(storagePrefix)};
+  let __codockPaused = false;
+
+  function emitPreviewLog(kind, level, source, msg) {
+    if (!IS_PREVIEW) return;
+    try {
+      window.parent?.postMessage({
+        type: 'codock-preview-log',
+        kind,
+        level,
+        source,
+        msg: String(msg),
+        timestamp: Date.now(),
+      }, '*');
+    } catch {
+      // ignore postMessage errors in non-browser VM contexts
+    }
+  }
+
+  if (IS_PREVIEW && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('message', (ev) => {
+      if (ev.data?.type === 'codock-preview-control') {
+        if (ev.data.action === 'pause') {
+          __codockPaused = true;
+          emitPreviewLog('system', 'warn', 'control', '프리뷰 일시정지됨');
+        } else if (ev.data.action === 'resume') {
+          __codockPaused = false;
+          emitPreviewLog('system', 'info', 'control', '프리뷰 재개됨');
+        }
+      }
+    });
+    window.addEventListener('error', (ev) => {
+      emitPreviewLog('error', 'error', 'window.error', ev.message || '알 수 없는 런타임 오류');
+    });
+    window.addEventListener('unhandledrejection', (ev) => {
+      const reason = ev.reason;
+      emitPreviewLog('error', 'error', 'unhandledrejection', reason && reason.message ? reason.message : String(reason));
+    });
+  }
 
   function formatYmd(offsetDays = 0) {
     const d = new Date();
@@ -281,10 +332,23 @@ const codock = (() => {
   }
 
   const getTodayTimetableImpl = async (options) => {
+    emitPreviewLog('sdk', 'info', 'timetable.getToday', '호출 (' + PREVIEW_SCENARIO + ')');
     if (warnBodockOnly('timetable.getToday')) {
       return { grade: 0, classNo: 0, weekday: 1, isWeekend: false, schoolName: '(Bo-dock 전용)', periods: [], origin: 'fallback' };
     }
     if (hasBodock && window.BodockSDK.timetable?.getToday) return window.BodockSDK.timetable.getToday(options);
+    if (IS_PREVIEW && (PREVIEW_SCENARIO === 'no-school-profile' || PREVIEW_SCENARIO === 'timetable-empty')) {
+      return {
+        grade: options?.grade ?? (PREVIEW_SCENARIO === 'no-school-profile' ? 0 : 2),
+        classNo: options?.classNo ?? (PREVIEW_SCENARIO === 'no-school-profile' ? 0 : 3),
+        weekday: options?.weekday ?? Math.min(Math.max(new Date().getDay(), 1), 5),
+        isWeekend: false,
+        schoolName: PREVIEW_SCENARIO === 'no-school-profile' ? '' : '보독샘플고등학교',
+        periods: [],
+        origin: 'mock',
+        updatedAt: Date.now(),
+      };
+    }
     return {
       grade: options?.grade ?? 2,
       classNo: options?.classNo ?? 3,
@@ -303,12 +367,48 @@ const codock = (() => {
   };
 
   const getMealImpl = async (options) => {
+    emitPreviewLog('sdk', 'info', 'neis.getMeal', '호출 (' + PREVIEW_SCENARIO + ')');
     if (warnBodockOnly('neis.getMeal')) {
       return { ymd: formatYmd(0), requestedYmd: formatYmd(0), isExactDate: true, dateLabel: formatYmd(0), offsetDays: 0, schoolName: '(Bo-dock 전용)', dishes: ['(Bo-dock 전용 기능)'], calories: '0 Kcal', origin: 'fallback' };
     }
     if (hasBodock && window.BodockSDK.neis?.getMeal) return window.BodockSDK.neis.getMeal(options);
     const offset = options?.offsetDays ?? 0;
     const ymd = options?.ymd ?? formatYmd(offset);
+    if (IS_PREVIEW && PREVIEW_SCENARIO === 'meal-error') {
+      const msg = 'NEIS 급식 정보를 불러오지 못했습니다. (시뮬레이션 오류)';
+      emitPreviewLog('error', 'error', 'neis.getMeal', msg);
+      throw new Error(msg);
+    }
+    if (IS_PREVIEW && PREVIEW_SCENARIO === 'meal-empty') {
+      return {
+        ymd,
+        requestedYmd: ymd,
+        isExactDate: true,
+        dateLabel: ymd.slice(0, 4) + '-' + ymd.slice(4, 6) + '-' + ymd.slice(6, 8),
+        offsetDays: offset,
+        schoolName: '보독샘플고등학교',
+        dishes: [],
+        calories: '',
+        message: '등록된 급식 정보가 없습니다.',
+        origin: 'mock',
+        updatedAt: Date.now(),
+      };
+    }
+    if (IS_PREVIEW && PREVIEW_SCENARIO === 'no-school-profile') {
+      return {
+        ymd,
+        requestedYmd: ymd,
+        isExactDate: true,
+        dateLabel: ymd.slice(0, 4) + '-' + ymd.slice(4, 6) + '-' + ymd.slice(6, 8),
+        offsetDays: offset,
+        schoolName: '',
+        dishes: [],
+        calories: '',
+        message: '학교 프로필이 설정되지 않았습니다.',
+        origin: 'fallback',
+        updatedAt: Date.now(),
+      };
+    }
     return {
       ymd,
       requestedYmd: ymd,
@@ -327,9 +427,7 @@ const codock = (() => {
     version: '2.0.0',
     runtime: hasBodock ? 'bodock-web' : (hasDesktop ? 'electron' : 'preview'),
     toast(msg, level = 'info') {
-      if (IS_PREVIEW) {
-        window.parent?.postMessage({ type: 'codock-preview-log', level, msg: String(msg) }, '*');
-      }
+      emitPreviewLog('toast', level, 'toast', String(msg));
       if (hasBodock && window.BodockSDK.toast) {
         const t = window.BodockSDK.toast;
         if (typeof t === 'function') return t(msg, level);
@@ -349,16 +447,19 @@ const codock = (() => {
     },
     kv: {
       async get(k) {
+        emitPreviewLog('sdk', 'info', 'kv.get', String(k));
         if (hasBodock && window.BodockSDK.kv) return window.BodockSDK.kv.get(k);
         if (hasDesktop && window.codockDesktop.kvGet) return window.codockDesktop.kvGet(k);
         return localStorage.getItem(KV_PREFIX + k);
       },
       async set(k, v) {
+        emitPreviewLog('sdk', 'info', 'kv.set', String(k) + ' = ' + String(v).slice(0, 60));
         if (hasBodock && window.BodockSDK.kv) return window.BodockSDK.kv.set(k, v);
         if (hasDesktop && window.codockDesktop.kvSet) return window.codockDesktop.kvSet(k, v);
         localStorage.setItem(KV_PREFIX + k, String(v));
       },
       async remove(k) {
+        emitPreviewLog('sdk', 'info', 'kv.remove', String(k));
         if (hasBodock && window.BodockSDK.kv?.remove) return window.BodockSDK.kv.remove(k);
         if (hasDesktop && window.codockDesktop.kvRemove) return window.codockDesktop.kvRemove(k);
         localStorage.removeItem(KV_PREFIX + k);
@@ -366,26 +467,31 @@ const codock = (() => {
     },
     storage: {
       async get(k) {
+        emitPreviewLog('sdk', 'info', 'storage.get', String(k));
         if (hasBodock && window.BodockSDK.storage?.get) return window.BodockSDK.storage.get(k);
         const raw = localStorage.getItem(STORAGE_PREFIX + k);
         if (raw === null) return null;
         try { return JSON.parse(raw); } catch { return raw; }
       },
       async set(k, v) {
+        emitPreviewLog('sdk', 'info', 'storage.set', String(k) + ' = ' + String(JSON.stringify(v)).slice(0, 60));
         if (hasBodock && window.BodockSDK.storage?.set) return window.BodockSDK.storage.set(k, v);
         localStorage.setItem(STORAGE_PREFIX + k, JSON.stringify(v));
       },
       async remove(k) {
+        emitPreviewLog('sdk', 'info', 'storage.remove', String(k));
         if (hasBodock && window.BodockSDK.storage?.remove) return window.BodockSDK.storage.remove(k);
         localStorage.removeItem(STORAGE_PREFIX + k);
       },
       async clear() {
+        emitPreviewLog('sdk', 'info', 'storage.clear', '호출');
         if (hasBodock && window.BodockSDK.storage?.clear) return window.BodockSDK.storage.clear();
         Object.keys(localStorage).filter((k) => k.startsWith(STORAGE_PREFIX)).forEach((k) => localStorage.removeItem(k));
       },
     },
     theme: {
       async get() {
+        emitPreviewLog('sdk', 'info', 'theme.get', '호출');
         if (hasBodock && window.BodockSDK.theme?.get) return window.BodockSDK.theme.get();
         return { mode: 'dark', accentColor: '#3B82F6', backgroundColor: '#0A0D14', surfaceColor: '#111827', cardColor: '#1E293B', textColor: '#F8FAFC', mutedTextColor: '#94A3B8', borderColor: '#334155' };
       },
@@ -423,13 +529,19 @@ const codock = (() => {
       },
       setBg: (id, color) => { const el = document.getElementById(id); if (el) el.style.background = String(color); },
       setImage: (id, url) => { const el = document.getElementById(id); if (el) el.src = String(url); },
-      onClick: (id, fn) => { document.getElementById(id)?.addEventListener('click', () => fn()); },
+      onClick: (id, fn) => {
+        document.getElementById(id)?.addEventListener('click', () => {
+          if (__codockPaused) return;
+          emitPreviewLog('sdk', 'info', 'ui.onClick', String(id) + ' 클릭');
+          return fn();
+        });
+      },
       onChange: (id, fn) => {
         const el = document.getElementById(id);
         if (!el) return;
         const readVal = () => (el.type === 'checkbox' ? String(el.checked) : (el.value ?? ''));
-        el.addEventListener('input', () => fn(readVal()));
-        el.addEventListener('change', () => fn(readVal()));
+        el.addEventListener('input', () => { if (!__codockPaused) fn(readVal()); });
+        el.addEventListener('change', () => { if (!__codockPaused) fn(readVal()); });
       },
     },
     os: {
@@ -516,14 +628,17 @@ const codock = (() => {
     },
     school: {
       async getProfile() {
+        emitPreviewLog('sdk', 'info', 'school.getProfile', '호출 (' + PREVIEW_SCENARIO + ')');
         if (warnBodockOnly('school.getProfile')) return { schoolId: 'standalone', schoolName: '(Bo-dock 전용)', grade: 0, classNo: 0, mode: 'standalone' };
         if (hasBodock && window.BodockSDK.school?.getProfile) return window.BodockSDK.school.getProfile();
+        if (IS_PREVIEW && PREVIEW_SCENARIO === 'no-school-profile') return null;
         return { schoolId: 'mock-school-01', schoolName: '보독샘플고등학교', grade: 2, classNo: 3, mode: 'classroom', role: 'teacher', schoolKind: '고등학교' };
       },
     },
     neis: {
       getMeal: getMealImpl,
       async getTodayMeals() {
+        emitPreviewLog('sdk', 'info', 'neis.getTodayMeals', '호출 (' + PREVIEW_SCENARIO + ')');
         if (warnBodockOnly('neis.getTodayMeals')) return ['(Bo-dock 전용 기능)'];
         if (hasBodock && window.BodockSDK.neis?.getMeal) {
           return (await window.BodockSDK.neis.getMeal({ offsetDays: 0 })).dishes;
@@ -531,20 +646,22 @@ const codock = (() => {
         return (await getMealImpl({ offsetDays: 0 })).dishes;
       },
       async getMonthMeals(options) {
+        emitPreviewLog('sdk', 'info', 'neis.getMonthMeals', '호출 (' + PREVIEW_SCENARIO + ')');
         if (hasBodock && window.BodockSDK.neis?.getMonthMeals) return window.BodockSDK.neis.getMonthMeals(options);
         const now = new Date();
         const today = await getMealImpl({ offsetDays: 0 });
         return { year: options?.year ?? now.getFullYear(), month: options?.month ?? now.getMonth() + 1, schoolName: today.schoolName, days: [today], origin: 'mock', updatedAt: Date.now() };
       },
       async getSchedule(options) {
+        emitPreviewLog('sdk', 'info', 'neis.getSchedule', '호출 (' + PREVIEW_SCENARIO + ')');
         if (warnBodockOnly('neis.getSchedule')) return { year: new Date().getFullYear(), month: new Date().getMonth() + 1, schoolName: '(Bo-dock 전용)', events: [], origin: 'fallback' };
         if (hasBodock && window.BodockSDK.neis?.getSchedule) return window.BodockSDK.neis.getSchedule(options);
         const now = new Date();
         return {
           year: options?.year ?? now.getFullYear(),
           month: options?.month ?? now.getMonth() + 1,
-          schoolName: '보독샘플고등학교',
-          events: [
+          schoolName: IS_PREVIEW && PREVIEW_SCENARIO === 'no-school-profile' ? '' : '보독샘플고등학교',
+          events: IS_PREVIEW && PREVIEW_SCENARIO === 'no-school-profile' ? [] : [
             { ymd: formatYmd(0), title: '학급 자치회 (Mock)', isHoliday: false },
             { ymd: formatYmd(3), title: '수행평가 마감 (Mock)', isHoliday: false },
           ],
@@ -553,6 +670,7 @@ const codock = (() => {
         };
       },
       async getTimetable() {
+        emitPreviewLog('sdk', 'info', 'neis.getTimetable', '호출 (' + PREVIEW_SCENARIO + ')');
         if (warnBodockOnly('neis.getTimetable')) return ['(Bo-dock 전용 기능)'];
         if (hasBodock && window.BodockSDK.timetable?.getToday) {
           return (await window.BodockSDK.timetable.getToday()).periods.map((p) => p.subject);
@@ -600,8 +718,21 @@ ${runnableJs
   .map((l) => '    ' + l)
   .join('\n')}
   } catch (err) {
+    const errMsg = err && err.message ? err.message : String(err);
     console.error('[Codock App Error]', err);
-    codock.toast('실행 오류: ' + (err && err.message ? err.message : err), 'error');
+    if (typeof window !== 'undefined' && ${JSON.stringify(isPreview)}) {
+      try {
+        window.parent?.postMessage({
+          type: 'codock-preview-log',
+          kind: 'error',
+          level: 'error',
+          source: 'runtime',
+          msg: errMsg,
+          timestamp: Date.now(),
+        }, '*');
+      } catch {}
+    }
+    codock.toast('실행 오류: ' + errMsg, 'error');
   }
 });
 `;
@@ -655,6 +786,7 @@ export function inlineHtmlAssets(
   opts: {
     css?: string;
     js?: string;
+    assets?: CodockAsset[];
     injectCssIfMissing?: boolean;
     injectJsIfMissing?: boolean;
   }
@@ -699,6 +831,10 @@ export function inlineHtmlAssets(
     }
   }
 
+  if (opts.assets && opts.assets.length > 0) {
+    out = inlineAssetDataUris(out, opts.assets);
+  }
+
   return out;
 }
 
@@ -709,12 +845,14 @@ export function buildWebBdmIndexHtml(opts: {
   js: string;
   customHtml?: string;
   customCss?: string;
+  assets?: CodockAsset[];
 }): string {
   const trimmedCustomHtml = opts.customHtml?.trim();
   if (!trimmedCustomHtml) {
     return inlineHtmlAssets(opts.bundleHtml, {
       css: opts.finalCss,
       js: opts.js,
+      assets: opts.assets,
       injectCssIfMissing: true,
       injectJsIfMissing: true,
     });
@@ -725,6 +863,7 @@ export function buildWebBdmIndexHtml(opts: {
     const inlined = inlineHtmlAssets(trimmedCustomHtml, {
       css: opts.finalCss,
       js: opts.js,
+      assets: opts.assets,
       injectCssIfMissing: Boolean(opts.customCss?.trim()),
       injectJsIfMissing: false,
     });
@@ -735,6 +874,7 @@ export function buildWebBdmIndexHtml(opts: {
   const inlined = inlineHtmlAssets(wrappedHtml, {
     css: opts.finalCss,
     js: opts.js,
+    assets: opts.assets,
     injectCssIfMissing: true,
     injectJsIfMissing: true,
   });
@@ -746,6 +886,7 @@ export function buildWebBdmWidgetHtml(opts: {
   widgetBundleHtml: string;
   widgetCss: string;
   mainJs: string;
+  assets?: CodockAsset[];
 }): string {
   const widgetModeScript = `<script>window.__BODOCK_WIDGET_MODE__=true;window.__BODOCK_MODULE_ID__=${JSON.stringify(
     opts.moduleId
@@ -757,6 +898,7 @@ export function buildWebBdmWidgetHtml(opts: {
   return inlineHtmlAssets(withMode, {
     css: opts.widgetCss,
     js: opts.mainJs,
+    assets: opts.assets,
     injectCssIfMissing: true,
     injectJsIfMissing: true,
   });
@@ -771,7 +913,7 @@ export function assembleLivePreviewHtml(input: TranspileInput, runnableJs: strin
   const titlebarHtml = buildWebTitlebarHtml(input.name);
   const titlebarScript = escapeInlineScript(buildWebTitlebarScript({ isPreview: true }));
 
-  return `<!doctype html>
+  const html = `<!doctype html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
@@ -794,6 +936,7 @@ ${titlebarScript}
 </script>
 </body>
 </html>`;
+  return input.assets && input.assets.length > 0 ? inlineAssetDataUris(html, input.assets) : html;
 }
 
 function hexToDartColor(hex: string, fallback = '0xFF0A0D14'): string {

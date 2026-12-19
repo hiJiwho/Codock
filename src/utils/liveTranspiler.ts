@@ -65,7 +65,11 @@ export async function buildLivePreviewHtml(
   projectName: string,
   uiJson: string,
   tsCode: string,
-  projectKind?: TranspileInput['projectKind']
+  projectKind?: TranspileInput['projectKind'],
+  options?: {
+    assets?: TranspileInput['assets'];
+    previewScenario?: TranspileInput['previewScenario'];
+  }
 ): Promise<string> {
   return buildLivePreviewHtmlAsync({
     id: projectId,
@@ -73,5 +77,7 @@ export async function buildLivePreviewHtml(
     projectKind,
     uiJson,
     tsCode,
+    assets: options?.assets,
+    previewScenario: options?.previewScenario,
   });
 }

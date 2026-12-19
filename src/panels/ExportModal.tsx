@@ -15,6 +15,7 @@ import {
 } from '../../sdk/bdm-manifest';
 import { canExportTarget, CONVERSION_RULES_SUMMARY } from '../../sdk/conversion-rules';
 import { buildBrowserWebBdmPackage } from '../../sdk/web-bdm-browser';
+import { getAssetUsageSummary, inlineAssetDataUris } from '../../sdk/asset-utils';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
 import { buildFlutterStandalonePubspecYaml, sanitizeDartPackageName } from '../../sdk/flutter-pubspec';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
@@ -499,18 +500,32 @@ jobs:
         projectKind: 'bodock-web',
         uiJson: project.uiJson,
         tsCode: project.tsCode,
+        assets: project.assets,
       });
       const zip = new JSZip();
-      zip.file('index.html', project.customHtml?.trim() ? injectWebTitlebar(project.customHtml, project.meta.name, { isPreview: false }) : bundle.html);
+      const rawDeployHtml = project.customHtml?.trim()
+        ? injectWebTitlebar(project.customHtml, project.meta.name, { isPreview: false })
+        : bundle.html;
+      zip.file('index.html', inlineAssetDataUris(rawDeployHtml, project.assets));
       zip.file('app.js', bundle.js);
-      if (project.customCss?.trim()) zip.file('styles.css', project.customCss);
+      if (project.customCss?.trim()) {
+        zip.file('styles.css', inlineAssetDataUris(project.customCss, project.assets));
+      }
+      const assetSummary = getAssetUsageSummary(project.assets);
       zip.file(
         'wrangler.toml',
         `name = "${project.meta.id}"\ncompatibility_date = "2026-01-01"\n\n[assets]\ndirectory = "."\nnot_found_handling = "single-page-application"\n`,
       );
       const blob = await zip.generateAsync({ type: 'blob' });
       downloadBlob(blob, `${project.meta.id}-web-deploy.zip`);
-      setResults([{ ok: true, target: 'web-deploy', message: `${project.meta.id}-web-deploy.zip 다운로드 완료 (HTML/JS 분리)` }]);
+      setResults([
+        {
+          ok: true,
+          target: 'web-deploy',
+          message: `${project.meta.id}-web-deploy.zip 다운로드 완료 (HTML/JS 분리)`,
+          warnings: assetSummary.warnings.length > 0 ? assetSummary.warnings : undefined,
+        },
+      ]);
     } catch (e) {
       setResults([{ ok: false, target: 'web-deploy', message: String(e) }]);
     } finally {

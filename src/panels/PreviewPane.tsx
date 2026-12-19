@@ -1,19 +1,179 @@
-import React, { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Pause,
+  Play,
+  RotateCcw,
+  Square,
+  Trash2,
+} from 'lucide-react';
 import { buildLivePreviewHtml } from '../utils/liveTranspiler';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
+import { inlineAssetDataUris } from '../../sdk/asset-utils';
+import {
+  getPreviewScenarioById,
+  PREVIEW_SCENARIOS,
+  type PreviewScenarioId,
+} from '../../sdk/preview-scenarios';
 import type { CodockProject } from '../types/project';
+
+export type PreviewLogKind = 'sdk' | 'toast' | 'error' | 'system';
+
+export interface PreviewLogEntry {
+  id: number;
+  timestamp: number;
+  kind: PreviewLogKind;
+  level: 'info' | 'success' | 'warn' | 'error';
+  source: string;
+  msg: string;
+}
 
 interface PreviewPaneProps {
   project: CodockProject;
+  docked?: boolean;
+  /** Incrementing this counter triggers a preview restart (e.g. from F5 shortcut). */
+  restartSignal?: number;
+  /** Incrementing this counter stops the preview (e.g. from Shift+F5 shortcut). */
+  stopSignal?: number;
 }
 
-export const PreviewPane: React.FC<PreviewPaneProps> = ({ project }) => {
+function formatLogTime(ts: number): string {
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  const ms = String(d.getMilliseconds()).padStart(3, '0');
+  return `${hh}:${mm}:${ss}.${ms}`;
+}
+
+function normalizeLogKind(raw: unknown, level: unknown): PreviewLogKind {
+  if (raw === 'sdk' || raw === 'toast' || raw === 'error' || raw === 'system') return raw;
+  if (level === 'error') return 'error';
+  return 'toast';
+}
+
+const LOG_KIND_LABELS: Record<PreviewLogKind, string> = {
+  sdk: 'SDK',
+  toast: '토스트',
+  error: '에러',
+  system: '시스템',
+};
+
+export const PreviewPane: React.FC<PreviewPaneProps> = ({
+  project,
+  docked = false,
+  restartSignal = 0,
+  stopSignal = 0,
+}) => {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const logListRef = useRef<HTMLDivElement | null>(null);
+  const nextLogIdRef = useRef(1);
+
   const [reloadKey, setReloadKey] = useState(0);
-  const [logs, setLogs] = useState<string[]>([]);
+  const [paused, setPaused] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const [scenario, setScenario] = useState<PreviewScenarioId>('meal-ok');
+  const [logs, setLogs] = useState<PreviewLogEntry[]>([]);
+  const [logFilter, setLogFilter] = useState<'all' | PreviewLogKind>('all');
   const [srcDoc, setSrcDoc] = useState('');
 
+  const appendLog = useCallback(
+    (entry: Omit<PreviewLogEntry, 'id'>) => {
+      setLogs((prev) => [
+        ...prev.slice(-199),
+        { ...entry, id: nextLogIdRef.current++ },
+      ]);
+    },
+    []
+  );
+
+  const handleRestart = useCallback(() => {
+    setStopped(false);
+    setPaused(false);
+    setLogs([
+      {
+        id: nextLogIdRef.current++,
+        timestamp: Date.now(),
+        kind: 'system',
+        level: 'info',
+        source: 'preview',
+        msg: `프리뷰 재시작 (시나리오: ${getPreviewScenarioById(scenario).shortLabel})`,
+      },
+    ]);
+    setReloadKey((k) => k + 1);
+  }, [scenario]);
+
+  const handleTogglePause = useCallback(() => {
+    setPaused((prev) => {
+      const next = !prev;
+      try {
+        iframeRef.current?.contentWindow?.postMessage(
+          { type: 'codock-preview-control', action: next ? 'pause' : 'resume' },
+          '*'
+        );
+      } catch {
+        // ignore
+      }
+      appendLog({
+        timestamp: Date.now(),
+        kind: 'system',
+        level: next ? 'warn' : 'info',
+        source: 'control',
+        msg: next ? '프리뷰 일시정지됨 (입력·이벤트 대기)' : '프리뷰 재개됨',
+      });
+      return next;
+    });
+  }, [appendLog]);
+
+  const handleStop = useCallback(() => {
+    setStopped(true);
+    setPaused(false);
+    setSrcDoc('');
+    appendLog({
+      timestamp: Date.now(),
+      kind: 'system',
+      level: 'warn',
+      source: 'control',
+      msg: '프리뷰 정지됨 (Shift+F5)',
+    });
+  }, [appendLog]);
+
+  const handleScenarioChange = useCallback(
+    (nextScenario: PreviewScenarioId) => {
+      setScenario(nextScenario);
+      setStopped(false);
+      setPaused(false);
+      const meta = getPreviewScenarioById(nextScenario);
+      appendLog({
+        timestamp: Date.now(),
+        kind: 'system',
+        level: 'info',
+        source: 'scenario',
+        msg: `시나리오 전환: ${meta.label}`,
+      });
+      setReloadKey((k) => k + 1);
+    },
+    [appendLog]
+  );
+
+  // External keyboard shortcut triggers (F5 / Shift+F5)
+  const prevRestartSignal = useRef(restartSignal);
   useEffect(() => {
+    if (restartSignal !== prevRestartSignal.current) {
+      prevRestartSignal.current = restartSignal;
+      handleRestart();
+    }
+  }, [restartSignal, handleRestart]);
+
+  const prevStopSignal = useRef(stopSignal);
+  useEffect(() => {
+    if (stopSignal !== prevStopSignal.current) {
+      prevStopSignal.current = stopSignal;
+      handleStop();
+    }
+  }, [stopSignal, handleStop]);
+
+  useEffect(() => {
+    if (stopped) return;
     let active = true;
     void (async () => {
       let doc = await buildLivePreviewHtml(
@@ -21,7 +181,11 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ project }) => {
         project.meta.name,
         project.uiJson,
         project.tsCode,
-        project.meta.projectKind
+        project.meta.projectKind,
+        {
+          assets: project.assets,
+          previewScenario: scenario,
+        }
       );
       if (!active) return;
       const customCss = project.customCss?.trim();
@@ -37,6 +201,9 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ project }) => {
         );
         doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
       }
+      if (project.assets && project.assets.length > 0) {
+        doc = inlineAssetDataUris(doc, project.assets);
+      }
       setSrcDoc(doc);
     })();
     return () => {
@@ -50,77 +217,224 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ project }) => {
     project.tsCode,
     project.customHtml,
     project.customCss,
+    project.assets,
+    scenario,
+    stopped,
     reloadKey,
   ]);
 
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
-      if (ev.data?.type === 'codock-preview-log') {
-        setLogs((prev) => [
-          ...prev.slice(-20),
-          `[${String(ev.data.level || 'info').toUpperCase()}] ${String(ev.data.msg || '')}`,
-        ]);
+      if (ev.data?.type !== 'codock-preview-log') return;
+      if (iframeRef.current?.contentWindow && ev.source && ev.source !== iframeRef.current.contentWindow) {
+        return;
       }
+      const levelRaw = String(ev.data.level || 'info');
+      const level: PreviewLogEntry['level'] =
+        levelRaw === 'success' || levelRaw === 'warn' || levelRaw === 'error' ? levelRaw : 'info';
+      const kind = normalizeLogKind(ev.data.kind, level);
+      appendLog({
+        timestamp: typeof ev.data.timestamp === 'number' ? ev.data.timestamp : Date.now(),
+        kind,
+        level,
+        source: String(ev.data.source || (kind === 'toast' ? 'toast' : 'runtime')),
+        msg: String(ev.data.msg || ''),
+      });
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, []);
+  }, [appendLog]);
+
+  useEffect(() => {
+    if (logListRef.current) {
+      logListRef.current.scrollTop = logListRef.current.scrollHeight;
+    }
+  }, [logs, logFilter]);
+
+  const counts = useMemo(() => {
+    const c = { all: logs.length, sdk: 0, toast: 0, error: 0, system: 0 };
+    for (const l of logs) c[l.kind] += 1;
+    return c;
+  }, [logs]);
+
+  const filteredLogs = useMemo(
+    () => (logFilter === 'all' ? logs : logs.filter((l) => l.kind === logFilter)),
+    [logs, logFilter]
+  );
+
+  const activeScenarioMeta = getPreviewScenarioById(scenario);
 
   return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
-      <div className="code-tabs">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontWeight: 700, color: 'var(--cyan)' }}>실행 미리보기</span>
-          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-            Craft.js UI + Codock TS 런타임 시뮬레이터 (버튼 클릭·KV 저장 즉시 테스트)
+    <div
+      className={`preview-pane ${docked ? 'preview-pane--docked' : ''}`}
+      data-testid="codock-preview-pane"
+    >
+      {/* Controls Toolbar */}
+      <div className="preview-toolbar" data-testid="codock-preview-controls">
+        <div className="preview-toolbar-left">
+          <span className="preview-title">프리뷰</span>
+          <span
+            className={`preview-status-badge ${
+              stopped ? 'stopped' : paused ? 'paused' : 'running'
+            }`}
+          >
+            {stopped ? '정지됨' : paused ? '일시정지' : '실행 중'}
           </span>
         </div>
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() => {
-            setLogs([]);
-            setReloadKey((k) => k + 1);
-          }}
-        >
-          <RefreshCw size={12} /> 새로고침
-        </button>
-      </div>
 
-      <div style={{ flex: 1, padding: 16, background: '#070A10', display: 'flex', justifyContent: 'center', minHeight: 0 }}>
-        <iframe
-          key={reloadKey}
-          title="Codock Live Preview"
-          sandbox="allow-scripts"
-          srcDoc={srcDoc}
-          style={{
-            width: '100%',
-            maxWidth: 820,
-            height: '100%',
-            border: '1px solid var(--border-strong)',
-            borderRadius: 12,
-            background: '#0A0D14',
-          }}
-        />
-      </div>
-
-      {logs.length > 0 && (
-        <div
-          className="mono-box"
-          style={{
-            margin: '0 16px 12px',
-            maxHeight: 90,
-            overflowY: 'auto',
-            borderColor: 'var(--border-strong)',
-          }}
-        >
-          {logs.map((l, i) => (
-            <div key={i} className="term-system">
-              {l}
-            </div>
-          ))}
+        <div className="preview-toolbar-actions">
+          <button
+            type="button"
+            className="btn btn-sm preview-ctrl-btn"
+            data-testid="codock-preview-restart"
+            onClick={handleRestart}
+            title="다시 시작 / 리로드 (F5)"
+          >
+            <RotateCcw size={12} />
+            <span>재시작</span>
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm preview-ctrl-btn ${paused ? 'active' : ''}`}
+            data-testid="codock-preview-toggle-pause"
+            onClick={handleTogglePause}
+            disabled={stopped}
+            title={paused ? '프리뷰 재개' : '프리뷰 일시정지'}
+          >
+            {paused ? <Play size={12} /> : <Pause size={12} />}
+            <span>{paused ? '재개' : '일시정지'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm preview-ctrl-btn danger"
+            data-testid="codock-preview-stop"
+            onClick={handleStop}
+            disabled={stopped}
+            title="프리뷰 정지 (Shift+F5)"
+          >
+            <Square size={11} />
+            <span>정지</span>
+          </button>
         </div>
-      )}
+      </div>
+
+      {/* Scenario Switcher */}
+      <div className="preview-scenario-bar">
+        <label htmlFor="codock-scenario-select" className="preview-scenario-label">
+          시나리오
+        </label>
+        <select
+          id="codock-scenario-select"
+          className="preview-scenario-select"
+          data-testid="codock-preview-scenario"
+          value={scenario}
+          onChange={(e) => handleScenarioChange(e.target.value as PreviewScenarioId)}
+          title={activeScenarioMeta.description}
+        >
+          {PREVIEW_SCENARIOS.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <span className="preview-shortcut-hint">F5 / Shift+F5</span>
+      </div>
+
+      {/* Iframe Viewport */}
+      <div className="preview-stage">
+        {stopped ? (
+          <div className="preview-stopped-state" data-testid="codock-preview-stopped">
+            <Square size={22} />
+            <strong>프리뷰가 정지되었습니다</strong>
+            <span>다시 시작 버튼 또는 F5를 눌러 모의 SDK 런타임을 실행하세요.</span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleRestart}>
+              <Play size={12} /> 다시 시작 (F5)
+            </button>
+          </div>
+        ) : (
+          <div className="preview-iframe-wrap">
+            <iframe
+              ref={iframeRef}
+              key={reloadKey}
+              title="Codock Live Preview"
+              sandbox="allow-scripts"
+              srcDoc={srcDoc}
+              className="preview-iframe"
+              style={{ pointerEvents: paused ? 'none' : 'auto' }}
+            />
+            {paused && (
+              <div className="preview-paused-overlay" data-testid="codock-preview-paused">
+                <Pause size={18} />
+                <span>일시정지됨</span>
+                <button type="button" className="btn btn-sm btn-primary" onClick={handleTogglePause}>
+                  <Play size={12} /> 재개
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Execution Log Panel */}
+      <section className="preview-log-panel" data-testid="codock-execution-log">
+        <div className="preview-log-header">
+          <div className="preview-log-filters">
+            {(
+              [
+                { id: 'all', label: `전체 ${counts.all}` },
+                { id: 'sdk', label: `SDK ${counts.sdk}` },
+                { id: 'toast', label: `토스트 ${counts.toast}` },
+                { id: 'error', label: `에러 ${counts.error}` },
+              ] as Array<{ id: 'all' | PreviewLogKind; label: string }>
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                data-testid={`codock-log-filter-${f.id}`}
+                className={`preview-log-filter ${logFilter === f.id ? 'active' : ''} ${
+                  f.id === 'error' && counts.error > 0 ? 'has-error' : ''
+                }`}
+                onClick={() => setLogFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="preview-log-clear"
+            data-testid="codock-log-clear"
+            onClick={() => setLogs([])}
+            title="실행 로그 지우기"
+          >
+            <Trash2 size={11} /> 지우기
+          </button>
+        </div>
+
+        <div className="preview-log-list" ref={logListRef}>
+          {filteredLogs.length === 0 ? (
+            <div className="preview-log-empty">
+              {logs.length === 0
+                ? 'SDK 호출 · 토스트 · 에러 로그가 시간순으로 여기에 표시됩니다.'
+                : '선택한 필터에 해당하는 로그가 없습니다.'}
+            </div>
+          ) : (
+            filteredLogs.map((l) => (
+              <div
+                key={l.id}
+                className={`preview-log-row kind-${l.kind} level-${l.level}`}
+              >
+                <span className="preview-log-time">{formatLogTime(l.timestamp)}</span>
+                <span className={`preview-log-kind kind-${l.kind}`}>
+                  {LOG_KIND_LABELS[l.kind]}
+                </span>
+                <span className="preview-log-source">{l.source}</span>
+                <span className="preview-log-msg">{l.msg}</span>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
     </div>
   );
 };

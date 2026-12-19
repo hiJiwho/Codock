@@ -12,7 +12,7 @@ import { AntigravityCliBridge } from './cli/antigravityBridge';
 import { exportWebBdm } from './exporters/webBdmExporter';
 import { exportFlutterBdm } from './exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from './exporters/electronExporter';
-import { buildWebBundleFiles } from './exporters/irTranspiler';
+import { buildWebBundleFiles, inlineAssetDataUris } from './exporters/irTranspiler';
 import { injectWebTitlebar } from '../sdk/titlebar-spec';
 
 let mainWindow: BrowserWindow | null = null;
@@ -155,6 +155,7 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
     projectKind: (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind,
     uiJson: project.uiJson,
     tsCode: project.tsCode,
+    assets: project.assets,
   });
 
   const trimmedCustomHtml = project.customHtml?.trim();
@@ -163,8 +164,14 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
       ? trimmedCustomHtml
       : `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtmlTitle(project.meta.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${trimmedCustomHtml}<script src="./app.js"></script></body></html>`
     : html;
-  const finalHtml = injectWebTitlebar(rawHtml, project.meta.name, { isPreview: true });
-  const finalCss = project.customCss?.trim() ? project.customCss : css;
+  const finalHtml = inlineAssetDataUris(
+    injectWebTitlebar(rawHtml, project.meta.name, { isPreview: true }),
+    project.assets
+  );
+  const finalCss = inlineAssetDataUris(
+    project.customCss?.trim() ? project.customCss : css,
+    project.assets
+  );
 
   fs.writeFileSync(path.join(previewDir, 'index.html'), finalHtml, 'utf8');
   fs.writeFileSync(path.join(previewDir, 'styles.css'), finalCss, 'utf8');
