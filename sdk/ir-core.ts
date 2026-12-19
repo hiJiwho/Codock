@@ -979,7 +979,7 @@ ${extraImportsBlock}import 'package:bodock_root/bridge.dart';
 const bool _kCodockEmbeddedHost = true;
 
 Widget buildRoot() => const _CodockGeneratedApp();
-Widget buildWidget(Map<String, dynamic> params) => const ${hasCustomWidget ? '_CodockGeneratedWidget' : '_CodockGeneratedApp'}();
+Widget buildWidget([Map<String, dynamic> params = const <String, dynamic>{}]) => const ${hasCustomWidget ? '_CodockGeneratedWidget' : '_CodockGeneratedApp'}();
 
 ${titleBarClass}
 
