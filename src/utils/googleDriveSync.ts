@@ -27,9 +27,8 @@ export function buildGoogleLoginUrl(currentUrl?: string): string {
       ? `${window.location.origin}${window.location.pathname}`
       : 'https://edit.codock.753210.xyz/');
   const params = new URLSearchParams({
-    role: 'teacher',
-    target: 'web',
     app: 'codock',
+    target: 'web',
     scope: 'drive.appdata',
     redirect: targetUrl,
   });
@@ -154,7 +153,7 @@ function isAllowedOAuthOrigin(origin: string): boolean {
 }
 
 /**
- * Opens https://login.bodock.753210.xyz/?role=teacher&target=web&redirect=<currentUrl>
+ * Opens https://login.bodock.753210.xyz/?app=codock&target=web&scope=drive.appdata&redirect=<currentUrl>
  * in a popup and resolves when `bodock-oauth-result` postMessage arrives.
  * Falls back to full-page redirect if popups are blocked.
  */

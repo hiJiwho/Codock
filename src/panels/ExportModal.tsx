@@ -23,6 +23,8 @@ interface ExportModalProps {
   project: CodockProject;
   onClose: () => void;
   onNotify: (msg: string) => void;
+  isSignedIn?: boolean;
+  onRequireLogin?: () => void;
 }
 
 const ALL_PLATFORMS: Array<{ id: ElectronPlatform; label: string }> = [
@@ -176,7 +178,13 @@ function buildLocalReadmeMd(appName: string): string {
 `;
 }
 
-export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNotify }) => {
+export const ExportModal: React.FC<ExportModalProps> = ({
+  project,
+  onClose,
+  onNotify,
+  isSignedIn = true,
+  onRequireLogin,
+}) => {
   const [selectedPlatforms, setSelectedPlatforms] = useState<ElectronPlatform[]>(['win32-x64']);
   const [autoDownloadRuntime, setAutoDownloadRuntime] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -202,6 +210,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
   }, [project, isFlutterTarget]);
 
   const copyStorePrCmd = () => {
+    if (!isSignedIn && onRequireLogin) {
+      onNotify('Bo-dock Store PR 제출은 Google 로그인 후 이용할 수 있습니다.');
+      onRequireLogin();
+      return;
+    }
     const ext = isFlutterTarget ? 'flutter.BDM' : 'web.BDM';
     const cmd = `gh pr create --repo hiJiwho/Bodock-store --title "feat(store): add ${project.meta.id} (${project.meta.version})" --body "Submitted via Codock Studio (${ext})"`;
     void navigator.clipboard.writeText(cmd);
@@ -224,6 +237,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, onClose, onNo
   };
 
   const runStorePrFolder = async () => {
+    if (!isSignedIn && onRequireLogin) {
+      onNotify('Bo-dock Store PR 제출은 Google 로그인 후 이용할 수 있습니다.');
+      onRequireLogin();
+      return;
+    }
     const check = canExportTarget(project.meta.projectKind, 'web-bdm');
     if (!check.allowed) {
       const msg = check.reason ?? '현재 프로젝트 유형에서는 Web BDM 내보내기를 지원하지 않습니다.';

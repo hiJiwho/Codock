@@ -242,12 +242,8 @@ export function buildWebTitlebarScript(options?: { isPreview?: boolean }): strin
       nativeControls.close();
       return;
     }
-    if (window.BodockSDK && window.BodockSDK.window && typeof window.BodockSDK.window.close === 'function') {
-      window.BodockSDK.window.close();
-      return;
-    }
-    if (window.BodockSDK && typeof window.BodockSDK.close === 'function') {
-      window.BodockSDK.close();
+    if (window.BodockSDK && window.BodockSDK.ui && typeof window.BodockSDK.ui.close === 'function') {
+      window.BodockSDK.ui.close();
       return;
     }
     window.close();

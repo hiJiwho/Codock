@@ -156,10 +156,10 @@ export const MEAL_NOTIFIER_WIDGET_JSON = JSON.stringify({
 
 export const MEAL_NOTIFIER_TS = `// 오늘의 급식 알리미 (Bo-dock Web 모듈 + 홈 위젯)
 async function loadTodayMeal(): Promise<void> {
-  const school = codock.ui.getValue('input_school').trim() || '서울고등학교';
-  const today = codock.now('date').replace(/-/g, '');
   try {
-    const meal = await codock.neis.getMeal({ schoolName: school, date: today });
+    // 라이브 BodockSDK v2.0.0 시그니처: { offsetDays?: number, ymd?: string }
+    const meal = await codock.neis.getMeal({ offsetDays: 0 });
+    const school = meal?.schoolName || codock.ui.getValue('input_school').trim() || '우리 학교';
     const summary = meal?.dishes?.join(', ') || '등록된 급식 정보가 없습니다.';
     codock.ui.setText('txt_meal_result', '[' + school + '] ' + summary);
     codock.ui.setText('widget_meal_menu', summary);

@@ -259,7 +259,7 @@ export function registerCodockBlocks(): void {
     },
     {
       type: 'codock_kv_set',
-      message0: '로컬 저장소 키 %1 에 값 %2 저장',
+      message0: '기기 저장(저장소) 키 %1 에 값 %2 저장',
       args0: [
         { type: 'field_input', name: 'KEY', text: 'latest_notice' },
         { type: 'input_value', name: 'VAL' },
@@ -267,24 +267,24 @@ export function registerCodockBlocks(): void {
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.actions.primary,
-      tooltip: '앱을 다시 열어도 유지되도록 로컬 저장소에 값을 저장합니다.',
+      tooltip: '안전 권한(storage)을 사용해 기기 저장소에 값을 저장합니다.',
     },
     {
       type: 'codock_kv_get',
-      message0: '로컬 저장소 키 %1 불러오기',
+      message0: '기기 저장(저장소) 키 %1 불러오기',
       args0: [{ type: 'field_input', name: 'KEY', text: 'latest_notice' }],
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.actions.primary,
-      tooltip: '로컬 저장소에 저장된 키의 값을 불러옵니다.',
+      tooltip: '안전 권한(storage)을 사용해 기기 저장소에 저장된 값을 불러옵니다.',
     },
     {
       type: 'codock_kv_remove',
-      message0: '로컬 저장소 키 %1 삭제하기',
+      message0: '기기 저장(저장소) 키 %1 삭제하기',
       args0: [{ type: 'field_input', name: 'KEY', text: 'latest_notice' }],
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.actions.primary,
-      tooltip: '로컬 저장소에서 지정한 키와 값을 삭제합니다.',
+      tooltip: '안전 권한(storage)을 사용해 기기 저장소에서 지정한 키를 삭제합니다.',
     },
     {
       type: 'codock_clipboard_set',
@@ -487,6 +487,35 @@ export function registerCodockBlocks(): void {
       colour: CODOCK_ENTRY_PALETTE.system.primary,
       tooltip: '위젯 데이터를 다시 불러오도록 새로고침을 요청합니다.',
     },
+    {
+      type: 'codock_bodock_kv_set',
+      message0: '[보독 KV] 키 %1 에 값 %2 저장',
+      args0: [
+        { type: 'field_input', name: 'KEY', text: 'shared_key' },
+        { type: 'input_value', name: 'VAL' },
+      ],
+      previousStatement: null,
+      nextStatement: null,
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: 'Bo-dock 공개 API 권한(kv)을 사용해 샌드박스 KV 저장소에 값을 저장합니다.',
+    },
+    {
+      type: 'codock_bodock_kv_get',
+      message0: '[보독 KV] 키 %1 불러오기',
+      args0: [{ type: 'field_input', name: 'KEY', text: 'shared_key' }],
+      output: 'String',
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: 'Bo-dock 공개 API 권한(kv)을 사용해 샌드박스 KV 저장소에서 값을 불러옵니다.',
+    },
+    {
+      type: 'codock_bodock_kv_remove',
+      message0: '[보독 KV] 키 %1 삭제하기',
+      args0: [{ type: 'field_input', name: 'KEY', text: 'shared_key' }],
+      previousStatement: null,
+      nextStatement: null,
+      colour: CODOCK_ENTRY_PALETTE.system.primary,
+      tooltip: 'Bo-dock 공개 API 권한(kv)을 사용해 샌드박스 KV 저장소에서 키를 삭제합니다.',
+    },
     /* --- 7. Electron 전용 Node.js & NPM 모듈 --- */
     {
       type: 'codock_node_read_file',
@@ -612,12 +641,20 @@ export function registerCodockBlocks(): void {
   javascriptGenerator.forBlock['codock_alert'] = (b, g) =>
     `codock.alert(String(${g.valueToCode(b, 'MSG', Order.NONE) || "'안내'"}));\n`;
   javascriptGenerator.forBlock['codock_kv_set'] = (b, g) =>
-    `await codock.kv.set(${JSON.stringify(b.getFieldValue('KEY') || 'key')}, String(${g.valueToCode(b, 'VAL', Order.NONE) || "''"}));\n`;
+    `await codock.storage.set(${JSON.stringify(b.getFieldValue('KEY') || 'key')}, String(${g.valueToCode(b, 'VAL', Order.NONE) || "''"}));\n`;
   javascriptGenerator.forBlock['codock_kv_get'] = (b) => [
-    `((await codock.kv.get(${JSON.stringify(b.getFieldValue('KEY') || 'key')})) ?? '')`,
+    `((await codock.storage.get(${JSON.stringify(b.getFieldValue('KEY') || 'key')})) ?? '')`,
     Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_kv_remove'] = (b) =>
+    `await codock.storage.remove(${JSON.stringify(b.getFieldValue('KEY') || 'key')});\n`;
+  javascriptGenerator.forBlock['codock_bodock_kv_set'] = (b, g) =>
+    `await codock.kv.set(${JSON.stringify(b.getFieldValue('KEY') || 'key')}, String(${g.valueToCode(b, 'VAL', Order.NONE) || "''"}));\n`;
+  javascriptGenerator.forBlock['codock_bodock_kv_get'] = (b) => [
+    `((await codock.kv.get(${JSON.stringify(b.getFieldValue('KEY') || 'key')})) ?? '')`,
+    Order.ATOMIC,
+  ];
+  javascriptGenerator.forBlock['codock_bodock_kv_remove'] = (b) =>
     `await codock.kv.remove(${JSON.stringify(b.getFieldValue('KEY') || 'key')});\n`;
   javascriptGenerator.forBlock['codock_clipboard_set'] = (b, g) =>
     `await codock.os.clipboardSet(String(${g.valueToCode(b, 'TEXT', Order.NONE) || "''"}));\n`;
@@ -830,6 +867,9 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
                 { kind: 'block', type: 'codock_bodock_widget_size' },
                 { kind: 'block', type: 'codock_bodock_widget_open_app' },
                 { kind: 'block', type: 'codock_bodock_widget_refresh' },
+                { kind: 'block', type: 'codock_bodock_kv_set' },
+                { kind: 'block', type: 'codock_bodock_kv_get' },
+                { kind: 'block', type: 'codock_bodock_kv_remove' },
                 { kind: 'block', type: 'codock_open_module' },
                 { kind: 'block', type: 'codock_emit_event' },
                 { kind: 'block', type: 'codock_on_event' },

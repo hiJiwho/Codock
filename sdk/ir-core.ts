@@ -270,6 +270,38 @@ const codock = (() => {
     return false;
   }
 
+  function warnUnsupportedInBodock(apiName) {
+    const msg = '[' + apiName + '] 보독 컨테이너에서 지원되지 않음';
+    console.warn('[Codock] ' + msg);
+    if (hasBodock && window.BodockSDK.toast && typeof window.BodockSDK.toast.show === 'function') {
+      void window.BodockSDK.toast.show(msg);
+    } else {
+      showOverlayToast(msg, 'warn');
+    }
+  }
+
+  const getTodayTimetableImpl = async (options) => {
+    if (warnBodockOnly('timetable.getToday')) {
+      return { grade: 0, classNo: 0, weekday: 1, isWeekend: false, schoolName: '(Bo-dock 전용)', periods: [], origin: 'fallback' };
+    }
+    if (hasBodock && window.BodockSDK.timetable?.getToday) return window.BodockSDK.timetable.getToday(options);
+    return {
+      grade: options?.grade ?? 2,
+      classNo: options?.classNo ?? 3,
+      weekday: options?.weekday ?? Math.min(Math.max(new Date().getDay(), 1), 5),
+      isWeekend: false,
+      schoolName: '보독샘플고등학교',
+      periods: [
+        { period: 1, subject: '국어', teacher: '김교사' },
+        { period: 2, subject: '수학', teacher: '이교사' },
+        { period: 3, subject: '영어', teacher: '박교사' },
+        { period: 4, subject: '정보', teacher: '최교사' },
+      ],
+      origin: 'mock',
+      updatedAt: Date.now(),
+    };
+  };
+
   const getMealImpl = async (options) => {
     if (warnBodockOnly('neis.getMeal')) {
       return { ymd: formatYmd(0), requestedYmd: formatYmd(0), isExactDate: true, dateLabel: formatYmd(0), offsetDays: 0, schoolName: '(Bo-dock 전용)', dishes: ['(Bo-dock 전용 기능)'], calories: '0 Kcal', origin: 'fallback' };
@@ -402,16 +434,25 @@ const codock = (() => {
     },
     os: {
       async clipboardSet(text) {
-        if (hasBodock && window.BodockSDK.clipboard?.set) return window.BodockSDK.clipboard.set(String(text));
+        if (hasBodock) {
+          warnUnsupportedInBodock('os.clipboardSet');
+          return;
+        }
         if (navigator.clipboard) await navigator.clipboard.writeText(String(text));
       },
       async clipboardGet() {
-        if (hasBodock && window.BodockSDK.clipboard?.get) return window.BodockSDK.clipboard.get();
+        if (hasBodock) {
+          warnUnsupportedInBodock('os.clipboardGet');
+          return '';
+        }
         if (navigator.clipboard) return await navigator.clipboard.readText();
         return '';
       },
       openUrl(url) {
-        if (hasBodock && window.BodockSDK.os?.openUrl) return window.BodockSDK.os.openUrl(String(url));
+        if (hasBodock) {
+          warnUnsupportedInBodock('os.openUrl');
+          return;
+        }
         window.open(String(url), '_blank', 'noopener');
       },
     },
@@ -452,18 +493,24 @@ const codock = (() => {
     module: {
       open(moduleId) {
         if (warnBodockOnly('module.open')) return;
-        if (hasBodock && window.BodockSDK.openModuleApp) return window.BodockSDK.openModuleApp(String(moduleId));
-        codock.toast('Bo-dock 모듈 실행: ' + moduleId, 'info');
+        warnUnsupportedInBodock('module.open(' + String(moduleId) + ')');
       },
     },
     event: {
       emit(topic, payload) {
         if (warnBodockOnly('event.emit')) return;
-        if (hasBodock && window.BodockSDK.emitEvent) return window.BodockSDK.emitEvent(String(topic), String(payload));
+        if (hasBodock) {
+          warnUnsupportedInBodock('event.emit');
+          return;
+        }
         window.dispatchEvent(new CustomEvent('bodock:' + topic, { detail: payload }));
       },
       on(topic, fn) {
         if (warnBodockOnly('event.on')) return;
+        if (hasBodock) {
+          warnUnsupportedInBodock('event.on');
+          return;
+        }
         window.addEventListener('bodock:' + topic, (e) => fn(e.detail));
       },
     },
@@ -478,8 +525,10 @@ const codock = (() => {
       getMeal: getMealImpl,
       async getTodayMeals() {
         if (warnBodockOnly('neis.getTodayMeals')) return ['(Bo-dock 전용 기능)'];
-        if (hasBodock && window.BodockSDK.neis?.getTodayMeals) return window.BodockSDK.neis.getTodayMeals();
-        return ['친환경쌀밥', '미역국', '돈까스', '배추김치'];
+        if (hasBodock && window.BodockSDK.neis?.getMeal) {
+          return (await window.BodockSDK.neis.getMeal({ offsetDays: 0 })).dishes;
+        }
+        return (await getMealImpl({ offsetDays: 0 })).dishes;
       },
       async getMonthMeals(options) {
         if (hasBodock && window.BodockSDK.neis?.getMonthMeals) return window.BodockSDK.neis.getMonthMeals(options);
@@ -505,33 +554,17 @@ const codock = (() => {
       },
       async getTimetable() {
         if (warnBodockOnly('neis.getTimetable')) return ['(Bo-dock 전용 기능)'];
-        if (hasBodock && window.BodockSDK.neis?.getTimetable) return window.BodockSDK.neis.getTimetable();
-        return ['1교시 국어', '2교시 수학', '3교시 영어', '4교시 정보'];
+        if (hasBodock && window.BodockSDK.timetable?.getToday) {
+          return (await window.BodockSDK.timetable.getToday()).periods.map((p) => p.subject);
+        }
+        return (await getTodayTimetableImpl()).periods.map((p) => p.subject);
       },
     },
     timetable: {
-      async getToday(options) {
-        if (warnBodockOnly('timetable.getToday')) return { grade: 0, classNo: 0, weekday: 1, isWeekend: false, schoolName: '(Bo-dock 전용)', periods: [], origin: 'fallback' };
-        if (hasBodock && window.BodockSDK.timetable?.getToday) return window.BodockSDK.timetable.getToday(options);
-        return {
-          grade: options?.grade ?? 2,
-          classNo: options?.classNo ?? 3,
-          weekday: options?.weekday ?? Math.min(Math.max(new Date().getDay(), 1), 5),
-          isWeekend: false,
-          schoolName: '보독샘플고등학교',
-          periods: [
-            { period: 1, subject: '국어', teacher: '김교사' },
-            { period: 2, subject: '수학', teacher: '이교사' },
-            { period: 3, subject: '영어', teacher: '박교사' },
-            { period: 4, subject: '정보', teacher: '최교사' },
-          ],
-          origin: 'mock',
-          updatedAt: Date.now(),
-        };
-      },
+      getToday: getTodayTimetableImpl,
       async getWeek(options) {
         if (hasBodock && window.BodockSDK.timetable?.getWeek) return window.BodockSDK.timetable.getWeek(options);
-        const today = await this.getToday(options);
+        const today = await getTodayTimetableImpl(options);
         return { ...today, offset: options?.offset ?? 0, days: [today.periods, today.periods, today.periods, today.periods, today.periods] };
       },
     },
