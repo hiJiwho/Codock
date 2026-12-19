@@ -47,11 +47,14 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { ProjectKind } from '../types/project';
+import type { CodockAsset, ProjectKind } from '../types/project';
+import { makeAssetRef } from '../../sdk/asset-utils';
+import { AssetStudioPanel, CODOCK_ASSET_DRAG_MIME } from '../panels/AssetStudioPanel';
 import { STARTER_WIDGET_UI_JSON } from '../utils/uiTreeUtils';
 import '../styles/figma-builder.css';
 import {
   CODOCK_CRAFT_RESOLVER,
+  CodockAssetsContext,
   EMPTY_CANVAS_JSON,
   PageContainer,
   CardBox,
@@ -79,6 +82,11 @@ interface CraftCanvasProps {
   widgetUiJson?: string;
   projectKind?: ProjectKind;
   compact?: boolean;
+  assets?: CodockAsset[];
+  onChangeAssets?: (assets: CodockAsset[]) => void;
+  onNotify?: (msg: string) => void;
+  requestedLeftTab?: 'layers' | 'palette' | 'assets' | null;
+  onLeftTabRequestHandled?: () => void;
   onChangeUiJson: (json: string) => void;
   onChangeWidgetUiJson?: (json: string) => void;
   onJumpToCode?: (compId: string, eventType: 'click' | 'change') => void;
@@ -104,6 +112,7 @@ const PROP_LABELS: Record<string, string> = {
   fontWeight: '글자 굵기',
   color: '글자 / 포인트 색',
   background: '배경 색상',
+  backgroundImage: '배경 이미지 (에셋/URL)',
   padding: '안쪽 여백',
   margin: '바깥 여백',
   gap: '요소 간격',
@@ -484,10 +493,23 @@ interface LayerTreeEntry {
   isDeletable: boolean;
 }
 
-const PaletteAndLayers: React.FC = () => {
-  const [tab, setTab] = useState<'layers' | 'palette'>('layers');
+const PaletteAndLayers: React.FC<{
+  assets: CodockAsset[];
+  onChangeAssets?: (next: CodockAsset[]) => void;
+  onNotify?: (msg: string) => void;
+  requestedTab?: 'layers' | 'palette' | 'assets' | null;
+  onTabRequestHandled?: () => void;
+}> = ({ assets, onChangeAssets, onNotify, requestedTab, onTabRequestHandled }) => {
+  const [tab, setTab] = useState<'layers' | 'palette' | 'assets'>('layers');
   const [searchQuery, setSearchQuery] = useState('');
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (requestedTab) {
+      setTab(requestedTab);
+      onTabRequestHandled?.();
+    }
+  }, [requestedTab, onTabRequestHandled]);
 
   const { connectors, actions, query, selectedId, nodesSnapshot } = useEditor((state) => {
     const [sel] = state.events.selected;
@@ -575,6 +597,55 @@ const PaletteAndLayers: React.FC = () => {
     setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const handleApplyAsset = (
+    asset: CodockAsset,
+    target: 'image' | 'button-bg' | 'page-bg' | 'new-image' = 'image'
+  ) => {
+    const ref = makeAssetRef(asset.id);
+    const nodes = query.getNodes();
+    const selNode = selectedId ? nodes[selectedId] : null;
+    const selName = selNode?.data?.name || '';
+
+    if (target === 'page-bg') {
+      if (nodes.ROOT) {
+        actions.setProp('ROOT', (p: Record<string, unknown>) => {
+          p.backgroundImage = ref;
+        });
+        onNotify?.(`페이지 배경에 '${asset.name}'을(를) 적용했습니다.`);
+      }
+      return;
+    }
+
+    if (target === 'button-bg') {
+      if (selectedId && (selName === 'CodockButton' || selName === 'CardBox' || selName === 'PageContainer')) {
+        actions.setProp(selectedId, (p: Record<string, unknown>) => {
+          p.backgroundImage = ref;
+        });
+        onNotify?.(`'${selNode?.data?.displayName || selName}' 배경에 '${asset.name}'을(를) 적용했습니다.`);
+      } else {
+        onNotify?.('배경을 적용할 버튼(또는 카드)을 먼저 선택하거나 해당 요소로 드래그하세요.');
+      }
+      return;
+    }
+
+    if (target === 'image' && selectedId && selName === 'CodockImage') {
+      actions.setProp(selectedId, (p: Record<string, unknown>) => {
+        p.src = ref;
+        p.alt = asset.name;
+      });
+      onNotify?.(`선택한 이미지에 '${asset.name}'을(를) 적용했습니다.`);
+      return;
+    }
+
+    const nextId = makeUniqueCompId('img', nodes);
+    const tree = query
+      .parseReactElement(<CodockImage compId={nextId} src={ref} alt={asset.name} />)
+      .toNodeTree();
+    const targetParent = selectedId && nodes[selectedId]?.data?.isCanvas ? selectedId : 'ROOT';
+    actions.addNodeTree(tree, targetParent);
+    onNotify?.(`새 이미지 컴포넌트(${nextId})로 '${asset.name}'을(를) 추가했습니다.`);
+  };
+
   return (
     <aside className="fb-left-panel">
       <div className="fb-panel-tabs">
@@ -596,10 +667,28 @@ const PaletteAndLayers: React.FC = () => {
           <span>컴포넌트</span>
           <span className="fb-tab-count">{PALETTE_DEFS.length}</span>
         </button>
+        <button
+          type="button"
+          className={`fb-panel-tab ${tab === 'assets' ? 'active' : ''}`}
+          data-testid="codock-assets-tab"
+          onClick={() => setTab('assets')}
+        >
+          <ImageIcon size={13} />
+          <span>에셋</span>
+          <span className="fb-tab-count">{assets.length}</span>
+        </button>
       </div>
 
       <div className="fb-panel-scroll">
-        {tab === 'layers' ? (
+        {tab === 'assets' ? (
+          <AssetStudioPanel
+            assets={assets}
+            onChangeAssets={(next) => onChangeAssets?.(next)}
+            onApplyAsset={handleApplyAsset}
+            onNotify={onNotify}
+            compact
+          />
+        ) : tab === 'layers' ? (
           <div className="fb-layer-tree">
             {layerTree.map((layer) => {
               const isSelected = selectedId === layer.id;
@@ -1003,6 +1092,7 @@ const HANDLED_STYLE_KEYS = new Set([
   'align',
   'justify',
   'background',
+  'backgroundImage',
   'color',
   'fontSize',
   'bold',
@@ -1013,8 +1103,9 @@ const HANDLED_STYLE_KEYS = new Set([
 ]);
 
 const Inspector: React.FC<{
+  assets?: CodockAsset[];
   onJumpToCode?: (compId: string, eventType: 'click' | 'change') => void;
-}> = ({ onJumpToCode }) => {
+}> = ({ assets = [], onJumpToCode }) => {
   const { selected, actions } = useEditor((state, query) => {
     const [currentNodeId] = state.events.selected;
     if (!currentNodeId || !state.nodes[currentNodeId]) return { selected: null };
@@ -1084,6 +1175,11 @@ const Inspector: React.FC<{
 
   const showBorderSection =
     BORDER_TYPES.has(typeName) || 'radius' in props || 'borderWidth' in props || 'borderColor' in props;
+
+  const showBgImageAssetPicker =
+    typeName === 'CodockButton' || typeName === 'CardBox' || typeName === 'PageContainer';
+  const showImageSrcAssetPicker = typeName === 'CodockImage';
+  const visualAssets = assets.filter((a) => a.kind === 'image' || a.kind === 'background');
 
   const extraPropEntries = Object.entries(props).filter(([k]) => !HANDLED_STYLE_KEYS.has(k));
 
@@ -1434,6 +1530,31 @@ const Inspector: React.FC<{
           </section>
         )}
 
+        {/* 5.5 에셋 이미지 / 배경 이미지 연결 */}
+        {(showImageSrcAssetPicker || showBgImageAssetPicker) && visualAssets.length > 0 && (
+          <section className="fb-section">
+            <div className="fb-section-header">
+              <span>{showImageSrcAssetPicker ? '이미지 에셋 연결' : '배경 이미지 (에셋)'}</span>
+            </div>
+            <div className="fb-field">
+              <select
+                className="fb-select"
+                value={String(showImageSrcAssetPicker ? (props.src ?? '') : (props.backgroundImage ?? ''))}
+                onChange={(e) =>
+                  updateProp(showImageSrcAssetPicker ? 'src' : 'backgroundImage', e.target.value)
+                }
+              >
+                <option value="">{showImageSrcAssetPicker ? 'URL 직접 입력 사용' : '없음 (단색 배경)'}</option>
+                {visualAssets.map((a) => (
+                  <option key={a.id} value={makeAssetRef(a.id)}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </section>
+        )}
+
         {/* 6. 컴포넌트 고유 속성 (Component-Specific Props) */}
         {extraPropEntries.length > 0 && (
           <section className="fb-section">
@@ -1638,6 +1759,42 @@ const ExternalSyncBridge: React.FC<{
   return null;
 };
 
+const StageAssetDropWrapper: React.FC<{
+  className: string;
+  children: React.ReactNode;
+}> = ({ className, children }) => {
+  const { actions, query } = useEditor();
+  return (
+    <div
+      className={className}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(CODOCK_ASSET_DRAG_MIME)) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const raw = e.dataTransfer.getData(CODOCK_ASSET_DRAG_MIME);
+        if (!raw) return;
+        try {
+          const parsed = JSON.parse(raw) as { id?: string; kind?: string; name?: string };
+          if (!parsed?.id || parsed.kind === 'audio') return;
+          e.preventDefault();
+          const nodes = query.getNodes();
+          const nextId = makeUniqueCompId('img', nodes);
+          const tree = query
+            .parseReactElement(
+              <CodockImage compId={nextId} src={makeAssetRef(parsed.id)} alt={parsed.name || 'asset'} />
+            )
+            .toNodeTree();
+          actions.addNodeTree(tree, 'ROOT');
+        } catch {
+          // ignore invalid drop payload
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+};
+
 /* ==========================================================================
    Main CraftCanvas Component
    ========================================================================== */
@@ -1646,6 +1803,11 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
   widgetUiJson,
   projectKind = 'electron-app',
   compact = false,
+  assets = [],
+  onChangeAssets,
+  onNotify,
+  requestedLeftTab = null,
+  onLeftTabRequestHandled,
   onChangeUiJson,
   onChangeWidgetUiJson,
   onJumpToCode,
@@ -1693,7 +1855,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
   };
 
   const renderStage = () => (
-    <div className={`fb-stage ${showGrid ? 'fb-stage--grid' : ''}`}>
+    <StageAssetDropWrapper className={`fb-stage ${showGrid ? 'fb-stage--grid' : ''}`}>
       <div className="fb-artboard-wrap" style={wrapTransformStyle}>
         <ArtboardHeader title={artboardLabel} dims={artboardDims} />
         <div
@@ -1712,47 +1874,29 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
           />
         </div>
       </div>
-    </div>
+    </StageAssetDropWrapper>
   );
 
   return (
-    <Editor
-      resolver={CODOCK_CRAFT_RESOLVER}
-      onNodesChange={(query) => {
-        const serialized = query.serialize();
-        if (serialized !== lastEmittedRef.current) {
-          lastEmittedRef.current = serialized;
-          if (activeSurface === 'widget' && onChangeWidgetUiJson) {
-            onChangeWidgetUiJson(serialized);
-          } else {
-            onChangeUiJson(serialized);
+    <CodockAssetsContext.Provider value={assets}>
+      <Editor
+        resolver={CODOCK_CRAFT_RESOLVER}
+        onNodesChange={(query) => {
+          const serialized = query.serialize();
+          if (serialized !== lastEmittedRef.current) {
+            lastEmittedRef.current = serialized;
+            if (activeSurface === 'widget' && onChangeWidgetUiJson) {
+              onChangeWidgetUiJson(serialized);
+            } else {
+              onChangeUiJson(serialized);
+            }
           }
-        }
-      }}
-    >
-      <ExternalSyncBridge uiJson={activeJson} lastEmittedRef={lastEmittedRef} />
-      <KeyboardShortcutsBridge />
-      {compact ? (
-        <div className="fb-root fb-root--compact">
-          <StageToolbar
-            viewport={viewport}
-            onViewport={setViewport}
-            surface={activeSurface}
-            onSurface={setSurface}
-            showWidgetTab={showWidgetTab}
-            widgetPreset={widgetPreset}
-            onWidgetPreset={setWidgetPreset}
-            zoom={zoom}
-            onZoom={setZoom}
-            showGrid={showGrid}
-            onToggleGrid={() => setShowGrid((g) => !g)}
-          />
-          {renderStage()}
-        </div>
-      ) : (
-        <div className="fb-root">
-          <PaletteAndLayers />
-          <div className="fb-center-col">
+        }}
+      >
+        <ExternalSyncBridge uiJson={activeJson} lastEmittedRef={lastEmittedRef} />
+        <KeyboardShortcutsBridge />
+        {compact ? (
+          <div className="fb-root fb-root--compact">
             <StageToolbar
               viewport={viewport}
               onViewport={setViewport}
@@ -1768,9 +1912,35 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
             />
             {renderStage()}
           </div>
-          <Inspector onJumpToCode={onJumpToCode} />
-        </div>
-      )}
-    </Editor>
+        ) : (
+          <div className="fb-root">
+            <PaletteAndLayers
+              assets={assets}
+              onChangeAssets={onChangeAssets}
+              onNotify={onNotify}
+              requestedTab={requestedLeftTab}
+              onTabRequestHandled={onLeftTabRequestHandled}
+            />
+            <div className="fb-center-col">
+              <StageToolbar
+                viewport={viewport}
+                onViewport={setViewport}
+                surface={activeSurface}
+                onSurface={setSurface}
+                showWidgetTab={showWidgetTab}
+                widgetPreset={widgetPreset}
+                onWidgetPreset={setWidgetPreset}
+                zoom={zoom}
+                onZoom={setZoom}
+                showGrid={showGrid}
+                onToggleGrid={() => setShowGrid((g) => !g)}
+              />
+              {renderStage()}
+            </div>
+            <Inspector assets={assets} onJumpToCode={onJumpToCode} />
+          </div>
+        )}
+      </Editor>
+    </CodockAssetsContext.Provider>
   );
 };

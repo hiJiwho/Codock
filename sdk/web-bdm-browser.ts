@@ -8,6 +8,7 @@ import {
   validateForStorePr,
 } from './bdm-manifest';
 import { buildWebBdmIndexHtml, buildWebBdmWidgetHtml } from './ir-core';
+import { getAssetUsageSummary, type CodockAsset } from './asset-utils';
 import { buildWebBundleFilesAsync } from './ts-transpiler-browser';
 
 export interface WebBdmPackageProjectInput {
@@ -29,6 +30,7 @@ export interface WebBdmPackageProjectInput {
   customCss?: string;
   tsCode: string;
   dartCode?: string;
+  assets?: CodockAsset[];
 }
 
 export type BrowserWebBdmPackageResult =
@@ -72,6 +74,7 @@ export async function buildBrowserWebBdmPackage(
     projectKind: project.meta.projectKind ?? 'bodock-web',
     uiJson: project.uiJson,
     tsCode: project.tsCode,
+    assets: project.assets,
   });
 
   const finalCss = project.customCss?.trim() ? project.customCss : css;
@@ -82,7 +85,9 @@ export async function buildBrowserWebBdmPackage(
     js,
     customHtml: project.customHtml,
     customCss: project.customCss,
+    assets: project.assets,
   });
+  const assetSummary = getAssetUsageSummary(project.assets);
   const manifestJson = serializeBdmManifest(manifest);
 
   const zip = new JSZip();
@@ -98,12 +103,14 @@ export async function buildBrowserWebBdmPackage(
       projectKind: 'bodock-web',
       uiJson: project.widgetUiJson,
       tsCode: project.tsCode,
+      assets: project.assets,
     });
     const widgetHtml = buildWebBdmWidgetHtml({
       moduleId: manifest.id,
       widgetBundleHtml: widgetBundle.html,
       widgetCss: widgetBundle.css,
       mainJs: js,
+      assets: project.assets,
     });
     zip.file('widget.html', widgetHtml);
     zip.file('widget.css', widgetBundle.css);
@@ -117,6 +124,7 @@ export async function buildBrowserWebBdmPackage(
     warnings: [
       `Store PR 심사 예상: ${storeCheck.reviewPolicy}`,
       ...storeCheck.warnings,
+      ...assetSummary.warnings,
       ...(project.meta.widgetEnabled && !hasCustomWidget ? ['widgetUiJson이 비어 있어 widget.html 대신 index.html이 홈 위젯으로 표시됩니다.'] : []),
     ],
   };

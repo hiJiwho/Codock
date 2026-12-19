@@ -1,0 +1,535 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Image as ImageIcon,
+  Layers,
+  Music,
+  Play,
+  Plus,
+  Sparkles,
+  Square,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  ASSET_MAX_FILE_BYTES,
+  ASSET_RECOMMENDED_TOTAL_BYTES,
+  BUILTIN_CODOCK_ASSETS,
+  formatAssetBytes,
+  getAssetUsageSummary,
+  validateAssetFile,
+  type CodockAsset,
+  type CodockAssetKind,
+} from '../../sdk/asset-utils';
+
+export const CODOCK_ASSET_DRAG_MIME = 'application/x-codock-asset';
+
+interface AssetStudioPanelProps {
+  assets: CodockAsset[];
+  onChangeAssets: (next: CodockAsset[]) => void;
+  /** Apply an image/background asset to the currently selected Image or insert a new Image */
+  onApplyAsset?: (asset: CodockAsset, target?: 'image' | 'button-bg' | 'page-bg' | 'new-image') => void;
+  onNotify?: (msg: string) => void;
+  compact?: boolean;
+}
+
+type AssetFilter = 'all' | CodockAssetKind;
+
+function readFileAsDataUri(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('파일을 data URI로 변환하지 못했습니다.'));
+    };
+    reader.onerror = () => reject(reader.error || new Error('파일 읽기 오류'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function makeAssetId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
+  assets,
+  onChangeAssets,
+  onApplyAsset,
+  onNotify,
+  compact = false,
+}) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const [filter, setFilter] = useState<AssetFilter>('all');
+  const [showPresets, setShowPresets] = useState<boolean>(assets.length === 0);
+  const [presetTab, setPresetTab] = useState<CodockAssetKind>('image');
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [dropActive, setDropActive] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const usage = useMemo(() => getAssetUsageSummary(assets), [assets]);
+  const usagePercent = Math.min(
+    100,
+    Math.round((usage.totalBytes / ASSET_RECOMMENDED_TOTAL_BYTES) * 100)
+  );
+
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+    };
+  }, []);
+
+  const stopAudio = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+    setPlayingId(null);
+  };
+
+  const togglePlayAudio = (asset: CodockAsset) => {
+    if (playingId === asset.id) {
+      stopAudio();
+      return;
+    }
+    stopAudio();
+    try {
+      const audio = new Audio(asset.dataUri);
+      audioRef.current = audio;
+      setPlayingId(asset.id);
+      audio.onended = () => {
+        setPlayingId((cur) => (cur === asset.id ? null : cur));
+      };
+      audio.onerror = () => {
+        setPlayingId((cur) => (cur === asset.id ? null : cur));
+        onNotify?.(`효과음 재생 실패: ${asset.name}`);
+      };
+      void audio.play().catch(() => {
+        setPlayingId((cur) => (cur === asset.id ? null : cur));
+        onNotify?.('브라우저 자동 재생이 차단되었습니다. 다시 클릭해 주세요.');
+      });
+    } catch {
+      setPlayingId(null);
+      onNotify?.(`효과음 미리듣기를 지원하지 않는 환경입니다.`);
+    }
+  };
+
+  const handleFiles = async (fileList: FileList | File[]) => {
+    setUploadError(null);
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    const nextAssets = [...assets];
+    const errors: string[] = [];
+    let addedCount = 0;
+
+    for (const file of files) {
+      const check = validateAssetFile({
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        existingAssets: nextAssets,
+      });
+      if (!check.ok || !check.kind || !check.normalizedMime) {
+        errors.push(check.error || `${file.name} 업로드 실패`);
+        continue;
+      }
+      try {
+        const dataUri = await readFileAsDataUri(file);
+        const created: CodockAsset = {
+          id: makeAssetId(check.kind === 'audio' ? 'sfx' : 'img'),
+          name: file.name,
+          kind: check.kind,
+          mimeType: check.normalizedMime,
+          dataUri,
+          sizeBytes: file.size,
+          createdAt: Date.now(),
+        };
+        nextAssets.push(created);
+        addedCount += 1;
+        if (check.warning) {
+          onNotify?.(check.warning);
+        }
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : `${file.name} 변환 오류`);
+      }
+    }
+
+    if (addedCount > 0) {
+      onChangeAssets(nextAssets);
+      onNotify?.(`에셋 ${addedCount}개를 프로젝트에 추가했습니다 (data URI 인라인 저장).`);
+    }
+    if (errors.length > 0) {
+      setUploadError(errors.join(' '));
+    }
+  };
+
+  const handleAddPreset = (preset: CodockAsset) => {
+    setUploadError(null);
+    if (assets.some((a) => a.id === preset.id)) {
+      onNotify?.(`'${preset.name}' 프리셋은 이미 추가되어 있습니다.`);
+      return;
+    }
+    const nextAssets: CodockAsset[] = [...assets, { ...preset, createdAt: Date.now() }];
+    onChangeAssets(nextAssets);
+    onNotify?.(`내장 프리셋 '${preset.name}' 추가 완료!`);
+  };
+
+  const handleDeleteAsset = (id: string) => {
+    if (playingId === id) stopAudio();
+    const target = assets.find((a) => a.id === id);
+    onChangeAssets(assets.filter((a) => a.id !== id));
+    if (target) onNotify?.(`에셋 '${target.name}'을(를) 삭제했습니다.`);
+  };
+
+  const handleCopyId = (id: string) => {
+    const ref = `asset:${id}`;
+    void navigator.clipboard?.writeText(ref).catch(() => undefined);
+    setCopiedId(id);
+    window.setTimeout(() => setCopiedId((c) => (c === id ? null : c)), 1400);
+    onNotify?.(`에셋 참조 복사됨: ${ref}`);
+  };
+
+  const handleDragStart = (e: React.DragEvent, asset: CodockAsset) => {
+    e.dataTransfer.setData(
+      CODOCK_ASSET_DRAG_MIME,
+      JSON.stringify({ id: asset.id, kind: asset.kind, name: asset.name })
+    );
+    e.dataTransfer.effectAllowed = 'copy';
+  };
+
+  const filteredAssets = filter === 'all' ? assets : assets.filter((a) => a.kind === filter);
+  const filteredPresets = BUILTIN_CODOCK_ASSETS.filter((p) => p.kind === presetTab);
+
+  return (
+    <div
+      className={`asset-studio-panel ${compact ? 'asset-studio-panel--compact' : ''}`}
+      data-testid="codock-asset-panel"
+    >
+      {/* Upload Dropzone */}
+      <div
+        className={`asset-upload-zone ${dropActive ? 'active' : ''}`}
+        data-testid="codock-asset-upload-zone"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDropActive(true);
+        }}
+        onDragLeave={() => setDropActive(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDropActive(false);
+          if (e.dataTransfer.files?.length) {
+            void handleFiles(e.dataTransfer.files);
+          }
+        }}
+        onClick={() => fileInputRef.current?.click()}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            fileInputRef.current?.click();
+          }
+        }}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept=".svg,.png,.wav,.mp3,image/svg+xml,image/png,audio/wav,audio/mpeg"
+          style={{ display: 'none' }}
+          data-testid="codock-asset-file-input"
+          onChange={(e) => {
+            if (e.target.files?.length) {
+              void handleFiles(e.target.files);
+            }
+            e.target.value = '';
+          }}
+        />
+        <Upload size={15} className="asset-upload-icon" />
+        <div className="asset-upload-text">
+          <strong>SVG / PNG · WAV / MP3 업로드</strong>
+          <span>파일당 최대 512KB · 클릭 또는 드래그</span>
+        </div>
+      </div>
+
+      {/* Capacity Bar & Limit Warning */}
+      <div className="asset-usage-box" data-testid="codock-asset-usage">
+        <div className="asset-usage-head">
+          <span>에셋 용량 ({assets.length}개)</span>
+          <span className={usage.exceedsRecommendedTotal ? 'asset-usage-warn-text' : ''}>
+            {formatAssetBytes(usage.totalBytes)} / 권장 {formatAssetBytes(ASSET_RECOMMENDED_TOTAL_BYTES)}
+          </span>
+        </div>
+        <div className="asset-usage-track">
+          <div
+            className={`asset-usage-fill ${usage.exceedsRecommendedTotal ? 'warn' : ''}`}
+            style={{ width: `${usagePercent}%` }}
+          />
+        </div>
+        <div className="asset-usage-hint">
+          개당 {formatAssetBytes(ASSET_MAX_FILE_BYTES)} 이하 · .web.BDM 내보내기 시 index.html에 data URI로 인라인됩니다.
+        </div>
+      </div>
+
+      {uploadError && (
+        <div className="asset-alert asset-alert--error" data-testid="codock-asset-error">
+          <AlertTriangle size={13} />
+          <span>{uploadError}</span>
+        </div>
+      )}
+
+      {usage.exceedsRecommendedTotal && (
+        <div className="asset-alert asset-alert--warn" data-testid="codock-asset-size-warning">
+          <AlertTriangle size={13} />
+          <span>
+            총 용량이 권장 한도({formatAssetBytes(ASSET_RECOMMENDED_TOTAL_BYTES)})를 초과했습니다.
+          </span>
+        </div>
+      )}
+
+      {/* Filter Pills */}
+      <div className="asset-filter-row">
+        {(
+          [
+            { id: 'all', label: '전체' },
+            { id: 'image', label: '이미지' },
+            { id: 'audio', label: '효과음' },
+            { id: 'background', label: '배경' },
+          ] as Array<{ id: AssetFilter; label: string }>
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`asset-filter-pill ${filter === item.id ? 'active' : ''}`}
+            onClick={() => setFilter(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          className={`asset-preset-toggle ${showPresets ? 'active' : ''}`}
+          data-testid="codock-asset-presets-toggle"
+          onClick={() => setShowPresets((v) => !v)}
+          title="내장 교실 아이콘 · 합성 톤 · 칠판/모눈 배경 프리셋"
+        >
+          <Sparkles size={11} /> 프리셋
+        </button>
+      </div>
+
+      {/* Built-in Presets Section */}
+      {showPresets && (
+        <div className="asset-presets-box" data-testid="codock-asset-presets">
+          <div className="asset-preset-tabs">
+            <button
+              type="button"
+              className={`asset-preset-tab ${presetTab === 'image' ? 'active' : ''}`}
+              onClick={() => setPresetTab('image')}
+            >
+              <ImageIcon size={11} /> 교실 아이콘
+            </button>
+            <button
+              type="button"
+              className={`asset-preset-tab ${presetTab === 'audio' ? 'active' : ''}`}
+              onClick={() => setPresetTab('audio')}
+            >
+              <Music size={11} /> 합성 톤
+            </button>
+            <button
+              type="button"
+              className={`asset-preset-tab ${presetTab === 'background' ? 'active' : ''}`}
+              onClick={() => setPresetTab('background')}
+            >
+              <Layers size={11} /> 칠판/모눈
+            </button>
+          </div>
+          <div className="asset-preset-grid">
+            {filteredPresets.map((preset) => {
+              const added = assets.some((a) => a.id === preset.id);
+              const isPlaying = playingId === preset.id;
+              return (
+                <div key={preset.id} className="asset-preset-item">
+                  {preset.kind === 'audio' ? (
+                    <button
+                      type="button"
+                      className={`asset-audio-thumb ${isPlaying ? 'playing' : ''}`}
+                      onClick={() => togglePlayAudio(preset)}
+                      title={isPlaying ? '정지' : '효과음 미리듣기'}
+                    >
+                      {isPlaying ? <Square size={12} /> : <Play size={12} />}
+                    </button>
+                  ) : (
+                    <img
+                      src={preset.dataUri}
+                      alt={preset.name}
+                      className="asset-preset-thumb"
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, preset)}
+                    />
+                  )}
+                  <div className="asset-preset-meta">
+                    <span className="asset-preset-name" title={preset.name}>
+                      {preset.name.replace(/\.(svg|wav)$/i, '')}
+                    </span>
+                    <span className="asset-preset-size">{formatAssetBytes(preset.sizeBytes)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`asset-mini-btn ${added ? 'added' : ''}`}
+                    onClick={() => handleAddPreset(preset)}
+                    disabled={added}
+                    title={added ? '프로젝트에 추가됨' : '프로젝트에 추가'}
+                  >
+                    {added ? <Check size={11} /> : <Plus size={11} />}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Project Assets List */}
+      <div className="asset-list">
+        {filteredAssets.length === 0 ? (
+          <div className="asset-empty">
+            {assets.length === 0
+              ? '아직 프로젝트 에셋이 없습니다. 위에서 파일을 올리거나 내장 프리셋을 추가해 보세요.'
+              : '선택한 필터에 해당하는 에셋이 없습니다.'}
+          </div>
+        ) : (
+          filteredAssets.map((asset) => {
+            const isPlaying = playingId === asset.id;
+            const isVisual = asset.kind === 'image' || asset.kind === 'background';
+            return (
+              <div
+                key={asset.id}
+                className="asset-card"
+                data-testid={`codock-asset-card-${asset.id}`}
+                draggable={isVisual}
+                onDragStart={(e) => {
+                  if (isVisual) handleDragStart(e, asset);
+                }}
+                title={isVisual ? '클릭하거나 캔버스 이미지/버튼으로 드래그하여 적용' : '미리듣기 버튼으로 효과음 재생'}
+              >
+                <div className="asset-card-top">
+                  {isVisual ? (
+                    <img
+                      src={asset.dataUri}
+                      alt={asset.name}
+                      className="asset-card-thumb"
+                      onClick={() => onApplyAsset?.(asset, asset.kind === 'background' ? 'page-bg' : 'image')}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className={`asset-audio-thumb asset-audio-thumb--lg ${isPlaying ? 'playing' : ''}`}
+                      data-testid={`codock-asset-play-${asset.id}`}
+                      onClick={() => togglePlayAudio(asset)}
+                      title={isPlaying ? '정지' : '효과음 미리듣기'}
+                    >
+                      {isPlaying ? <Square size={14} /> : <Play size={14} />}
+                    </button>
+                  )}
+                  <div className="asset-card-info">
+                    <div className="asset-card-name" title={asset.name}>
+                      {asset.name}
+                    </div>
+                    <div className="asset-card-sub">
+                      <span>{asset.kind === 'audio' ? '효과음' : asset.kind === 'background' ? '배경' : '이미지'}</span>
+                      <span>·</span>
+                      <span>{formatAssetBytes(asset.sizeBytes)}</span>
+                    </div>
+                  </div>
+                  <div className="asset-card-icons">
+                    <button
+                      type="button"
+                      className="fb-icon-btn"
+                      onClick={() => handleCopyId(asset.id)}
+                      title="asset:ID 참조 복사"
+                    >
+                      {copiedId === asset.id ? <Check size={11} /> : <Copy size={11} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="fb-icon-btn danger"
+                      onClick={() => handleDeleteAsset(asset.id)}
+                      title="에셋 삭제"
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                </div>
+
+                {isVisual && onApplyAsset && (
+                  <div className="asset-card-actions">
+                    <button
+                      type="button"
+                      className="asset-apply-btn"
+                      onClick={() => onApplyAsset(asset, 'image')}
+                      title="선택한 Image 컴포넌트에 적용 (미선택 시 새 이미지 추가)"
+                    >
+                      Image 적용
+                    </button>
+                    <button
+                      type="button"
+                      className="asset-apply-btn"
+                      onClick={() => onApplyAsset(asset, 'button-bg')}
+                      title="선택한 버튼(또는 카드) 배경 이미지로 적용"
+                    >
+                      버튼 배경
+                    </button>
+                    <button
+                      type="button"
+                      className="asset-apply-btn"
+                      onClick={() => onApplyAsset(asset, 'page-bg')}
+                      title="페이지 배경 이미지로 적용"
+                    >
+                      페이지 배경
+                    </button>
+                  </div>
+                )}
+
+                {asset.kind === 'audio' && (
+                  <div className="asset-card-actions">
+                    <button
+                      type="button"
+                      className={`asset-apply-btn ${isPlaying ? 'active' : ''}`}
+                      onClick={() => togglePlayAudio(asset)}
+                    >
+                      {isPlaying ? (
+                        <>
+                          <Square size={10} /> 정지
+                        </>
+                      ) : (
+                        <>
+                          <Play size={10} /> 미리듣기
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="asset-apply-btn"
+                      onClick={() => handleCopyId(asset.id)}
+                    >
+                      참조 복사
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,8 +1,30 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import { useNode } from '@craftjs/core';
 import { FreeCanvas, FreeItem } from './FreeCanvas';
+import { resolveAssetSrc, makeAssetRef, type CodockAsset } from '../../../sdk/asset-utils';
 
 export { FreeCanvas, FreeItem };
+
+export const CodockAssetsContext = createContext<CodockAsset[]>([]);
+
+const ASSET_DRAG_MIME = 'application/x-codock-asset';
+
+function readDroppedAssetRef(e: React.DragEvent): { ref: string; kind: string } | null {
+  try {
+    const raw = e.dataTransfer.getData(ASSET_DRAG_MIME);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { id?: string; kind?: string };
+    if (!parsed?.id) return null;
+    return { ref: makeAssetRef(parsed.id), kind: parsed.kind || 'image' };
+  } catch {
+    return null;
+  }
+}
+
+function useResolvedAssetUrl(raw?: string): string {
+  const assets = useContext(CodockAssetsContext);
+  return raw ? resolveAssetSrc(raw, assets) : '';
+}
 
 function useCraftNode() {
   return useNode((node) => ({
@@ -18,14 +40,26 @@ function nodeClass(selected: boolean, hovered: boolean): string {
 /* 1. PageContainer */
 export const PageContainer: React.FC<{
   background?: string;
+  backgroundImage?: string;
   padding?: number;
   gap?: number;
   children?: React.ReactNode;
-}> & { craft?: unknown } = ({ background = '#0A0D14', padding = 24, gap = 14, children }) => {
+}> & { craft?: unknown } = ({
+  background = '#0A0D14',
+  backgroundImage = '',
+  padding = 24,
+  gap = 14,
+  children,
+}) => {
   const {
     connectors: { connect, drag },
+    actions: { setProp },
     selected,
-  } = useCraftNode();
+  } = useNode((node) => ({
+    selected: node.events.selected,
+    hovered: node.events.hovered,
+  }));
+  const resolvedBgImage = useResolvedAssetUrl(backgroundImage);
 
   return (
     <div
@@ -33,8 +67,24 @@ export const PageContainer: React.FC<{
         if (ref) connect(drag(ref));
       }}
       className={selected ? 'fb-node-selected' : ''}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(ASSET_DRAG_MIME)) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const dropped = readDroppedAssetRef(e);
+        if (dropped && (dropped.kind === 'background' || dropped.kind === 'image')) {
+          e.preventDefault();
+          e.stopPropagation();
+          setProp((p: Record<string, unknown>) => {
+            p.backgroundImage = dropped.ref;
+          });
+        }
+      }}
       style={{
         background,
+        backgroundImage: resolvedBgImage ? `url("${resolvedBgImage}")` : undefined,
+        backgroundSize: resolvedBgImage ? 'cover' : undefined,
+        backgroundPosition: resolvedBgImage ? 'center' : undefined,
         padding: `${padding}px`,
         display: 'flex',
         flexDirection: 'column',
@@ -49,7 +99,7 @@ export const PageContainer: React.FC<{
 };
 PageContainer.craft = {
   displayName: '페이지 (Root)',
-  props: { background: '#0A0D14', padding: 24, gap: 14 },
+  props: { background: '#0A0D14', backgroundImage: '', padding: 24, gap: 14 },
   rules: { canDrag: () => false },
 };
 
@@ -61,6 +111,7 @@ export const CardBox: React.FC<{
   margin?: number;
   gap?: number;
   background?: string;
+  backgroundImage?: string;
   radius?: number;
   borderWidth?: number;
   borderColor?: string;
@@ -71,6 +122,7 @@ export const CardBox: React.FC<{
   margin = 0,
   gap = 10,
   background = '#111827',
+  backgroundImage = '',
   radius = 14,
   borderWidth = 1,
   borderColor = '#1F2937',
@@ -78,9 +130,14 @@ export const CardBox: React.FC<{
 }) => {
   const {
     connectors: { connect, drag },
+    actions: { setProp },
     selected,
     hovered,
-  } = useCraftNode();
+  } = useNode((node) => ({
+    selected: node.events.selected,
+    hovered: node.events.hovered,
+  }));
+  const resolvedBgImage = useResolvedAssetUrl(backgroundImage);
 
   return (
     <section
@@ -88,8 +145,24 @@ export const CardBox: React.FC<{
         if (ref) connect(drag(ref));
       }}
       className={nodeClass(selected, hovered)}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(ASSET_DRAG_MIME)) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const dropped = readDroppedAssetRef(e);
+        if (dropped && (dropped.kind === 'background' || dropped.kind === 'image')) {
+          e.preventDefault();
+          e.stopPropagation();
+          setProp((p: Record<string, unknown>) => {
+            p.backgroundImage = dropped.ref;
+          });
+        }
+      }}
       style={{
         background,
+        backgroundImage: resolvedBgImage ? `url("${resolvedBgImage}")` : undefined,
+        backgroundSize: resolvedBgImage ? 'cover' : undefined,
+        backgroundPosition: resolvedBgImage ? 'center' : undefined,
         border: `${borderWidth}px solid ${borderColor}`,
         borderRadius: `${radius}px`,
         padding: `${padding}px`,
@@ -344,6 +417,7 @@ export const CodockButton: React.FC<{
   label?: string;
   variant?: 'primary' | 'secondary' | 'success' | 'danger';
   fullWidth?: boolean;
+  backgroundImage?: string;
   radius?: number;
   fontSize?: number;
   margin?: number;
@@ -353,6 +427,7 @@ export const CodockButton: React.FC<{
   label = '실행 버튼',
   variant = 'primary',
   fullWidth = false,
+  backgroundImage = '',
   radius = 8,
   fontSize = 13,
   margin = 0,
@@ -361,9 +436,14 @@ export const CodockButton: React.FC<{
 }) => {
   const {
     connectors: { connect, drag },
+    actions: { setProp },
     selected,
     hovered,
-  } = useCraftNode();
+  } = useNode((node) => ({
+    selected: node.events.selected,
+    hovered: node.events.hovered,
+  }));
+  const resolvedBgImage = useResolvedAssetUrl(backgroundImage);
 
   const bg =
     variant === 'danger'
@@ -388,11 +468,27 @@ export const CodockButton: React.FC<{
         if (ref) connect(drag(ref));
       }}
       className={nodeClass(selected, hovered)}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(ASSET_DRAG_MIME)) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const dropped = readDroppedAssetRef(e);
+        if (dropped && (dropped.kind === 'image' || dropped.kind === 'background')) {
+          e.preventDefault();
+          e.stopPropagation();
+          setProp((p: Record<string, unknown>) => {
+            p.backgroundImage = dropped.ref;
+          });
+        }
+      }}
       style={{
         padding: '10px 18px',
         margin: margin ? `${margin}px 0` : undefined,
         borderRadius: `${radius}px`,
         background: bg,
+        backgroundImage: resolvedBgImage ? `url("${resolvedBgImage}")` : undefined,
+        backgroundSize: resolvedBgImage ? 'cover' : undefined,
+        backgroundPosition: resolvedBgImage ? 'center' : undefined,
         border: resolvedBorder,
         color: '#FFFFFF',
         fontSize: `${fontSize}px`,
@@ -520,18 +616,36 @@ export const CodockImage: React.FC<{
 }) => {
   const {
     connectors: { connect, drag },
+    actions: { setProp },
     selected,
     hovered,
-  } = useCraftNode();
+  } = useNode((node) => ({
+    selected: node.events.selected,
+    hovered: node.events.hovered,
+  }));
+  const resolvedSrc = useResolvedAssetUrl(src) || src;
 
   return (
     <img
       ref={(ref) => {
         if (ref) connect(drag(ref));
       }}
-      src={src}
+      src={resolvedSrc}
       alt={alt}
       className={nodeClass(selected, hovered)}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(ASSET_DRAG_MIME)) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const dropped = readDroppedAssetRef(e);
+        if (dropped && (dropped.kind === 'image' || dropped.kind === 'background')) {
+          e.preventDefault();
+          e.stopPropagation();
+          setProp((p: Record<string, unknown>) => {
+            p.src = dropped.ref;
+          });
+        }
+      }}
       style={{
         width: '100%',
         height: `${height}px`,

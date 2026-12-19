@@ -12,6 +12,7 @@ import {
   Download,
   FolderOpen,
   Home,
+  Image as ImageIcon,
   Layout,
   LogOut,
   PanelRightClose,
@@ -38,11 +39,14 @@ import {
   type StarterTemplate,
 } from './panels/HomeScreen';
 import { ProjectSettingsModal } from './panels/ProjectSettingsModal';
+import { PreviewPane } from './panels/PreviewPane';
+import { AssetStudioPanel } from './panels/AssetStudioPanel';
 import {
   hasCompletedOnboarding,
   OnboardingOverlay,
 } from './panels/OnboardingOverlay';
 import { buildLivePreviewHtml } from './utils/liveTranspiler';
+import { inlineAssetDataUris } from '../sdk/asset-utils';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
 import {
   clearGoogleAuth,
@@ -135,6 +139,7 @@ const INITIAL_PROJECT: CodockProject = {
   blocksXml: '',
   tsCode: STARTER_TS_CODE,
   dartCode: '',
+  assets: [],
 };
 
 type DriveSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
@@ -145,6 +150,10 @@ export const App: React.FC = () => {
   const [mode, setMode] = useState<EditorMode>('visual');
   const [aiDockOpen, setAiDockOpen] = useState(false);
   const [aiTab, setAiTab] = useState<'mcp' | 'antigravity'>('mcp');
+  const [assetDrawerOpen, setAssetDrawerOpen] = useState(false);
+  const [requestedCraftLeftTab, setRequestedCraftLeftTab] = useState<'layers' | 'palette' | 'assets' | null>(null);
+  const [previewRestartSignal, setPreviewRestartSignal] = useState(0);
+  const [previewStopSignal, setPreviewStopSignal] = useState(0);
   const [showExport, setShowExport] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
@@ -406,6 +415,18 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (screen !== 'studio') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // Split-view docked preview shortcuts: F5 = restart, Shift+F5 = stop
+      if (mode === 'split' && e.key === 'F5' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          setPreviewStopSignal((n) => n + 1);
+          notify('프리뷰 정지 (Shift+F5)');
+        } else {
+          setPreviewRestartSignal((n) => n + 1);
+          notify('프리뷰 재시작 (F5)');
+        }
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
@@ -435,7 +456,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen]);
+  }, [screen, mode, notify]);
 
   const clearLocalDraft = useCallback(() => {
     try {
@@ -602,17 +623,21 @@ export const App: React.FC = () => {
       return;
     }
     const html = project.customHtml?.trim()
-      ? injectWebTitlebar(
-          `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${project.meta.name}</title><style>${project.customCss || ''}</style></head><body>${project.customHtml}</body></html>`,
-          project.meta.name,
-          { isPreview: true }
+      ? inlineAssetDataUris(
+          injectWebTitlebar(
+            `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${project.meta.name}</title><style>${project.customCss || ''}</style></head><body>${project.customHtml}</body></html>`,
+            project.meta.name,
+            { isPreview: true }
+          ),
+          project.assets
         )
       : await buildLivePreviewHtml(
           project.meta.id,
           project.meta.name,
           project.uiJson,
           project.tsCode,
-          project.meta.projectKind
+          project.meta.projectKind,
+          { assets: project.assets }
         );
     if (!popup.closed) {
       popup.document.open();
@@ -639,6 +664,15 @@ export const App: React.FC = () => {
     },
     [notify]
   );
+
+  const openAssetStudio = useCallback(() => {
+    if (mode === 'visual') {
+      setAssetDrawerOpen(false);
+      setRequestedCraftLeftTab('assets');
+    } else {
+      setAssetDrawerOpen((v) => !v);
+    }
+  }, [mode]);
 
   const compIds = useMemo(
     () => extractCompIdsFromUiJson(project.uiJson),
@@ -1412,9 +1446,18 @@ export const App: React.FC = () => {
               type="button"
               className={`ide-activity-btn ${mode === 'split' ? 'active' : ''}`}
               onClick={() => setMode('split')}
-              title="분할 뷰 (⌘4)"
+              title="분할 뷰 + 도킹 프리뷰 (⌘4)"
             >
               <Columns2 size={18} />
+            </button>
+            <button
+              type="button"
+              className={`ide-activity-btn ${assetDrawerOpen ? 'active' : ''}`}
+              data-testid="codock-activity-assets"
+              onClick={openAssetStudio}
+              title="에셋 스튜디오 (이미지 / 효과음 / 프리셋)"
+            >
+              <ImageIcon size={18} />
             </button>
           </div>
           <div className="ide-activity-group">
@@ -1463,6 +1506,11 @@ export const App: React.FC = () => {
                 uiJson={project.uiJson}
                 widgetUiJson={project.widgetUiJson}
                 projectKind={project.meta.projectKind || 'electron-app'}
+                assets={project.assets || []}
+                onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
+                onNotify={notify}
+                requestedLeftTab={requestedCraftLeftTab}
+                onLeftTabRequestHandled={() => setRequestedCraftLeftTab(null)}
                 onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
                 onChangeWidgetUiJson={(widgetUiJson) => setProject((p) => ({ ...p, widgetUiJson }))}
                 onJumpToCode={handleJumpToCode}
@@ -1499,19 +1547,22 @@ export const App: React.FC = () => {
             )}
 
             {mode === 'split' && (
-              <div className="split-grid">
+              <div className="split-grid split-grid--docked" data-testid="codock-split-docked">
                 <div className="split-pane">
                   <CraftCanvas
                     compact
                     uiJson={project.uiJson}
                     widgetUiJson={project.widgetUiJson}
                     projectKind={project.meta.projectKind || 'electron-app'}
+                    assets={project.assets || []}
+                    onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
+                    onNotify={notify}
                     onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
                     onChangeWidgetUiJson={(widgetUiJson) => setProject((p) => ({ ...p, widgetUiJson }))}
                     onJumpToCode={handleJumpToCode}
                   />
                 </div>
-                <div className="split-pane" style={{ borderRight: 'none' }}>
+                <div className="split-pane">
                   <CodeEditor
                     projectKind={project.meta.projectKind || 'electron-app'}
                     projectName={project.meta.name}
@@ -1528,10 +1579,44 @@ export const App: React.FC = () => {
                     onChangeCss={(customCss) => setProject((p) => ({ ...p, customCss }))}
                   />
                 </div>
+                <div className="split-pane split-pane--preview" style={{ borderRight: 'none' }}>
+                  <PreviewPane
+                    docked
+                    project={project}
+                    restartSignal={previewRestartSignal}
+                    stopSignal={previewStopSignal}
+                  />
+                </div>
               </div>
             )}
           </div>
         </main>
+
+        {assetDrawerOpen && mode !== 'visual' && (
+          <aside className="ai-dock asset-dock" data-testid="codock-asset-drawer">
+            <div className="ai-dock-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 12.5 }}>
+                <ImageIcon size={14} /> 에셋 스튜디오
+              </span>
+              <button
+                type="button"
+                className="fb-icon-btn"
+                onClick={() => setAssetDrawerOpen(false)}
+                title="에셋 패널 닫기"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <div className="dock-content">
+              <AssetStudioPanel
+                assets={project.assets || []}
+                onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
+                onNotify={notify}
+                compact
+              />
+            </div>
+          </aside>
+        )}
 
         {aiDockOpen && (
           <aside className="ai-dock">
@@ -1605,7 +1690,10 @@ export const App: React.FC = () => {
                 { label: 'UI 설계 모드로 전환', shortcut: '⌘1', run: () => setMode('visual') },
                 { label: '블록 코딩 모드로 전환', shortcut: '⌘2', run: () => setMode('blocks') },
                 { label: '코드 에디터(Monaco)로 전환', shortcut: '⌘3', run: () => setMode('code') },
-                { label: 'UI + 코드 분할 뷰', shortcut: '⌘4', run: () => setMode('split') },
+                { label: 'UI + 코드 + 도킹 프리뷰 분할 뷰', shortcut: '⌘4', run: () => setMode('split') },
+                { label: '에셋 스튜디오 열기 (이미지/효과음/프리셋)', shortcut: '', run: () => openAssetStudio() },
+                { label: '도킹 프리뷰 다시 시작', shortcut: 'F5', run: () => { setMode('split'); setPreviewRestartSignal((n) => n + 1); } },
+                { label: '도킹 프리뷰 정지', shortcut: '⇧F5', run: () => { setMode('split'); setPreviewStopSignal((n) => n + 1); } },
                 { label: '프로젝트 저장', shortcut: '⌘S', run: () => void handleSave() },
                 { label: 'Google Drive에 동기화', shortcut: '', run: () => void handleSyncToDrive() },
                 { label: '앱 실행 (라이브 팝업)', shortcut: '⌘R', run: () => void handleRunPopup() },

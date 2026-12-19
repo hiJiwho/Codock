@@ -29,6 +29,7 @@ export {
   buildWebBdmIndexHtml,
   buildWebBdmWidgetHtml,
 } from '../../sdk/ir-core';
+export { inlineAssetDataUris } from '../../sdk/asset-utils';
 
 export function transpileCodockTs(tsCode: string): string {
   const result = ts.transpileModule(tsCode || '', {

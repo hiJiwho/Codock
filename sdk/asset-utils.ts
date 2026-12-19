@@ -1,0 +1,510 @@
+/**
+ * Project-level Asset Studio utilities (100% browser- and Node-safe).
+ * Handles validation, size limits/warnings, built-in classroom presets
+ * (SVG icons, pure-JS RIFF/WAVE synthesized tones, chalkboard/grid backgrounds),
+ * and data-URI inlining for .web.BDM export and live preview.
+ */
+
+export type CodockAssetKind = 'image' | 'audio' | 'background';
+
+export interface CodockAsset {
+  id: string;
+  name: string;
+  kind: CodockAssetKind;
+  mimeType: string;
+  /** data: URI stored in project state so exports remain fully self-contained */
+  dataUri: string;
+  /** Approximate raw payload size in bytes */
+  sizeBytes: number;
+  /** True when created from built-in Codock presets */
+  builtin?: boolean;
+  createdAt: number;
+}
+
+export const ASSET_MAX_FILE_BYTES = 512 * 1024; // 512 KB per asset
+export const ASSET_RECOMMENDED_TOTAL_BYTES = 2 * 1024 * 1024; // 2 MB recommended total
+
+export const SUPPORTED_IMAGE_MIME_TYPES = new Set(['image/svg+xml', 'image/png']);
+export const SUPPORTED_AUDIO_MIME_TYPES = new Set([
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/mpeg',
+  'audio/mp3',
+]);
+
+export interface AssetValidationResult {
+  ok: boolean;
+  kind?: CodockAssetKind;
+  normalizedMime?: string;
+  error?: string;
+  warning?: string;
+}
+
+export interface AssetUsageSummary {
+  count: number;
+  totalBytes: number;
+  maxFileBytes: number;
+  recommendedTotalBytes: number;
+  exceedsRecommendedTotal: boolean;
+  oversizedAssets: CodockAsset[];
+  warnings: string[];
+}
+
+export function formatAssetBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function encodeBase64Bytes(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export function encodeSvgDataUri(svg: string): string {
+  const cleaned = svg.trim();
+  if (typeof Buffer !== 'undefined') {
+    return `data:image/svg+xml;base64,${Buffer.from(cleaned, 'utf8').toString('base64')}`;
+  }
+  const bytes = new TextEncoder().encode(cleaned);
+  return `data:image/svg+xml;base64,${encodeBase64Bytes(bytes)}`;
+}
+
+export function inferAssetMimeType(fileName: string, providedMime = ''): string {
+  const lowerMime = providedMime.trim().toLowerCase();
+  if (lowerMime === 'image/svg+xml' || lowerMime === 'image/png') return lowerMime;
+  if (lowerMime === 'audio/wav' || lowerMime === 'audio/x-wav' || lowerMime === 'audio/wave') {
+    return 'audio/wav';
+  }
+  if (lowerMime === 'audio/mpeg' || lowerMime === 'audio/mp3') return 'audio/mpeg';
+
+  const ext = fileName.trim().toLowerCase().split('.').pop() || '';
+  if (ext === 'svg') return 'image/svg+xml';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'wav') return 'audio/wav';
+  if (ext === 'mp3') return 'audio/mpeg';
+  return lowerMime;
+}
+
+export function validateAssetFile(opts: {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  existingAssets?: CodockAsset[];
+}): AssetValidationResult {
+  const normalizedMime = inferAssetMimeType(opts.name, opts.mimeType);
+  let kind: CodockAssetKind | undefined;
+
+  if (SUPPORTED_IMAGE_MIME_TYPES.has(normalizedMime)) {
+    kind = 'image';
+  } else if (SUPPORTED_AUDIO_MIME_TYPES.has(normalizedMime)) {
+    kind = 'audio';
+  } else {
+    return {
+      ok: false,
+      error: `지원하지 않는 파일 형식입니다: ${opts.name || opts.mimeType}. 이미지(SVG/PNG) 또는 효과음(WAV/MP3)만 업로드할 수 있습니다.`,
+    };
+  }
+
+  if (opts.sizeBytes > ASSET_MAX_FILE_BYTES) {
+    return {
+      ok: false,
+      error: `에셋 용량 초과 (${formatAssetBytes(opts.sizeBytes)}). 파일 1개당 최대 ${formatAssetBytes(ASSET_MAX_FILE_BYTES)} 이하만 업로드할 수 있습니다.`,
+    };
+  }
+
+  const existingTotal = (opts.existingAssets ?? []).reduce((sum, a) => sum + (a.sizeBytes || 0), 0);
+  const nextTotal = existingTotal + Math.max(0, opts.sizeBytes);
+  const warning =
+    nextTotal > ASSET_RECOMMENDED_TOTAL_BYTES
+      ? `프로젝트 에셋 총 용량이 권장 한도(${formatAssetBytes(ASSET_RECOMMENDED_TOTAL_BYTES)})를 초과했습니다 (현재 예상 ${formatAssetBytes(nextTotal)}).`
+      : undefined;
+
+  return { ok: true, kind, normalizedMime, warning };
+}
+
+export function estimateDataUriBytes(dataUri: string): number {
+  const commaIdx = dataUri.indexOf(',');
+  if (commaIdx === -1) return dataUri.length;
+  const header = dataUri.slice(0, commaIdx);
+  const payload = dataUri.slice(commaIdx + 1);
+  if (header.includes(';base64')) {
+    const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
+    return Math.max(0, Math.floor((payload.length * 3) / 4) - padding);
+  }
+  return payload.length;
+}
+
+export function getAssetUsageSummary(assets: CodockAsset[] = []): AssetUsageSummary {
+  const totalBytes = assets.reduce((sum, a) => sum + (a.sizeBytes || estimateDataUriBytes(a.dataUri)), 0);
+  const oversizedAssets = assets.filter(
+    (a) => (a.sizeBytes || estimateDataUriBytes(a.dataUri)) > ASSET_MAX_FILE_BYTES
+  );
+  const exceedsRecommendedTotal = totalBytes > ASSET_RECOMMENDED_TOTAL_BYTES;
+  const warnings: string[] = [];
+
+  if (oversizedAssets.length > 0) {
+    warnings.push(
+      `개당 ${formatAssetBytes(ASSET_MAX_FILE_BYTES)}를 초과한 에셋이 ${oversizedAssets.length}개 있습니다: ${oversizedAssets.map((a) => a.name).join(', ')}`
+    );
+  }
+  if (exceedsRecommendedTotal) {
+    warnings.push(
+      `프로젝트 에셋 총 용량(${formatAssetBytes(totalBytes)})이 권장 한도(${formatAssetBytes(ASSET_RECOMMENDED_TOTAL_BYTES)})를 초과했습니다. .web.BDM 패키지 크기가 커질 수 있습니다.`
+    );
+  }
+
+  return {
+    count: assets.length,
+    totalBytes,
+    maxFileBytes: ASSET_MAX_FILE_BYTES,
+    recommendedTotalBytes: ASSET_RECOMMENDED_TOTAL_BYTES,
+    exceedsRecommendedTotal,
+    oversizedAssets,
+    warnings,
+  };
+}
+
+export function makeAssetRef(assetId: string): string {
+  return `asset:${assetId}`;
+}
+
+export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] = []): string {
+  if (!src) return '';
+  if (src.startsWith('data:')) return src;
+  if (src.startsWith('asset:')) {
+    const id = src.slice('asset:'.length);
+    const hit = assets.find((a) => a.id === id);
+    if (hit) return hit.dataUri;
+  }
+  const normalized = src.replace(/^\.?\//, '').replace(/^assets\//, '');
+  const byName = assets.find((a) => a.id === normalized || a.name === normalized);
+  return byName ? byName.dataUri : src;
+}
+
+/**
+ * Replaces asset references (`asset:<id>`, `./assets/<name>`, `assets/<name>`,
+ * `./<name>`, `<name>`) inside HTML attributes and CSS `url(...)` declarations
+ * with embedded `data:` URIs. Existing `data:` URIs are left untouched.
+ */
+export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): string {
+  if (!html || !assets || assets.length === 0) return html;
+
+  const lookup = new Map<string, string>();
+  for (const asset of assets) {
+    if (!asset?.dataUri) continue;
+    lookup.set(`asset:${asset.id}`, asset.dataUri);
+    lookup.set(`asset:${asset.name}`, asset.dataUri);
+    lookup.set(`assets/${asset.name}`, asset.dataUri);
+    lookup.set(`./assets/${asset.name}`, asset.dataUri);
+    lookup.set(`assets/${asset.id}`, asset.dataUri);
+    lookup.set(`./assets/${asset.id}`, asset.dataUri);
+    lookup.set(asset.name, asset.dataUri);
+    lookup.set(`./${asset.name}`, asset.dataUri);
+  }
+
+  const resolveKey = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('data:')) return null;
+    if (lookup.has(trimmed)) return lookup.get(trimmed)!;
+    try {
+      const decoded = decodeURIComponent(trimmed);
+      if (lookup.has(decoded)) return lookup.get(decoded)!;
+    } catch {
+      // ignore malformed URI escape sequences
+    }
+    return null;
+  };
+
+  // 1. HTML src / poster attributes (img, audio, source, video, etc.)
+  let out = html.replace(
+    /\b(src|poster)\s*=\s*(["'])([^"']+)\2/gi,
+    (match, attr: string, quote: string, val: string) => {
+      const dataUri = resolveKey(val);
+      return dataUri ? `${attr}=${quote}${dataUri}${quote}` : match;
+    }
+  );
+
+  // 2. CSS url(...) declarations (both inline style="..." and <style> blocks)
+  out = out.replace(
+    /url\(\s*(["']?)([^"')]+)\1\s*\)/gi,
+    (match, quote: string, val: string) => {
+      const dataUri = resolveKey(val);
+      if (!dataUri) return match;
+      const outQuote = quote || "'";
+      return `url(${outQuote}${dataUri}${outQuote})`;
+    }
+  );
+
+  return out;
+}
+
+/** Pure-JS RIFF/WAVE mono 16-bit PCM synthesizer (zero WebAudio dependency). */
+export function synthesizeWavDataUri(
+  notes: Array<{ freq: number; durationSec: number; gain?: number }>,
+  sampleRate = 16000
+): string {
+  const totalSamples = notes.reduce(
+    (sum, n) => sum + Math.max(1, Math.floor(n.durationSec * sampleRate)),
+    0
+  );
+  const dataSize = totalSamples * 2;
+  const buf = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buf);
+
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i++) {
+      view.setUint8(offset + i, s.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  let sampleOffset = 0;
+  for (const note of notes) {
+    const count = Math.max(1, Math.floor(note.durationSec * sampleRate));
+    const amp = Math.max(0, Math.min(0.85, note.gain ?? 0.35));
+    for (let i = 0; i < count; i++) {
+      const t = i / sampleRate;
+      const progress = i / count;
+      // Smooth attack / release envelope to avoid clicks
+      const attack = Math.min(1, progress * 18);
+      const release = Math.min(1, (1 - progress) * 8);
+      const env = attack * release;
+      const value = Math.sin(2 * Math.PI * note.freq * t) * amp * env;
+      view.setInt16(44 + sampleOffset * 2, Math.round(value * 32767), true);
+      sampleOffset += 1;
+    }
+  }
+
+  return `data:audio/wav;base64,${encodeBase64Bytes(new Uint8Array(buf))}`;
+}
+
+function makeBuiltinAsset(
+  id: string,
+  name: string,
+  kind: CodockAssetKind,
+  mimeType: string,
+  dataUri: string
+): CodockAsset {
+  return {
+    id,
+    name,
+    kind,
+    mimeType,
+    dataUri,
+    sizeBytes: estimateDataUriBytes(dataUri),
+    builtin: true,
+    createdAt: 0,
+  };
+}
+
+export const BUILTIN_CODOCK_ASSETS: CodockAsset[] = [
+  // 교실 아이콘 (SVG)
+  makeBuiltinAsset(
+    'preset-icon-book',
+    '교과서 아이콘.svg',
+    'image',
+    'image/svg+xml',
+    encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+      <rect width="120" height="120" rx="24" fill="#EFF6FF"/>
+      <path d="M26 30c0-4 3-7 7-7h22c5 0 9 3 10 8 1-5 5-8 10-8h22c4 0 7 3 7 7v56c0 4-3 7-7 7H75c-4 0-8 2-10 6-2-4-6-6-10-6H33c-4 0-7-3-7-7V30z" fill="#3B82F6"/>
+      <path d="M34 32h19c4 0 7 3 7 7v44c-2-2-5-3-8-3H34V32zm52 0H67c-4 0-7 3-7 7v44c2-2 5-3 8-3h18V32z" fill="#FFFFFF"/>
+      <path d="M40 44h14M40 54h14M66 44h14M66 54h14" stroke="#93C5FD" stroke-width="4" stroke-linecap="round"/>
+    </svg>`)
+  ),
+  makeBuiltinAsset(
+    'preset-icon-bell',
+    '알림종 아이콘.svg',
+    'image',
+    'image/svg+xml',
+    encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+      <rect width="120" height="120" rx="24" fill="#FEF3C7"/>
+      <circle cx="60" cy="27" r="7" fill="#D97706"/>
+      <path d="M60 28c-16 0-27 12-27 29v17l-9 12h72l-9-12V57c0-17-11-29-27-29z" fill="#F59E0B"/>
+      <path d="M49 88a11 11 0 0 0 22 0H49z" fill="#B45309"/>
+      <circle cx="46" cy="48" r="5" fill="#FDE68A" opacity="0.8"/>
+    </svg>`)
+  ),
+  makeBuiltinAsset(
+    'preset-icon-timer',
+    '타이머 아이콘.svg',
+    'image',
+    'image/svg+xml',
+    encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+      <rect width="120" height="120" rx="24" fill="#ECFEFF"/>
+      <rect x="48" y="18" width="24" height="8" rx="4" fill="#0891B2"/>
+      <circle cx="60" cy="64" r="34" fill="#06B6D4"/>
+      <circle cx="60" cy="64" r="26" fill="#FFFFFF"/>
+      <path d="M60 44v21l14 9" fill="none" stroke="#0E7490" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`)
+  ),
+  makeBuiltinAsset(
+    'preset-icon-board',
+    '칠판 아이콘.svg',
+    'image',
+    'image/svg+xml',
+    encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+      <rect width="120" height="120" rx="24" fill="#ECFDF5"/>
+      <rect x="18" y="26" width="84" height="58" rx="8" fill="#14532D" stroke="#92400E" stroke-width="6"/>
+      <path d="M32 45h38M32 58h24M32 70h46" stroke="#DCFCE7" stroke-width="4" stroke-linecap="round" opacity="0.9"/>
+      <rect x="34" y="88" width="52" height="7" rx="3.5" fill="#B45309"/>
+      <rect x="74" y="79" width="12" height="5" rx="2" fill="#F8FAFC"/>
+    </svg>`)
+  ),
+  makeBuiltinAsset(
+    'preset-icon-star',
+    '칭찬별 아이콘.svg',
+    'image',
+    'image/svg+xml',
+    encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+      <rect width="120" height="120" rx="24" fill="#FFFBEB"/>
+      <path d="M60 19l11.8 23.9 26.4 3.8-19.1 18.6 4.5 26.3L60 79.2 36.4 91.6l4.5-26.3-19.1-18.6 26.4-3.8L60 19z" fill="#FACC15" stroke="#EAB308" stroke-width="3" stroke-linejoin="round"/>
+      <circle cx="52" cy="52" r="4" fill="#FEF9C3"/>
+    </svg>`)
+  ),
+  makeBuiltinAsset(
+    'preset-icon-check',
+    '출석체크 아이콘.svg',
+    'image',
+    'image/svg+xml',
+    encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+      <rect width="120" height="120" rx="24" fill="#F0FDF4"/>
+      <circle cx="60" cy="60" r="36" fill="#10B981"/>
+      <path d="M43 61l11 12 24-26" fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`)
+  ),
+
+  // 합성 톤 (WAV PCM)
+  makeBuiltinAsset(
+    'preset-sfx-chime',
+    '알림 차임.wav',
+    'audio',
+    'audio/wav',
+    synthesizeWavDataUri([
+      { freq: 659.25, durationSec: 0.16, gain: 0.35 },
+      { freq: 880.0, durationSec: 0.28, gain: 0.32 },
+    ])
+  ),
+  makeBuiltinAsset(
+    'preset-sfx-success',
+    '성공 팡파르.wav',
+    'audio',
+    'audio/wav',
+    synthesizeWavDataUri([
+      { freq: 523.25, durationSec: 0.12, gain: 0.3 },
+      { freq: 659.25, durationSec: 0.12, gain: 0.3 },
+      { freq: 783.99, durationSec: 0.12, gain: 0.3 },
+      { freq: 1046.5, durationSec: 0.26, gain: 0.34 },
+    ])
+  ),
+  makeBuiltinAsset(
+    'preset-sfx-click',
+    '버튼 클릭.wav',
+    'audio',
+    'audio/wav',
+    synthesizeWavDataUri([{ freq: 740, durationSec: 0.06, gain: 0.28 }])
+  ),
+  makeBuiltinAsset(
+    'preset-sfx-timer',
+    '타이머 종료음.wav',
+    'audio',
+    'audio/wav',
+    synthesizeWavDataUri([
+      { freq: 987.77, durationSec: 0.14, gain: 0.32 },
+      { freq: 0, durationSec: 0.06, gain: 0 },
+      { freq: 987.77, durationSec: 0.14, gain: 0.32 },
+      { freq: 0, durationSec: 0.06, gain: 0 },
+      { freq: 1318.51, durationSec: 0.22, gain: 0.35 },
+    ])
+  ),
+
+  // 칠판 / 모눈 배경 (SVG)
+  makeBuiltinAsset(
+    'preset-bg-chalkboard-green',
+    '초록 칠판 배경.svg',
+    'background',
+    'image/svg+xml',
+    encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 480">
+      <defs>
+        <linearGradient id="cb" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#1E4D36"/>
+          <stop offset="50%" stop-color="#183F2D"/>
+          <stop offset="100%" stop-color="#133324"/>
+        </linearGradient>
+      </defs>
+      <rect width="800" height="480" fill="url(#cb)"/>
+      <g opacity="0.06" stroke="#FFFFFF" stroke-width="1">
+        <line x1="0" y1="96" x2="800" y2="96"/>
+        <line x1="0" y1="192" x2="800" y2="192"/>
+        <line x1="0" y1="288" x2="800" y2="288"/>
+        <line x1="0" y1="384" x2="800" y2="384"/>
+      </g>
+      <rect x="0" y="458" width="800" height="22" fill="#78350F"/>
+      <rect x="0" y="454" width="800" height="5" fill="#B45309"/>
+      <rect x="520" y="448" width="54" height="7" rx="3" fill="#F8FAFC"/>
+      <rect x="585" y="448" width="38" height="7" rx="3" fill="#FDE68A"/>
+    </svg>`)
+  ),
+  makeBuiltinAsset(
+    'preset-bg-chalkboard-dark',
+    '다크 칠판 배경.svg',
+    'background',
+    'image/svg+xml',
+    encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 480">
+      <defs>
+        <radialGradient id="dk" cx="50%" cy="35%" r="70%">
+          <stop offset="0%" stop-color="#1E293B"/>
+          <stop offset="100%" stop-color="#0B1120"/>
+        </radialGradient>
+      </defs>
+      <rect width="800" height="480" fill="url(#dk)"/>
+      <g opacity="0.08" stroke="#94A3B8" stroke-width="1">
+        <path d="M0 80H800M0 160H800M0 240H800M0 320H800M0 400H800"/>
+      </g>
+      <rect x="14" y="14" width="772" height="452" rx="16" fill="none" stroke="#334155" stroke-width="3"/>
+    </svg>`)
+  ),
+  makeBuiltinAsset(
+    'preset-bg-grid-paper',
+    '모눈 노트 배경.svg',
+    'background',
+    'image/svg+xml',
+    encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
+      <rect width="40" height="40" fill="#F8FAFC"/>
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#CBD5E1" stroke-width="1"/>
+      <path d="M 20 0 L 20 40 M 0 20 L 40 20" fill="none" stroke="#E2E8F0" stroke-width="0.6"/>
+    </svg>`)
+  ),
+  makeBuiltinAsset(
+    'preset-bg-dot-matrix',
+    '도트 모눈 배경.svg',
+    'background',
+    'image/svg+xml',
+    encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+      <rect width="24" height="24" fill="#0F172A"/>
+      <circle cx="12" cy="12" r="1.5" fill="#475569"/>
+    </svg>`)
+  ),
+];

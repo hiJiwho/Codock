@@ -1,3 +1,6 @@
+import type { CodockAsset, CodockAssetKind } from '../../sdk/asset-utils';
+export type { CodockAsset, CodockAssetKind };
+
 export type RuntimeEngine = 'web' | 'flutter';
 export type PackagingMode = 'app' | 'bdm';
 export type DistributionMode = 'standalone-app' | 'bodock-bdm';
@@ -77,6 +80,8 @@ export interface CodockProject {
   tsCode: string;
   /** Optional Flutter/dart_eval Dart code override (auto-generated from Craft JSON + TS when empty) */
   dartCode: string;
+  /** Project-level assets (images/audio/backgrounds) stored as data URIs */
+  assets?: CodockAsset[];
   /** Workspace directory path when opened in Electron */
   workspaceDir?: string;
 }
