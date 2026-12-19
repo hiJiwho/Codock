@@ -106,7 +106,7 @@ UI 빌더(Craft.js) 또는 직접 작성한 HTML의 `id` (`compId`)를 기준으
 
 `bodock-flutter` 프로젝트에서는 타이핑 코딩 기본 언어가 **Dart (`main.dart`)**입니다.
 - `Widget buildApp(BuildContext context)` — 메인 앱 화면 진입점
-- `Widget buildWidget(BuildContext context)` — 홈 위젯 진입점 (위젯 별도 설계 시 자동 생성)
+- `Widget buildWidget(Map<String, dynamic> params)` — 홈 위젯 진입점 (위젯 별도 설계 시 자동 생성, `manifest.hasWidget = true`)
 - Bo-dock 커널 바인딩: `BodockKernel.toast(...)`, `BodockKernel.kvGet(...)`, `BodockKernel.kvSet(...)`, `BodockKernel.getTodayMeals()`
 
 ---
