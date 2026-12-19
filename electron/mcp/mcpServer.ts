@@ -76,6 +76,7 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
       ...(parsed.customHtml !== undefined ? { customHtml: parsed.customHtml } : {}),
       ...(parsed.customCss !== undefined ? { customCss: parsed.customCss } : {}),
       ...(parsed.npmDependencies !== undefined ? { npmDependencies: parsed.npmDependencies } : {}),
+      ...(parsed.assets !== undefined ? { assets: parsed.assets } : {}),
       workspaceDir,
     };
   }

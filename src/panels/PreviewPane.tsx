@@ -8,7 +8,6 @@ import {
 } from 'lucide-react';
 import { buildLivePreviewHtml } from '../utils/liveTranspiler';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
-import { inlineAssetDataUris } from '../../sdk/asset-utils';
 import {
   getPreviewScenarioById,
   PREVIEW_SCENARIOS,
@@ -185,24 +184,13 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
         {
           assets: project.assets,
           previewScenario: scenario,
+          customHtml: project.customHtml,
+          customCss: project.customCss,
         }
       );
       if (!active) return;
-      const customCss = project.customCss?.trim();
-      if (customCss) {
-        const safeCss = customCss.replace(/<\/style>/gi, '<\\/style>');
-        doc = doc.replace('</head>', `  <style data-codock-custom-css>\n${safeCss}\n  </style>\n</head>`);
-      }
-      const customHtml = project.customHtml?.trim();
-      if (customHtml) {
-        doc = doc.replace(
-          /<body>[\s\S]*?<div id="__codock_toast"><\/div>/,
-          () => `<body>\n${customHtml}\n<div id="__codock_toast"></div>`
-        );
+      if (project.customHtml?.trim()) {
         doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
-      }
-      if (project.assets && project.assets.length > 0) {
-        doc = inlineAssetDataUris(doc, project.assets);
       }
       setSrcDoc(doc);
     })();

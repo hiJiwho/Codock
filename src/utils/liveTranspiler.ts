@@ -69,6 +69,8 @@ export async function buildLivePreviewHtml(
   options?: {
     assets?: TranspileInput['assets'];
     previewScenario?: TranspileInput['previewScenario'];
+    customHtml?: TranspileInput['customHtml'];
+    customCss?: TranspileInput['customCss'];
   }
 ): Promise<string> {
   return buildLivePreviewHtmlAsync({
@@ -77,6 +79,8 @@ export async function buildLivePreviewHtml(
     projectKind,
     uiJson,
     tsCode,
+    customHtml: options?.customHtml,
+    customCss: options?.customCss,
     assets: options?.assets,
     previewScenario: options?.previewScenario,
   });
