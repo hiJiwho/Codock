@@ -175,10 +175,16 @@ export function buildWebTitlebarScript(options?: { isPreview?: boolean }): strin
   }
   var hasBodockHost = Boolean(window.BodockSDK);
 
-  if (isWidget || (!isPreview && (inIframe || hasEmbedParam || hasBodockHost))) {
+  var nativeControls =
+    (window.codockElectron && window.codockElectron.windowControls) ||
+    (window.codockDesktop && window.codockDesktop.windowControls) ||
+    null;
+
+  if (isWidget || (!isPreview && (inIframe || hasEmbedParam || hasBodockHost)) || !nativeControls) {
     bar.classList.add('codock-app-titlebar--hidden');
     return;
   }
+  bar.classList.remove('codock-app-titlebar--desktop-only');
 
   var maxBtn = document.getElementById('codock-tb-max');
   var closeBtn = document.getElementById('codock-tb-close');
@@ -186,16 +192,6 @@ export function buildWebTitlebarScript(options?: { isPreview?: boolean }): strin
   var RESTORE_SVG = ${JSON.stringify(RESTORE_SVG)};
   var TIP_MAX = ${JSON.stringify(TITLEBAR_TOOLTIPS.maximize)};
   var TIP_RESTORE = ${JSON.stringify(TITLEBAR_TOOLTIPS.restore)};
-
-  var nativeControls =
-    (window.codockElectron && window.codockElectron.windowControls) ||
-    (window.codockDesktop && window.codockDesktop.windowControls) ||
-    null;
-
-  if (!nativeControls) {
-    return;
-  }
-  bar.classList.remove('codock-app-titlebar--desktop-only');
 
   function setMaxUi(maximized) {
     if (!maxBtn) return;

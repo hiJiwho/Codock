@@ -235,9 +235,9 @@ describe('Codock Studio Electron & UI Titlebar Verification', () => {
     assert.ok(appSrc.includes('isMaximized'));
     assert.ok(appSrc.includes("data-maximized={isMaximized ? 'true' : 'false'}"));
     assert.ok(!appSrc.includes('data-action="minimize"'));
-    // customTitleBar rendered on both home and studio screens
-    const renderCount = (appSrc.match(/\{customTitleBar\}/g) || []).length;
-    assert.ok(renderCount >= 2, `Expected customTitleBar on Home and Studio screens, found ${renderCount}`);
+    // customTitleBar rendered on both home and studio screens ONLY when isElectron
+    const renderCount = (appSrc.match(/\{isElectron && customTitleBar\}/g) || []).length;
+    assert.ok(renderCount >= 2, `Expected {isElectron && customTitleBar} on Home and Studio screens, found ${renderCount}`);
     // customHtml popup preview injects single-spec titlebar
     assert.ok(appSrc.includes('injectWebTitlebar('));
     // PreviewPane preserves titlebar when customHtml replaces body
