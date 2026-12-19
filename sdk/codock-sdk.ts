@@ -137,7 +137,6 @@ export interface NativeBodockSDK {
     getMeal?(options?: MealOptions): Promise<MealResult>;
     getMonthMeals?(options?: MonthMealsOptions): Promise<MonthMealsResult>;
     getSchedule?(options?: ScheduleOptions): Promise<ScheduleResult>;
-    getTodayMeals?(): Promise<string[]>;
   };
   timetable?: {
     getToday(options?: TimetableOptions): Promise<TimetableDayResult>;
@@ -336,6 +335,18 @@ export function createCodockSDK(): CodockRuntimeAPI {
       origin: 'mock',
       updatedAt: Date.now(),
     };
+  };
+
+  const warnUnsupportedInBodock = (apiName: string): void => {
+    const msg = `[${apiName}] 보독 컨테이너에서 지원되지 않음`;
+    console.warn(`[Codock] ${msg}`);
+    if (hasBodock && window.BodockSDK?.toast) {
+      if (typeof window.BodockSDK.toast === 'function') {
+        window.BodockSDK.toast(msg, 'warn');
+      } else {
+        void window.BodockSDK.toast.show(msg);
+      }
+    }
   };
 
   return {
@@ -539,17 +550,29 @@ export function createCodockSDK(): CodockRuntimeAPI {
     },
     os: {
       async clipboardSet(text: string): Promise<void> {
+        if (hasBodock) {
+          warnUnsupportedInBodock('os.clipboardSet');
+          return;
+        }
         if (typeof navigator !== 'undefined' && navigator.clipboard) {
           await navigator.clipboard.writeText(text);
         }
       },
       async clipboardGet(): Promise<string> {
+        if (hasBodock) {
+          warnUnsupportedInBodock('os.clipboardGet');
+          return '';
+        }
         if (typeof navigator !== 'undefined' && navigator.clipboard) {
           return navigator.clipboard.readText();
         }
         return '';
       },
       openUrl(url: string): void {
+        if (hasBodock) {
+          warnUnsupportedInBodock('os.openUrl');
+          return;
+        }
         if (typeof window !== 'undefined' && typeof window.open === 'function') {
           window.open(url, '_blank', 'noopener,noreferrer');
         }
@@ -557,14 +580,19 @@ export function createCodockSDK(): CodockRuntimeAPI {
     },
     module: {
       async open(moduleId: string, params?: Record<string, unknown>): Promise<void> {
-        if (hasBodock && window.BodockSDK?.widget?.openApp) {
-          return window.BodockSDK.widget.openApp({ moduleId, ...(params ?? {}) });
+        if (hasBodock) {
+          warnUnsupportedInBodock(`module.open(${moduleId})`);
+          return;
         }
         console.log('[Codock:module.open]', moduleId, params ?? {});
       },
     },
     event: {
       emit(topic: string, payload?: unknown): void {
+        if (hasBodock) {
+          warnUnsupportedInBodock('event.emit');
+          return;
+        }
         const listeners = eventListeners.get(topic);
         if (listeners) {
           for (const fn of listeners) {
@@ -580,6 +608,10 @@ export function createCodockSDK(): CodockRuntimeAPI {
         }
       },
       on(topic: string, handler: (payload: unknown) => void | Promise<void>): () => void {
+        if (hasBodock) {
+          warnUnsupportedInBodock('event.on');
+          return () => undefined;
+        }
         let listeners = eventListeners.get(topic);
         if (!listeners) {
           listeners = new Set();
@@ -632,9 +664,6 @@ export function createCodockSDK(): CodockRuntimeAPI {
     neis: {
       getMeal: getMealImpl,
       async getTodayMeals(): Promise<string[]> {
-        if (hasBodock && window.BodockSDK?.neis?.getTodayMeals) {
-          return window.BodockSDK.neis.getTodayMeals();
-        }
         const meal = await getMealImpl({ offsetDays: 0 });
         return meal.dishes;
       },

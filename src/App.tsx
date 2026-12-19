@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Blocks,
@@ -153,6 +153,8 @@ export const App: React.FC = () => {
   const [activeDriveFileId, setActiveDriveFileId] = useState<string | undefined>(undefined);
   const [driveSyncStatus, setDriveSyncStatus] = useState<DriveSyncStatus>('idle');
   const [driveBusy, setDriveBusy] = useState(false);
+  const [showDraftMigrationPrompt, setShowDraftMigrationPrompt] = useState(false);
+  const draftHydratedRef = useRef(false);
 
   const missingMetaFields = useMemo(() => {
     const missing: string[] = [];
@@ -198,6 +200,19 @@ export const App: React.FC = () => {
     [googleAuth, notify]
   );
 
+  const maybeOfferDraftMigration = useCallback(() => {
+    if (typeof window === 'undefined' || window.codockElectron?.workspace) return;
+    try {
+      const raw = window.localStorage.getItem('codock_draft_project');
+      const migrated = window.localStorage.getItem('codock_draft_migrated');
+      if (raw && migrated !== '1') {
+        setShowDraftMigrationPrompt(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   // Consume OAuth redirect query-param fallback on mount & load Drive files if signed in
   useEffect(() => {
     let cancelled = false;
@@ -208,6 +223,7 @@ export const App: React.FC = () => {
         setGoogleAuth(redirected);
         notify(`Google Drive 로그인 완료: ${redirected.email}`);
         await refreshDriveFiles(redirected);
+        maybeOfferDraftMigration();
       } else {
         const existing = loadGoogleAuth();
         if (existing) {
@@ -229,10 +245,11 @@ export const App: React.FC = () => {
       setGoogleAuth(session);
       notify(`Google Drive 로그인 완료: ${session.email}`);
       await refreshDriveFiles(session);
+      maybeOfferDraftMigration();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Google Drive 로그인에 실패했습니다.');
     }
-  }, [notify, refreshDriveFiles]);
+  }, [maybeOfferDraftMigration, notify, refreshDriveFiles]);
 
   const handleGoogleLogout = useCallback(() => {
     clearGoogleAuth();
@@ -309,7 +326,10 @@ export const App: React.FC = () => {
 
   // Restore browser draft (non-Electron) on mount
   useEffect(() => {
-    if (window.codockElectron?.workspace) return;
+    if (window.codockElectron?.workspace) {
+      draftHydratedRef.current = true;
+      return;
+    }
     try {
       const raw = localStorage.getItem('codock_draft_project');
       if (raw) {
@@ -320,8 +340,23 @@ export const App: React.FC = () => {
       }
     } catch {
       /* ignore corrupt draft */
+    } finally {
+      draftHydratedRef.current = true;
     }
   }, []);
+
+  // Auto-save browser draft (non-Electron) whenever project changes
+  useEffect(() => {
+    if (window.codockElectron?.workspace || !draftHydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem('codock_draft_project', JSON.stringify(project));
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [project]);
 
   // Auto-initialize writable default workspace in Electron
   useEffect(() => {
@@ -707,7 +742,89 @@ export const App: React.FC = () => {
     </div>
   ) : null;
 
-  if (!isElectron && !googleAuth) {
+  const handleMigrateDraftToDrive = useCallback(async () => {
+    setShowDraftMigrationPrompt(false);
+    let draftToSync = project;
+    try {
+      const raw = window.localStorage.getItem('codock_draft_project');
+      if (raw) {
+        const parsed = JSON.parse(raw) as CodockProject;
+        if (parsed && typeof parsed === 'object' && parsed.meta) {
+          draftToSync = { ...INITIAL_PROJECT, ...parsed };
+        }
+      }
+      window.localStorage.setItem('codock_draft_migrated', '1');
+      window.localStorage.setItem('codock_storage_mode', 'cloud');
+    } catch {
+      // ignore storage errors
+    }
+    setStorageMode('cloud');
+    await handleSyncToDrive(draftToSync);
+  }, [handleSyncToDrive, project]);
+
+  const draftMigrationBanner =
+    showDraftMigrationPrompt && googleAuth ? (
+      <div
+        data-testid="codock-draft-migration-prompt"
+        style={{
+          position: 'fixed',
+          bottom: 56,
+          right: 20,
+          zIndex: 1200,
+          maxWidth: 380,
+          background: '#111827',
+          color: '#f8fafc',
+          border: '1px solid #3b82f6',
+          borderRadius: 14,
+          padding: '14px 16px',
+          boxShadow: '0 16px 40px rgba(0,0,0,0.45)',
+        }}
+      >
+        <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>
+          로컬 드래프트를 Drive로 옮기시겠어요?
+        </div>
+        <div style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 12 }}>
+          이 브라우저에 저장된 작업 내용을 Google Drive 앱 전용 공간(appDataFolder)으로 백업합니다.
+        </div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            data-testid="codock-draft-migrate-dismiss"
+            onClick={() => setShowDraftMigrationPrompt(false)}
+            style={{
+              padding: '7px 12px',
+              borderRadius: 8,
+              border: '1px solid #334155',
+              background: 'transparent',
+              color: '#cbd5e1',
+              fontSize: 12.5,
+              cursor: 'pointer',
+            }}
+          >
+            나중에
+          </button>
+          <button
+            type="button"
+            data-testid="codock-draft-migrate-confirm"
+            onClick={() => void handleMigrateDraftToDrive()}
+            style={{
+              padding: '7px 12px',
+              borderRadius: 8,
+              border: 'none',
+              background: '#3b82f6',
+              color: '#ffffff',
+              fontSize: 12.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Drive로 옮기기
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  if (!isElectron && !googleAuth && storageMode !== 'local') {
     return (
       <div className="app-frame" data-testid="codock-web-login-gate">
         <div
@@ -748,11 +865,11 @@ export const App: React.FC = () => {
               CODOCK WEB STUDIO
             </div>
             <h1 style={{ fontSize: 24, fontWeight: 800, margin: '0 0 10px' }}>
-              Google 로그인 후 시작해 주세요
+              Codock 웹 스튜디오 시작하기
             </h1>
             <p style={{ fontSize: 14, lineHeight: 1.6, color: '#94a3b8', margin: '0 0 22px' }}>
-              웹 에디터는 프로젝트를 안전하게 자동 저장하기 위해 로그인이 필요합니다.
-              모든 파일은 일반 Google 드라이브에 보이지 않는 앱 전용 공간(<code>appDataFolder</code>)에만 보관됩니다.
+              Google 로그인을 하면 일반 드라이브에 보이지 않는 앱 전용 공간(<code>appDataFolder</code>)에 자동 백업됩니다.
+              로그인 없이도 이 브라우저에서 바로 편집을 시작할 수 있습니다.
             </p>
             <button
               type="button"
@@ -768,9 +885,28 @@ export const App: React.FC = () => {
                 fontSize: 15,
                 fontWeight: 700,
                 cursor: 'pointer',
+                marginBottom: 10,
               }}
             >
               Google 계정으로 로그인 (appDataFolder 전용)
+            </button>
+            <button
+              type="button"
+              data-testid="codock-web-guest-button"
+              onClick={() => handleSelectStorageMode('local')}
+              style={{
+                width: '100%',
+                padding: '12px 18px',
+                borderRadius: 12,
+                border: '1px solid #334155',
+                background: 'rgba(148,163,184,0.08)',
+                color: '#e2e8f0',
+                fontSize: 14,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              로그인 없이 시작 (이 브라우저에 자동 저장)
             </button>
           </div>
         </div>
@@ -873,6 +1009,7 @@ export const App: React.FC = () => {
           onRefreshDrive={() => void refreshDriveFiles()}
           onOpenDriveProject={(file) => void handleOpenDriveProject(file)}
         />
+        {draftMigrationBanner}
         {toast && <div className="toast-bar">{toast}</div>}
       </div>
     );
@@ -961,6 +1098,7 @@ export const App: React.FC = () => {
           {googleAuth ? (
             <>
               <span
+                data-testid="codock-storage-status-badge"
                 className={`drive-status-pill ${
                   driveSyncStatus === 'synced'
                     ? 'synced'
@@ -993,19 +1131,28 @@ export const App: React.FC = () => {
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => void handleGoogleLogin()}
-              style={{
-                background: '#EFF6FF',
-                borderColor: '#BFDBFE',
-                color: '#1D4ED8',
-              }}
-              title="Google Drive 로그인"
-            >
-              <Cloud size={14} /> Drive 로그인
-            </button>
+            <>
+              <span
+                data-testid="codock-storage-status-badge"
+                className="drive-status-pill"
+                title={isElectron ? '로컬 PC 저장 모드' : '이 브라우저의 로컬 저장소에 자동 저장됨'}
+              >
+                <span>{isElectron ? '로컬(PC)' : '로컬(브라우저)'}</span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void handleGoogleLogin()}
+                style={{
+                  background: '#EFF6FF',
+                  borderColor: '#BFDBFE',
+                  color: '#1D4ED8',
+                }}
+                title="Google Drive 로그인"
+              >
+                <Cloud size={14} /> Drive 로그인
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -1241,6 +1388,8 @@ export const App: React.FC = () => {
           project={project}
           onClose={() => setShowExport(false)}
           onNotify={notify}
+          isSignedIn={Boolean(googleAuth)}
+          onRequireLogin={() => void handleGoogleLogin()}
         />
       )}
 
@@ -1338,6 +1487,7 @@ export const App: React.FC = () => {
         </div>
       </footer>
 
+        {draftMigrationBanner}
         {toast && <div className="toast-bar">{toast}</div>}
       </div>
     </div>

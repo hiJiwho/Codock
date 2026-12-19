@@ -615,7 +615,7 @@ function parseAllergySummary(dishes: string[]): string {
 async function loadMealsWithAllergy(): Promise<void> {
   codock.ui.setText('txt_mm_result', 'NEIS 급식 정보를 불러오는 중...');
   try {
-    const today = await codock.neis.getMeal(formatYmd(0));
+    const today = await codock.neis.getMeal({ offsetDays: 0, ymd: formatYmd(0) });
     const dishes = today?.dishes ?? [];
     if (dishes.length === 0) {
       codock.ui.setText('txt_mm_result', '오늘 등록된 급식 정보가 없습니다.');

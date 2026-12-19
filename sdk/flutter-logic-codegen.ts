@@ -1496,8 +1496,8 @@ class DartEmitter {
         return `Future<void>.delayed(Duration(milliseconds: _toNum(${ms}).toInt()))`;
       }
 
-      // codock.kv.*
-      if (chain[0] === 'codock' && chain[1] === 'kv' && chain.length === 3) {
+      // codock.kv.* / codock.storage.*
+      if (chain[0] === 'codock' && (chain[1] === 'kv' || chain[1] === 'storage') && chain.length === 3) {
         this.flags.usesKv = true;
         this.flags.usesToText = true;
         const m = chain[2];
