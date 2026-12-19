@@ -6,6 +6,7 @@ import {
   CODOCK_ENTRY_PALETTE,
   getCodockToolbox,
   registerCodockBlocks,
+  resolveInitialBlocksXml,
   setCodockCompIdOptions,
 } from './codockBlocks';
 import {
@@ -95,11 +96,12 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
       },
     });
 
-    if (blocksXml) {
+    const initialXml = resolveInitialBlocksXml(blocksXml);
+    if (initialXml) {
       autoConnect.setLoading(true);
       Blockly.Events.disable();
       try {
-        const dom = Blockly.utils.xml.textToDom(blocksXml);
+        const dom = Blockly.utils.xml.textToDom(initialXml);
         Blockly.Xml.domToWorkspace(dom, ws);
       } catch {
         // Ignore malformed XML

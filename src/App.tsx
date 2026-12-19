@@ -38,6 +38,10 @@ import {
   type StarterTemplate,
 } from './panels/HomeScreen';
 import { ProjectSettingsModal } from './panels/ProjectSettingsModal';
+import {
+  hasCompletedOnboarding,
+  OnboardingOverlay,
+} from './panels/OnboardingOverlay';
 import { buildLivePreviewHtml } from './utils/liveTranspiler';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
 import {
@@ -144,6 +148,7 @@ export const App: React.FC = () => {
   const [showExport, setShowExport] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
   const [paletteQuery, setPaletteQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
 
@@ -154,6 +159,13 @@ export const App: React.FC = () => {
   const [driveSyncStatus, setDriveSyncStatus] = useState<DriveSyncStatus>('idle');
   const [driveBusy, setDriveBusy] = useState(false);
   const [showDraftMigrationPrompt, setShowDraftMigrationPrompt] = useState(false);
+  const [hasLocalDraft, setHasLocalDraft] = useState(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [lastAutoSavedAt, setLastAutoSavedAt] = useState<number | null>(null);
+  const [pendingDraftOverwrite, setPendingDraftOverwrite] = useState<{
+    label: string;
+    onConfirm: () => void;
+  } | null>(null);
   const draftHydratedRef = useRef(false);
 
   const missingMetaFields = useMemo(() => {
@@ -336,6 +348,13 @@ export const App: React.FC = () => {
         const parsed = JSON.parse(raw) as CodockProject;
         if (parsed && typeof parsed === 'object' && parsed.meta) {
           setProject({ ...INITIAL_PROJECT, ...parsed });
+          setHasLocalDraft(true);
+          const savedAtRaw = localStorage.getItem('codock_draft_saved_at');
+          const parsedSavedAt = savedAtRaw ? Number(savedAtRaw) : NaN;
+          if (Number.isFinite(parsedSavedAt) && parsedSavedAt > 0) {
+            setLastAutoSavedAt(parsedSavedAt);
+          }
+          setAutoSaveStatus('saved');
         }
       }
     } catch {
@@ -345,18 +364,24 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Auto-save browser draft (non-Electron) whenever project changes
+  // Auto-save browser draft (non-Electron) whenever project changes in studio
   useEffect(() => {
-    if (window.codockElectron?.workspace || !draftHydratedRef.current) return;
+    if (window.codockElectron?.workspace || !draftHydratedRef.current || screen !== 'studio') return;
+    setAutoSaveStatus('saving');
     const timer = window.setTimeout(() => {
       try {
         localStorage.setItem('codock_draft_project', JSON.stringify(project));
+        const now = Date.now();
+        localStorage.setItem('codock_draft_saved_at', String(now));
+        setHasLocalDraft(true);
+        setLastAutoSavedAt(now);
+        setAutoSaveStatus('saved');
       } catch {
         // ignore storage quota errors
       }
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [project]);
+  }, [project, screen]);
 
   // Auto-initialize writable default workspace in Electron
   useEffect(() => {
@@ -412,7 +437,35 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [screen]);
 
-  const handleCreateProject = (opts: CreateProjectOptions) => {
+  const clearLocalDraft = useCallback(() => {
+    try {
+      localStorage.removeItem('codock_draft_project');
+      localStorage.removeItem('codock_draft_saved_at');
+    } catch {
+      // ignore storage errors
+    }
+    setHasLocalDraft(false);
+    setLastAutoSavedAt(null);
+    setAutoSaveStatus('idle');
+    setProject((prev) => ({ ...INITIAL_PROJECT, workspaceDir: prev.workspaceDir }));
+  }, []);
+
+  const handleResumeDraft = useCallback(() => {
+    setScreen('studio');
+    notify(`'${project.meta.name || '새 프로젝트'}' 로컬 드래프트를 이어서 엽니다.`);
+  }, [notify, project.meta.name]);
+
+  const handleDiscardDraft = useCallback(() => {
+    setPendingDraftOverwrite({
+      label: '기존 로컬 드래프트 삭제 후 새로 시작',
+      onConfirm: () => {
+        clearLocalDraft();
+        notify('기존 로컬 드래프트를 초기화했습니다. 새 프로젝트를 선택해 시작하세요.');
+      },
+    });
+  }, [clearLocalDraft, notify]);
+
+  const applyCreateProject = (opts: CreateProjectOptions) => {
     const nextMeta: CodockProjectMeta = {
       ...INITIAL_PROJECT.meta,
       id: opts.id,
@@ -441,7 +494,18 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleSelectTemplate = (template: StarterTemplate) => {
+  const handleCreateProject = (opts: CreateProjectOptions) => {
+    if (!window.codockElectron?.workspace && hasLocalDraft) {
+      setPendingDraftOverwrite({
+        label: `새 프로젝트 '${opts.name}' 시작`,
+        onConfirm: () => applyCreateProject(opts),
+      });
+      return;
+    }
+    applyCreateProject(opts);
+  };
+
+  const applySelectTemplate = (template: StarterTemplate) => {
     const isFlutter = template.kind === 'bodock-flutter';
     const isApp = template.kind === 'electron-app';
     setActiveDriveFileId(undefined);
@@ -471,6 +535,17 @@ export const App: React.FC = () => {
     notify(`'${template.name}' 템플릿으로 프로젝트를 시작했습니다.`);
   };
 
+  const handleSelectTemplate = (template: StarterTemplate) => {
+    if (!window.codockElectron?.workspace && hasLocalDraft) {
+      setPendingDraftOverwrite({
+        label: `'${template.name}' 템플릿으로 시작`,
+        onConfirm: () => applySelectTemplate(template),
+      });
+      return;
+    }
+    applySelectTemplate(template);
+  };
+
   const handleOpenFolder = async () => {
     const ws = window.codockElectron?.workspace;
     if (!ws) {
@@ -492,6 +567,11 @@ export const App: React.FC = () => {
     const ws = window.codockElectron?.workspace;
     if (!ws) {
       localStorage.setItem('codock_draft_project', JSON.stringify(project));
+      const now = Date.now();
+      localStorage.setItem('codock_draft_saved_at', String(now));
+      setHasLocalDraft(true);
+      setLastAutoSavedAt(now);
+      setAutoSaveStatus('saved');
       if (googleAuth?.accessToken) {
         await handleSyncToDrive(project);
       } else {
@@ -628,6 +708,17 @@ export const App: React.FC = () => {
       : '';
 
   const kindLabel = formatProjectBranchLabel(project.meta);
+  const autoSaveStatusLabel =
+    autoSaveStatus === 'saving'
+      ? '자동 저장 중...'
+      : autoSaveStatus === 'saved'
+      ? lastAutoSavedAt && Date.now() - lastAutoSavedAt >= 60_000
+        ? `${new Date(lastAutoSavedAt).toLocaleTimeString('ko-KR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })} 자동 저장됨`
+        : '방금 자동 저장됨'
+      : '자동 저장 대기';
   const syncStatusLabel =
     driveSyncStatus === 'syncing'
       ? '동기화 중...'
@@ -824,6 +915,80 @@ export const App: React.FC = () => {
       </div>
     ) : null;
 
+  const onboardingOverlay = showOnboarding ? (
+    <OnboardingOverlay
+      onComplete={() => {
+        setShowOnboarding(false);
+        notify('온보딩을 완료했습니다! 즐겁게 앱을 만들어 보세요.');
+      }}
+      onSkip={() => setShowOnboarding(false)}
+      onStepChange={(idx) => {
+        if (screen !== 'studio') return;
+        if (idx === 0) setMode('visual');
+        else if (idx === 1) setMode('blocks');
+      }}
+    />
+  ) : null;
+
+  const draftOverwriteModal = pendingDraftOverwrite ? (
+    <div
+      className="modal-backdrop"
+      data-testid="codock-draft-overwrite-modal"
+      onClick={() => setPendingDraftOverwrite(null)}
+    >
+      <div
+        className="modal-card"
+        style={{ maxWidth: 440, gap: 14 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <AlertTriangle size={20} color="#D97706" />
+          <h2 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+            기존 로컬 드래프트를 덮어쓸까요?
+          </h2>
+        </div>
+        <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55, margin: 0 }}>
+          이 브라우저에 저장된 <strong>&apos;{project.meta.name || '새 프로젝트'}&apos;</strong> 로컬 드래프트가
+          있습니다. <strong>{pendingDraftOverwrite.label}</strong>을(를) 진행하면 기존 초안이 덮어쓰여집니다.
+        </p>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-testid="codock-draft-overwrite-cancel"
+            onClick={() => setPendingDraftOverwrite(null)}
+          >
+            취소
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ background: '#EFF6FF', borderColor: '#BFDBFE', color: '#1D4ED8', fontWeight: 700 }}
+            onClick={() => {
+              setPendingDraftOverwrite(null);
+              handleResumeDraft();
+            }}
+          >
+            이어서 작업하기
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            data-testid="codock-draft-overwrite-confirm"
+            style={{ background: '#DC2626', borderColor: '#B91C1C' }}
+            onClick={() => {
+              const action = pendingDraftOverwrite.onConfirm;
+              setPendingDraftOverwrite(null);
+              action();
+            }}
+          >
+            덮어쓰고 새로 시작
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (!isElectron && !googleAuth && storageMode !== 'local') {
     return (
       <div className="app-frame" data-testid="codock-web-login-gate">
@@ -1001,6 +1166,17 @@ export const App: React.FC = () => {
           onCreateProject={handleCreateProject}
           onSelectTemplate={handleSelectTemplate}
           onOpenFolder={() => void handleOpenFolder()}
+          localDraft={
+            !isElectron && hasLocalDraft
+              ? {
+                  name: project.meta.name || '새 프로젝트',
+                  kindLabel,
+                  savedAt: lastAutoSavedAt,
+                }
+              : null
+          }
+          onResumeDraft={handleResumeDraft}
+          onDiscardDraft={handleDiscardDraft}
           googleAuth={googleAuth}
           driveFiles={driveFiles}
           driveBusy={driveBusy}
@@ -1009,6 +1185,8 @@ export const App: React.FC = () => {
           onRefreshDrive={() => void refreshDriveFiles()}
           onOpenDriveProject={(file) => void handleOpenDriveProject(file)}
         />
+        {onboardingOverlay}
+        {draftOverwriteModal}
         {draftMigrationBanner}
         {toast && <div className="toast-bar">{toast}</div>}
       </div>
@@ -1135,9 +1313,21 @@ export const App: React.FC = () => {
               <span
                 data-testid="codock-storage-status-badge"
                 className="drive-status-pill"
-                title={isElectron ? '로컬 PC 저장 모드' : '이 브라우저의 로컬 저장소에 자동 저장됨'}
+                title={
+                  isElectron
+                    ? '로컬 PC 저장 모드'
+                    : `이 브라우저의 로컬 저장소에 자동 저장됨 (${autoSaveStatusLabel})`
+                }
               >
                 <span>{isElectron ? '로컬(PC)' : '로컬(브라우저)'}</span>
+                {!isElectron && (
+                  <span
+                    data-testid="codock-autosave-status"
+                    style={{ opacity: 0.8, fontWeight: 600 }}
+                  >
+                    · {autoSaveStatusLabel}
+                  </span>
+                )}
               </span>
               <button
                 type="button"
@@ -1422,6 +1612,7 @@ export const App: React.FC = () => {
                 { label: '5종 타겟 Export 열기 (.BDM / 앱 / 웹)', shortcut: '⌘E', run: () => setShowExport(true) },
                 { label: '프로젝트 · 매니페스트 설정', shortcut: '⌘,', run: () => setShowSettings(true) },
                 { label: 'AI · MCP / Antigravity 패널 토글', shortcut: '⌘B', run: () => setAiDockOpen((v) => !v) },
+                { label: '첫 실행 온보딩 가이드 다시 보기', shortcut: '', run: () => setShowOnboarding(true) },
                 { label: '홈 화면으로 이동', shortcut: '', run: () => setScreen('home') },
               ]
                 .filter((cmd) =>
@@ -1470,6 +1661,11 @@ export const App: React.FC = () => {
           </button>
         </div>
         <div className="ide-status-right">
+          {!isElectron && (
+            <span className="ide-status-item" data-testid="codock-footer-autosave">
+              {autoSaveStatusLabel}
+            </span>
+          )}
           <span className="ide-status-item">UI 컴포넌트 {compIds.length}개</span>
           <span className="ide-status-item">
             위젯 {project.meta.widgetEnabled ? `${project.meta.defaultSpanX}×${project.meta.defaultSpanY}` : 'OFF'}
@@ -1487,6 +1683,7 @@ export const App: React.FC = () => {
         </div>
       </footer>
 
+        {onboardingOverlay}
         {draftMigrationBanner}
         {toast && <div className="toast-bar">{toast}</div>}
       </div>

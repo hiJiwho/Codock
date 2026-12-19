@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import JSZip from 'jszip';
 import {
   buildLiveFlutterDartPreview,
@@ -189,6 +189,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [autoDownloadRuntime, setAutoDownloadRuntime] = useState(true);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<ExportResult[]>([]);
+  const isElectronEnv = typeof window !== 'undefined' && Boolean(window.codockElectron);
+  const [evcCompilerConfigured, setEvcCompilerConfigured] = useState<boolean>(false);
+
+  useEffect(() => {
+    const getCaps = window.codockElectron?.export?.getCapabilities;
+    if (!getCaps) return;
+    let active = true;
+    void getCaps()
+      .then((caps) => {
+        if (active) setEvcCompilerConfigured(Boolean(caps?.evcCompilerConfigured));
+      })
+      .catch(() => {
+        if (active) setEvcCompilerConfigured(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const projectKind = project.meta.projectKind;
   const isFlutterTarget = projectKind === 'bodock-flutter';
@@ -198,6 +216,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const electronCheck = useMemo(() => canExportTarget(projectKind, 'electron'), [projectKind]);
   const flutterAppCheck = useMemo(() => canExportTarget(projectKind, 'flutter-app'), [projectKind]);
   const webDeployCheck = useMemo(() => canExportTarget(projectKind, 'web-deploy'), [projectKind]);
+
+  const flutterBdmUnavailableReason = useMemo(() => {
+    if (!flutterBdmCheck.allowed) {
+      return flutterBdmCheck.reason ?? '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.';
+    }
+    if (!isElectronEnv) {
+      return '웹에서는 .web.BDM만 생성 가능합니다. (.flutter.BDM 내보내기는 Codock 데스크톱 앱에서 컴파일러 설정 후 이용할 수 있습니다.)';
+    }
+    if (!evcCompilerConfigured) {
+      return '.flutter.BDM 내보내기 준비 중(컴파일러 미설정)';
+    }
+    return undefined;
+  }, [evcCompilerConfigured, flutterBdmCheck.allowed, flutterBdmCheck.reason, isElectronEnv]);
+  const flutterBdmDisabled = busy || Boolean(flutterBdmUnavailableReason);
 
   const storeValidation = useMemo(() => {
     const manifest = buildBdmManifest(project, {
@@ -301,6 +333,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const check = canExportTarget(project.meta.projectKind, 'flutter-bdm');
     if (!check.allowed) {
       const msg = check.reason ?? '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.';
+      setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
+      onNotify(msg);
+      return;
+    }
+    if (!window.codockElectron) {
+      const msg = '웹에서는 .web.BDM만 생성 가능합니다. .flutter.BDM 내보내기는 Codock 데스크톱 앱에서 지원됩니다.';
+      setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
+      onNotify(msg);
+      return;
+    }
+    if (!evcCompilerConfigured) {
+      const msg = '.flutter.BDM 내보내기 준비 중(컴파일러 미설정) — CODOCK_EVC_COMPILER 환경변수가 필요합니다.';
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
       return;
@@ -583,7 +627,27 @@ jobs:
           )}
         </div>
 
-        <div className="export-option-card" style={!flutterBdmCheck.allowed ? { opacity: 0.6 } : undefined}>
+        {!isElectronEnv && (
+          <div
+            className="export-option-card"
+            data-testid="codock-export-web-notice"
+            style={{
+              background: 'rgba(239, 246, 255, 0.95)',
+              borderColor: 'rgba(37, 99, 235, 0.4)',
+              padding: '10px 12px',
+              fontSize: 12,
+              color: '#1E3A8A',
+            }}
+          >
+            <strong>웹 스튜디오 안내:</strong> 브라우저에서는 <strong>.web.BDM만 생성 가능</strong>합니다.
+            .flutter.BDM 컴파일 및 크로스 플랫폼 Electron 빌드는 <strong>Codock 데스크톱 앱</strong>에서 이용할 수 있습니다.
+          </div>
+        )}
+
+        <div
+          className="export-option-card"
+          style={!flutterBdmCheck.allowed || Boolean(flutterBdmUnavailableReason) ? { opacity: 0.65 } : undefined}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Layers size={16} color="#3B82F6" />
@@ -596,16 +660,27 @@ jobs:
             </div>
             <button
               type="button"
+              data-testid="codock-export-flutter-bdm-btn"
               className="btn btn-primary btn-sm"
-              disabled={busy || !flutterBdmCheck.allowed}
-              title={flutterBdmCheck.reason}
+              disabled={flutterBdmDisabled}
+              title={flutterBdmUnavailableReason}
               onClick={runFlutterBdm}
             >
               <Download size={13} /> 빌드
             </button>
           </div>
-          {!flutterBdmCheck.allowed && (
-            <div style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}>✕ {flutterBdmCheck.reason}</div>
+          {flutterBdmUnavailableReason && (
+            <div
+              data-testid="codock-export-flutter-bdm-notice"
+              style={{
+                fontSize: 11.5,
+                color: !flutterBdmCheck.allowed ? '#DC2626' : '#B45309',
+                marginTop: 6,
+                fontWeight: 600,
+              }}
+            >
+              {!flutterBdmCheck.allowed ? '✕' : 'ℹ'} {flutterBdmUnavailableReason}
+            </div>
           )}
         </div>
 
