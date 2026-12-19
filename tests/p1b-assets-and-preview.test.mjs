@@ -29,7 +29,7 @@ import { exportWebBdm } from '../dist-electron/electron/exporters/webBdmExporter
 
 const ROOT = process.cwd();
 
-function runPreviewShimInVm(previewHtml, { onMessage } = {}) {
+function runPreviewShimInVm(previewHtml, { onMessage, sandboxedStorage = false, localStorageOverride } = {}) {
   const scripts = [...previewHtml.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
   assert.ok(scripts.length >= 1, 'Expected runtime script in preview HTML');
   const runtimeScript = scripts.find((m) => m[1].includes('const codock ='))?.[1];
@@ -65,12 +65,6 @@ function runPreviewShimInVm(previewHtml, { onMessage } = {}) {
       createElement: () => ({ style: {} }),
       body: { appendChild: () => {} },
     },
-    localStorage: {
-      getItem: () => null,
-      setItem: () => {},
-      removeItem: () => {},
-      keys: [],
-    },
     navigator: {},
     console: { log: () => {}, warn: () => {}, error: () => {} },
     setTimeout,
@@ -85,6 +79,33 @@ function runPreviewShimInVm(previewHtml, { onMessage } = {}) {
     Math,
     Object,
   };
+
+  if (sandboxedStorage) {
+    const throwSandboxedStorageError = () => {
+      const err = new Error(
+        "Failed to read the 'localStorage' property from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag."
+      );
+      err.name = 'SecurityError';
+      throw err;
+    };
+    Object.defineProperty(mockWindow, 'localStorage', {
+      configurable: true,
+      enumerable: true,
+      get: throwSandboxedStorageError,
+    });
+    Object.defineProperty(sandbox, 'localStorage', {
+      configurable: true,
+      enumerable: true,
+      get: throwSandboxedStorageError,
+    });
+  } else {
+    sandbox.localStorage = localStorageOverride ?? {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+      keys: [],
+    };
+  }
 
   vm.runInNewContext(runtimeScript, sandbox);
   return { mockWindow, messages, domContentLoadedHandler };
@@ -415,5 +436,99 @@ describe('CDX-9: Docked Preview + Scenario Switcher + Execution Logs + F5/Shift+
     assert.match(previewSrc, /data-testid="codock-execution-log"/);
     assert.match(previewSrc, /codock-log-filter-\$\{f\.id\}/);
     assert.match(previewSrc, /formatLogTime/);
+  });
+
+  it('falls back to in-memory Map when sandboxed iframe blocks localStorage (no unhandledrejection)', async () => {
+    const html = assembleLivePreviewHtml(
+      { id: 'sc-sandbox', name: 'Sandbox Storage', uiJson: '{}', projectKind: 'bodock-web', previewScenario: 'meal-ok' },
+      `
+        window.__c = codock;
+        async function initApp() {
+          window.__initialNotice = await codock.storage.get('latest_notice');
+        }
+        window.__initPromise = initApp();
+      `
+    );
+
+    const { mockWindow, messages, domContentLoadedHandler } = runPreviewShimInVm(html, {
+      sandboxedStorage: true,
+    });
+
+    await domContentLoadedHandler();
+    await mockWindow.__initPromise;
+
+    assert.equal(mockWindow.__initialNotice, null);
+
+    // codock.storage get/set/remove/clear via in-memory Map fallback
+    await mockWindow.__c.storage.set('latest_notice', '오늘 급식 돈까스');
+    assert.equal(await mockWindow.__c.storage.get('latest_notice'), '오늘 급식 돈까스');
+
+    await mockWindow.__c.storage.set('meta', { count: 2, tags: ['a', 'b'] });
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(await mockWindow.__c.storage.get('meta'))),
+      { count: 2, tags: ['a', 'b'] }
+    );
+
+    // codock.kv get/set/remove via in-memory Map fallback
+    assert.equal(await mockWindow.__c.kv.get('theme'), null);
+    await mockWindow.__c.kv.set('theme', 'dark');
+    assert.equal(await mockWindow.__c.kv.get('theme'), 'dark');
+
+    // remove single storage key
+    await mockWindow.__c.storage.remove('latest_notice');
+    assert.equal(await mockWindow.__c.storage.get('latest_notice'), null);
+    assert.notEqual(await mockWindow.__c.storage.get('meta'), null);
+
+    // clear() clears storage keys only, preserving kv keys
+    await mockWindow.__c.storage.clear();
+    assert.equal(await mockWindow.__c.storage.get('meta'), null);
+    assert.equal(await mockWindow.__c.kv.get('theme'), 'dark');
+
+    // kv.remove
+    await mockWindow.__c.kv.remove('theme');
+    assert.equal(await mockWindow.__c.kv.get('theme'), null);
+
+    // Zero error logs (no unhandledrejection or runtime error)
+    const errorLogs = messages.filter((m) => m.kind === 'error');
+    assert.deepEqual(errorLogs, []);
+  });
+
+  it('gracefully falls back to in-memory Map if localStorage throws at runtime (e.g. QuotaExceededError)', async () => {
+    let probeDone = false;
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error('SecurityError');
+      },
+      setItem: (k) => {
+        if (k === '__codock_storage_probe__') {
+          probeDone = true;
+          return;
+        }
+        throw new Error('QuotaExceededError');
+      },
+      removeItem: (k) => {
+        if (k === '__codock_storage_probe__') return;
+        throw new Error('SecurityError');
+      },
+    };
+
+    const html = assembleLivePreviewHtml(
+      { id: 'sc-quota', name: 'Quota Fallback', uiJson: '{}', projectKind: 'bodock-web', previewScenario: 'meal-ok' },
+      'window.__c = codock;'
+    );
+
+    const { mockWindow, messages, domContentLoadedHandler } = runPreviewShimInVm(html, {
+      localStorageOverride: throwingStorage,
+    });
+    assert.equal(probeDone, true);
+
+    await domContentLoadedHandler();
+    await mockWindow.__c.storage.set('k', 'fallback-ok');
+    assert.equal(await mockWindow.__c.storage.get('k'), 'fallback-ok');
+    await mockWindow.__c.kv.set('kv1', 'v1');
+    assert.equal(await mockWindow.__c.kv.get('kv1'), 'v1');
+
+    const errorLogs = messages.filter((m) => m.kind === 'error');
+    assert.deepEqual(errorLogs, []);
   });
 });
