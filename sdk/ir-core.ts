@@ -254,6 +254,86 @@ const codock = (() => {
   const STORAGE_PREFIX = ${JSON.stringify(storagePrefix)};
   let __codockPaused = false;
 
+  // Safe localStorage wrapper with in-memory Map fallback for sandboxed iframes (opaque origin)
+  const __memoryStore = new Map();
+  let __nativeStorage = null;
+  try {
+    const ls = (typeof window !== 'undefined' && 'localStorage' in window)
+      ? window.localStorage
+      : (typeof localStorage !== 'undefined' ? localStorage : null);
+    if (ls && typeof ls.getItem === 'function' && typeof ls.setItem === 'function' && typeof ls.removeItem === 'function') {
+      const __probeKey = '__codock_storage_probe__';
+      ls.setItem(__probeKey, '1');
+      ls.removeItem(__probeKey);
+      __nativeStorage = ls;
+    }
+  } catch {
+    __nativeStorage = null;
+  }
+
+  const __safeStorage = {
+    getItem(key) {
+      const k = String(key);
+      if (__nativeStorage) {
+        try {
+          return __nativeStorage.getItem(k);
+        } catch {
+          __nativeStorage = null;
+        }
+      }
+      return __memoryStore.has(k) ? __memoryStore.get(k) : null;
+    },
+    setItem(key, val) {
+      const k = String(key);
+      const v = String(val);
+      if (__nativeStorage) {
+        try {
+          __nativeStorage.setItem(k, v);
+          return;
+        } catch {
+          __nativeStorage = null;
+        }
+      }
+      __memoryStore.set(k, v);
+    },
+    removeItem(key) {
+      const k = String(key);
+      if (__nativeStorage) {
+        try {
+          __nativeStorage.removeItem(k);
+          return;
+        } catch {
+          __nativeStorage = null;
+        }
+      }
+      __memoryStore.delete(k);
+    },
+    clearByPrefix(prefix) {
+      const p = String(prefix);
+      if (__nativeStorage) {
+        try {
+          const ks = [];
+          if (typeof __nativeStorage.length === 'number' && typeof __nativeStorage.key === 'function') {
+            for (let i = 0; i < __nativeStorage.length; i++) {
+              const k = __nativeStorage.key(i);
+              if (k !== null && k.startsWith(p)) ks.push(k);
+            }
+          } else {
+            for (const k of Object.keys(__nativeStorage)) {
+              if (k.startsWith(p)) ks.push(k);
+            }
+          }
+          ks.forEach((k) => __nativeStorage.removeItem(k));
+        } catch {
+          __nativeStorage = null;
+        }
+      }
+      for (const k of Array.from(__memoryStore.keys())) {
+        if (k.startsWith(p)) __memoryStore.delete(k);
+      }
+    },
+  };
+
   function emitPreviewLog(kind, level, source, msg) {
     if (!IS_PREVIEW) return;
     try {
@@ -450,43 +530,43 @@ const codock = (() => {
         emitPreviewLog('sdk', 'info', 'kv.get', String(k));
         if (hasBodock && window.BodockSDK.kv) return window.BodockSDK.kv.get(k);
         if (hasDesktop && window.codockDesktop.kvGet) return window.codockDesktop.kvGet(k);
-        return localStorage.getItem(KV_PREFIX + k);
+        return __safeStorage.getItem(KV_PREFIX + k);
       },
       async set(k, v) {
         emitPreviewLog('sdk', 'info', 'kv.set', String(k) + ' = ' + String(v).slice(0, 60));
         if (hasBodock && window.BodockSDK.kv) return window.BodockSDK.kv.set(k, v);
         if (hasDesktop && window.codockDesktop.kvSet) return window.codockDesktop.kvSet(k, v);
-        localStorage.setItem(KV_PREFIX + k, String(v));
+        __safeStorage.setItem(KV_PREFIX + k, String(v));
       },
       async remove(k) {
         emitPreviewLog('sdk', 'info', 'kv.remove', String(k));
         if (hasBodock && window.BodockSDK.kv?.remove) return window.BodockSDK.kv.remove(k);
         if (hasDesktop && window.codockDesktop.kvRemove) return window.codockDesktop.kvRemove(k);
-        localStorage.removeItem(KV_PREFIX + k);
+        __safeStorage.removeItem(KV_PREFIX + k);
       },
     },
     storage: {
       async get(k) {
         emitPreviewLog('sdk', 'info', 'storage.get', String(k));
         if (hasBodock && window.BodockSDK.storage?.get) return window.BodockSDK.storage.get(k);
-        const raw = localStorage.getItem(STORAGE_PREFIX + k);
+        const raw = __safeStorage.getItem(STORAGE_PREFIX + k);
         if (raw === null) return null;
         try { return JSON.parse(raw); } catch { return raw; }
       },
       async set(k, v) {
         emitPreviewLog('sdk', 'info', 'storage.set', String(k) + ' = ' + String(JSON.stringify(v)).slice(0, 60));
         if (hasBodock && window.BodockSDK.storage?.set) return window.BodockSDK.storage.set(k, v);
-        localStorage.setItem(STORAGE_PREFIX + k, JSON.stringify(v));
+        __safeStorage.setItem(STORAGE_PREFIX + k, JSON.stringify(v));
       },
       async remove(k) {
         emitPreviewLog('sdk', 'info', 'storage.remove', String(k));
         if (hasBodock && window.BodockSDK.storage?.remove) return window.BodockSDK.storage.remove(k);
-        localStorage.removeItem(STORAGE_PREFIX + k);
+        __safeStorage.removeItem(STORAGE_PREFIX + k);
       },
       async clear() {
         emitPreviewLog('sdk', 'info', 'storage.clear', '호출');
         if (hasBodock && window.BodockSDK.storage?.clear) return window.BodockSDK.storage.clear();
-        Object.keys(localStorage).filter((k) => k.startsWith(STORAGE_PREFIX)).forEach((k) => localStorage.removeItem(k));
+        __safeStorage.clearByPrefix(STORAGE_PREFIX);
       },
     },
     theme: {
