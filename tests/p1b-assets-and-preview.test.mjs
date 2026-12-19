@@ -9,8 +9,10 @@ import {
   ASSET_MAX_FILE_BYTES,
   ASSET_RECOMMENDED_TOTAL_BYTES,
   BUILTIN_CODOCK_ASSETS,
+  encodeSvgDataUri,
   inlineAssetDataUris,
   getAssetUsageSummary,
+  makeAssetRef,
   validateAssetFile,
   resolveAssetSrc,
   synthesizeWavDataUri,
@@ -25,7 +27,14 @@ import {
   renderNodeToHtml,
   parseCraftTree,
 } from '../dist-electron/sdk/ir-core.js';
+import { buildLivePreviewHtml } from '../dist-electron/electron/exporters/irTranspiler.js';
+import { buildLivePreviewHtmlAsync } from '../dist-electron/sdk/ts-transpiler-browser.js';
 import { exportWebBdm } from '../dist-electron/electron/exporters/webBdmExporter.js';
+import { buildBrowserWebBdmPackage } from '../dist-electron/sdk/web-bdm-browser.js';
+import {
+  loadProjectFromDir,
+  saveProjectToDir,
+} from '../dist-electron/electron/mcp/mcpServer.js';
 
 const ROOT = process.cwd();
 
@@ -530,5 +539,560 @@ describe('CDX-9: Docked Preview + Scenario Switcher + Execution Logs + F5/Shift+
 
     const errorLogs = messages.filter((m) => m.kind === 'error');
     assert.deepEqual(errorLogs, []);
+  });
+});
+
+describe('P1b Integration Selftest: ⌘3 Code Edit -> ⌘4 Docked Preview + Asset Studio', () => {
+  it('1) preserves uploaded/preset SVG, PNG, and synthesized WAV assets & asset: refs across project save/restore round-trip', () => {
+    const presetIcon = BUILTIN_CODOCK_ASSETS.find((a) => a.id === 'preset-icon-book');
+    const presetBg = BUILTIN_CODOCK_ASSETS.find((a) => a.id === 'preset-bg-chalkboard-green');
+    assert.ok(presetIcon && presetBg);
+
+    // Uploaded SVG & PNG + synthesized WAV
+    const uploadedSvgContent = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#22D3EE"/></svg>';
+    const svgCheck = validateAssetFile({
+      name: 'badge-custom.svg',
+      mimeType: 'image/svg+xml',
+      sizeBytes: Buffer.byteLength(uploadedSvgContent, 'utf8'),
+    });
+    assert.equal(svgCheck.ok, true);
+    const uploadedSvg = {
+      id: 'img-upload-svg',
+      name: 'badge-custom.svg',
+      kind: svgCheck.kind,
+      mimeType: svgCheck.normalizedMime,
+      dataUri: encodeSvgDataUri(uploadedSvgContent),
+      sizeBytes: Buffer.byteLength(uploadedSvgContent, 'utf8'),
+      createdAt: 1700000000001,
+    };
+
+    // 1x1 transparent PNG
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const pngBytes = Buffer.from(pngBase64, 'base64').length;
+    const pngCheck = validateAssetFile({
+      name: 'pixel.png',
+      mimeType: 'image/png',
+      sizeBytes: pngBytes,
+      existingAssets: [presetIcon, presetBg, uploadedSvg],
+    });
+    assert.equal(pngCheck.ok, true);
+    const uploadedPng = {
+      id: 'img-upload-png',
+      name: 'pixel.png',
+      kind: pngCheck.kind,
+      mimeType: pngCheck.normalizedMime,
+      dataUri: `data:image/png;base64,${pngBase64}`,
+      sizeBytes: pngBytes,
+      createdAt: 1700000000002,
+    };
+
+    const synthWavUri = synthesizeWavDataUri([
+      { freq: 523.25, durationSec: 0.08 },
+      { freq: 659.25, durationSec: 0.1 },
+    ]);
+    const synthWav = {
+      id: 'sfx-synth-bell',
+      name: 'custom-bell.wav',
+      kind: 'audio',
+      mimeType: 'audio/wav',
+      dataUri: synthWavUri,
+      sizeBytes: Buffer.from(synthWavUri.split(',')[1], 'base64').length,
+      createdAt: 1700000000003,
+    };
+
+    const assets = [presetIcon, presetBg, uploadedSvg, uploadedPng, synthWav];
+    const uiJson = JSON.stringify({
+      ROOT: {
+        type: { resolvedName: 'PageContainer' },
+        props: { background: '#0A0D14', backgroundImage: makeAssetRef(presetBg.id), padding: 20, gap: 12 },
+        nodes: ['card1', 'img1', 'btn1'],
+      },
+      card1: {
+        type: { resolvedName: 'CardBox' },
+        props: { compId: 'card_1', title: '에셋 카드', backgroundImage: makeAssetRef(uploadedSvg.id) },
+        nodes: [],
+      },
+      img1: {
+        type: { resolvedName: 'CodockImage' },
+        props: { compId: 'img_1', src: makeAssetRef(uploadedPng.id), alt: 'pixel', height: 120, radius: 8 },
+        nodes: [],
+      },
+      btn1: {
+        type: { resolvedName: 'CodockButton' },
+        props: { compId: 'btn_1', label: '알림음 재생', backgroundImage: makeAssetRef(presetIcon.id) },
+        nodes: [],
+      },
+    });
+
+    const project = {
+      meta: {
+        id: 'p1b-roundtrip-demo',
+        name: '에셋 왕복 테스트',
+        version: '0.1.0.0',
+        author: 'selftest',
+        description: '에셋 저장/복원 검증',
+        category: 'classroom',
+        widgetEnabled: false,
+        defaultSpanX: 2,
+        defaultSpanY: 2,
+      },
+      uiJson,
+      blocksXml: '',
+      tsCode: "codock.toast('roundtrip', 'info');",
+      dartCode: '',
+      customHtml: '',
+      customCss: `.hero-bg { background-image: url('${makeAssetRef(presetBg.id)}'); }`,
+      assets,
+    };
+
+    // (a) Electron workspace directory save/load round-trip
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-p1b-roundtrip-'));
+    try {
+      saveProjectToDir(tmpDir, project);
+      const restored = loadProjectFromDir(tmpDir);
+      assert.equal(restored.assets?.length, assets.length);
+      assert.deepEqual(restored.assets, assets);
+      const tree = parseCraftTree(restored.uiJson);
+      assert.equal(tree.ROOT.props.backgroundImage, `asset:${presetBg.id}`);
+      assert.equal(tree.card1.props.backgroundImage, `asset:${uploadedSvg.id}`);
+      assert.equal(tree.img1.props.src, `asset:${uploadedPng.id}`);
+      assert.equal(tree.btn1.props.backgroundImage, `asset:${presetIcon.id}`);
+      assert.equal(resolveAssetSrc(tree.ROOT.props.backgroundImage, restored.assets), presetBg.dataUri);
+      assert.equal(resolveAssetSrc(tree.card1.props.backgroundImage, restored.assets), uploadedSvg.dataUri);
+      assert.equal(resolveAssetSrc(tree.img1.props.src, restored.assets), uploadedPng.dataUri);
+      assert.equal(resolveAssetSrc(tree.btn1.props.backgroundImage, restored.assets), presetIcon.dataUri);
+      assert.equal(resolveAssetSrc(`asset:${synthWav.id}`, restored.assets), synthWav.dataUri);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // (b) Browser localStorage draft JSON round-trip
+    const draftRestored = JSON.parse(JSON.stringify(project));
+    assert.deepEqual(draftRestored.assets, assets);
+    assert.equal(draftRestored.uiJson, uiJson);
+    assert.equal(draftRestored.customCss, project.customCss);
+  });
+
+  it('2) inlines assets in desktop & browser .web.BDM exports (including widget) and reports 512KB/2MB size warnings', async () => {
+    const icon = BUILTIN_CODOCK_ASSETS.find((a) => a.id === 'preset-icon-book');
+    const bg = BUILTIN_CODOCK_ASSETS.find((a) => a.id === 'preset-bg-grid-paper');
+    const sfx = BUILTIN_CODOCK_ASSETS.find((a) => a.id === 'preset-sfx-success');
+    assert.ok(icon && bg && sfx);
+
+    const oversizedAsset = {
+      id: 'oversized-banner',
+      name: 'huge-banner.png',
+      kind: 'image',
+      mimeType: 'image/png',
+      dataUri: 'data:image/png;base64,iVBORw0KGgo=',
+      sizeBytes: ASSET_MAX_FILE_BYTES + 1024, // > 512 KB
+      createdAt: 1700000000010,
+    };
+    const heavyAssets = [
+      icon,
+      bg,
+      sfx,
+      oversizedAsset,
+      { ...oversizedAsset, id: 'heavy-2', name: 'heavy-2.png', sizeBytes: 900 * 1024 },
+      { ...oversizedAsset, id: 'heavy-3', name: 'heavy-3.png', sizeBytes: 900 * 1024 },
+    ];
+
+    const uiJson = JSON.stringify({
+      ROOT: {
+        type: { resolvedName: 'PageContainer' },
+        props: { background: '#0A0D14', backgroundImage: `asset:${bg.id}` },
+        nodes: ['img1', 'btn1'],
+      },
+      img1: {
+        type: { resolvedName: 'CodockImage' },
+        props: { compId: 'img_1', src: `asset:${icon.id}`, alt: 'book' },
+        nodes: [],
+      },
+      btn1: {
+        type: { resolvedName: 'CodockButton' },
+        props: { compId: 'btn_1', label: '확인', backgroundImage: `asset:${oversizedAsset.id}` },
+        nodes: [],
+      },
+    });
+    const widgetUiJson = JSON.stringify({
+      ROOT: {
+        type: { resolvedName: 'PageContainer' },
+        props: { background: '#0A0D14', backgroundImage: `asset:${bg.id}` },
+        nodes: ['wimg1'],
+      },
+      wimg1: {
+        type: { resolvedName: 'CodockImage' },
+        props: { compId: 'w_img', src: `asset:${icon.id}`, alt: 'widget-book' },
+        nodes: [],
+      },
+    });
+
+    const projectInput = {
+      meta: {
+        id: 'p1b-export-warn',
+        name: '에셋 내보내기 경고 검증',
+        version: '1.0.0',
+        author: 'selftest',
+        description: '에셋 인라인 + 512KB/2MB 경고 검증',
+        category: 'classroom',
+        projectKind: 'bodock-web',
+        widgetEnabled: true,
+        defaultSpanX: 2,
+        defaultSpanY: 2,
+      },
+      uiJson,
+      widgetUiJson,
+      customCss: `.sfx-banner { background-image: url('asset:${bg.id}'); }`,
+      tsCode: "codock.toast('export ok', 'success');",
+      assets: heavyAssets,
+    };
+
+    // Desktop exporter
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-p1b-warn-'));
+    try {
+      const desktopRes = await exportWebBdm(projectInput, tmpDir);
+      assert.equal(desktopRes.ok, true, desktopRes.message);
+      assert.ok(desktopRes.warnings.some((w) => w.includes('512.0 KB') && w.includes('huge-banner.png')));
+      assert.ok(desktopRes.warnings.some((w) => w.includes('2.00 MB')));
+
+      const desktopZip = await JSZip.loadAsync(fs.readFileSync(desktopRes.outputPath));
+      const desktopIndex = await desktopZip.file('index.html').async('string');
+      const desktopWidget = await desktopZip.file('widget.html').async('string');
+      assert.ok(desktopIndex.includes(icon.dataUri));
+      assert.ok(desktopIndex.includes(bg.dataUri));
+      assert.ok(desktopIndex.includes(oversizedAsset.dataUri));
+      assert.equal(desktopIndex.includes(`asset:${icon.id}`), false);
+      assert.equal(desktopIndex.includes(`asset:${bg.id}`), false);
+      assert.ok(desktopWidget.includes(icon.dataUri));
+      assert.ok(desktopWidget.includes(bg.dataUri));
+      assert.equal(desktopWidget.includes(`asset:${icon.id}`), false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // Browser exporter parity
+    const browserRes = await buildBrowserWebBdmPackage(projectInput);
+    assert.equal(browserRes.ok, true);
+    assert.ok(browserRes.warnings.some((w) => w.includes('512.0 KB')));
+    assert.ok(browserRes.warnings.some((w) => w.includes('2.00 MB')));
+    const browserIndex = await browserRes.zip.file('index.html').async('string');
+    const browserWidget = await browserRes.zip.file('widget.html').async('string');
+    assert.ok(browserIndex.includes(icon.dataUri));
+    assert.ok(browserIndex.includes(bg.dataUri));
+    assert.equal(browserIndex.includes(`asset:${icon.id}`), false);
+    assert.ok(browserWidget.includes(icon.dataUri));
+  });
+
+  it('3) reflects latest ⌘3 edits (app.ts, index.html fragment & full-doc, styles.css with $&, ui.json) in ⌘4 preview build pipeline', async () => {
+    const icon = BUILTIN_CODOCK_ASSETS.find((a) => a.id === 'preset-icon-bell');
+    assert.ok(icon);
+
+    // Step A: initial ui.json + app.ts
+    const uiV1 = JSON.stringify({
+      ROOT: {
+        type: { resolvedName: 'PageContainer' },
+        props: { background: '#0A0D14' },
+        nodes: ['t1'],
+      },
+      t1: {
+        type: { resolvedName: 'CodockText' },
+        props: { compId: 'txt_title', text: '초기 제목 v1' },
+        nodes: [],
+      },
+    });
+    const tsV1 = `
+      const label: string = 'v1-run';
+      window.__ver = label;
+      codock.toast(label, 'info');
+    `;
+    const htmlV1 = await buildLivePreviewHtmlAsync({
+      id: 'p1b-code-sync',
+      name: '코드 동기화',
+      projectKind: 'bodock-web',
+      uiJson: uiV1,
+      tsCode: tsV1,
+      assets: [icon],
+      previewScenario: 'meal-ok',
+    });
+    assert.ok(htmlV1.includes('초기 제목 v1'));
+    {
+      const { mockWindow, messages, domContentLoadedHandler } = runPreviewShimInVm(htmlV1);
+      await domContentLoadedHandler();
+      assert.equal(mockWindow.__ver, 'v1-run');
+      assert.ok(messages.some((m) => m.kind === 'toast' && m.msg === 'v1-run'));
+    }
+
+    // Step B: edit ui.json + app.ts + styles.css (including $& special replacement token)
+    const uiV2 = JSON.stringify({
+      ROOT: {
+        type: { resolvedName: 'PageContainer' },
+        props: { background: '#111827' },
+        nodes: ['t1'],
+      },
+      t1: {
+        type: { resolvedName: 'CodockText' },
+        props: { compId: 'txt_title', text: '수정된 제목 v2' },
+        nodes: [],
+      },
+    });
+    const tsV2 = `
+      const label: string = 'v2-restarted';
+      window.__ver = label;
+      codock.toast(label, 'success');
+    `;
+    const customCss = `.custom-card::after { content: "$&"; background-image: url('asset:${icon.id}'); }`;
+
+    const htmlV2Async = await buildLivePreviewHtmlAsync({
+      id: 'p1b-code-sync',
+      name: '코드 동기화',
+      projectKind: 'bodock-web',
+      uiJson: uiV2,
+      tsCode: tsV2,
+      customCss,
+      assets: [icon],
+      previewScenario: 'meal-ok',
+    });
+    const htmlV2Sync = buildLivePreviewHtml({
+      id: 'p1b-code-sync',
+      name: '코드 동기화',
+      projectKind: 'bodock-web',
+      uiJson: uiV2,
+      tsCode: tsV2,
+      customCss,
+      assets: [icon],
+      previewScenario: 'meal-ok',
+    });
+    assert.equal(htmlV2Async, htmlV2Sync, 'Async browser preview builder and sync builder must match');
+    assert.ok(htmlV2Async.includes('수정된 제목 v2'));
+    assert.equal(htmlV2Async.includes('초기 제목 v1'), false);
+    assert.ok(htmlV2Async.includes('data-codock-custom-css'));
+    assert.ok(htmlV2Async.includes('content: "$&"'), '$& in customCss must not corrupt </head>');
+    assert.ok(htmlV2Async.includes(icon.dataUri), 'asset: ref in customCss must be inlined');
+    assert.equal(htmlV2Async.includes(`asset:${icon.id}`), false);
+    {
+      const { mockWindow, messages, domContentLoadedHandler } = runPreviewShimInVm(htmlV2Async);
+      await domContentLoadedHandler();
+      assert.equal(mockWindow.__ver, 'v2-restarted');
+      assert.ok(messages.some((m) => m.kind === 'toast' && m.msg === 'v2-restarted'));
+    }
+
+    // Step C: edit index.html (fragment) -> replaces uiJson body, keeps runtime & inlines assets
+    const htmlFrag = await buildLivePreviewHtmlAsync({
+      id: 'p1b-code-sync',
+      name: '코드 동기화',
+      projectKind: 'bodock-web',
+      uiJson: uiV2,
+      tsCode: tsV2,
+      customHtml: `<main id="custom_frag"><img src="asset:${icon.id}" /><span>커스텀 프래그먼트</span></main>`,
+      customCss,
+      assets: [icon],
+      previewScenario: 'meal-ok',
+    });
+    assert.ok(htmlFrag.includes('커스텀 프래그먼트'));
+    assert.equal(htmlFrag.includes('수정된 제목 v2'), false);
+    assert.ok(htmlFrag.includes(icon.dataUri));
+    assert.equal(htmlFrag.includes(`asset:${icon.id}`), false);
+    assert.ok(htmlFrag.includes('id="codock-app-titlebar"'));
+    {
+      const { mockWindow, domContentLoadedHandler } = runPreviewShimInVm(htmlFrag);
+      await domContentLoadedHandler();
+      assert.equal(mockWindow.__ver, 'v2-restarted');
+    }
+
+    // Step D: edit index.html (full HTML document) -> no nested <html>, keeps runtime, customCss & inlines assets
+    const fullDoc = `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>Full</title></head><body><section id="full_doc_root"><img src="asset:${icon.id}" /></section></body></html>`;
+    const htmlFull = await buildLivePreviewHtmlAsync({
+      id: 'p1b-code-sync',
+      name: '코드 동기화',
+      projectKind: 'bodock-web',
+      uiJson: uiV2,
+      tsCode: tsV2,
+      customHtml: fullDoc,
+      customCss,
+      assets: [icon],
+      previewScenario: 'meal-ok',
+    });
+    assert.equal((htmlFull.match(/<html\b/gi) || []).length, 1, 'Full-document customHtml must not produce nested <html>');
+    assert.ok(htmlFull.includes('id="full_doc_root"'));
+    assert.ok(htmlFull.includes('id="__codock_toast"'));
+    assert.ok(htmlFull.includes('id="codock-app-titlebar"'));
+    assert.ok(htmlFull.includes(icon.dataUri));
+    assert.equal(htmlFull.includes(`asset:${icon.id}`), false);
+    {
+      const { mockWindow, domContentLoadedHandler } = runPreviewShimInVm(htmlFull);
+      await domContentLoadedHandler();
+      assert.equal(mockWindow.__ver, 'v2-restarted');
+    }
+  });
+
+  it('4) runs assets + codock.storage.get/set flow inside sandboxed iframe (localStorage SecurityError) with zero unhandledrejection (PR #31 regression)', async () => {
+    const icon = BUILTIN_CODOCK_ASSETS.find((a) => a.id === 'preset-icon-star');
+    const bg = BUILTIN_CODOCK_ASSETS.find((a) => a.id === 'preset-bg-chalkboard-dark');
+    const sfx = BUILTIN_CODOCK_ASSETS.find((a) => a.id === 'preset-sfx-chime');
+    assert.ok(icon && bg && sfx);
+
+    const uiJson = JSON.stringify({
+      ROOT: {
+        type: { resolvedName: 'PageContainer' },
+        props: { background: '#0A0D14', backgroundImage: `asset:${bg.id}` },
+        nodes: ['img1', 'txt1'],
+      },
+      img1: {
+        type: { resolvedName: 'CodockImage' },
+        props: { compId: 'img_star', src: `asset:${icon.id}`, alt: 'star' },
+        nodes: [],
+      },
+      txt1: {
+        type: { resolvedName: 'CodockText' },
+        props: { compId: 'txt_status', text: '대기 중' },
+        nodes: [],
+      },
+    });
+
+    const html = await buildLivePreviewHtmlAsync({
+      id: 'p1b-sandbox-assets',
+      name: '샌드박스 에셋+스토리지',
+      projectKind: 'bodock-web',
+      uiJson,
+      customHtml: `<div style="background-image:url('asset:${bg.id}')"><img src="asset:${icon.id}" /><audio src="asset:${sfx.id}"></audio><p id="txt_status">대기 중</p></div>`,
+      tsCode: `
+        window.__c = codock;
+        async function boot(): Promise<void> {
+          const prev = await codock.storage.get('notice_key');
+          window.__prevNotice = prev;
+          await codock.storage.set('notice_key', { text: '샌드박스 저장 성공', count: 1 });
+          window.__savedNotice = await codock.storage.get('notice_key');
+          codock.toast('샌드박스 OK', 'success');
+        }
+        window.__bootPromise = boot();
+      `,
+      assets: [icon, bg, sfx],
+      previewScenario: 'meal-ok',
+    });
+
+    // All asset references inlined
+    assert.ok(html.includes(icon.dataUri));
+    assert.ok(html.includes(bg.dataUri));
+    assert.ok(html.includes(sfx.dataUri));
+    assert.equal(html.includes(`asset:${icon.id}`), false);
+    assert.equal(html.includes(`asset:${bg.id}`), false);
+    assert.equal(html.includes(`asset:${sfx.id}`), false);
+
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const { mockWindow, messages, domContentLoadedHandler } = runPreviewShimInVm(html, {
+        sandboxedStorage: true,
+      });
+      await domContentLoadedHandler();
+      await mockWindow.__bootPromise;
+
+      assert.equal(mockWindow.__prevNotice, null);
+      assert.deepEqual(JSON.parse(JSON.stringify(mockWindow.__savedNotice)), {
+        text: '샌드박스 저장 성공',
+        count: 1,
+      });
+      assert.ok(messages.some((m) => m.kind === 'toast' && m.msg === '샌드박스 OK'));
+      assert.deepEqual(
+        messages.filter((m) => m.kind === 'error'),
+        []
+      );
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('5) delivers all 5 preview scenario switcher datasets (meal-ok, meal-empty, meal-error, no-school-profile, timetable-empty) to runtime shim', async () => {
+    const expectedIds = ['meal-ok', 'meal-empty', 'meal-error', 'no-school-profile', 'timetable-empty'];
+    assert.deepEqual(
+      PREVIEW_SCENARIOS.map((s) => s.id),
+      expectedIds
+    );
+
+    // 1) meal-ok: profile present, dishes present, timetable periods present, schedule events present
+    {
+      const html = assembleLivePreviewHtml(
+        { id: 'sc-all-1', name: 'Sc1', uiJson: '{}', projectKind: 'bodock-web', previewScenario: 'meal-ok' },
+        'window.__c = codock;'
+      );
+      const { mockWindow, domContentLoadedHandler } = runPreviewShimInVm(html);
+      await domContentLoadedHandler();
+      const profile = await mockWindow.__c.school.getProfile();
+      const meal = await mockWindow.__c.neis.getMeal({ offsetDays: 0 });
+      const tt = await mockWindow.__c.timetable.getToday();
+      const sched = await mockWindow.__c.neis.getSchedule();
+      assert.equal(profile.schoolName, '보독샘플고등학교');
+      assert.ok(meal.dishes.length > 0);
+      assert.ok(tt.periods.length > 0);
+      assert.ok(sched.events.length > 0);
+    }
+
+    // 2) meal-empty: profile present, dishes empty, timetable still present
+    {
+      const html = assembleLivePreviewHtml(
+        { id: 'sc-all-2', name: 'Sc2', uiJson: '{}', projectKind: 'bodock-web', previewScenario: 'meal-empty' },
+        'window.__c = codock;'
+      );
+      const { mockWindow, domContentLoadedHandler } = runPreviewShimInVm(html);
+      await domContentLoadedHandler();
+      const profile = await mockWindow.__c.school.getProfile();
+      const meal = await mockWindow.__c.neis.getMeal({ offsetDays: 0 });
+      const tt = await mockWindow.__c.timetable.getToday();
+      assert.equal(profile.schoolName, '보독샘플고등학교');
+      assert.deepEqual(Array.from(meal.dishes), []);
+      assert.ok(tt.periods.length > 0);
+    }
+
+    // 3) meal-error: neis.getMeal & neis.getTodayMeals both reject and log error
+    {
+      const html = assembleLivePreviewHtml(
+        { id: 'sc-all-3', name: 'Sc3', uiJson: '{}', projectKind: 'bodock-web', previewScenario: 'meal-error' },
+        'window.__c = codock;'
+      );
+      const { mockWindow, messages, domContentLoadedHandler } = runPreviewShimInVm(html);
+      await domContentLoadedHandler();
+      await assert.rejects(() => mockWindow.__c.neis.getMeal({ offsetDays: 0 }), /NEIS 급식 정보/);
+      await assert.rejects(() => mockWindow.__c.neis.getTodayMeals(), /NEIS 급식 정보/);
+      assert.ok(messages.some((m) => m.kind === 'error' && m.source === 'neis.getMeal'));
+    }
+
+    // 4) no-school-profile: profile null, meals empty, timetable empty, schedule empty
+    {
+      const html = assembleLivePreviewHtml(
+        { id: 'sc-all-4', name: 'Sc4', uiJson: '{}', projectKind: 'bodock-web', previewScenario: 'no-school-profile' },
+        'window.__c = codock;'
+      );
+      const { mockWindow, domContentLoadedHandler } = runPreviewShimInVm(html);
+      await domContentLoadedHandler();
+      assert.equal(await mockWindow.__c.school.getProfile(), null);
+      assert.deepEqual(Array.from((await mockWindow.__c.neis.getMeal()).dishes), []);
+      assert.deepEqual(Array.from((await mockWindow.__c.timetable.getToday()).periods), []);
+      assert.deepEqual(Array.from((await mockWindow.__c.neis.getSchedule()).events), []);
+    }
+
+    // 5) timetable-empty: profile present, meals present, timetable today/week & neis.getTimetable empty
+    {
+      const html = assembleLivePreviewHtml(
+        { id: 'sc-all-5', name: 'Sc5', uiJson: '{}', projectKind: 'bodock-web', previewScenario: 'timetable-empty' },
+        'window.__c = codock;'
+      );
+      const { mockWindow, messages, domContentLoadedHandler } = runPreviewShimInVm(html);
+      await domContentLoadedHandler();
+      const profile = await mockWindow.__c.school.getProfile();
+      const meal = await mockWindow.__c.neis.getMeal({ offsetDays: 0 });
+      const ttToday = await mockWindow.__c.timetable.getToday();
+      const ttWeek = await mockWindow.__c.timetable.getWeek();
+      const neisTt = await mockWindow.__c.neis.getTimetable();
+      assert.equal(profile.schoolName, '보독샘플고등학교');
+      assert.ok(meal.dishes.length > 0);
+      assert.equal(ttToday.schoolName, '보독샘플고등학교');
+      assert.deepEqual(Array.from(ttToday.periods), []);
+      assert.equal(ttWeek.days.length, 5);
+      assert.ok(ttWeek.days.every((d) => d.length === 0));
+      assert.deepEqual(Array.from(neisTt), []);
+      assert.ok(messages.some((m) => m.kind === 'sdk' && m.source === 'timetable.getToday' && m.msg.includes('timetable-empty')));
+    }
   });
 });

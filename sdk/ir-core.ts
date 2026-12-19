@@ -30,6 +30,8 @@ export interface TranspileInput {
   projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web';
   uiJson: string;
   widgetUiJson?: string;
+  customHtml?: string;
+  customCss?: string;
   tsCode: string;
   dartCodeOverride?: string;
   assets?: CodockAsset[];
@@ -986,14 +988,46 @@ export function buildWebBdmWidgetHtml(opts: {
 
 export function assembleLivePreviewHtml(input: TranspileInput, runnableJs: string): string {
   const bodyHtml = buildHtmlBodyFromUiJson(input.uiJson);
-  const safeInlineJs = buildRuntimeScript(input, runnableJs, { isPreview: true }).replace(
-    /<\/script>/gi,
-    '<\\/script>'
-  );
+  const safeInlineJs = escapeInlineScript(buildRuntimeScript(input, runnableJs, { isPreview: true }));
   const titlebarHtml = buildWebTitlebarHtml(input.name);
   const titlebarScript = escapeInlineScript(buildWebTitlebarScript({ isPreview: true }));
+  const toastCss =
+    '    #__codock_toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1E293B; border: 1px solid #22D3EE; color: #fff; padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 600; opacity: 0; transition: opacity 0.2s; pointer-events: none; z-index: 9999; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }';
+  const trimmedCustomCss = input.customCss?.trim();
+  const trimmedCustomHtml = input.customHtml?.trim();
+  const customStyleTag = trimmedCustomCss
+    ? `  <style data-codock-custom-css>\n${escapeInlineStyle(trimmedCustomCss)}\n  </style>`
+    : '';
 
-  const html = `<!doctype html>
+  let html: string;
+
+  if (trimmedCustomHtml && /^<!doctype\s+html|^<html[\s>]/i.test(trimmedCustomHtml)) {
+    html = trimmedCustomHtml;
+    const headStyles = [
+      `<style data-codock-preview-base>\n${escapeInlineStyle(CODOCK_BASE_CSS)}\n${toastCss}\n  </style>`,
+      customStyleTag,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    if (/<\/head>/i.test(html)) {
+      html = html.replace(/<\/head>/i, (m) => `${headStyles}\n${m}`);
+    } else if (/<head[^>]*>/i.test(html)) {
+      html = html.replace(/<head[^>]*>/i, (m) => `${m}\n${headStyles}`);
+    } else {
+      html = `${headStyles}\n${html}`;
+    }
+
+    const runtimeBlock = `<div id="__codock_toast"></div>\n<script>\n${safeInlineJs}\n</script>`;
+    if (/<\/body>/i.test(html)) {
+      html = html.replace(/<\/body>/i, (m) => `${runtimeBlock}\n${m}`);
+    } else if (/<\/html>/i.test(html)) {
+      html = html.replace(/<\/html>/i, (m) => `${runtimeBlock}\n${m}`);
+    } else {
+      html = `${html}\n${runtimeBlock}`;
+    }
+    html = injectWebTitlebar(html, input.name, { isPreview: true, includeStyleTag: false });
+  } else {
+    html = `<!doctype html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
@@ -1001,12 +1035,12 @@ export function assembleLivePreviewHtml(input: TranspileInput, runnableJs: strin
   <title>${escapeHtml(input.name)}</title>
   <style>
 ${CODOCK_BASE_CSS}
-    #__codock_toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1E293B; border: 1px solid #22D3EE; color: #fff; padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 600; opacity: 0; transition: opacity 0.2s; pointer-events: none; z-index: 9999; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
-  </style>
+${toastCss}
+  </style>${customStyleTag ? `\n${customStyleTag}` : ''}
 </head>
 <body>
 ${titlebarHtml}
-${bodyHtml}
+${trimmedCustomHtml || bodyHtml}
 <div id="__codock_toast"></div>
 <script>
 ${safeInlineJs}
@@ -1016,6 +1050,8 @@ ${titlebarScript}
 </script>
 </body>
 </html>`;
+  }
+
   return input.assets && input.assets.length > 0 ? inlineAssetDataUris(html, input.assets) : html;
 }
 
