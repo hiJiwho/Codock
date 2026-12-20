@@ -7,6 +7,7 @@ import {
   validateBdmManifest,
   validateForStorePr,
 } from './bdm-manifest';
+import { canExportTarget } from './conversion-rules';
 import { buildWebBdmIndexHtml, buildWebBdmWidgetHtml } from './ir-core';
 import { getAssetUsageSummary, type CodockAsset } from './asset-utils';
 import { buildWebBundleFilesAsync } from './ts-transpiler-browser';
@@ -45,6 +46,36 @@ export type BrowserWebBdmPackageResult =
       ok: false;
       message: string;
     };
+
+export type BrowserStorePrBundleResult =
+  | {
+      ok: true;
+      zip: JSZip;
+      manifest: BodockModuleManifest;
+      manifestJson: string;
+      bundleDir: string;
+      filename: string;
+      reviewPolicy: 'auto-merge' | 'needs-maintainer-review' | 'rejected';
+      warnings: string[];
+    }
+  | {
+      ok: false;
+      message: string;
+      errors?: string[];
+    };
+
+export function buildStorePrCommand(
+  meta: {
+    id: string;
+    version: string;
+    projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web';
+  },
+  options?: { isFlutterTarget?: boolean }
+): string {
+  const isFlutter = options?.isFlutterTarget ?? meta.projectKind === 'bodock-flutter';
+  const ext = isFlutter ? 'flutter.BDM' : 'web.BDM';
+  return `gh pr create --repo hiJiwho/Bodock-store --title "feat(store): add ${meta.id} (${meta.version})" --body "Submitted via Codock Studio (${ext})"`;
+}
 
 export async function buildBrowserWebBdmPackage(
   project: WebBdmPackageProjectInput
@@ -127,5 +158,53 @@ export async function buildBrowserWebBdmPackage(
       ...assetSummary.warnings,
       ...(project.meta.widgetEnabled && !hasCustomWidget ? ['widgetUiJson이 비어 있어 widget.html 대신 index.html이 홈 위젯으로 표시됩니다.'] : []),
     ],
+  };
+}
+
+export async function buildBrowserStorePrBundle(
+  project: WebBdmPackageProjectInput
+): Promise<BrowserStorePrBundleResult> {
+  const targetCheck = canExportTarget(project.meta.projectKind, 'web-bdm');
+  if (!targetCheck.allowed) {
+    return {
+      ok: false,
+      message: targetCheck.reason ?? '현재 프로젝트 유형에서는 Web BDM Store PR 번들을 생성할 수 없습니다.',
+    };
+  }
+
+  const pkg = await buildBrowserWebBdmPackage(project);
+  if (!pkg.ok) {
+    return {
+      ok: false,
+      message: pkg.message,
+    };
+  }
+
+  const storeCheck = validateForStorePr(pkg.manifest);
+  if (!storeCheck.valid) {
+    return {
+      ok: false,
+      message: `Store PR 검증 실패: ${storeCheck.errors.join(' / ')}`,
+      errors: storeCheck.errors,
+    };
+  }
+
+  const bundleDir = `third/${pkg.manifest.id}`;
+  const storeZip = new JSZip();
+  for (const [name, entry] of Object.entries(pkg.zip.files)) {
+    if (entry.dir) continue;
+    const content = await entry.async('uint8array');
+    storeZip.file(`${bundleDir}/${name}`, content);
+  }
+
+  return {
+    ok: true,
+    zip: storeZip,
+    manifest: pkg.manifest,
+    manifestJson: pkg.manifestJson,
+    bundleDir,
+    filename: `${pkg.manifest.id}-store-pr.zip`,
+    reviewPolicy: storeCheck.reviewPolicy,
+    warnings: pkg.warnings,
   };
 }
