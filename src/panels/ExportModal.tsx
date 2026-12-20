@@ -13,7 +13,7 @@ import {
   validateBdmManifest,
   validateForStorePr,
 } from '../../sdk/bdm-manifest';
-import { canExportTarget, CONVERSION_RULES_SUMMARY } from '../../sdk/conversion-rules';
+import { canExportTarget, CONVERSION_RULES_SUMMARY, getFlutterBdmAvailability } from '../../sdk/conversion-rules';
 import { buildBrowserWebBdmPackage } from '../../sdk/web-bdm-browser';
 import { getAssetUsageSummary, inlineAssetDataUris } from '../../sdk/asset-utils';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
@@ -218,19 +218,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const flutterAppCheck = useMemo(() => canExportTarget(projectKind, 'flutter-app'), [projectKind]);
   const webDeployCheck = useMemo(() => canExportTarget(projectKind, 'web-deploy'), [projectKind]);
 
-  const flutterBdmUnavailableReason = useMemo(() => {
-    if (!flutterBdmCheck.allowed) {
-      return flutterBdmCheck.reason ?? '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.';
-    }
-    if (!isElectronEnv) {
-      return '웹에서는 .web.BDM만 생성 가능합니다. (.flutter.BDM 내보내기는 Codock 데스크톱 앱에서 컴파일러 설정 후 이용할 수 있습니다.)';
-    }
-    if (!evcCompilerConfigured) {
-      return '.flutter.BDM 내보내기 준비 중(컴파일러 미설정)';
-    }
-    return undefined;
-  }, [evcCompilerConfigured, flutterBdmCheck.allowed, flutterBdmCheck.reason, isElectronEnv]);
-  const flutterBdmDisabled = busy || Boolean(flutterBdmUnavailableReason);
+  const flutterBdmAvailability = useMemo(
+    () =>
+      getFlutterBdmAvailability({
+        projectKind,
+        isElectronEnv,
+        evcCompilerConfigured,
+      }),
+    [evcCompilerConfigured, isElectronEnv, projectKind],
+  );
+  const flutterBdmUnavailableReason = flutterBdmAvailability.reason;
+  const flutterBdmComingSoon = Boolean(flutterBdmAvailability.badgeLabel);
+  const flutterBdmDisabled = busy || !flutterBdmAvailability.available;
 
   const storeValidation = useMemo(() => {
     const manifest = buildBdmManifest(project, {
@@ -661,15 +660,39 @@ jobs:
 
         <div
           className="export-option-card"
-          style={!flutterBdmCheck.allowed || Boolean(flutterBdmUnavailableReason) ? { opacity: 0.65 } : undefined}
+          data-testid="codock-export-flutter-bdm-card"
+          style={
+            !flutterBdmCheck.allowed || Boolean(flutterBdmUnavailableReason)
+              ? { opacity: 0.68, background: 'rgba(248, 250, 252, 0.85)' }
+              : undefined
+          }
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Layers size={16} color="#3B82F6" />
+              <Layers size={16} color={flutterBdmComingSoon ? '#94A3B8' : '#3B82F6'} />
               <div>
-                <strong>Bo-dock Flutter 모듈 (*.flutter.BDM)</strong>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <strong>Bo-dock Flutter 모듈 (*.flutter.BDM)</strong>
+                  {flutterBdmAvailability.badgeLabel && (
+                    <span
+                      data-testid="codock-export-flutter-bdm-badge"
+                      title={flutterBdmUnavailableReason}
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 800,
+                        padding: '1px 7px',
+                        borderRadius: 999,
+                        background: 'rgba(245, 158, 11, 0.16)',
+                        color: '#B45309',
+                        border: '1px solid rgba(245, 158, 11, 0.45)',
+                      }}
+                    >
+                      {flutterBdmAvailability.badgeLabel}
+                    </span>
+                  )}
+                </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  tier: second · dart_eval + flutter_eval Dart 소스 자동 생성
+                  tier: second · dart_eval + flutter_eval (module.evc 컴파일러 필요)
                 </div>
               </div>
             </div>
@@ -678,10 +701,12 @@ jobs:
               data-testid="codock-export-flutter-bdm-btn"
               className="btn btn-primary btn-sm"
               disabled={flutterBdmDisabled}
+              aria-disabled={flutterBdmDisabled}
               title={flutterBdmUnavailableReason}
+              style={flutterBdmDisabled ? { cursor: 'not-allowed', opacity: 0.7 } : undefined}
               onClick={runFlutterBdm}
             >
-              <Download size={13} /> 빌드
+              <Download size={13} /> {flutterBdmComingSoon ? '준비 중' : '빌드'}
             </button>
           </div>
           {flutterBdmUnavailableReason && (

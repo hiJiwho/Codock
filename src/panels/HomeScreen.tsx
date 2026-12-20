@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BellRing,
@@ -31,6 +31,7 @@ import {
   type RuntimeEngine,
 } from '../types/project';
 import type { DriveProjectFile, GoogleAuthSession } from '../utils/googleDriveSync';
+import { getFlutterBdmAvailability } from '../../sdk/conversion-rules';
 import {
   MEAL_NOTIFIER_TS,
   MEAL_NOTIFIER_UI_JSON,
@@ -989,6 +990,34 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const [coding, setCoding] = useState<CodingPreference>('blocks');
   const [name, setName] = useState('새 학급 앱');
+  const isElectronEnv = typeof window !== 'undefined' && Boolean(window.codockElectron);
+  const [evcCompilerConfigured, setEvcCompilerConfigured] = useState<boolean>(false);
+
+  useEffect(() => {
+    const getCaps = window.codockElectron?.export?.getCapabilities;
+    if (!getCaps) return;
+    let active = true;
+    void getCaps()
+      .then((caps) => {
+        if (active) setEvcCompilerConfigured(Boolean(caps?.evcCompilerConfigured));
+      })
+      .catch(() => {
+        if (active) setEvcCompilerConfigured(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const flutterBdmAvailability = useMemo(
+    () =>
+      getFlutterBdmAvailability({
+        projectKind: 'bodock-flutter',
+        isElectronEnv,
+        evcCompilerConfigured,
+      }),
+    [evcCompilerConfigured, isElectronEnv],
+  );
 
   const safeId =
     name
@@ -998,6 +1027,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       .replace(/^-|-$/g, '') || 'codock-app';
 
   const handleBranchPick = (card: BranchCardSpec) => {
+    if (card.id === 'flutter-bdm' && !flutterBdmAvailability.available) {
+      return;
+    }
     const resolved = resolveProjectBranch(card.runtimeEngine, card.distributionMode);
     onCreateProject({
       name: name.trim() || card.title,
@@ -1258,77 +1290,132 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14 }}>
-            {BRANCH_CARDS.map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                className="home-branch-card"
-                onClick={() => handleBranchPick(card)}
-                style={{
-                  background: card.bg,
-                  border: `2px solid ${card.border}`,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                  <div
-                    style={{
-                      width: 50,
-                      height: 50,
-                      borderRadius: 16,
-                      background: card.iconBg,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      boxShadow: '0 8px 18px rgba(15, 23, 42, 0.14)',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {card.icon}
-                  </div>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      padding: '4px 10px',
-                      borderRadius: 999,
-                      background: card.badgeBg,
-                      color: card.badgeColor,
-                      fontWeight: 800,
-                      letterSpacing: '0.02em',
-                    }}
-                  >
-                    {card.badge}
-                  </span>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: 18, fontWeight: 900, color: '#0F172A', lineHeight: 1.25 }}>
-                    {card.emoji} {card.title}
-                  </div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: card.badgeColor, marginTop: 3 }}>
-                    {card.subtitle}
-                  </div>
-                </div>
-
-                <div style={{ fontSize: 13, color: '#334155', lineHeight: 1.5 }}>
-                  {card.desc}
-                </div>
-
-                <div
+            {BRANCH_CARDS.map((card) => {
+              const isFlutterBdmDisabled = card.id === 'flutter-bdm' && !flutterBdmAvailability.available;
+              const disabledReason = isFlutterBdmDisabled ? flutterBdmAvailability.reason : undefined;
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  data-testid={`codock-home-branch-${card.id}`}
+                  className="home-branch-card"
+                  disabled={isFlutterBdmDisabled}
+                  aria-disabled={isFlutterBdmDisabled}
+                  title={disabledReason}
+                  onClick={() => handleBranchPick(card)}
                   style={{
-                    marginTop: 'auto',
-                    paddingTop: 6,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: 13,
-                    fontWeight: 800,
-                    color: card.badgeColor,
+                    background: isFlutterBdmDisabled ? '#F8FAFC' : card.bg,
+                    border: `2px solid ${isFlutterBdmDisabled ? '#CBD5E1' : card.border}`,
+                    opacity: isFlutterBdmDisabled ? 0.72 : 1,
+                    cursor: isFlutterBdmDisabled ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  {card.cta} <ArrowRight size={14} />
-                </div>
-              </button>
-            ))}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                    <div
+                      style={{
+                        width: 50,
+                        height: 50,
+                        borderRadius: 16,
+                        background: isFlutterBdmDisabled ? '#94A3B8' : card.iconBg,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        boxShadow: '0 8px 18px rgba(15, 23, 42, 0.14)',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {card.icon}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      {isFlutterBdmDisabled && flutterBdmAvailability.badgeLabel && (
+                        <span
+                          data-testid="codock-home-branch-flutter-bdm-badge"
+                          style={{
+                            fontSize: 11,
+                            padding: '4px 9px',
+                            borderRadius: 999,
+                            background: 'rgba(245, 158, 11, 0.16)',
+                            color: '#B45309',
+                            border: '1px solid rgba(245, 158, 11, 0.45)',
+                            fontWeight: 800,
+                          }}
+                        >
+                          {flutterBdmAvailability.badgeLabel}
+                        </span>
+                      )}
+                      <span
+                        style={{
+                          fontSize: 11,
+                          padding: '4px 10px',
+                          borderRadius: 999,
+                          background: isFlutterBdmDisabled ? '#E2E8F0' : card.badgeBg,
+                          color: isFlutterBdmDisabled ? '#475569' : card.badgeColor,
+                          fontWeight: 800,
+                          letterSpacing: '0.02em',
+                        }}
+                      >
+                        {card.badge}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 18, fontWeight: 900, color: '#0F172A', lineHeight: 1.25 }}>
+                      {card.emoji} {card.title}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: isFlutterBdmDisabled ? '#64748B' : card.badgeColor,
+                        marginTop: 3,
+                      }}
+                    >
+                      {card.subtitle}
+                    </div>
+                  </div>
+
+                  <div style={{ fontSize: 13, color: '#334155', lineHeight: 1.5 }}>
+                    {card.desc}
+                  </div>
+
+                  {disabledReason && (
+                    <div
+                      data-testid="codock-home-branch-flutter-bdm-notice"
+                      style={{
+                        fontSize: 11.5,
+                        color: '#B45309',
+                        background: 'rgba(254, 243, 199, 0.7)',
+                        border: '1px solid rgba(245, 158, 11, 0.35)',
+                        borderRadius: 10,
+                        padding: '6px 9px',
+                        lineHeight: 1.45,
+                        fontWeight: 600,
+                        textAlign: 'left',
+                      }}
+                    >
+                      ℹ {disabledReason}
+                    </div>
+                  )}
+
+                  <div
+                    style={{
+                      marginTop: 'auto',
+                      paddingTop: 6,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 13,
+                      fontWeight: 800,
+                      color: isFlutterBdmDisabled ? '#94A3B8' : card.badgeColor,
+                    }}
+                  >
+                    {isFlutterBdmDisabled ? '준비 중 (컴파일러 미설정)' : card.cta}
+                    {!isFlutterBdmDisabled && <ArrowRight size={14} />}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
 

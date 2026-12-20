@@ -104,6 +104,8 @@ UI 빌더(Craft.js) 또는 직접 작성한 HTML의 `id` (`compId`)를 기준으
 
 ## 4. BDM 2nd (Flutter `dart_eval`) 코딩 가이드
 
+> **참고 (준비 중)**: `.flutter.BDM` 패키징은 `module.evc` 컴파일러(`CODOCK_EVC_COMPILER`)가 필요하여 기본 환경에서는 **준비 중(비활성)**으로 표시됩니다. Bo-dock 모듈 배포는 `.web.BDM`을, Flutter 빌드는 독립 앱(`*-flutter-app.zip`)을 이용해 주세요.
+
 `bodock-flutter` 프로젝트에서는 타이핑 코딩 기본 언어가 **Dart (`main.dart`)**입니다.
 - `Widget buildApp(BuildContext context)` — 메인 앱 화면 진입점
 - `Widget buildWidget(Map<String, dynamic> params)` — 홈 위젯 진입점 (위젯 별도 설계 시 자동 생성, `manifest.hasWidget = true`)

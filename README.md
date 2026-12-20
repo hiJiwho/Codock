@@ -14,7 +14,7 @@
   - **Monaco Editor**: `codock.*` `.d.ts` 자동완성, BDM 2nd는 **Dart (`main.dart`)** 기본, Electron/BDM 3rd는 **TS (`app.ts`) + `index.html` / `styles.css` 직접 UI 편집** 지원
   - **1-클릭 스타터 템플릿**: 오늘의 급식 알리미(BDM 3rd), 학급 타이머 위젯(BDM 2nd), 로컬 파일 메모장(Electron)
 - **3-Target Export & Bo-dock Store PR**:
-  - `*.web.BDM` (`tier: third`, `widget.html` 자동 빌드), `*.flutter.BDM` (`tier: second`, `buildWidget()` 자동 생성), Electron 멀티 OS
+  - `*.web.BDM` (`tier: third`, `widget.html` 자동 빌드), `*.flutter.BDM` (`tier: second`, 현재 준비 중 — `CODOCK_EVC_COMPILER` 미설정 시 비활성), Electron 멀티 OS
   - `Bodock-store` Schema v3 & `store-pr-bot` 사전 검증(`auto-merge` / `needs-maintainer-review` / `rejected`) 및 PR 명령어 복사
 - **AI 2-모드**:
   - **MCP 서버(14종 도구) + Cloudflare Tunnel**: Bearer Token 인증 + `cloudflared` 1-클릭 터널
