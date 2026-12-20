@@ -14,7 +14,11 @@ import {
   validateForStorePr,
 } from '../../sdk/bdm-manifest';
 import { canExportTarget, CONVERSION_RULES_SUMMARY, getFlutterBdmAvailability } from '../../sdk/conversion-rules';
-import { buildBrowserWebBdmPackage } from '../../sdk/web-bdm-browser';
+import {
+  buildBrowserStorePrBundle,
+  buildBrowserWebBdmPackage,
+  buildStorePrCommand,
+} from '../../sdk/web-bdm-browser';
 import { getAssetUsageSummary, inlineAssetDataUris } from '../../sdk/asset-utils';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
 import { buildFlutterStandalonePubspecYaml, sanitizeDartPackageName } from '../../sdk/flutter-pubspec';
@@ -241,16 +245,45 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     };
   }, [project, isFlutterTarget]);
 
-  const copyStorePrCmd = () => {
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fallback to legacy textarea copy below
+      }
+    }
+    if (typeof document !== 'undefined') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        return document.execCommand('copy');
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+    return false;
+  };
+
+  const copyStorePrCmd = async () => {
     if (!isSignedIn && onRequireLogin) {
       onNotify('Bo-dock Store PR 제출은 Google 로그인 후 이용할 수 있습니다.');
       onRequireLogin();
       return;
     }
-    const ext = isFlutterTarget ? 'flutter.BDM' : 'web.BDM';
-    const cmd = `gh pr create --repo hiJiwho/Bodock-store --title "feat(store): add ${project.meta.id} (${project.meta.version})" --body "Submitted via Codock Studio (${ext})"`;
-    void navigator.clipboard.writeText(cmd);
-    onNotify('Bo-dock Store PR 생성 명령어를 클립보드에 복사했습니다.');
+    const cmd = buildStorePrCommand(project.meta, { isFlutterTarget });
+    const copied = await copyTextToClipboard(cmd);
+    if (copied) {
+      onNotify('Bo-dock Store PR 생성 명령어를 클립보드에 복사했습니다.');
+    } else {
+      onNotify(`클립보드 복사에 실패했습니다. 아래 명령어를 직접 복사하세요: ${cmd}`);
+    }
   };
 
   const togglePlatform = (p: ElectronPlatform) => {
@@ -281,15 +314,29 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onNotify(msg);
       return;
     }
-    if (!window.codockElectron) {
-      onNotify('Store PR 폴더 내보내기는 데스크톱 앱에서만 가능합니다.');
-      return;
-    }
     setBusy(true);
     try {
-      const res = await window.codockElectron.export.webBdm(project, undefined, { storePrFolder: true });
-      setResults([res]);
-      onNotify(res.message);
+      if (window.codockElectron) {
+        const res = await window.codockElectron.export.webBdm(project, undefined, { storePrFolder: true });
+        setResults([res]);
+        onNotify(res.message);
+      } else {
+        const bundle = await buildBrowserStorePrBundle(project);
+        if (!bundle.ok) {
+          setResults([{ ok: false, target: 'web-bdm', message: bundle.message }]);
+          onNotify(bundle.message);
+          return;
+        }
+        const blob = await bundle.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+        downloadBlob(blob, bundle.filename);
+        const msg = `${bundle.filename} 다운로드 완료 (${(blob.size / 1024).toFixed(1)} KB · ${bundle.bundleDir}/)`;
+        setResults([{ ok: true, target: 'web-bdm', message: msg, warnings: bundle.warnings }]);
+        onNotify(msg);
+      }
+    } catch (e) {
+      const msg = String(e);
+      setResults([{ ok: false, target: 'web-bdm', message: msg }]);
+      onNotify(msg);
     } finally {
       setBusy(false);
     }
@@ -840,18 +887,30 @@ jobs:
             </div>
             <button
               type="button"
+              data-testid="codock-export-store-pr-bundle-btn"
               className="btn btn-sm"
               disabled={!storeValidation.result.valid || busy || !webBdmCheck.allowed}
               onClick={runStorePrFolder}
-              title="store-pr/<id>/ 폴더로 내보내기"
+              title={
+                isElectronEnv
+                  ? 'store-pr/<id>/ 폴더로 내보내기'
+                  : 'third/<id>/manifest.json + index.html Store PR 번들 ZIP 다운로드'
+              }
             >
-              폴더 내보내기
+              {isElectronEnv ? (
+                '폴더 내보내기'
+              ) : (
+                <>
+                  <Download size={12} /> Store PR 번들 (.zip)
+                </>
+              )}
             </button>
             <button
               type="button"
+              data-testid="codock-export-store-pr-cmd-btn"
               className="btn btn-sm"
               disabled={!storeValidation.result.valid}
-              onClick={copyStorePrCmd}
+              onClick={() => void copyStorePrCmd()}
               title="hiJiwho/Bodock-store PR 생성 명령어 복사"
             >
               <Copy size={12} /> Store PR 명령어
