@@ -38,16 +38,48 @@ export interface TranspileInput {
   previewScenario?: PreviewScenarioId;
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function escapeDart(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\$/g, '\\$').replace(/\n/g, '\\n');
+  return s
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\$/g, '\\$')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
+}
+
+export function isValidCraftUiJson(uiJson?: string): boolean {
+  if (!uiJson || !uiJson.trim()) return false;
+  try {
+    const parsed = JSON.parse(uiJson);
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.ROOT && typeof parsed.ROOT === 'object');
+  } catch {
+    return false;
+  }
+}
+
+export function findDuplicateCompIds(uiJson?: string): string[] {
+  if (!isValidCraftUiJson(uiJson)) return [];
+  const parsed = JSON.parse(uiJson!) as CraftSerializedTree;
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const [nodeId, node] of Object.entries(parsed)) {
+    if (!node || typeof node !== 'object') continue;
+    const rawCompId = node.props?.compId;
+    const compId = typeof rawCompId === 'string' && rawCompId.trim() ? rawCompId.trim() : (nodeId === 'ROOT' ? '' : nodeId);
+    if (!compId) continue;
+    if (seen.has(compId)) duplicates.add(compId);
+    else seen.add(compId);
+  }
+  return Array.from(duplicates);
 }
 
 function getTypeName(node: CraftSerializedNode): string {
@@ -79,13 +111,16 @@ function formatBgImageCss(raw: unknown): string {
   return `background-image:url('${escapeHtml(s)}');background-size:cover;background-position:center;`;
 }
 
-export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string): string {
+export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visited = new Set<string>()): string {
+  if (visited.has(nodeId)) return '';
   const node = tree[nodeId];
   if (!node) return '';
+  const nextVisited = new Set(visited);
+  nextVisited.add(nodeId);
   const type = getTypeName(node);
   const p = node.props || {};
   const compId = escapeHtml(String(p.compId || nodeId));
-  const childrenHtml = (node.nodes || []).map((cid) => renderNodeToHtml(tree, cid)).join('\n');
+  const childrenHtml = (node.nodes || []).map((cid) => renderNodeToHtml(tree, cid, nextVisited)).join('\n');
 
   switch (type) {
     case 'PageContainer':
@@ -1071,15 +1106,23 @@ function wrapVisibilityDart(compId: string, expr: string, pad: string): string {
   return `${pad}Visibility(visible: _isVisible('${compId}'), child: ${expr})`;
 }
 
-export function renderNodeToDart(tree: CraftSerializedTree, nodeId: string, indent = 6): string {
+export function renderNodeToDart(
+  tree: CraftSerializedTree,
+  nodeId: string,
+  indent = 6,
+  visited = new Set<string>()
+): string {
   const pad = ' '.repeat(indent);
+  if (visited.has(nodeId)) return `${pad}const SizedBox.shrink()`;
   const node = tree[nodeId];
   if (!node) return `${pad}const SizedBox.shrink()`;
+  const nextVisited = new Set(visited);
+  nextVisited.add(nodeId);
   const type = getTypeName(node);
   const p = node.props || {};
   const compId = escapeDart(String(p.compId || nodeId));
   const childIds = node.nodes || [];
-  const childrenDart = childIds.map((cid) => renderNodeToDart(tree, cid, indent + 4)).join(',\n');
+  const childrenDart = childIds.map((cid) => renderNodeToDart(tree, cid, indent + 4, nextVisited)).join(',\n');
 
   switch (type) {
     case 'PageContainer':

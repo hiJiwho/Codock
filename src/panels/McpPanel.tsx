@@ -88,8 +88,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     <div className="dock-content">
       <div className="status-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
-            <span className={`status-dot ${status.running ? 'on' : 'off'}`} />
+          <div role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+            <span className={`status-dot ${status.running ? 'on' : 'off'}`} aria-hidden="true" />
             <span>MCP 서버 {status.running ? '실행 중' : '정지됨'}</span>
           </div>
           <button
@@ -123,13 +123,13 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         </label>
 
         {status.lastError && (
-          <div style={{ fontSize: 11.5, color: '#F59E0B', lineHeight: 1.4 }}>{status.lastError}</div>
+          <div role="alert" style={{ fontSize: 11.5, color: '#B45309', lineHeight: 1.4 }}>{status.lastError}</div>
         )}
       </div>
 
       <div className="status-card">
         <div className="panel-heading">연동 시 사용 가능한 MCP API (14종)</div>
-        <div style={{ fontSize: 11, color: '#CBD5E1', lineHeight: 1.55 }}>
+        <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
           <code>get_project_info</code> · <code>get_cloud_status</code> · <code>list_components</code> ·{' '}
           <code>read_ui_tree</code> · <code>update_ui_tree</code> · <code>read_widget_ui_tree</code> ·{' '}
           <code>update_widget_ui_tree</code> · <code>read_code</code>(ts/dart/html/css) · <code>write_code</code> ·{' '}
@@ -198,7 +198,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       )}
 
       <div className="panel-heading">MCP 실시간 로그</div>
-      <div className="terminal-output" style={{ minHeight: 140 }}>
+      <div className="terminal-output" role="log" aria-live="polite" aria-relevant="additions" aria-label="MCP 실시간 로그" style={{ minHeight: 140 }}>
         {logs.map((line, idx) => (
           <div key={idx} className="term-system">
             {line}

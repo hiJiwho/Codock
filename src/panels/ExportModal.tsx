@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useModalA11y } from '../utils/useModalA11y';
 import JSZip from 'jszip';
 import {
   buildLiveFlutterDartPreview,
@@ -640,12 +641,23 @@ jobs:
     }
   };
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalA11y(dialogRef, onClose);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="export-modal-title"
+        className="modal-card"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <h2 style={{ fontSize: 16, fontWeight: 800 }}>Codock 5-Target Export</h2>
+            <h2 id="export-modal-title" style={{ fontSize: 16, fontWeight: 800 }}>Codock 5-Target Export</h2>
             <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
               Craft.js + TypeScript 프로젝트에서 Bo-dock 모듈 및 멀티 OS 앱을 즉시 빌드합니다.
             </p>
@@ -979,18 +991,18 @@ jobs:
             </div>
           ))}
           {storeValidation.result.warnings.map((w, idx) => (
-            <div key={idx} style={{ fontSize: 11.5, color: '#D97706', marginTop: 4 }}>
+            <div key={idx} style={{ fontSize: 11.5, color: '#B45309', marginTop: 4 }}>
               ⚠ {w}
             </div>
           ))}
         </div>
 
         {results.length > 0 && (
-          <div className="mono-box" style={{ maxHeight: 170, overflowY: 'auto' }}>
+          <div className="mono-box" role="status" aria-live="polite" aria-atomic="true" style={{ maxHeight: 170, overflowY: 'auto' }}>
             {results.map((r, i) => (
               <div key={i} style={{ marginBottom: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ color: r.ok ? '#059669' : '#DC2626', fontWeight: 700 }}>
+                  <span style={{ color: r.ok ? '#047857' : '#DC2626', fontWeight: 700 }}>
                     {r.ok ? '✓' : '✕'} {r.message}
                   </span>
                   {r.outputPath && window.codockElectron && (
@@ -1007,7 +1019,7 @@ jobs:
                 </div>
                 {r.outputPath && <div style={{ color: '#475569' }}>경로: {r.outputPath}</div>}
                 {r.warnings?.map((w, j) => (
-                  <div key={j} style={{ color: '#D97706' }}>
+                  <div key={j} style={{ color: '#B45309' }}>
                     ⚠ {w}
                   </div>
                 ))}

@@ -341,6 +341,14 @@ class _ClassTimerModuleState extends State<ClassTimerModule> {
     setState(() {});
   }
 
+  void _reset() {
+    _timer?.cancel();
+    setState(() {
+      _timer = null;
+      _remainingSec = 300;
+    });
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -354,14 +362,27 @@ class _ClassTimerModuleState extends State<ClassTimerModule> {
       children: [
         Text(_formatted, style: const TextStyle(fontSize: 36, fontWeight: FontWeight.bold)),
         const SizedBox(height: 12),
-        ElevatedButton(
-          onPressed: _toggle,
-          child: Text(_timer == null ? '시작' : '일시정지'),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            ElevatedButton(
+              onPressed: _toggle,
+              child: Text(_timer == null ? '시작' : '일시정지'),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              onPressed: _reset,
+              child: const Text('초기화'),
+            ),
+          ],
         ),
       ],
     );
   }
 }
+
+Widget buildRoot() => const ClassTimerModule();
+Widget buildWidget() => const ClassTimerModule();
 `;
 
 const LOCAL_MEMO_UI_JSON = JSON.stringify({
@@ -594,7 +615,7 @@ const MONTHLY_MEAL_WIDGET_JSON = JSON.stringify({
   node_mm_wtext: {
     type: { resolvedName: 'CodockText' },
     isCanvas: false,
-    props: { compId: 'txt_mm_result', text: '식단 불러오는 중...', fontSize: 13, bold: false, color: '#E2E8F0', align: 'left' },
+    props: { compId: 'widget_mm_result', text: '식단 불러오는 중...', fontSize: 13, bold: false, color: '#E2E8F0', align: 'left' },
     displayName: 'CodockText',
     parent: 'node_mm_wcard',
     nodes: [],
@@ -617,13 +638,21 @@ function formatYmd(offsetDays = 0): string {
   return \`\${y}\${m}\${day}\`;
 }
 
-function parseAllergySummary(dishes: string[]): string {
+function parseAllergySummary(dishes: string[], extraAllergies?: string[]): string {
   const found = new Set<string>();
+  for (const item of extraAllergies ?? []) {
+    const num = Number(String(item).replace(/[^\\d]/g, ''));
+    if (ALLERGY_19[num]) found.add(\`\${num}.\${ALLERGY_19[num]}\`);
+  }
   for (const dish of dishes) {
-    const matches = dish.match(/\\d+/g) || [];
-    for (const numStr of matches) {
-      const n = Number(numStr);
-      if (ALLERGY_19[n]) found.add(\`\${n}.\${ALLERGY_19[n]}\`);
+    const parenMatches = dish.match(/\\(([\\d.\\s,]+)\\)/g) || [];
+    const trailingMatches = dish.match(/(?:^|\\s)(?:\\d+\\.){1,}\\d*/g) || [];
+    for (const token of [...parenMatches, ...trailingMatches]) {
+      const nums = token.match(/\\d+/g) || [];
+      for (const numStr of nums) {
+        const n = Number(numStr);
+        if (ALLERGY_19[n]) found.add(\`\${n}.\${ALLERGY_19[n]}\`);
+      }
     }
   }
   return found.size > 0 ? Array.from(found).join(', ') : '표시된 알레르기 없음';
@@ -631,21 +660,23 @@ function parseAllergySummary(dishes: string[]): string {
 
 async function loadMealsWithAllergy(): Promise<void> {
   codock.ui.setText('txt_mm_result', 'NEIS 급식 정보를 불러오는 중...');
+  codock.ui.setText('widget_mm_result', '식단 불러오는 중...');
   try {
     const today = await codock.neis.getMeal({ offsetDays: 0, ymd: formatYmd(0) });
     const dishes = today?.dishes ?? [];
     if (dishes.length === 0) {
       codock.ui.setText('txt_mm_result', '오늘 등록된 급식 정보가 없습니다.');
+      codock.ui.setText('widget_mm_result', '오늘 등록된 급식이 없습니다.');
       return;
     }
-    const allergyLine = parseAllergySummary(dishes);
-    codock.ui.setText(
-      'txt_mm_result',
-      \`[오늘 급식]\\n\${dishes.join(' · ')}\\n\\n[포함 알레르기]\\n\${allergyLine}\`
-    );
+    const allergyLine = parseAllergySummary(dishes, today?.allergies);
+    const fullText = \`[오늘 급식]\\n\${dishes.join(' · ')}\\n\\n[포함 알레르기]\\n\${allergyLine}\`;
+    codock.ui.setText('txt_mm_result', fullText);
+    codock.ui.setText('widget_mm_result', \`\${dishes.slice(0, 3).join(' · ')}\\n알레르기: \${allergyLine}\`);
     codock.toast('급식 및 알레르기 19종 분석 완료', 'info');
   } catch (err) {
     codock.ui.setText('txt_mm_result', '조회 실패: ' + String(err));
+    codock.ui.setText('widget_mm_result', '급식 조회 실패');
   }
 }
 
@@ -686,7 +717,7 @@ const CLASS_NOTICE_UI_JSON = JSON.stringify({
   node_cn_input: {
     type: { resolvedName: 'CodockInput' },
     isCanvas: false,
-    props: { compId: 'input_notice_msg', placeholder: '교실 칠판에 띄울 공지나 알림을 입력하세요...', value: '' },
+    props: { compId: 'input_notice_msg', placeholder: '교실 칠판에 띄울 공지나 알림을 입력하세요...', inputType: 'text', defaultValue: '' },
     displayName: 'InputNode',
     parent: 'node_cn_card',
     nodes: [],
@@ -742,7 +773,7 @@ const CLASS_NOTICE_WIDGET_JSON = JSON.stringify({
   node_cn_wtext: {
     type: { resolvedName: 'CodockText' },
     isCanvas: false,
-    props: { compId: 'txt_notice_banner', text: '등록된 공지가 없습니다.', fontSize: 14, bold: true, color: '#38BDF8', align: 'left' },
+    props: { compId: 'widget_notice_banner', text: '등록된 공지가 없습니다.', fontSize: 14, bold: true, color: '#38BDF8', align: 'left' },
     displayName: 'CodockText',
     parent: 'node_cn_wcard',
     nodes: [],
@@ -753,10 +784,19 @@ const CLASS_NOTICE_WIDGET_JSON = JSON.stringify({
 const CLASS_NOTICE_TS = `// Boardest 스타일 교실 알림 & 급식 호출 보드 (Bo-dock Web 모듈 + 홈 위젯)
 const STORAGE_KEY = 'boardest_class_notice_v1';
 
+function renderNotice(text: string): void {
+  codock.ui.setText('txt_notice_banner', text);
+  codock.ui.setText('widget_notice_banner', text);
+}
+
 async function restoreNotice(): Promise<void> {
-  const saved = await codock.storage.get(STORAGE_KEY);
-  if (saved) {
-    codock.ui.setText('txt_notice_banner', String(saved));
+  try {
+    const saved = await codock.storage.get(STORAGE_KEY);
+    if (saved) {
+      renderNotice(String(saved));
+    }
+  } catch {
+    // ignore storage restore errors
   }
 }
 
@@ -768,14 +808,14 @@ codock.ui.onClick('btn_post_notice', async () => {
   }
   const stamped = \`[공지] \${msg}\`;
   await codock.storage.set(STORAGE_KEY, stamped);
-  codock.ui.setText('txt_notice_banner', stamped);
+  renderNotice(stamped);
   codock.toast('학급 공지가 게시되었습니다.', 'info');
 });
 
 codock.ui.onClick('btn_meal_call', async () => {
   const callText = '🍱 급식 시간입니다! 손을 씻고 질서 있게 이동해 주세요.';
   await codock.storage.set(STORAGE_KEY, callText);
-  codock.ui.setText('txt_notice_banner', callText);
+  renderNotice(callText);
   codock.toast('급식 호출 알림을 발송했습니다!', 'info');
 });
 
@@ -839,7 +879,7 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
       defaultSpanY: 2,
     },
     uiJson: LOCAL_MEMO_UI_JSON,
-    widgetUiJson: MEAL_NOTIFIER_WIDGET_JSON,
+    widgetUiJson: '',
     tsCode: LOCAL_MEMO_TS,
     dartCode: '',
     npmDependencies: { dayjs: '^1.11.0' },
@@ -1276,8 +1316,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           }}
         >
           <div className="field-group">
-            <span className="panel-heading">✏️ 프로젝트 이름</span>
+            <label htmlFor="codock-project-name" className="panel-heading">✏️ 프로젝트 이름</label>
             <input
+              id="codock-project-name"
               type="text"
               className="field-input"
               style={{
@@ -1298,26 +1339,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <div className="field-group">
             <span className="panel-heading">🎮 코딩 방법 (언제든 바꿀 수 있어요)</span>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
+            <div role="group" aria-label="코딩 방법 선택" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
               <button
                 type="button"
                 className={`btn ${coding === 'blocks' ? 'btn-primary' : ''}`}
                 style={{ padding: '9px 12px' }}
                 onClick={() => setCoding('blocks')}
+                aria-pressed={coding === 'blocks'}
                 title="블록 코딩 방식으로 시작"
                 aria-label="블록 코딩 방식으로 시작"
               >
-                <Blocks size={15} /> 블록 코딩
+                <Blocks size={15} aria-hidden="true" /> 블록 코딩
               </button>
               <button
                 type="button"
                 className={`btn ${coding === 'typescript' ? 'btn-primary' : ''}`}
                 style={{ padding: '9px 12px' }}
                 onClick={() => setCoding('typescript')}
+                aria-pressed={coding === 'typescript'}
                 title="TypeScript 코드 방식으로 시작"
                 aria-label="TypeScript 코드 방식으로 시작"
               >
-                <Code2 size={15} /> TypeScript 코드
+                <Code2 size={15} aria-hidden="true" /> TypeScript 코드
               </button>
             </div>
           </div>

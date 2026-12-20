@@ -48,7 +48,8 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
   }, []);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    endRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
   }, [lines]);
 
   const launch = async (command: string, args: string[] = []) => {
@@ -118,7 +119,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
           </button>
         </div>
 
-        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+        <div role="status" aria-live="polite" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           상태: antigravity({tools.antigravity ? '준비됨' : '미설치'}) · cloudflared(
           {tools.cloudflared ? '내장/준비됨' : '미감지'})
         </div>
@@ -130,6 +131,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
           <Sparkles size={12} color="#22D3EE" />
         </div>
         <textarea
+          aria-label="Antigravity 프롬프트"
           className="field-input"
           rows={2}
           placeholder="예: codock.project.json에 급식 조회 버튼과 로직을 추가해줘"
@@ -147,7 +149,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
         </button>
       </div>
 
-      <div className="terminal-output">
+      <div className="terminal-output" role="log" aria-live="polite" aria-relevant="additions" aria-label="Antigravity CLI 출력">
         {lines.map((l, idx) => (
           <span key={idx} className={`term-${l.stream}`}>
             {l.data}
@@ -159,6 +161,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       <form className="terminal-input-row" onSubmit={sendLine}>
         <input
           type="text"
+          aria-label="터미널 명령 입력"
           className="field-input"
           placeholder={sessionId ? '실행 중인 CLI에 입력...' : '먼저 위에서 Antigravity CLI 또는 Shell을 실행하세요'}
           value={stdinInput}

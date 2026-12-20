@@ -1078,7 +1078,7 @@ textarea:focus-visible,
 
 .term-stdout { color: #0F172A; }
 .term-stderr { color: #DC2626; }
-.term-system { color: #0284C7; }
+.term-system { color: #0369A1; }
 
 .terminal-input-row {
   display: flex;
@@ -2477,5 +2477,17 @@ textarea:focus-visible,
   .code-tabs {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* ── Accessibility: Reduced Motion ─────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

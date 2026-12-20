@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { useModalA11y } from '../utils/useModalA11y';
 import { ArrowLeft, ArrowRight, Blocks, CheckCircle2, Layout, Play, Sparkles, X } from 'lucide-react';
 
 export const ONBOARDING_STORAGE_KEY = 'codock_onboarding_completed';
@@ -45,7 +46,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepSpec[] = [
     description:
       '상단의 실행(▶) 버튼으로 새 창에서 앱을 바로 테스트하고, Export 버튼으로 Bo-dock 모듈(.web.BDM)이나 배포 번들을 생성하세요.',
     tip: '브라우저에서는 작업 내용이 자동으로 로컬 저장되며, 원할 때 Google Drive로 백업할 수 있습니다.',
-    accent: '#059669',
+    accent: '#047857',
     badgeBg: '#D1FAE5',
   },
 ];
@@ -100,6 +101,9 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
     onSkip();
   };
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalA11y(dialogRef, handleSkip);
+
   const renderIcon = (id: OnboardingStepSpec['id']) => {
     if (id === 'canvas') return <Layout size={26} color="#FFFFFF" />;
     if (id === 'blocks') return <Blocks size={26} color="#FFFFFF" />;
@@ -113,9 +117,12 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Codock 첫 실행 3단계 가이드"
+      aria-labelledby="onboarding-dialog-title"
       style={{ zIndex: 1300 }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal-card"
         style={{
           maxWidth: 520,
@@ -253,7 +260,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
               <div style={{ fontSize: 11.5, fontWeight: 800, color: current.accent }}>
                 {current.subtitle}
               </div>
-              <h2 style={{ fontSize: 19, fontWeight: 900, margin: '2px 0 0', color: '#0F172A' }}>
+              <h2 id="onboarding-dialog-title" style={{ fontSize: 19, fontWeight: 900, margin: '2px 0 0', color: '#0F172A' }}>
                 {current.title}
               </h2>
             </div>

@@ -237,3 +237,85 @@ describe('CDX-10: Minimal Accessibility (aria-label / title & :focus-visible rin
     assert.match(figmaCss, /\.fb-panel-tab:focus-visible/);
   });
 });
+
+describe('Track H-2: Modal Focus Trap, Landmarks, Live Regions, Contrast & Reduced Motion', () => {
+  it('provides reusable useModalA11y hook with Escape close, Tab focus trap, and focus restoration', () => {
+    const hookSrc = fs.readFileSync(path.join(ROOT, 'src/utils/useModalA11y.ts'), 'utf8');
+    assert.match(hookSrc, /export function useModalA11y/);
+    assert.match(hookSrc, /e\.key === 'Escape'/);
+    assert.match(hookSrc, /e\.key !== 'Tab'/);
+    assert.match(hookSrc, /e\.shiftKey/);
+    assert.match(hookSrc, /prevFocus/);
+    assert.match(hookSrc, /prevFocus\.focus\(\)/);
+  });
+
+  it('applies dialog semantics (role="dialog", aria-modal="true", aria-labelledby) and useModalA11y to all modals', () => {
+    const modals = [
+      { file: 'src/panels/ExportModal.tsx', labelId: 'export-modal-title' },
+      { file: 'src/panels/ProjectSettingsModal.tsx', labelId: 'project-settings-title' },
+      { file: 'src/panels/OnboardingOverlay.tsx', labelId: 'onboarding-dialog-title' },
+    ];
+    for (const { file, labelId } of modals) {
+      const content = fs.readFileSync(path.join(ROOT, file), 'utf8');
+      assert.ok(content.includes('useModalA11y'), `${file} must wire useModalA11y`);
+      assert.ok(content.includes('role="dialog"'), `${file} must have role="dialog"`);
+      assert.ok(content.includes('aria-modal="true"'), `${file} must have aria-modal="true"`);
+      assert.ok(content.includes(`aria-labelledby="${labelId}"`), `${file} must have aria-labelledby="${labelId}"`);
+      assert.ok(content.includes(`id="${labelId}"`), `${file} must define id="${labelId}" on heading`);
+      assert.ok(content.includes('tabIndex={-1}'), `${file} must allow programmatic focus on dialog container`);
+    }
+  });
+
+  it('links form labels (htmlFor/id), validation alerts, and toggle group states in HomeScreen and ProjectSettingsModal', () => {
+    const homeSrc = fs.readFileSync(path.join(ROOT, 'src/panels/HomeScreen.tsx'), 'utf8');
+    assert.ok(homeSrc.includes('htmlFor="codock-project-name"'), 'HomeScreen project name label must use htmlFor');
+    assert.ok(homeSrc.includes('id="codock-project-name"'), 'HomeScreen project name input must have matching id');
+    assert.ok(homeSrc.includes('role="group"'), 'HomeScreen coding mode toggle must use role="group"');
+    assert.ok(homeSrc.includes('aria-pressed='), 'HomeScreen coding mode toggle buttons must expose aria-pressed');
+
+    const settingsSrc = fs.readFileSync(path.join(ROOT, 'src/panels/ProjectSettingsModal.tsx'), 'utf8');
+    for (const fieldId of [
+      'settings-module-id',
+      'settings-module-version',
+      'settings-module-name',
+      'settings-module-author',
+      'settings-project-kind',
+      'settings-module-desc',
+      'settings-module-category',
+    ]) {
+      assert.ok(settingsSrc.includes(`htmlFor="${fieldId}"`), `ProjectSettingsModal missing htmlFor="${fieldId}"`);
+      assert.ok(settingsSrc.includes(`id="${fieldId}"`), `ProjectSettingsModal missing id="${fieldId}"`);
+    }
+    assert.ok(settingsSrc.includes('aria-invalid='), 'ProjectSettingsModal version field must expose aria-invalid');
+    assert.ok(settingsSrc.includes('role="alert"'), 'ProjectSettingsModal error banner must use role="alert"');
+  });
+
+  it('exposes aria-live status/log/alert regions and pressed states across ExportModal, AntigravityPanel, McpPanel, and PreviewPane', () => {
+    const exportSrc = fs.readFileSync(path.join(ROOT, 'src/panels/ExportModal.tsx'), 'utf8');
+    assert.ok(exportSrc.includes('role="status"'), 'ExportModal result banner must use role="status"');
+    assert.ok(exportSrc.includes('aria-live="polite"'), 'ExportModal result banner must use aria-live="polite"');
+
+    const agSrc = fs.readFileSync(path.join(ROOT, 'src/panels/AntigravityPanel.tsx'), 'utf8');
+    assert.ok(agSrc.includes('role="log"'), 'AntigravityPanel log container must use role="log"');
+    assert.ok(agSrc.includes('aria-live="polite"'), 'AntigravityPanel must expose aria-live="polite"');
+    assert.ok(agSrc.includes('prefers-reduced-motion'), 'AntigravityPanel scrollIntoView must respect prefers-reduced-motion');
+
+    const mcpSrc = fs.readFileSync(path.join(ROOT, 'src/panels/McpPanel.tsx'), 'utf8');
+    assert.ok(mcpSrc.includes('role="status"'), 'McpPanel status must use role="status"');
+    assert.ok(mcpSrc.includes('role="alert"'), 'McpPanel error banner must use role="alert"');
+    assert.ok(mcpSrc.includes('role="log"'), 'McpPanel log container must use role="log"');
+    assert.ok(!mcpSrc.includes('#CBD5E1'), 'McpPanel should not use low-contrast #CBD5E1 text on light surface');
+
+    const previewSrc = fs.readFileSync(path.join(ROOT, 'src/panels/PreviewPane.tsx'), 'utf8');
+    assert.ok(previewSrc.includes('role="status"'), 'PreviewPane status badge must use role="status"');
+    assert.ok(previewSrc.includes('role="log"'), 'PreviewPane log list must use role="log"');
+    assert.ok(previewSrc.includes('aria-pressed={paused}'), 'PreviewPane pause button must expose aria-pressed');
+    assert.ok(previewSrc.includes('aria-pressed={logFilter === f.id}'), 'PreviewPane filter buttons must expose aria-pressed');
+  });
+
+  it('enforces WCAG AA contrast fixes and prefers-reduced-motion media query in studio.css', () => {
+    const studioCss = fs.readFileSync(path.join(ROOT, 'src/styles/studio.css'), 'utf8');
+    assert.ok(studioCss.includes('.term-system { color: #0369A1; }'), '.term-system must use AA-compliant #0369A1');
+    assert.match(studioCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  });
+});
