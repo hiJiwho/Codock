@@ -73,7 +73,7 @@ export async function exportFlutterBdm(
       ok: false,
       target: 'flutter-bdm',
       message:
-        'BDM 필수 파일(module.evc) 누락: CODOCK_EVC_COMPILER 환경변수가 설정되지 않아 .flutter.BDM을 빌드할 수 없습니다.',
+        '.flutter.BDM 내보내기 준비 중(컴파일러 미설정): BDM 필수 파일(module.evc) 생성에 필요한 CODOCK_EVC_COMPILER 환경변수가 설정되지 않았습니다. Flutter 독립 앱(*-flutter-app.zip) 또는 .web.BDM을 이용해 주세요.',
     };
   }
 

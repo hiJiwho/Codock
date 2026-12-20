@@ -136,3 +136,62 @@ export function canConvertProjectKind(
     reason: FLUTTER_TO_WEB_BLOCKED_REASON,
   };
 }
+
+export type FlutterBdmAvailabilityStatus =
+  | 'ready'
+  | 'blocked-kind'
+  | 'coming-soon-web'
+  | 'coming-soon-compiler';
+
+export interface FlutterBdmAvailability {
+  available: boolean;
+  status: FlutterBdmAvailabilityStatus;
+  badgeLabel?: string;
+  reason?: string;
+}
+
+export const FLUTTER_BDM_WEB_UNAVAILABLE_REASON =
+  '준비 중 · 웹에서는 .web.BDM만 생성 가능합니다. .flutter.BDM 빌드는 module.evc 컴파일러(CODOCK_EVC_COMPILER)가 필요해 Codock 데스크톱 앱에서 컴파일러 설정 후 이용할 수 있습니다.';
+
+export const FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON =
+  '.flutter.BDM 내보내기 준비 중(컴파일러 미설정) — module.evc 빌드에 CODOCK_EVC_COMPILER 환경변수가 필요합니다. Flutter 독립 앱(*-flutter-app.zip) 또는 .web.BDM을 이용해 주세요.';
+
+/**
+ * Evaluates whether `.flutter.BDM` (tier: second) build/export is currently available.
+ * Shared across desktop/web UI (HomeScreen, ExportModal) so disabled state, "준비 중" badge,
+ * tooltip, and reason stay consistent everywhere.
+ */
+export function getFlutterBdmAvailability(options: {
+  projectKind?: ConversionProjectKind;
+  isElectronEnv: boolean;
+  evcCompilerConfigured: boolean;
+}): FlutterBdmAvailability {
+  const kindCheck = canExportTarget(options.projectKind, 'flutter-bdm');
+  if (!kindCheck.allowed) {
+    return {
+      available: false,
+      status: 'blocked-kind',
+      reason: kindCheck.reason ?? WEB_TO_FLUTTER_BLOCKED_REASON,
+    };
+  }
+  if (!options.isElectronEnv) {
+    return {
+      available: false,
+      status: 'coming-soon-web',
+      badgeLabel: '준비 중',
+      reason: FLUTTER_BDM_WEB_UNAVAILABLE_REASON,
+    };
+  }
+  if (!options.evcCompilerConfigured) {
+    return {
+      available: false,
+      status: 'coming-soon-compiler',
+      badgeLabel: '준비 중',
+      reason: FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
+    };
+  }
+  return {
+    available: true,
+    status: 'ready',
+  };
+}
