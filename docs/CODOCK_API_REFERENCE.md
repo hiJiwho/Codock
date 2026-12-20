@@ -68,6 +68,7 @@ UI 빌더(Craft.js) 또는 직접 작성한 HTML의 `id` (`compId`)를 기준으
   - `await codock.school.getProfile(): Promise<SchoolProfile>` (`schoolId`, `schoolName`, `grade`, `classNo`, `mode`)
 - **NEIS 급식 · 학사일정** (`permission: "neis"`):
   - `await codock.neis.getMeal({ offsetDays?: number, ymd?: string }): Promise<MealResult>`
+    - 라이브 Bo-dock SDK v2.0.0 시그니처(단일 진실원): `{ offsetDays: 0 }` (오늘 기준 오프셋) 또는 `{ ymd: 'YYYYMMDD' }` 사용 (`{ schoolName, date }` 레거시 시그니처 사용 금지)
   - `await codock.neis.getTodayMeals(): Promise<string[]>`
   - `await codock.neis.getMonthMeals({ year?: number, month?: number }): Promise<MonthMealsResult>`
   - `await codock.neis.getSchedule({ year?: number, month?: number }): Promise<ScheduleResult>`
