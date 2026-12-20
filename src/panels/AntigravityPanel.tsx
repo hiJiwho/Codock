@@ -98,7 +98,12 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
         <div className="panel-heading">
           <span>임베드 Antigravity CLI</span>
           {sessionId && (
-            <button type="button" className="btn btn-danger btn-sm" onClick={stopSession}>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={stopSession}
+              aria-label="터미널 세션 종료"
+            >
               <Square size={11} /> 종료
             </button>
           )}
@@ -160,7 +165,13 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
           disabled={!sessionId}
           onChange={(e) => setStdinInput(e.target.value)}
         />
-        <button type="submit" className="btn btn-primary btn-sm" disabled={!sessionId}>
+        <button
+          type="submit"
+          className="btn btn-primary btn-sm"
+          disabled={!sessionId}
+          title="명령 전송"
+          aria-label="명령 전송"
+        >
           <Send size={13} />
         </button>
       </form>

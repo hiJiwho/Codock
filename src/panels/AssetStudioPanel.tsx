@@ -364,6 +364,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                       className={`asset-audio-thumb ${isPlaying ? 'playing' : ''}`}
                       onClick={() => togglePlayAudio(preset)}
                       title={isPlaying ? '정지' : '효과음 미리듣기'}
+                      aria-label={isPlaying ? `${preset.name} 정지` : `${preset.name} 효과음 미리듣기`}
                     >
                       {isPlaying ? <Square size={12} /> : <Play size={12} />}
                     </button>
@@ -388,6 +389,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                     onClick={() => handleAddPreset(preset)}
                     disabled={added}
                     title={added ? '프로젝트에 추가됨' : '프로젝트에 추가'}
+                    aria-label={added ? `${preset.name} 프로젝트에 추가됨` : `${preset.name} 프로젝트에 추가`}
                   >
                     {added ? <Check size={11} /> : <Plus size={11} />}
                   </button>
@@ -436,6 +438,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                       data-testid={`codock-asset-play-${asset.id}`}
                       onClick={() => togglePlayAudio(asset)}
                       title={isPlaying ? '정지' : '효과음 미리듣기'}
+                      aria-label={isPlaying ? `${asset.name} 정지` : `${asset.name} 효과음 미리듣기`}
                     >
                       {isPlaying ? <Square size={14} /> : <Play size={14} />}
                     </button>
@@ -456,6 +459,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                       className="fb-icon-btn"
                       onClick={() => handleCopyId(asset.id)}
                       title="asset:ID 참조 복사"
+                      aria-label={`${asset.name} 참조 ID 복사`}
                     >
                       {copiedId === asset.id ? <Check size={11} /> : <Copy size={11} />}
                     </button>
@@ -464,6 +468,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                       className="fb-icon-btn danger"
                       onClick={() => handleDeleteAsset(asset.id)}
                       title="에셋 삭제"
+                      aria-label={`${asset.name} 에셋 삭제`}
                     >
                       <Trash2 size={11} />
                     </button>

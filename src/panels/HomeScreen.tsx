@@ -1109,6 +1109,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   disabled={driveBusy}
                   onClick={onRefreshDrive}
                   title="Google Drive 프로젝트 새로고침"
+                  aria-label="Google Drive 프로젝트 새로고침"
                 >
                   <RefreshCw size={13} /> {driveBusy ? '동기화 중...' : 'Drive 새로고침'}
                 </button>
@@ -1117,6 +1118,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className="btn btn-sm"
                   onClick={onGoogleLogout}
                   title="Google 계정 로그아웃"
+                  aria-label="Google 계정 로그아웃"
                 >
                   <LogOut size={13} /> 로그아웃
                 </button>
@@ -1126,6 +1128,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 type="button"
                 className="btn"
                 onClick={onGoogleLogin}
+                title="Google Drive 로그인"
+                aria-label="Google Drive 로그인"
                 style={{
                   background: '#EFF6FF',
                   color: '#1D4ED8',
@@ -1140,6 +1144,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               type="button"
               className="btn"
               onClick={onOpenFolder}
+              title="기존 로컬 프로젝트 폴더 열기"
+              aria-label="기존 폴더 열기"
               style={{ background: '#F8FAFC', color: '#0F172A', border: '1px solid #CBD5E1' }}
             >
               <FolderOpen size={15} /> 기존 폴더 열기
@@ -1203,6 +1209,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className="btn btn-primary"
                 style={{ padding: '10px 16px', fontWeight: 800 }}
                 onClick={onResumeDraft}
+                aria-label={`이어서 작업하기 — ${localDraft.name || '새 프로젝트'}`}
               >
                 이어서 작업하기 — {localDraft.name || '새 프로젝트'} <ArrowRight size={14} />
               </button>
@@ -1211,6 +1218,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   type="button"
                   data-testid="codock-discard-draft-btn"
                   className="btn"
+                  aria-label="저장된 작업 지우고 새로 시작"
                   style={{
                     padding: '10px 14px',
                     background: '#FFFFFF',
@@ -1268,6 +1276,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className={`btn ${coding === 'blocks' ? 'btn-primary' : ''}`}
                 style={{ padding: '9px 12px' }}
                 onClick={() => setCoding('blocks')}
+                title="블록 코딩 방식으로 시작"
+                aria-label="블록 코딩 방식으로 시작"
               >
                 <Blocks size={15} /> 블록 코딩
               </button>
@@ -1276,6 +1286,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className={`btn ${coding === 'typescript' ? 'btn-primary' : ''}`}
                 style={{ padding: '9px 12px' }}
                 onClick={() => setCoding('typescript')}
+                title="TypeScript 코드 방식으로 시작"
+                aria-label="TypeScript 코드 방식으로 시작"
               >
                 <Code2 size={15} /> TypeScript 코드
               </button>
@@ -1301,6 +1313,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className="home-branch-card"
                   disabled={isFlutterBdmDisabled}
                   aria-disabled={isFlutterBdmDisabled}
+                  aria-label={isFlutterBdmDisabled ? `${card.title} (준비 중)` : `${card.title} 시작하기`}
                   title={disabledReason}
                   onClick={() => handleBranchPick(card)}
                   style={{
@@ -1451,6 +1464,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     className="home-template-card"
                     style={{ background: '#FFFFFF', borderColor: '#BAE6FD' }}
                     onClick={() => onOpenDriveProject(file)}
+                    aria-label={`Drive 프로젝트 열기: ${file.name.replace(/\.codock\.json$/i, '')}`}
                   >
                     <div style={{ fontSize: 13.5, fontWeight: 800, color: '#0F172A' }}>
                       ☁️ {file.name.replace(/\.codock\.json$/i, '')}
@@ -1477,6 +1491,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 type="button"
                 className="home-template-card"
                 onClick={() => onSelectTemplate(tpl)}
+                aria-label={`템플릿으로 시작: ${tpl.name}`}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   {tpl.icon}

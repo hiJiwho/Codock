@@ -97,6 +97,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
             className={`btn btn-sm ${status.running ? 'btn-danger' : 'btn-primary'}`}
             disabled={busy}
             onClick={toggleServer}
+            aria-label={status.running ? 'MCP 서버 중지' : 'MCP 서버 시작'}
           >
             {status.running ? (
               <>
@@ -150,6 +151,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                 type="button"
                 className="btn btn-sm"
                 onClick={() => copyText(activeEndpoint, 'MCP URL')}
+                title="MCP URL 복사"
+                aria-label="MCP URL 복사"
               >
                 <Copy size={12} />
               </button>
@@ -166,6 +169,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                 type="button"
                 className="btn btn-sm"
                 onClick={() => copyText(status.token || '', 'Bearer Token')}
+                title="Bearer Token 복사"
+                aria-label="Bearer Token 복사"
               >
                 <Copy size={12} />
               </button>
@@ -179,6 +184,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                 type="button"
                 className="btn btn-sm"
                 onClick={() => copyText(clientConfigSnippet, 'MCP 설정 JSON')}
+                title="MCP 설정 JSON 복사"
+                aria-label="MCP 설정 JSON 복사"
               >
                 <Copy size={11} /> 복사
               </button>

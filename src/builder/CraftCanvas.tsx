@@ -345,6 +345,7 @@ const StageToolbar: React.FC<{
           disabled={!canUndo}
           onClick={() => actions.history.undo()}
           title="실행 취소 (Undo)"
+          aria-label="실행 취소 (Undo)"
         >
           <Undo2 size={14} />
         </button>
@@ -354,6 +355,7 @@ const StageToolbar: React.FC<{
           disabled={!canRedo}
           onClick={() => actions.history.redo()}
           title="다시 실행 (Redo)"
+          aria-label="다시 실행 (Redo)"
         >
           <Redo2 size={14} />
         </button>
@@ -366,6 +368,7 @@ const StageToolbar: React.FC<{
           disabled={!isSelectedDeletable}
           onClick={() => selectedId && actions.delete(selectedId)}
           title="선택 요소 삭제 (Delete)"
+          aria-label="선택 요소 삭제 (Delete)"
         >
           <Trash2 size={14} />
         </button>
@@ -374,6 +377,7 @@ const StageToolbar: React.FC<{
           className="fb-icon-btn"
           onClick={() => actions.deserialize(EMPTY_CANVAS_JSON)}
           title="캔버스 비우기"
+          aria-label="캔버스 비우기"
         >
           <Eraser size={14} />
         </button>
@@ -452,6 +456,7 @@ const StageToolbar: React.FC<{
           className="fb-icon-btn"
           onClick={() => onZoom(Math.max(0.5, Number((zoom - 0.1).toFixed(2))))}
           title="축소"
+          aria-label="캔버스 축소"
         >
           <ZoomOut size={13} />
         </button>
@@ -460,6 +465,7 @@ const StageToolbar: React.FC<{
           className="fb-icon-btn"
           onClick={() => onZoom(Math.min(1.5, Number((zoom + 0.1).toFixed(2))))}
           title="확대"
+          aria-label="캔버스 확대"
         >
           <ZoomIn size={13} />
         </button>
@@ -471,6 +477,7 @@ const StageToolbar: React.FC<{
           className={`fb-icon-btn ${showGrid ? 'active' : ''}`}
           onClick={onToggleGrid}
           title="8px 도트 그리드 및 스냅 가이드 토글"
+          aria-label="8px 도트 그리드 토글"
         >
           <Grid3x3 size={13} />
           <span>그리드</span>
@@ -714,6 +721,7 @@ const PaletteAndLayers: React.FC<{
                     onClick={(e) => toggleCollapse(e, layer.id)}
                     tabIndex={-1}
                     title={isCollapsed ? '펼치기' : '접기'}
+                    aria-label={isCollapsed ? '레이어 펼치기' : '레이어 접기'}
                   >
                     {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                   </button>
@@ -725,6 +733,7 @@ const PaletteAndLayers: React.FC<{
                       type="button"
                       className="fb-layer-del"
                       title="레이어 삭제"
+                      aria-label="레이어 삭제"
                       onClick={(e) => {
                         e.stopPropagation();
                         actions.delete(layer.id);
@@ -754,6 +763,7 @@ const PaletteAndLayers: React.FC<{
                   className="fb-search-clear"
                   onClick={() => setSearchQuery('')}
                   title="검색어 지우기"
+                  aria-label="검색어 지우기"
                 >
                   <X size={12} />
                 </button>
@@ -1053,6 +1063,7 @@ const ColorField: React.FC<{
             style={{ background: c }}
             onClick={() => onChange(c)}
             title={c}
+            aria-label={`색상 ${c} 선택`}
           />
         ))}
       </div>
@@ -1197,6 +1208,7 @@ const Inspector: React.FC<{
             className="fb-icon-btn danger"
             onClick={() => actions.delete(selected.id)}
             title="선택 컴포넌트 삭제"
+            aria-label="선택 컴포넌트 삭제"
           >
             <Trash2 size={13} />
           </button>
@@ -1224,6 +1236,7 @@ const Inspector: React.FC<{
                 className="fb-icon-btn"
                 onClick={() => void navigator.clipboard.writeText(compIdStr)}
                 title="컴포넌트 ID 복사"
+                aria-label="컴포넌트 ID 복사"
               >
                 <Copy size={13} />
               </button>
@@ -1346,6 +1359,7 @@ const Inspector: React.FC<{
                         style={{ flex: 1, padding: 0 }}
                         onClick={() => updateProp('justify', opt.val)}
                         title={opt.title}
+                        aria-label={opt.title}
                       >
                         {opt.icon}
                       </button>
@@ -1482,6 +1496,7 @@ const Inspector: React.FC<{
                       style={{ flex: 1 }}
                       onClick={() => updateProp('align', opt.val)}
                       title={opt.title}
+                      aria-label={opt.title}
                     >
                       {opt.icon}
                     </button>

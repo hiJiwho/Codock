@@ -36,6 +36,20 @@
   flex-direction: column;
 }
 
+/* CDX-10: Visible keyboard focus ring for builder controls */
+.fb-root button:focus-visible,
+.fb-icon-btn:focus-visible,
+.fb-seg-btn:focus-visible,
+.fb-panel-tab:focus-visible,
+.fb-btn:focus-visible,
+.fb-layer-del:focus-visible,
+.fb-search-clear:focus-visible,
+.fb-preset-chip:focus-visible {
+  outline: 2px solid var(--fb-blue-strong, #2563EB);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+}
+
 /* Scrollbar polish inside builder panels */
 .fb-panel-scroll::-webkit-scrollbar,
 .fb-stage::-webkit-scrollbar {

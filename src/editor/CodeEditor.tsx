@@ -214,6 +214,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               className="btn btn-sm"
               onClick={() => onChangeDart('')}
               title="Craft.js 자동 생성 Dart로 되돌리기"
+              aria-label="Craft.js 자동 생성 Dart로 되돌리기"
             >
               <RotateCcw size={12} /> 자동 동기화
             </button>
@@ -224,6 +225,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               className="btn btn-sm"
               onClick={() => onChangeHtml('')}
               title="비주얼 빌더 자동 HTML로 되돌리기"
+              aria-label="비주얼 빌더 자동 HTML로 되돌리기"
             >
               <RotateCcw size={12} /> 빌더 HTML 복귀
             </button>
@@ -234,6 +236,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               className="btn btn-sm"
               onClick={() => onChangeCss('')}
               title="기본 CSS로 되돌리기"
+              aria-label="기본 CSS로 되돌리기"
             >
               <RotateCcw size={12} /> 기본 CSS 복귀
             </button>
@@ -243,6 +246,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             className="btn btn-sm"
             onClick={handleToggleEditorMode}
             title="오프라인 환경이거나 Monaco 로딩이 느릴 때 경량 에디터로 전환"
+            aria-label={useFallback ? 'Monaco 에디터로 전환' : '경량 에디터 모드로 전환'}
           >
             {useFallback ? 'Monaco' : '경량 모드'}
           </button>
@@ -260,6 +264,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               type="button"
               className="btn btn-sm monaco-retry-btn"
               onClick={handleRetryMonaco}
+              aria-label="Monaco 에디터 다시 시도"
             >
               <RefreshCw size={12} /> Monaco 다시 시도
             </button>

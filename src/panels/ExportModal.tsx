@@ -622,7 +622,13 @@ jobs:
               Craft.js + TypeScript 프로젝트에서 Bo-dock 모듈 및 멀티 OS 앱을 즉시 빌드합니다.
             </p>
           </div>
-          <button type="button" className="btn btn-sm" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onClose}
+            title="닫기"
+            aria-label="내보내기 모달 닫기"
+          >
             <X size={14} />
           </button>
         </div>
@@ -677,7 +683,8 @@ jobs:
               type="button"
               className="btn btn-primary btn-sm"
               disabled={busy || !webBdmCheck.allowed}
-              title={webBdmCheck.reason}
+              title={webBdmCheck.reason || 'Bo-dock Web 모듈 (.web.BDM) 빌드'}
+              aria-label="Bo-dock Web 모듈 (.web.BDM) 빌드"
               onClick={runWebBdm}
             >
               <Download size={13} /> 빌드
@@ -749,6 +756,7 @@ jobs:
               className="btn btn-primary btn-sm"
               disabled={flutterBdmDisabled}
               aria-disabled={flutterBdmDisabled}
+              aria-label={flutterBdmComingSoon ? 'Flutter BDM (.flutter.BDM) 준비 중' : 'Flutter BDM (.flutter.BDM) 빌드'}
               title={flutterBdmUnavailableReason}
               style={flutterBdmDisabled ? { cursor: 'not-allowed', opacity: 0.7 } : undefined}
               onClick={runFlutterBdm}
@@ -786,7 +794,8 @@ jobs:
               type="button"
               className="btn btn-cyan btn-sm"
               disabled={busy || selectedPlatforms.length === 0 || !electronCheck.allowed}
-              title={electronCheck.reason}
+              title={electronCheck.reason || 'Electron 멀티 OS 빌드'}
+              aria-label="Electron 멀티 OS 빌드"
               onClick={runElectronExport}
             >
               <Download size={13} /> 멀티 OS 빌드
@@ -836,7 +845,8 @@ jobs:
               type="button"
               className="btn btn-primary btn-sm"
               disabled={busy || !flutterAppCheck.allowed}
-              title={flutterAppCheck.reason}
+              title={flutterAppCheck.reason || 'Flutter 독립 앱 패키지 빌드'}
+              aria-label="Flutter 독립 앱 패키지 빌드"
               onClick={runFlutterStandaloneApp}
             >
               <Download size={13} /> 패키지 빌드
@@ -862,7 +872,8 @@ jobs:
               type="button"
               className="btn btn-primary btn-sm"
               disabled={busy || !webDeployCheck.allowed}
-              title={webDeployCheck.reason}
+              title={webDeployCheck.reason || '웹 배포 번들 빌드'}
+              aria-label="웹 배포 번들 빌드"
               onClick={runWebDeployBundle}
             >
               <Download size={13} /> 웹 번들 빌드
@@ -891,6 +902,11 @@ jobs:
               className="btn btn-sm"
               disabled={!storeValidation.result.valid || busy || !webBdmCheck.allowed}
               onClick={runStorePrFolder}
+              aria-label={
+                isElectronEnv
+                  ? 'Store PR 폴더 내보내기'
+                  : 'Store PR 번들 ZIP 다운로드'
+              }
               title={
                 isElectronEnv
                   ? 'store-pr/<id>/ 폴더로 내보내기'
@@ -912,6 +928,7 @@ jobs:
               disabled={!storeValidation.result.valid}
               onClick={() => void copyStorePrCmd()}
               title="hiJiwho/Bodock-store PR 생성 명령어 복사"
+              aria-label="Store PR 생성 명령어 복사"
             >
               <Copy size={12} /> Store PR 명령어
             </button>
@@ -941,6 +958,8 @@ jobs:
                       type="button"
                       className="btn btn-sm"
                       onClick={() => void window.codockElectron?.workspace.openPath(r.outputPath!)}
+                      title="출력 폴더 열기"
+                      aria-label="출력 폴더 열기"
                     >
                       <FolderOpen size={12} /> 폴더 열기
                     </button>
