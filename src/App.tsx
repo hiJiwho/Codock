@@ -529,7 +529,14 @@ export const App: React.FC = () => {
   const applySelectTemplate = (template: StarterTemplate) => {
     const isFlutter = template.kind === 'bodock-flutter';
     const isApp = template.kind === 'electron-app';
+    const widgetEnabled = isApp ? false : Boolean(template.meta.widgetEnabled ?? true);
     setActiveDriveFileId(undefined);
+    setDriveSyncStatus('idle');
+    setAssetDrawerOpen(false);
+    setRequestedCraftLeftTab(null);
+    setShowExport(false);
+    setShowSettings(false);
+    setShowPalette(false);
     setProject((prev) => ({
       ...INITIAL_PROJECT,
       workspaceDir: prev.workspaceDir,
@@ -538,17 +545,19 @@ export const App: React.FC = () => {
         ...template.meta,
         id: template.id,
         name: template.name,
+        widgetEnabled,
         runtimeEngine: isFlutter ? 'flutter' : 'web',
         distributionMode: isApp ? 'standalone-app' : 'bodock-bdm',
         packagingMode: isApp ? 'app' : 'bdm',
         permissionScope: isApp ? 'standalone-full' : 'bdm-sandbox',
         projectKind: template.kind,
         codingPreference: template.coding,
+        branchLocked: true,
       },
-      uiJson: template.uiJson,
-      widgetUiJson: template.widgetUiJson,
-      tsCode: template.tsCode,
-      dartCode: template.dartCode,
+      uiJson: template.uiJson || STARTER_UI_JSON,
+      widgetUiJson: widgetEnabled ? (template.widgetUiJson || '') : '',
+      tsCode: template.tsCode ?? '',
+      dartCode: template.dartCode ?? '',
       npmDependencies: template.npmDependencies ?? {},
     }));
     setMode('visual');
@@ -625,7 +634,7 @@ export const App: React.FC = () => {
     const html = project.customHtml?.trim()
       ? inlineAssetDataUris(
           injectWebTitlebar(
-            `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${project.meta.name}</title><style>${project.customCss || ''}</style></head><body>${project.customHtml}</body></html>`,
+            `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${project.meta.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')}</title><style>${project.customCss || ''}</style></head><body>${project.customHtml}</body></html>`,
             project.meta.name,
             { isPreview: true }
           ),

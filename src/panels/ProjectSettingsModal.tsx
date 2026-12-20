@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { useModalA11y } from '../utils/useModalA11y';
 import { X } from 'lucide-react';
 import { canConvertProjectKind, type ConversionProjectKind } from '../../sdk/conversion-rules';
 import type { CodockProjectMeta } from '../types/project';
@@ -42,13 +43,8 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
     patch('projectKind', nextKind);
   };
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalA11y(dialogRef, onClose);
 
   const versionValid = SEMVER4_RE.test((meta.version || '').trim());
   const spanX = clampSpan(meta.defaultSpanX);
@@ -57,10 +53,18 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="project-settings-title"
+        className="modal-card"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div>
-            <h2 style={{ fontSize: 16, fontWeight: 800 }}>Bo-dock v2.0 매니페스트 & 프로젝트 설정</h2>
+            <h2 id="project-settings-title" style={{ fontSize: 16, fontWeight: 800 }}>Bo-dock v2.0 매니페스트 & 프로젝트 설정</h2>
             <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
               .web.BDM / .flutter.BDM 및 Electron 패키지 메타데이터에 그대로 반영됩니다.
             </p>
@@ -78,8 +82,9 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           <div className="field-group">
-            <span className="field-label">모듈 ID (소문자/숫자/하이픈)</span>
+            <label htmlFor="settings-module-id" className="field-label">모듈 ID (소문자/숫자/하이픈)</label>
             <input
+              id="settings-module-id"
               className="field-input"
               value={meta.id}
               onChange={(e) => patch('id', e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, '-'))}
@@ -87,23 +92,26 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
             />
           </div>
           <div className="field-group">
-            <span className="field-label">
+            <label htmlFor="settings-module-version" className="field-label">
               버전 (Bo-dock 4자리 SemVer){' '}
               {!versionValid && (
-                <span style={{ color: 'var(--amber)', fontWeight: 500 }}>· 예: 0.1.0.0</span>
+                <span style={{ color: '#B45309', fontWeight: 600 }}>· 예: 0.1.0.0</span>
               )}
-            </span>
+            </label>
             <input
+              id="settings-module-version"
               className="field-input"
+              aria-invalid={!versionValid}
               value={meta.version}
               onChange={(e) => patch('version', e.target.value)}
               placeholder="0.1.0.0"
-              style={!versionValid ? { borderColor: 'var(--amber)' } : undefined}
+              style={!versionValid ? { borderColor: '#B45309' } : undefined}
             />
           </div>
           <div className="field-group">
-            <span className="field-label">앱 / 모듈 이름</span>
+            <label htmlFor="settings-module-name" className="field-label">앱 / 모듈 이름</label>
             <input
+              id="settings-module-name"
               className="field-input"
               value={meta.name}
               onChange={(e) => patch('name', e.target.value)}
@@ -111,8 +119,9 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
             />
           </div>
           <div className="field-group">
-            <span className="field-label">작성자 (Author)</span>
+            <label htmlFor="settings-module-author" className="field-label">작성자 (Author)</label>
             <input
+              id="settings-module-author"
               className="field-input"
               value={meta.author}
               onChange={(e) => patch('author', e.target.value)}
@@ -122,8 +131,9 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
         </div>
 
         <div className="field-group">
-          <span className="field-label">프로젝트 유형 (Project Kind)</span>
+          <label htmlFor="settings-project-kind" className="field-label">프로젝트 유형 (Project Kind)</label>
           <select
+            id="settings-project-kind"
             className="field-select"
             value={currentProjectKind}
             onChange={(e) => handleProjectKindChange(e.target.value as ConversionProjectKind)}
@@ -142,15 +152,16 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
             웹 ↔ Electron 전환 가능 · 웹 → Flutter 전환 차단 (Flutter는 새 프로젝트로 생성)
           </div>
           {conversionError && (
-            <div style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4, fontWeight: 600 }}>
+            <div role="alert" style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4, fontWeight: 600 }}>
               ✕ {conversionError}
             </div>
           )}
         </div>
 
         <div className="field-group">
-          <span className="field-label">설명 (Description)</span>
+          <label htmlFor="settings-module-desc" className="field-label">설명 (Description)</label>
           <textarea
+            id="settings-module-desc"
             rows={2}
             className="field-input field-textarea"
             value={meta.description}
@@ -160,8 +171,9 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
         </div>
 
         <div className="field-group">
-          <span className="field-label">카테고리 (Bo-dock v2.0)</span>
+          <label htmlFor="settings-module-category" className="field-label">카테고리 (Bo-dock v2.0)</label>
           <select
+            id="settings-module-category"
             className="field-select"
             value={meta.category}
             onChange={(e) => patch('category', e.target.value)}

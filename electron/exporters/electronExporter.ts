@@ -4,6 +4,8 @@ import os from 'os';
 import crypto from 'crypto';
 import JSZip from 'jszip';
 import { buildWebBundleFiles } from './irTranspiler';
+import { escapeHtml } from '../../sdk/ir-core';
+import { inlineAssetDataUris } from '../../sdk/asset-utils';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
 import type { ExporterProjectInput, ExporterResult } from './webBdmExporter';
 
@@ -167,29 +169,32 @@ export async function exportElectronApp(
   outDir: string,
   autoDownloadRuntime = false
 ): Promise<ExporterResult[]> {
+  const safeId = (project.meta.id || 'codock-app').trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'codock-app';
   const { html, css, js } = buildWebBundleFiles({
-    id: project.meta.id,
+    id: safeId,
     name: project.meta.name,
     projectKind: (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind,
     uiJson: project.uiJson,
     tsCode: project.tsCode,
+    assets: project.assets,
   });
 
   const finalHtml = project.customHtml?.trim()
     ? injectWebTitlebar(
-        `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${project.meta.name}</title><link rel="stylesheet" href="./styles.css" /></head><body>${project.customHtml}<script src="./app.js"></script></body></html>`,
+        `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtml(project.meta.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${project.customHtml}<script src="./app.js"></script></body></html>`,
         project.meta.name,
         { isPreview: false }
       )
     : html;
-  const finalCss = project.customCss?.trim() ? project.customCss : css;
+  const finalCss = inlineAssetDataUris(project.customCss?.trim() ? project.customCss : css, project.assets);
   const dependencies = parseNpmDependencies(project.tsCode, project.npmDependencies);
+  const safeVersion = (project.meta.version || '0.1.0').split('.').slice(0, 3).join('.');
 
   const appPkgJson = JSON.stringify(
     {
-      name: project.meta.id,
+      name: safeId,
       productName: project.meta.name,
-      version: project.meta.version.split('.').slice(0, 3).join('.'),
+      version: safeVersion,
       main: 'main.js',
       description: project.meta.description || 'Exported from Codock Studio',
       author: project.meta.author || 'Codock User',
@@ -223,7 +228,11 @@ export async function exportElectronApp(
     }
 
     if (hasCachedRuntime) {
-      const targetDir = path.join(outDir, `${project.meta.id}-${platform}`);
+      const resolvedOut = path.resolve(outDir);
+      const targetDir = path.resolve(resolvedOut, `${safeId}-${platform}`);
+      if (!targetDir.startsWith(resolvedOut + path.sep)) {
+        throw new Error(`안전하지 않은 출력 경로입니다: ${targetDir}`);
+      }
       fs.rmSync(targetDir, { recursive: true, force: true });
       fs.cpSync(cachePlatformDir, targetDir, { recursive: true });
 

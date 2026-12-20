@@ -15,7 +15,9 @@ import {
   buildWebBdmWidgetHtml,
   buildWebBundleFiles,
 } from './irTranspiler';
-import { getAssetUsageSummary, type CodockAsset } from '../../sdk/asset-utils';
+import { getAssetUsageSummary, inlineAssetDataUris, type CodockAsset } from '../../sdk/asset-utils';
+import { canExportTarget } from '../../sdk/conversion-rules';
+import { findDuplicateCompIds, isValidCraftUiJson } from '../../sdk/ir-core';
 
 export interface ExporterProjectInput {
   meta: {
@@ -54,6 +56,16 @@ export async function exportWebBdm(
   outDir: string,
   opts?: { storePrFolder?: boolean }
 ): Promise<ExporterResult> {
+  const projectKind = (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind;
+  const targetCheck = canExportTarget(projectKind, 'web-bdm');
+  if (!targetCheck.allowed) {
+    return {
+      ok: false,
+      target: 'web-bdm',
+      message: targetCheck.reason ?? '현재 프로젝트 유형에서는 .web.BDM 패키지를 생성할 수 없습니다.',
+    };
+  }
+
   const missingFields = getMissingRequiredBdmMeta(project.meta);
   if (missingFields.length > 0) {
     return {
@@ -63,7 +75,12 @@ export async function exportWebBdm(
     };
   }
 
-  const hasCustomWidget = Boolean(project.meta.widgetEnabled && project.widgetUiJson?.trim());
+  const rawWidgetJson = project.widgetUiJson?.trim() ?? '';
+  const widgetJsonValid = isValidCraftUiJson(rawWidgetJson);
+  const hasCustomWidget = Boolean(project.meta.widgetEnabled && widgetJsonValid);
+  const uiJsonValid = !project.uiJson?.trim() || isValidCraftUiJson(project.uiJson);
+  const dupUiCompIds = findDuplicateCompIds(project.uiJson);
+  const dupWidgetCompIds = hasCustomWidget ? findDuplicateCompIds(rawWidgetJson) : [];
   const manifest = buildBdmManifest(project, { kind: 'web', hasCustomWidget });
 
   const errors = validateBdmManifest(manifest);
@@ -107,10 +124,11 @@ export async function exportWebBdm(
   });
   const assetSummary = getAssetUsageSummary(project.assets);
 
+  const inlinedCss = inlineAssetDataUris(finalCss, project.assets);
   const zip = new JSZip();
   zip.file('manifest.json', serializeBdmManifest(manifest));
   zip.file('index.html', finalHtml);
-  zip.file('styles.css', finalCss);
+  zip.file('styles.css', inlinedCss);
   zip.file('app.js', js);
 
   if (hasCustomWidget && project.widgetUiJson) {
@@ -130,7 +148,7 @@ export async function exportWebBdm(
       assets: project.assets,
     });
     zip.file('widget.html', widgetHtml);
-    zip.file('widget.css', widgetBundle.css);
+    zip.file('widget.css', inlineAssetDataUris(widgetBundle.css, project.assets));
   }
 
   const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
@@ -158,12 +176,19 @@ export async function exportWebBdm(
     outputPath: storePrDir ?? filePath,
     sha256,
     bytes: buf.length,
-    message: `${project.meta.id}.web.BDM 패키지 생성 완료 (${(buf.length / 1024).toFixed(1)} KB)`,
+    message: `${manifest.id}.web.BDM 패키지 생성 완료 (${(buf.length / 1024).toFixed(1)} KB)`,
     warnings: [
       `Store PR 심사 예상: ${storeCheck.reviewPolicy}`,
       ...storeCheck.warnings,
       ...assetSummary.warnings,
-      ...(project.meta.widgetEnabled && !hasCustomWidget ? ['widgetUiJson이 비어 있어 widget.html 대신 index.html이 홈 위젯으로 표시됩니다.'] : []),
+      ...(!uiJsonValid ? ['uiJson이 손상되었거나 ROOT 노드가 없어 빈 기본 페이지로 대체되었습니다.'] : []),
+      ...(dupUiCompIds.length > 0 ? [`uiJson에 중복된 compId(${dupUiCompIds.join(', ')})가 있습니다.`] : []),
+      ...(dupWidgetCompIds.length > 0 ? [`widgetUiJson에 중복된 compId(${dupWidgetCompIds.join(', ')})가 있습니다.`] : []),
+      ...(project.meta.widgetEnabled && rawWidgetJson && !widgetJsonValid
+        ? ['widgetUiJson이 손상되었거나 ROOT 노드가 없어 index.html이 홈 위젯으로 표시됩니다.']
+        : project.meta.widgetEnabled && !hasCustomWidget
+          ? ['widgetUiJson이 비어 있어 widget.html 대신 index.html이 홈 위젯으로 표시됩니다.']
+          : []),
     ],
   };
 }

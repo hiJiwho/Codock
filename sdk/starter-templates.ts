@@ -449,13 +449,21 @@ function renderGroups(groups: string[][]): void {
 }
 
 async function generateGroups(): Promise<void> {
-  const rawRoster = codock.ui.getValue('input_students').trim() || DEFAULT_ROSTER;
+  let saved: SavedGroupState | null = null;
+  try {
+    saved = await codock.storage.get<SavedGroupState>(GROUP_STORAGE_KEY);
+  } catch {
+    saved = null;
+  }
+  const inputRoster = codock.ui.getValue('input_students').trim();
+  const rawRoster = inputRoster || saved?.roster?.trim() || DEFAULT_ROSTER;
   const students = parseStudents(rawRoster);
   if (students.length < 2) {
     codock.toast('학생 이름을 2명 이상 입력해 주세요.', 'warn');
     return;
   }
-  const parsedCount = Number.parseInt(codock.ui.getValue('input_group_count'), 10);
+  const rawCount = codock.ui.getValue('input_group_count').trim();
+  const parsedCount = rawCount ? Number.parseInt(rawCount, 10) : (saved?.groupCount ?? 4);
   const groupCount = Math.max(2, Math.min(students.length, Number.isFinite(parsedCount) ? parsedCount : 4));
   const shuffled = shuffleList(students);
   const groups: string[][] = Array.from({ length: groupCount }, () => []);
@@ -464,7 +472,11 @@ async function generateGroups(): Promise<void> {
   });
 
   const payload: SavedGroupState = { roster: rawRoster, groupCount, groups };
-  await codock.storage.set(GROUP_STORAGE_KEY, payload);
+  try {
+    await codock.storage.set(GROUP_STORAGE_KEY, payload);
+  } catch {
+    codock.toast('모둠 편성 결과를 저장하지 못했습니다.', 'warn');
+  }
   renderGroups(groups);
   codock.toast(groupCount + '개 모둠으로 ' + students.length + '명을 편성했습니다.', 'success');
 }
@@ -660,7 +672,7 @@ export const SUPPLIES_CHECK_WIDGET_JSON = JSON.stringify({
   w_sc_list: {
     type: { resolvedName: 'CodockText' },
     isCanvas: false,
-    props: { compId: 'widget_supplies_list', text: '교과서 · 필기도구 · 알림장', fontSize: 12, bold: false, color: '#CBD5E1', align: 'left' },
+    props: { compId: 'widget_supplies_list', text: '교과서 · 필기도구 · 알림장 · 물통', fontSize: 12, bold: false, color: '#CBD5E1', align: 'left' },
     displayName: 'CodockText',
     custom: {},
     parent: 'w_sc_card',
@@ -1055,7 +1067,12 @@ async function unlockNextRound(): Promise<void> {
 async function initQuiz(): Promise<void> {
   const saved = await codock.storage.get<QuizState>(QUIZ_STORAGE_KEY);
   if (saved && typeof saved.scoreA === 'number' && typeof saved.scoreB === 'number') {
-    quizState = saved;
+    quizState = {
+      scoreA: saved.scoreA,
+      scoreB: saved.scoreB,
+      winner: saved.winner === 'A' || saved.winner === 'B' ? saved.winner : null,
+      buzzedAt: typeof saved.buzzedAt === 'string' ? saved.buzzedAt : '',
+    };
   }
   renderQuiz();
 }
@@ -1298,7 +1315,10 @@ async function loadTodayTimetable(): Promise<void> {
     );
     codock.toast('오늘 시간표(' + periods.length + '교시)를 불러왔습니다.', 'success');
   } catch (err) {
+    codock.ui.setText('txt_tt_next', '시간표 조회 실패');
     codock.ui.setText('txt_tt_list', '시간표 조회 실패: ' + String(err));
+    codock.ui.setText('widget_tt_next', '조회 실패');
+    codock.ui.setText('widget_tt_summary', '잠시 후 다시 시도해 주세요.');
     codock.toast('시간표 조회 중 오류가 발생했습니다.', 'warn');
   }
 }

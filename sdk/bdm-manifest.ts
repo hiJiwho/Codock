@@ -184,6 +184,11 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   }
   if (!manifest.entry?.trim() && !manifest.url?.trim()) {
     errors.push('entry 파일 경로 또는 url이 필요합니다.');
+  } else if (manifest.entry && (manifest.entry.includes('..') || manifest.entry.startsWith('/') || manifest.entry.includes('\\'))) {
+    errors.push('entry 경로에 상위 디렉터리(..) 또는 절대 경로를 사용할 수 없습니다.');
+  }
+  if (manifest.minKernelVersion !== undefined && !BDM_SEMVER_REGEX.test(manifest.minKernelVersion)) {
+    errors.push('minKernelVersion은 유효한 SemVer 형식이어야 합니다.');
   }
   if (
     manifest.tier === 'system' &&
@@ -219,8 +224,23 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
     if (w.minSpanY && w.maxSpanY && w.minSpanY > w.maxSpanY) {
       errors.push('widget.minSpanY는 widget.maxSpanY보다 클 수 없습니다.');
     }
-    if (w.refreshSec !== undefined && (typeof w.refreshSec !== 'number' || w.refreshSec < 0)) {
-      errors.push('widget.refreshSec는 0 이상의 숫자여야 합니다.');
+    if (w.defaultSpanX !== undefined && w.minSpanX !== undefined && w.defaultSpanX < w.minSpanX) {
+      errors.push('widget.defaultSpanX는 widget.minSpanX보다 작을 수 없습니다.');
+    }
+    if (w.defaultSpanX !== undefined && w.maxSpanX !== undefined && w.defaultSpanX > w.maxSpanX) {
+      errors.push('widget.defaultSpanX는 widget.maxSpanX보다 클 수 없습니다.');
+    }
+    if (w.defaultSpanY !== undefined && w.minSpanY !== undefined && w.defaultSpanY < w.minSpanY) {
+      errors.push('widget.defaultSpanY는 widget.minSpanY보다 작을 수 없습니다.');
+    }
+    if (w.defaultSpanY !== undefined && w.maxSpanY !== undefined && w.defaultSpanY > w.maxSpanY) {
+      errors.push('widget.defaultSpanY는 widget.maxSpanY보다 클 수 없습니다.');
+    }
+    if (w.entry && (w.entry.includes('..') || w.entry.startsWith('/') || w.entry.includes('\\'))) {
+      errors.push('widget.entry 경로에 상위 디렉터리(..) 또는 절대 경로를 사용할 수 없습니다.');
+    }
+    if (w.refreshSec !== undefined && (typeof w.refreshSec !== 'number' || !Number.isFinite(w.refreshSec) || w.refreshSec < 0)) {
+      errors.push('widget.refreshSec는 0 이상의 유한한 숫자여야 합니다.');
     }
   }
 
@@ -311,7 +331,14 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
  * Infers required Bo-dock SDK v2.0 permissions by scanning TypeScript/Dart source code.
  * Emits only valid Bo-dock v2.0 public/safe permissions for BDM packages.
  */
-export function inferPermissionsFromCode(code: string): string[] {
+function stripCodeComments(source: string): string {
+  return (source ?? '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+}
+
+export function inferPermissionsFromCode(rawCode: string): string[] {
+  const code = stripCodeComments(rawCode);
   const perms = new Set<string>();
 
   if (/\b(codock\.toast|BodockSDK\.toast|BodockSDK\.ui\.toast)\b/.test(code)) {
@@ -351,7 +378,8 @@ export function inferPermissionsFromCode(code: string): string[] {
 }
 
 /** Returns privileged API namespaces (codock.node.*, codock.net.*, codock.os.*) used by the code. */
-export function detectPrivilegedApis(code: string): string[] {
+export function detectPrivilegedApis(rawCode: string): string[] {
+  const code = stripCodeComments(rawCode);
   const found = new Set<string>();
   const re = /\bcodock\.(node|net|os)\.[A-Za-z_$][\w$]*/g;
   let m: RegExpExecArray | null;
@@ -369,7 +397,7 @@ export interface WebExportCompatibility {
 }
 
 export function isElectronOnlyCode(tsCode: string): boolean {
-  const code = tsCode ?? '';
+  const code = stripCodeComments(tsCode ?? '');
   return /\bcodock\.node\.\w+/.test(code) || inferPermissionsFromCode(code).includes('fs');
 }
 
@@ -494,8 +522,8 @@ export function buildBdmManifest(
       name: (project.meta.name ?? '').trim(),
       enabled: true,
       entry: kind === 'flutter' ? 'buildWidget' : hasCustomWidget ? 'widget.html' : 'index.html',
-      defaultSpanX: project.meta.defaultSpanX || 2,
-      defaultSpanY: project.meta.defaultSpanY || 2,
+      defaultSpanX: project.meta.defaultSpanX ?? 2,
+      defaultSpanY: project.meta.defaultSpanY ?? 2,
       minSpanX: 1,
       minSpanY: 1,
       maxSpanX: 6,

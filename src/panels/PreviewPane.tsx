@@ -185,30 +185,41 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
     const docVersion = ++activeBuildVersionRef.current;
     const targetScenario = scenario;
     void (async () => {
-      let doc = await buildLivePreviewHtml(
-        project.meta.id,
-        project.meta.name,
-        project.uiJson,
-        project.tsCode,
-        project.meta.projectKind,
-        {
-          assets: project.assets,
-          previewScenario: targetScenario,
-          customHtml: project.customHtml,
-          customCss: project.customCss,
+      try {
+        let doc = await buildLivePreviewHtml(
+          project.meta.id,
+          project.meta.name,
+          project.uiJson,
+          project.tsCode,
+          project.meta.projectKind,
+          {
+            assets: project.assets,
+            previewScenario: targetScenario,
+            customHtml: project.customHtml,
+            customCss: project.customCss,
+          }
+        );
+        if (!active || activeBuildVersionRef.current !== docVersion) return;
+        if (project.customHtml?.trim()) {
+          doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
         }
-      );
-      if (!active || activeBuildVersionRef.current !== docVersion) return;
-      if (project.customHtml?.trim()) {
-        doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
+        setPreviewState((prev) =>
+          commitCompiledPreview(
+            prev,
+            { scenario: targetScenario, docVersion, html: doc },
+            activeBuildVersionRef.current
+          )
+        );
+      } catch (err) {
+        if (!active || activeBuildVersionRef.current !== docVersion) return;
+        appendLog({
+          timestamp: Date.now(),
+          kind: 'error',
+          level: 'error',
+          source: 'preview',
+          msg: '프리뷰 트랜스파일 오류: ' + (err instanceof Error ? err.message : String(err)),
+        });
       }
-      setPreviewState((prev) =>
-        commitCompiledPreview(
-          prev,
-          { scenario: targetScenario, docVersion, html: doc },
-          activeBuildVersionRef.current
-        )
-      );
     })();
     return () => {
       active = false;
@@ -279,6 +290,8 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
         <div className="preview-toolbar-left">
           <span className="preview-title">프리뷰</span>
           <span
+            role="status"
+            aria-live="polite"
             className={`preview-status-badge ${
               stopped ? 'stopped' : paused ? 'paused' : 'running'
             }`}
@@ -307,6 +320,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
             disabled={stopped || !shouldMount}
             title={paused ? '프리뷰 재개' : '프리뷰 일시정지'}
             aria-label={paused ? '프리뷰 재개' : '프리뷰 일시정지'}
+            aria-pressed={paused}
           >
             {paused ? <Play size={12} /> : <Pause size={12} />}
             <span>{paused ? '재개' : '일시정지'}</span>
@@ -392,7 +406,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
       {/* Execution Log Panel */}
       <section className="preview-log-panel" data-testid="codock-execution-log">
         <div className="preview-log-header">
-          <div className="preview-log-filters">
+          <div className="preview-log-filters" role="group" aria-label="실행 로그 필터">
             {(
               [
                 { id: 'all', label: `전체 ${counts.all}` },
@@ -408,6 +422,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
                 className={`preview-log-filter ${logFilter === f.id ? 'active' : ''} ${
                   f.id === 'error' && counts.error > 0 ? 'has-error' : ''
                 }`}
+                aria-pressed={logFilter === f.id}
                 onClick={() => setLogFilter(f.id)}
               >
                 {f.label}
@@ -426,7 +441,14 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
           </button>
         </div>
 
-        <div className="preview-log-list" ref={logListRef}>
+        <div
+          className="preview-log-list"
+          ref={logListRef}
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions"
+          aria-label="프리뷰 실행 로그"
+        >
           {filteredLogs.length === 0 ? (
             <div className="preview-log-empty">
               {logs.length === 0
