@@ -277,6 +277,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
             data-testid="codock-preview-restart"
             onClick={handleRestart}
             title="다시 시작 / 리로드 (F5)"
+            aria-label="프리뷰 다시 시작 (F5)"
           >
             <RotateCcw size={12} />
             <span>재시작</span>
@@ -288,6 +289,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
             onClick={handleTogglePause}
             disabled={stopped}
             title={paused ? '프리뷰 재개' : '프리뷰 일시정지'}
+            aria-label={paused ? '프리뷰 재개' : '프리뷰 일시정지'}
           >
             {paused ? <Play size={12} /> : <Pause size={12} />}
             <span>{paused ? '재개' : '일시정지'}</span>
@@ -299,6 +301,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
             onClick={handleStop}
             disabled={stopped}
             title="프리뷰 정지 (Shift+F5)"
+            aria-label="프리뷰 정지 (Shift+F5)"
           >
             <Square size={11} />
             <span>정지</span>
@@ -394,6 +397,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
             data-testid="codock-log-clear"
             onClick={() => setLogs([])}
             title="실행 로그 지우기"
+            aria-label="실행 로그 지우기"
           >
             <Trash2 size={11} /> 지우기
           </button>

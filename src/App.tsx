@@ -789,6 +789,7 @@ export const App: React.FC = () => {
           className="codock-titlebar-brand"
           onClick={() => setScreen('home')}
           title="Codock Studio 홈"
+          aria-label="Codock Studio 홈"
         >
           <span className="codock-titlebar-badge">CODOCK</span>
           <span className="codock-titlebar-studio">
@@ -804,6 +805,7 @@ export const App: React.FC = () => {
             className="codock-titlebar-pill"
             onClick={() => setShowSettings(true)}
             title="클릭하여 프로젝트 · 매니페스트 설정 열기"
+            aria-label="프로젝트 및 매니페스트 설정 열기"
           >
             <span className="codock-titlebar-pill-dot" />
             <span className="codock-titlebar-pill-name">{project.meta.name || '새 프로젝트'}</span>
@@ -828,6 +830,7 @@ export const App: React.FC = () => {
               setShowPalette(true);
             }}
             title="커맨드 팔레트 열기 (⌘K / Ctrl+K)"
+            aria-label="커맨드 팔레트 열기 (⌘K / Ctrl+K)"
           >
             <Command size={11} />
             <span>빠른 실행</span>
@@ -1238,6 +1241,7 @@ export const App: React.FC = () => {
             className="btn btn-sm"
             onClick={() => setScreen('home')}
             title="홈 화면으로 돌아가기"
+            aria-label="홈 화면으로 돌아가기"
           >
             <Home size={14} />
           </button>
@@ -1275,11 +1279,13 @@ export const App: React.FC = () => {
           </span>
         </div>
 
-        <nav className="mode-tabs">
+        <nav className="mode-tabs" aria-label="에디터 작업 모드">
           <button
             type="button"
             className={`mode-tab ${mode === 'visual' ? 'active' : ''}`}
             onClick={() => setMode('visual')}
+            title="UI 설계 (⌘1)"
+            aria-label="1. UI 설계"
           >
             <Layout size={14} /> 1. UI 설계
           </button>
@@ -1287,6 +1293,8 @@ export const App: React.FC = () => {
             type="button"
             className={`mode-tab ${mode === 'blocks' ? 'active' : ''}`}
             onClick={() => setMode('blocks')}
+            title="블록 코딩 (⌘2)"
+            aria-label="2. 블록 코딩"
           >
             <Blocks size={14} /> 2. 블록 코딩
           </button>
@@ -1294,6 +1302,8 @@ export const App: React.FC = () => {
             type="button"
             className={`mode-tab ${mode === 'code' ? 'active' : ''}`}
             onClick={() => setMode('code')}
+            title="코드 에디터 (⌘3)"
+            aria-label="2. TS 코드"
           >
             <Code2 size={14} /> 2. TS 코드
           </button>
@@ -1301,6 +1311,8 @@ export const App: React.FC = () => {
             type="button"
             className={`mode-tab ${mode === 'split' ? 'active' : ''}`}
             onClick={() => setMode('split')}
+            title="분할 뷰 + 도킹 프리뷰 (⌘4)"
+            aria-label="분할 뷰"
           >
             <Columns2 size={14} /> 분할
           </button>
@@ -1330,6 +1342,7 @@ export const App: React.FC = () => {
                 disabled={driveBusy}
                 onClick={() => void handleSyncToDrive()}
                 title="Google Drive (appDataFolder)에 현재 프로젝트 저장"
+                aria-label="Google Drive에 현재 프로젝트 저장"
               >
                 <CloudUpload size={14} />
               </button>
@@ -1338,6 +1351,7 @@ export const App: React.FC = () => {
                 className="btn btn-sm"
                 onClick={handleGoogleLogout}
                 title="Google 로그아웃"
+                aria-label="Google 로그아웃"
               >
                 <LogOut size={13} />
               </button>
@@ -1373,6 +1387,7 @@ export const App: React.FC = () => {
                   color: '#1D4ED8',
                 }}
                 title="Google Drive 로그인"
+                aria-label="Google Drive 로그인"
               >
                 <Cloud size={14} /> Drive 로그인
               </button>
@@ -1383,6 +1398,7 @@ export const App: React.FC = () => {
             className="btn btn-cyan btn-sm"
             onClick={() => void handleRunPopup()}
             title="새 팝업 창으로 앱 실행"
+            aria-label="새 팝업 창으로 앱 실행"
           >
             <Play size={14} /> 실행
           </button>
@@ -1391,16 +1407,35 @@ export const App: React.FC = () => {
             className="btn btn-sm"
             onClick={() => setShowSettings(true)}
             title="Bo-dock 매니페스트 설정"
+            aria-label="Bo-dock 매니페스트 설정"
           >
             <Settings size={14} />
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => void handleOpenFolder()} title="폴더 열기">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void handleOpenFolder()}
+            title="폴더 열기"
+            aria-label="폴더 열기"
+          >
             <FolderOpen size={14} />
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => void handleSave()} title="저장 (Ctrl+S)">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void handleSave()}
+            title="저장 (Ctrl+S)"
+            aria-label="저장 (Ctrl+S)"
+          >
             <Save size={14} />
           </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowExport(true)}>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setShowExport(true)}
+            title="Export / BDM 패키징"
+            aria-label="Export / BDM 패키징"
+          >
             <Download size={14} /> Export
           </button>
           <button
@@ -1408,6 +1443,7 @@ export const App: React.FC = () => {
             className={`btn btn-sm ${aiDockOpen ? 'btn-cyan' : ''}`}
             onClick={() => setAiDockOpen((v) => !v)}
             title="MCP + Cloudflare 터널 / 임베드 Antigravity CLI"
+            aria-label="AI · MCP 패널 토글"
           >
             {aiDockOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
             <span>AI · MCP</span>
@@ -1423,6 +1459,7 @@ export const App: React.FC = () => {
               className={`ide-activity-btn ${mode === 'visual' ? 'active' : ''}`}
               onClick={() => setMode('visual')}
               title="UI 설계 (⌘1)"
+              aria-label="UI 설계 (⌘1)"
             >
               <Layout size={18} />
             </button>
@@ -1431,6 +1468,7 @@ export const App: React.FC = () => {
               className={`ide-activity-btn ${mode === 'blocks' ? 'active' : ''}`}
               onClick={() => setMode('blocks')}
               title="블록 코딩 (⌘2)"
+              aria-label="블록 코딩 (⌘2)"
             >
               <Blocks size={18} />
             </button>
@@ -1439,6 +1477,7 @@ export const App: React.FC = () => {
               className={`ide-activity-btn ${mode === 'code' ? 'active' : ''}`}
               onClick={() => setMode('code')}
               title="코드 에디터 (⌘3)"
+              aria-label="코드 에디터 (⌘3)"
             >
               <Code2 size={18} />
             </button>
@@ -1447,6 +1486,7 @@ export const App: React.FC = () => {
               className={`ide-activity-btn ${mode === 'split' ? 'active' : ''}`}
               onClick={() => setMode('split')}
               title="분할 뷰 + 도킹 프리뷰 (⌘4)"
+              aria-label="분할 뷰 + 도킹 프리뷰 (⌘4)"
             >
               <Columns2 size={18} />
             </button>
@@ -1456,6 +1496,7 @@ export const App: React.FC = () => {
               data-testid="codock-activity-assets"
               onClick={openAssetStudio}
               title="에셋 스튜디오 (이미지 / 효과음 / 프리셋)"
+              aria-label="에셋 스튜디오 (이미지 / 효과음 / 프리셋)"
             >
               <ImageIcon size={18} />
             </button>
@@ -1469,6 +1510,7 @@ export const App: React.FC = () => {
                 setShowPalette(true);
               }}
               title="커맨드 팔레트 (⌘K)"
+              aria-label="커맨드 팔레트 (⌘K)"
             >
               <Command size={18} />
             </button>
@@ -1477,6 +1519,7 @@ export const App: React.FC = () => {
               className={`ide-activity-btn ${aiDockOpen ? 'active' : ''}`}
               onClick={() => setAiDockOpen((v) => !v)}
               title="AI · MCP 패널 토글 (⌘B)"
+              aria-label="AI · MCP 패널 토글 (⌘B)"
             >
               <Terminal size={18} />
             </button>
@@ -1485,6 +1528,7 @@ export const App: React.FC = () => {
               className="ide-activity-btn"
               onClick={() => setShowExport(true)}
               title="Export / BDM 패키징"
+              aria-label="Export / BDM 패키징"
             >
               <Download size={18} />
             </button>
@@ -1493,6 +1537,7 @@ export const App: React.FC = () => {
               className="ide-activity-btn"
               onClick={() => setShowSettings(true)}
               title="프로젝트 / 매니페스트 설정"
+              aria-label="프로젝트 / 매니페스트 설정"
             >
               <Settings size={18} />
             </button>
@@ -1603,6 +1648,7 @@ export const App: React.FC = () => {
                 className="fb-icon-btn"
                 onClick={() => setAssetDrawerOpen(false)}
                 title="에셋 패널 닫기"
+                aria-label="에셋 패널 닫기"
               >
                 <X size={13} />
               </button>
@@ -1625,6 +1671,7 @@ export const App: React.FC = () => {
                 type="button"
                 className={`ai-dock-tab ${aiTab === 'mcp' ? 'active' : ''}`}
                 onClick={() => setAiTab('mcp')}
+                aria-label="MCP + 클라우드플레어 탭"
               >
                 <Radio size={14} /> MCP + 클플
               </button>
@@ -1632,6 +1679,7 @@ export const App: React.FC = () => {
                 type="button"
                 className={`ai-dock-tab ${aiTab === 'antigravity' ? 'active' : ''}`}
                 onClick={() => setAiTab('antigravity')}
+                aria-label="Antigravity CLI 탭"
               >
                 <Terminal size={14} /> Antigravity CLI
               </button>
@@ -1736,6 +1784,7 @@ export const App: React.FC = () => {
             className={`ide-status-btn ${missingMetaFields.length > 0 ? 'warn' : 'ok'}`}
             onClick={() => setShowSettings(true)}
             title="클릭하여 매니페스트 필수 항목 편집"
+            aria-label="매니페스트 필수 항목 편집"
           >
             {missingMetaFields.length > 0 ? (
               <>
@@ -1765,6 +1814,8 @@ export const App: React.FC = () => {
               setPaletteQuery('');
               setShowPalette(true);
             }}
+            title="커맨드 팔레트 열기 (⌘K)"
+            aria-label="커맨드 팔레트 열기 (⌘K)"
           >
             <Command size={11} /> K 커맨드 팔레트
           </button>

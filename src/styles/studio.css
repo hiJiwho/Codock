@@ -38,6 +38,41 @@ button, input, select, textarea {
   color: inherit;
 }
 
+/* CDX-10: Visible keyboard focus ring without altering mouse-click appearance */
+button:focus-visible,
+[role='button']:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:not([tabindex='-1']):focus-visible {
+  outline: 2px solid var(--accent, #2563EB);
+  outline-offset: 2px;
+}
+
+.btn:focus-visible,
+.mode-tab:focus-visible,
+.ide-activity-btn:focus-visible,
+.ide-status-btn:focus-visible,
+.ide-palette-item:focus-visible,
+.ai-dock-tab:focus-visible,
+.code-tab:focus-visible,
+.home-branch-card:focus-visible,
+.home-template-card:focus-visible,
+.preview-ctrl-btn:focus-visible,
+.preview-log-filter:focus-visible,
+.preview-log-clear:focus-visible,
+.asset-filter-pill:focus-visible,
+.asset-preset-toggle:focus-visible,
+.asset-preset-tab:focus-visible,
+.asset-audio-thumb:focus-visible,
+.asset-mini-btn:focus-visible,
+.asset-apply-btn:focus-visible {
+  outline: 2px solid var(--accent, #2563EB);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22);
+}
+
 /* App Frame & Custom Electron Title Bar */
 .app-frame {
   display: flex;

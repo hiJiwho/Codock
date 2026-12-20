@@ -65,7 +65,13 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               .web.BDM / .flutter.BDM 및 Electron 패키지 메타데이터에 그대로 반영됩니다.
             </p>
           </div>
-          <button type="button" className="btn btn-sm" onClick={onClose} title="닫기 (Esc)">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onClose}
+            title="닫기 (Esc)"
+            aria-label="프로젝트 설정 닫기"
+          >
             <X size={14} />
           </button>
         </div>
@@ -226,7 +232,12 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <button type="button" className="btn btn-primary" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={onClose}
+            aria-label="프로젝트 설정 적용 완료"
+          >
             적용 완료
           </button>
         </div>

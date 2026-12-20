@@ -152,6 +152,8 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
             data-testid="codock-onboarding-skip"
             className="btn btn-sm"
             onClick={handleSkip}
+            title="온보딩 건너뛰기"
+            aria-label="온보딩 건너뛰기"
             style={{
               background: 'transparent',
               border: '1px solid #E2E8F0',
@@ -284,6 +286,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
             className="btn btn-sm"
             disabled={isFirst}
             onClick={() => goToStep(stepIndex - 1)}
+            aria-label="이전 단계"
             style={{ opacity: isFirst ? 0.45 : 1 }}
           >
             <ArrowLeft size={13} /> 이전
@@ -296,6 +299,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                 data-testid="codock-onboarding-next"
                 className="btn btn-primary"
                 onClick={() => goToStep(stepIndex + 1)}
+                aria-label="다음 단계"
                 style={{ padding: '9px 18px', fontWeight: 800 }}
               >
                 다음 단계 <ArrowRight size={14} />
@@ -306,6 +310,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                 data-testid="codock-onboarding-finish"
                 className="btn btn-primary"
                 onClick={handleFinish}
+                aria-label="온보딩 완료하고 시작하기"
                 style={{ padding: '9px 18px', fontWeight: 800, background: '#059669', borderColor: '#047857' }}
               >
                 <CheckCircle2 size={14} /> 시작하기
