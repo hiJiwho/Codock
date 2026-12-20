@@ -4,6 +4,8 @@ import {
   BellRing,
   Blocks,
   CalendarDays,
+  ClipboardCheck,
+  Clock,
   Cloud,
   Code2,
   FileText,
@@ -18,7 +20,9 @@ import {
   Smartphone,
   Sparkles,
   Timer,
+  Users,
   UtensilsCrossed,
+  Zap,
 } from 'lucide-react';
 import {
   resolveProjectBranch,
@@ -33,9 +37,11 @@ import {
 import type { DriveProjectFile, GoogleAuthSession } from '../utils/googleDriveSync';
 import { getFlutterBdmAvailability } from '../../sdk/conversion-rules';
 import {
+  CLASSROOM_EXTRA_PRESETS,
   MEAL_NOTIFIER_TS,
   MEAL_NOTIFIER_UI_JSON,
   MEAL_NOTIFIER_WIDGET_JSON,
+  type StarterPresetDefinition,
 } from '../../sdk/starter-templates';
 
 export interface StarterTemplate {
@@ -877,6 +883,28 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
     tsCode: CLASS_NOTICE_TS,
     dartCode: '',
   },
+  ...CLASSROOM_EXTRA_PRESETS.map((preset) => {
+    const iconMap: Record<StarterPresetDefinition['iconKey'], React.ReactNode> = {
+      users: <Users size={20} color="#8B5CF6" />,
+      'clipboard-check': <ClipboardCheck size={20} color="#10B981" />,
+      zap: <Zap size={20} color="#F97316" />,
+      clock: <Clock size={20} color="#06B6D4" />,
+    };
+    return {
+      id: preset.id,
+      name: preset.name,
+      badge: preset.badge,
+      desc: preset.desc,
+      kind: preset.kind,
+      coding: preset.coding,
+      icon: iconMap[preset.iconKey],
+      meta: preset.meta,
+      uiJson: preset.uiJson,
+      widgetUiJson: preset.widgetUiJson,
+      tsCode: preset.tsCode,
+      dartCode: preset.dartCode,
+    };
+  }),
 ];
 
 interface BranchCardSpec {
