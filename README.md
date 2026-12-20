@@ -28,6 +28,7 @@
 - `codock-macOS-x64` (Intel Mac `.dmg` / `.zip`)
 - `codock-Linux-x64` (`.AppImage` / `.tar.gz`)
 - `codock-web-bdm` (`codock.web.BDM`)
+- Electron 코드서명 · macOS 공증 · 자동 업데이트 활성화 가이드: [docs/SIGNING_AND_UPDATES.md](docs/SIGNING_AND_UPDATES.md)
 
 ## 로컬 개발 & 테스트
 ```bash

@@ -1,0 +1,309 @@
+'use strict';
+
+/**
+ * CDX-11: Conditional Electron code signing, macOS notarization, and
+ * auto-update publish configuration resolver.
+ *
+ * When signing/notarization environment variables are absent (the default),
+ * builds proceed unsigned exactly as before so local dev, PR checks, and
+ * existing release pipelines are never disrupted.
+ */
+
+const DEFAULT_WIN_TIMESTAMP_SERVER = 'http://timestamp.digicert.com';
+const DEFAULT_GITHUB_OWNER = 'hiJiwho';
+const DEFAULT_GITHUB_REPO = 'Codock';
+
+function nonEmpty(value) {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
+}
+
+function isTruthyFlag(value) {
+  const normalized = nonEmpty(value).toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes';
+}
+
+/**
+ * Resolve macOS signing, macOS notarization, Windows signing, and publish
+ * capabilities purely from an environment dictionary.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ */
+function resolveSigningAndUpdateState(env = process.env) {
+  const warnings = [];
+
+  // 1) macOS code signing
+  const cscLink = nonEmpty(env.CSC_LINK);
+  const cscKeyPassword = nonEmpty(env.CSC_KEY_PASSWORD);
+  const cscName = nonEmpty(env.CSC_NAME);
+
+  let macSigningEnabled = false;
+  let macSigningMode = 'unsigned';
+  if (cscLink && cscKeyPassword) {
+    macSigningEnabled = true;
+    macSigningMode = 'csc-link';
+  } else if (cscName) {
+    macSigningEnabled = true;
+    macSigningMode = 'keychain-name';
+  } else if (cscLink && !cscKeyPassword) {
+    warnings.push(
+      'CSC_LINK is set without CSC_KEY_PASSWORD; falling back to unsigned macOS build.'
+    );
+  }
+
+  // 2) macOS notarization (only active when macOS code signing is also enabled)
+  const hasAppleApiKey =
+    Boolean(nonEmpty(env.APPLE_API_KEY)) &&
+    Boolean(nonEmpty(env.APPLE_API_KEY_ID)) &&
+    Boolean(nonEmpty(env.APPLE_API_ISSUER));
+  const hasAppleId =
+    Boolean(nonEmpty(env.APPLE_ID)) &&
+    Boolean(nonEmpty(env.APPLE_APP_SPECIFIC_PASSWORD)) &&
+    Boolean(nonEmpty(env.APPLE_TEAM_ID));
+  const hasAppleKeychain =
+    Boolean(nonEmpty(env.APPLE_KEYCHAIN)) &&
+    Boolean(nonEmpty(env.APPLE_KEYCHAIN_PROFILE));
+
+  let macNotarizeAuthMode = 'none';
+  if (hasAppleApiKey) {
+    macNotarizeAuthMode = 'api-key';
+  } else if (hasAppleId) {
+    macNotarizeAuthMode = 'apple-id';
+  } else if (hasAppleKeychain) {
+    macNotarizeAuthMode = 'keychain-profile';
+  }
+
+  let macNotarizeEnabled = false;
+  if (macNotarizeAuthMode !== 'none') {
+    if (macSigningEnabled) {
+      macNotarizeEnabled = true;
+    } else {
+      warnings.push(
+        `macOS notarization credentials (${macNotarizeAuthMode}) are set without macOS signing credentials; keeping notarize=false.`
+      );
+    }
+  }
+
+  // 3) Windows code signing
+  const winCscLink = nonEmpty(env.WIN_CSC_LINK);
+  const winCscKeyPassword = nonEmpty(env.WIN_CSC_KEY_PASSWORD);
+  const winCertSha1 = nonEmpty(env.WIN_CERTIFICATE_SHA1);
+  const winTimestampServer =
+    nonEmpty(env.WIN_TIMESTAMP_SERVER) || DEFAULT_WIN_TIMESTAMP_SERVER;
+  const winPublisherName = nonEmpty(env.WIN_PUBLISHER_NAME);
+
+  let winSigningEnabled = false;
+  let winSigningMode = 'unsigned';
+  if (winCscLink && winCscKeyPassword) {
+    winSigningEnabled = true;
+    winSigningMode = 'win-csc-link';
+  } else if (winCertSha1) {
+    winSigningEnabled = true;
+    winSigningMode = 'certificate-sha1';
+  } else if (cscLink && cscKeyPassword) {
+    winSigningEnabled = true;
+    winSigningMode = 'shared-csc-link';
+  } else if (winCscLink && !winCscKeyPassword) {
+    warnings.push(
+      'WIN_CSC_LINK is set without WIN_CSC_KEY_PASSWORD; falling back to unsigned Windows build.'
+    );
+  }
+
+  // 4) Auto-update publish metadata (disabled by default until CDX-11 decision)
+  const updateProvider = nonEmpty(env.CODOCK_AUTO_UPDATE_PROVIDER).toLowerCase();
+  const updateUrl = nonEmpty(env.CODOCK_AUTO_UPDATE_URL);
+  const updateOptIn = isTruthyFlag(env.CODOCK_ENABLE_AUTO_UPDATE);
+
+  /** @type {Array<Record<string, unknown>> | null} */
+  let publishConfig = null;
+  let publishMode = 'disabled';
+
+  if (updateProvider === 'github') {
+    publishConfig = [
+      {
+        provider: 'github',
+        owner: nonEmpty(env.CODOCK_UPDATE_GITHUB_OWNER) || DEFAULT_GITHUB_OWNER,
+        repo: nonEmpty(env.CODOCK_UPDATE_GITHUB_REPO) || DEFAULT_GITHUB_REPO,
+      },
+    ];
+    publishMode = 'github';
+  } else if (updateProvider === 'generic') {
+    if (updateUrl) {
+      publishConfig = [
+        {
+          provider: 'generic',
+          url: updateUrl,
+        },
+      ];
+      publishMode = 'generic';
+    } else {
+      warnings.push(
+        'CODOCK_AUTO_UPDATE_PROVIDER=generic requires CODOCK_AUTO_UPDATE_URL; keeping publish=null.'
+      );
+    }
+  } else if (updateProvider) {
+    warnings.push(
+      `Unsupported CODOCK_AUTO_UPDATE_PROVIDER "${updateProvider}" (expected "github" or "generic"); keeping publish=null.`
+    );
+  }
+
+  return {
+    mac: {
+      signingEnabled: macSigningEnabled,
+      signingMode: macSigningMode,
+      identity: macSigningEnabled ? (cscName || undefined) : null,
+      notarizeEnabled: macNotarizeEnabled,
+      notarizeAuthMode: macNotarizeAuthMode,
+    },
+    win: {
+      signingEnabled: winSigningEnabled,
+      signingMode: winSigningMode,
+      certificateSha1: winCertSha1 || undefined,
+      timestampServer: winTimestampServer,
+      publisherName: winPublisherName || undefined,
+    },
+    updater: {
+      optInFlag: updateOptIn,
+      publishMode,
+      publishConfig,
+    },
+    warnings,
+  };
+}
+
+/**
+ * Build the complete electron-builder configuration object from environment variables.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ */
+function createElectronBuilderConfig(env = process.env) {
+  const state = resolveSigningAndUpdateState(env);
+
+  /** @type {Record<string, unknown>} */
+  const macConfig = {
+    target: [
+      {
+        target: 'zip',
+        arch: ['arm64', 'x64'],
+      },
+      {
+        target: 'dmg',
+        arch: ['arm64', 'x64'],
+      },
+    ],
+    hardenedRuntime: true,
+    gatekeeperAssess: false,
+    notarize: state.mac.notarizeEnabled,
+  };
+
+  if (state.mac.signingEnabled) {
+    macConfig.entitlements = 'build/entitlements.mac.plist';
+    macConfig.entitlementsInherit = 'build/entitlements.mac.plist';
+    if (state.mac.identity) {
+      macConfig.identity = state.mac.identity;
+    }
+  } else {
+    macConfig.identity = null;
+  }
+
+  /** @type {Record<string, unknown>} */
+  const winConfig = {
+    target: [
+      {
+        target: 'nsis',
+        arch: ['x64'],
+      },
+      {
+        target: 'zip',
+        arch: ['x64'],
+      },
+    ],
+  };
+
+  if (state.win.signingEnabled) {
+    /** @type {Record<string, unknown>} */
+    const signtoolOptions = {
+      signingHashAlgorithms: ['sha256'],
+      rfc3161TimeStampServer: state.win.timestampServer,
+    };
+    if (state.win.certificateSha1) {
+      signtoolOptions.certificateSha1 = state.win.certificateSha1;
+    }
+    if (state.win.publisherName) {
+      signtoolOptions.publisherName = [state.win.publisherName];
+    }
+    winConfig.signtoolOptions = signtoolOptions;
+  }
+
+  /** @type {Record<string, unknown>} */
+  const config = {
+    appId: 'com.bodock.codock',
+    productName: 'Codock Studio',
+    directories: {
+      output: 'release',
+    },
+    files: [
+      'dist/**/*',
+      'dist-electron/**/*',
+      'sdk/**/*',
+      'package.json',
+    ],
+    extraResources: [
+      {
+        from: 'vendor/bin',
+        to: 'bin',
+        filter: ['**/*'],
+      },
+    ],
+    win: winConfig,
+    nsis: {
+      oneClick: false,
+      allowToChangeInstallationDirectory: true,
+    },
+    mac: macConfig,
+    linux: {
+      target: [
+        {
+          target: 'AppImage',
+          arch: ['x64'],
+        },
+        {
+          target: 'tar.gz',
+          arch: ['x64'],
+        },
+      ],
+      category: 'Development',
+    },
+    publish: state.updater.publishConfig,
+  };
+
+  return config;
+}
+
+/**
+ * Format a human-readable status summary for build logs and `npm run signing:status`.
+ *
+ * @param {ReturnType<typeof resolveSigningAndUpdateState>} state
+ */
+function formatSigningStatusSummary(state) {
+  const lines = [
+    '[Codock CDX-11] Electron Signing / Notarization / Auto-Update Status:',
+    `  - macOS signing     : ${state.mac.signingEnabled ? `ENABLED (${state.mac.signingMode})` : 'UNSIGNED (set CSC_LINK + CSC_KEY_PASSWORD or CSC_NAME to enable)'}`,
+    `  - macOS notarization: ${state.mac.notarizeEnabled ? `ENABLED (${state.mac.notarizeAuthMode})` : 'DISABLED (set APPLE_API_KEY/ID/ISSUER or APPLE_ID/APP_SPECIFIC_PASSWORD/TEAM_ID with signing)'}`,
+    `  - Windows signing   : ${state.win.signingEnabled ? `ENABLED (${state.win.signingMode})` : 'UNSIGNED (set WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD or WIN_CERTIFICATE_SHA1 to enable)'}`,
+    `  - Auto-update feed  : ${state.updater.publishMode === 'disabled' ? 'DISABLED (scaffold only; see docs/SIGNING_AND_UPDATES.md)' : `CONFIGURED (${state.updater.publishMode})`}`,
+  ];
+  for (const warning of state.warnings) {
+    lines.push(`  ! Warning: ${warning}`);
+  }
+  lines.push('  - Guide & decisions : docs/SIGNING_AND_UPDATES.md');
+  return lines.join('\n');
+}
+
+module.exports = {
+  DEFAULT_WIN_TIMESTAMP_SERVER,
+  DEFAULT_GITHUB_OWNER,
+  DEFAULT_GITHUB_REPO,
+  resolveSigningAndUpdateState,
+  createElectronBuilderConfig,
+  formatSigningStatusSummary,
+};

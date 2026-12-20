@@ -18,91 +18,11 @@
     "test": "npm run build:electron && node --test tests/*.test.mjs",
     "mcp": "node dist-electron/electron/mcp/mcpServer.js",
     "pack:bdm": "node scripts/pack-self-bdm.mjs",
-    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
-    "dist:mac": "npm run build && electron-builder --mac --arm64 --publish never",
-    "dist:mac:x64": "npm run build && electron-builder --mac --x64 --publish never",
-    "dist:linux": "npm run build && electron-builder --linux --x64 --publish never"
-  },
-  "build": {
-    "appId": "com.bodock.codock",
-    "productName": "Codock Studio",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "dist-electron/**/*",
-      "sdk/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "vendor/bin",
-        "to": "bin",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    },
-    "mac": {
-      "target": [
-        {
-          "target": "zip",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        },
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        }
-      ],
-      "hardenedRuntime": true,
-      "gatekeeperAssess": false,
-      "notarize": false,
-      "identity": null
-    },
-    "linux": {
-      "target": [
-        {
-          "target": "AppImage",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "tar.gz",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "category": "Development"
-    }
+    "dist:win": "npm run build && electron-builder --config electron-builder.config.cjs --win --x64 --publish never",
+    "dist:mac": "npm run build && electron-builder --config electron-builder.config.cjs --mac --arm64 --publish never",
+    "dist:mac:x64": "npm run build && electron-builder --config electron-builder.config.cjs --mac --x64 --publish never",
+    "dist:linux": "npm run build && electron-builder --config electron-builder.config.cjs --linux --x64 --publish never",
+    "signing:status": "node -e \"const c=require('./scripts/electron-signing-config.cjs');console.log(c.formatSigningStatusSummary(c.resolveSigningAndUpdateState()));\""
   },
   "dependencies": {
     "@craftjs/core": "^0.2.12",
