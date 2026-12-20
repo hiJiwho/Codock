@@ -14,6 +14,7 @@ import { exportFlutterBdm } from './exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from './exporters/electronExporter';
 import { buildWebBundleFiles, inlineAssetDataUris } from './exporters/irTranspiler';
 import { injectWebTitlebar } from '../sdk/titlebar-spec';
+import { initAutoUpdaterScaffold } from './updater';
 
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
@@ -376,6 +377,8 @@ function registerIpcHandlers(): void {
 app.whenReady().then(() => {
   registerIpcHandlers();
   createMainWindow();
+  // CDX-11: Auto-updater scaffold (disabled by default; no network/download unless opted in after activation)
+  initAutoUpdaterScaffold({ isPackaged: app.isPackaged });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
   });
