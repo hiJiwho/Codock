@@ -3,6 +3,7 @@ import {
   BodockModuleManifest,
   buildBdmManifest,
   getMissingRequiredBdmMeta,
+  getWebExportCompatibility,
   serializeBdmManifest,
   validateBdmManifest,
   validateForStorePr,
@@ -98,6 +99,16 @@ export async function buildBrowserWebBdmPackage(
     };
   }
 
+  const webCompat = getWebExportCompatibility(project.tsCode, manifest.permissions);
+  if (!webCompat.compatible) {
+    return {
+      ok: false,
+      message:
+        webCompat.reason ??
+        'Electron 데스크톱 전용 기능 또는 금지 권한이 포함되어 웹(.web.BDM)으로 변환할 수 없습니다.',
+    };
+  }
+
   const storeCheck = validateForStorePr(manifest);
   const { html, css, js } = await buildWebBundleFilesAsync({
     id: project.meta.id,
@@ -169,6 +180,19 @@ export async function buildBrowserStorePrBundle(
     return {
       ok: false,
       message: targetCheck.reason ?? '현재 프로젝트 유형에서는 Web BDM Store PR 번들을 생성할 수 없습니다.',
+    };
+  }
+
+  const preManifest = buildBdmManifest(project, {
+    kind: 'web',
+    hasCustomWidget: Boolean(project.meta.widgetEnabled && project.widgetUiJson?.trim()),
+  });
+  const preStoreCheck = validateForStorePr(preManifest);
+  if (!preStoreCheck.valid) {
+    return {
+      ok: false,
+      message: `Store PR 검증 실패: ${preStoreCheck.errors.join(' / ')}`,
+      errors: preStoreCheck.errors,
     };
   }
 

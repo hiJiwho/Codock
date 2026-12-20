@@ -13,6 +13,16 @@ import {
   PREVIEW_SCENARIOS,
   type PreviewScenarioId,
 } from '../../sdk/preview-scenarios';
+import {
+  commitCompiledPreview,
+  createInitialPreviewState,
+  getIframeMountProps,
+  requestRestart,
+  requestScenarioSwitch,
+  requestStop,
+  setPreviewPaused,
+  type PreviewRuntimeState,
+} from './previewState';
 import type { CodockProject } from '../types/project';
 
 export type PreviewLogKind = 'sdk' | 'toast' | 'error' | 'system';
@@ -66,14 +76,19 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const logListRef = useRef<HTMLDivElement | null>(null);
   const nextLogIdRef = useRef(1);
+  const activeBuildVersionRef = useRef(0);
 
-  const [reloadKey, setReloadKey] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [stopped, setStopped] = useState(false);
-  const [scenario, setScenario] = useState<PreviewScenarioId>('meal-ok');
+  const [previewState, setPreviewState] = useState<PreviewRuntimeState>(() =>
+    createInitialPreviewState('meal-ok')
+  );
   const [logs, setLogs] = useState<PreviewLogEntry[]>([]);
   const [logFilter, setLogFilter] = useState<'all' | PreviewLogKind>('all');
-  const [srcDoc, setSrcDoc] = useState('');
+
+  const { requestedScenario: scenario, stopped, paused, restartCount } = previewState;
+  const { shouldMount, key: iframeKey, srcDoc } = getIframeMountProps(previewState);
+
+  const stoppedRef = useRef(stopped);
+  stoppedRef.current = stopped;
 
   const appendLog = useCallback(
     (entry: Omit<PreviewLogEntry, 'id'>) => {
@@ -86,8 +101,6 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   );
 
   const handleRestart = useCallback(() => {
-    setStopped(false);
-    setPaused(false);
     setLogs([
       {
         id: nextLogIdRef.current++,
@@ -98,35 +111,33 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
         msg: `프리뷰 재시작 (시나리오: ${getPreviewScenarioById(scenario).shortLabel})`,
       },
     ]);
-    setReloadKey((k) => k + 1);
+    setPreviewState((prev) => requestRestart(prev));
   }, [scenario]);
 
   const handleTogglePause = useCallback(() => {
-    setPaused((prev) => {
-      const next = !prev;
-      try {
-        iframeRef.current?.contentWindow?.postMessage(
-          { type: 'codock-preview-control', action: next ? 'pause' : 'resume' },
-          '*'
-        );
-      } catch {
-        // ignore
-      }
-      appendLog({
-        timestamp: Date.now(),
-        kind: 'system',
-        level: next ? 'warn' : 'info',
-        source: 'control',
-        msg: next ? '프리뷰 일시정지됨 (입력·이벤트 대기)' : '프리뷰 재개됨',
-      });
-      return next;
+    if (stopped) return;
+    const next = !paused;
+    setPreviewState((prev) => setPreviewPaused(prev, next));
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        { type: 'codock-preview-control', action: next ? 'pause' : 'resume' },
+        '*'
+      );
+    } catch {
+      // ignore
+    }
+    appendLog({
+      timestamp: Date.now(),
+      kind: 'system',
+      level: next ? 'warn' : 'info',
+      source: 'control',
+      msg: next ? '프리뷰 일시정지됨 (입력·이벤트 대기)' : '프리뷰 재개됨',
     });
-  }, [appendLog]);
+  }, [appendLog, paused, stopped]);
 
   const handleStop = useCallback(() => {
-    setStopped(true);
-    setPaused(false);
-    setSrcDoc('');
+    activeBuildVersionRef.current += 1;
+    setPreviewState((prev) => requestStop(prev));
     appendLog({
       timestamp: Date.now(),
       kind: 'system',
@@ -138,9 +149,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
 
   const handleScenarioChange = useCallback(
     (nextScenario: PreviewScenarioId) => {
-      setScenario(nextScenario);
-      setStopped(false);
-      setPaused(false);
+      setPreviewState((prev) => requestScenarioSwitch(prev, nextScenario));
       const meta = getPreviewScenarioById(nextScenario);
       appendLog({
         timestamp: Date.now(),
@@ -149,7 +158,6 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
         source: 'scenario',
         msg: `시나리오 전환: ${meta.label}`,
       });
-      setReloadKey((k) => k + 1);
     },
     [appendLog]
   );
@@ -174,6 +182,8 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   useEffect(() => {
     if (stopped) return;
     let active = true;
+    const docVersion = ++activeBuildVersionRef.current;
+    const targetScenario = scenario;
     void (async () => {
       let doc = await buildLivePreviewHtml(
         project.meta.id,
@@ -183,16 +193,22 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
         project.meta.projectKind,
         {
           assets: project.assets,
-          previewScenario: scenario,
+          previewScenario: targetScenario,
           customHtml: project.customHtml,
           customCss: project.customCss,
         }
       );
-      if (!active) return;
+      if (!active || activeBuildVersionRef.current !== docVersion) return;
       if (project.customHtml?.trim()) {
         doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
       }
-      setSrcDoc(doc);
+      setPreviewState((prev) =>
+        commitCompiledPreview(
+          prev,
+          { scenario: targetScenario, docVersion, html: doc },
+          activeBuildVersionRef.current
+        )
+      );
     })();
     return () => {
       active = false;
@@ -208,13 +224,14 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
     project.assets,
     scenario,
     stopped,
-    reloadKey,
+    restartCount,
   ]);
 
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
       if (ev.data?.type !== 'codock-preview-log') return;
-      if (iframeRef.current?.contentWindow && ev.source && ev.source !== iframeRef.current.contentWindow) {
+      const cw = iframeRef.current?.contentWindow;
+      if (stoppedRef.current || !cw || ev.source !== cw) {
         return;
       }
       const levelRaw = String(ev.data.level || 'info');
@@ -287,7 +304,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
             className={`btn btn-sm preview-ctrl-btn ${paused ? 'active' : ''}`}
             data-testid="codock-preview-toggle-pause"
             onClick={handleTogglePause}
-            disabled={stopped}
+            disabled={stopped || !shouldMount}
             title={paused ? '프리뷰 재개' : '프리뷰 일시정지'}
             aria-label={paused ? '프리뷰 재개' : '프리뷰 일시정지'}
           >
@@ -344,16 +361,22 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
           </div>
         ) : (
           <div className="preview-iframe-wrap">
-            <iframe
-              ref={iframeRef}
-              key={reloadKey}
-              title="Codock Live Preview"
-              sandbox="allow-scripts"
-              srcDoc={srcDoc}
-              className="preview-iframe"
-              style={{ pointerEvents: paused ? 'none' : 'auto' }}
-            />
-            {paused && (
+            {shouldMount && iframeKey ? (
+              <iframe
+                ref={iframeRef}
+                key={iframeKey}
+                title="Codock Live Preview"
+                sandbox="allow-scripts"
+                srcDoc={srcDoc}
+                className="preview-iframe"
+                style={{ pointerEvents: paused ? 'none' : 'auto' }}
+              />
+            ) : (
+              <div className="preview-stopped-state" data-testid="codock-preview-loading">
+                <span>프리뷰 문서를 준비하고 있습니다...</span>
+              </div>
+            )}
+            {paused && shouldMount && (
               <div className="preview-paused-overlay" data-testid="codock-preview-paused">
                 <Pause size={18} />
                 <span>일시정지됨</span>

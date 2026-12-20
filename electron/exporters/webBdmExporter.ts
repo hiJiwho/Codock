@@ -5,6 +5,7 @@ import JSZip from 'jszip';
 import {
   buildBdmManifest,
   getMissingRequiredBdmMeta,
+  getWebExportCompatibility,
   serializeBdmManifest,
   validateBdmManifest,
   validateForStorePr,
@@ -68,6 +69,17 @@ export async function exportWebBdm(
   const errors = validateBdmManifest(manifest);
   if (errors.length > 0) {
     return { ok: false, target: 'web-bdm', message: `매니페스트 오류: ${errors.join(' / ')}` };
+  }
+
+  const webCompat = getWebExportCompatibility(project.tsCode, manifest.permissions);
+  if (!webCompat.compatible) {
+    return {
+      ok: false,
+      target: 'web-bdm',
+      message:
+        webCompat.reason ??
+        'Electron 데스크톱 전용 기능 또는 금지 권한이 포함되어 웹(.web.BDM)으로 변환할 수 없습니다.',
+    };
   }
 
   const storeCheck = validateForStorePr(manifest);

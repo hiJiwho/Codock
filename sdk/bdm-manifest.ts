@@ -359,6 +359,59 @@ export function detectPrivilegedApis(code: string): string[] {
   return Array.from(found);
 }
 
+export interface WebExportCompatibility {
+  compatible: boolean;
+  electronOnly: boolean;
+  privilegedApis: string[];
+  forbiddenPermissions: string[];
+  reasons: string[];
+  reason?: string;
+}
+
+export function isElectronOnlyCode(tsCode: string): boolean {
+  const code = tsCode ?? '';
+  return /\bcodock\.node\.\w+/.test(code) || inferPermissionsFromCode(code).includes('fs');
+}
+
+export function getWebExportCompatibility(
+  tsCode: string,
+  extraPermissions: string[] = []
+): WebExportCompatibility {
+  const code = tsCode ?? '';
+  const privilegedApis = detectPrivilegedApis(code);
+  const inferred = inferPermissionsFromCode(code);
+  const forbiddenPermissions = Array.from(
+    new Set([...inferred, ...extraPermissions].filter(isForbiddenPermission))
+  ).sort();
+  const electronOnly = isElectronOnlyCode(code) || forbiddenPermissions.includes('fs');
+  const reasons: string[] = [];
+
+  if (privilegedApis.length > 0 || forbiddenPermissions.length > 0) {
+    const details: string[] = [];
+    if (privilegedApis.length > 0) details.push(privilegedApis.join(', '));
+    if (forbiddenPermissions.length > 0) details.push(`금지 권한: ${forbiddenPermissions.join(', ')}`);
+    reasons.push(
+      `Electron 데스크톱 전용 기능(${details.join(' / ')})을 사용해 웹(.web.BDM)으로 변환·배포할 수 없습니다. 데스크톱 .BDM 또는 Electron 앱으로 내보내세요.`
+    );
+  }
+
+  return {
+    compatible: reasons.length === 0,
+    electronOnly,
+    privilegedApis,
+    forbiddenPermissions,
+    reasons,
+    reason: reasons[0],
+  };
+}
+
+export function getWebExportIncompatibilityReasons(
+  tsCode: string,
+  extraPermissions: string[] = []
+): string[] {
+  return getWebExportCompatibility(tsCode, extraPermissions).reasons;
+}
+
 export const DEFAULT_BDM_MODES: readonly BodockMode[] = ['classroom', 'teacher', 'student'];
 export const DEFAULT_MIN_KERNEL_VERSION = '0.8.0.0';
 

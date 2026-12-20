@@ -1683,6 +1683,16 @@ export const App: React.FC = () => {
               >
                 <Terminal size={14} /> Antigravity CLI
               </button>
+              <button
+                type="button"
+                className="btn btn-sm ai-dock-close-btn"
+                onClick={() => setAiDockOpen(false)}
+                title="AI 도크 닫기"
+                aria-label="AI 도크 닫기"
+                style={{ marginLeft: 'auto', flexShrink: 0 }}
+              >
+                <X size={13} />
+              </button>
             </div>
 
             {aiTab === 'mcp' ? (

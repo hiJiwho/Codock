@@ -36,6 +36,7 @@ import {
 } from '../types/project';
 import type { DriveProjectFile, GoogleAuthSession } from '../utils/googleDriveSync';
 import { getFlutterBdmAvailability } from '../../sdk/conversion-rules';
+import { isElectronOnlyCode } from '../../sdk/bdm-manifest';
 import {
   CLASSROOM_EXTRA_PRESETS,
   MEAL_NOTIFIER_TS,
@@ -1088,13 +1089,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       }}
     >
       <div
+        className="home-card"
         style={{
           width: '100%',
           maxWidth: 980,
           background: '#FFFFFF',
           border: '1px solid #E2E8F0',
           borderRadius: 26,
-          padding: 30,
           display: 'flex',
           flexDirection: 'column',
           gap: 24,
@@ -1265,9 +1266,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
         {/* Project Name + Coding Preference Bar */}
         <div
+          className="home-meta-grid"
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'minmax(220px, 1.2fr) minmax(240px, 1fr)',
             gap: 14,
             padding: 16,
             borderRadius: 18,
@@ -1329,7 +1329,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <Globe size={14} color="#2563EB" /> 1-클릭 시작 · Web / Flutter × 독립 앱 / 보독 모듈 (2×2)
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14 }}>
+          <div className="home-branch-grid" style={{ gap: 14 }}>
             {BRANCH_CARDS.map((card) => {
               const isFlutterBdmDisabled = card.id === 'flutter-bdm' && !flutterBdmAvailability.available;
               const disabledReason = isFlutterBdmDisabled ? flutterBdmAvailability.reason : undefined;
@@ -1484,7 +1484,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 아직 Google Drive에 저장된 <code>.codock.json</code> 프로젝트가 없습니다. 스튜디오에서 저장하면 여기에 자동으로 나타납니다.
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+              <div className="home-card-grid-3" style={{ gap: 10 }}>
                 {driveFiles.map((file) => (
                   <button
                     key={file.id}
@@ -1512,52 +1512,65 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <div className="panel-heading" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Sparkles size={14} color="#0284C7" /> 바로 열어보는 인기 템플릿 (1-Click Templates)
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
-            {STARTER_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                className="home-template-card"
-                onClick={() => onSelectTemplate(tpl)}
-                aria-label={`템플릿으로 시작: ${tpl.name}`}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  {tpl.icon}
-                  <span
+          <div className="home-card-grid-3" style={{ gap: 12 }}>
+            {STARTER_TEMPLATES.map((tpl) => {
+              const isElectronOnly = tpl.kind === 'electron-app' || isElectronOnlyCode(tpl.tsCode);
+              const showWebOnlyWarning = isElectronOnly && !isElectronEnv;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  data-testid={`codock-home-template-${tpl.id}`}
+                  className={`home-template-card${showWebOnlyWarning ? ' home-template-card--electron-only' : ''}`}
+                  onClick={() => onSelectTemplate(tpl)}
+                  aria-label={`템플릿으로 시작: ${tpl.name}`}
+                  title={isElectronOnly ? `${tpl.name} (Electron 데스크톱 전용)` : undefined}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    {tpl.icon}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      {isElectronOnly && (
+                        <span
+                          data-testid={`codock-home-template-${tpl.id}-electron-badge`}
+                          className="home-template-badge home-template-badge--electron-only"
+                        >
+                          Electron 데스크톱 전용
+                        </span>
+                      )}
+                      <span className="home-template-badge">
+                        {tpl.badge}
+                      </span>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 14, fontWeight: 800, color: '#0F172A' }}>{tpl.name}</div>
+                  <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
+                    {tpl.desc}
+                  </div>
+                  {showWebOnlyWarning && (
+                    <div
+                      data-testid={`codock-home-template-${tpl.id}-web-notice`}
+                      className="home-template-notice"
+                    >
+                      웹(.web.BDM) 변환·배포 불가 — Codock Electron 데스크톱 앱에서 실행·빌드하세요.
+                    </div>
+                  )}
+                  <div
                     style={{
-                      fontSize: 10.5,
-                      padding: '3px 8px',
-                      borderRadius: 999,
-                      background: '#EFF6FF',
-                      border: '1px solid #BFDBFE',
-                      color: '#1D4ED8',
+                      marginTop: 'auto',
+                      paddingTop: 4,
+                      fontSize: 12,
                       fontWeight: 700,
-                      whiteSpace: 'nowrap',
+                      color: showWebOnlyWarning ? '#B45309' : '#2563EB',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
                     }}
                   >
-                    {tpl.badge}
-                  </span>
-                </div>
-                <div style={{ fontSize: 14, fontWeight: 800, color: '#0F172A' }}>{tpl.name}</div>
-                <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
-                  {tpl.desc}
-                </div>
-                <div
-                  style={{
-                    marginTop: 'auto',
-                    paddingTop: 4,
-                    fontSize: 12,
-                    fontWeight: 700,
-                    color: '#2563EB',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 4,
-                  }}
-                >
-                  바로 시작하기 <ArrowRight size={12} />
-                </div>
-              </button>
-            ))}
+                    {showWebOnlyWarning ? '코드 미리보기 (데스크톱 전용)' : '바로 시작하기'} <ArrowRight size={12} />
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
