@@ -11,5 +11,10 @@
     "skipLibCheck": true,
     "sourceMap": true
   },
-  "include": ["electron/**/*.ts", "sdk/*.ts", "src/logic/blocklyAutoConnect.ts"]
+  "include": [
+    "electron/**/*.ts",
+    "sdk/*.ts",
+    "src/logic/blocklyAutoConnect.ts",
+    "src/panels/previewState.ts"
+  ]
 }

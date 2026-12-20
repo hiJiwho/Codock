@@ -483,6 +483,11 @@ export const CodockButton: React.FC<{
       }}
       style={{
         padding: '10px 18px',
+        minHeight: '44px',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '6px',
         margin: margin ? `${margin}px 0` : undefined,
         borderRadius: `${radius}px`,
         background: bg,

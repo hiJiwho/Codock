@@ -9,6 +9,7 @@ import { Copy, Download, FolderOpen, GitPullRequest, Globe, Layers, Monitor, X }
 import {
   buildBdmManifest,
   getMissingRequiredBdmMeta,
+  getWebExportCompatibility,
   serializeBdmManifest,
   validateBdmManifest,
   validateForStorePr,
@@ -245,6 +246,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     };
   }, [project, isFlutterTarget]);
 
+  const webCompat = useMemo(
+    () => getWebExportCompatibility(project.tsCode, storeValidation.perms),
+    [project.tsCode, storeValidation.perms]
+  );
+  const webBdmBlockedReason = !webBdmCheck.allowed ? webBdmCheck.reason : webCompat.reason;
+  const webDeployBlockedReason = !webDeployCheck.allowed ? webDeployCheck.reason : webCompat.reason;
+  const isWebBdmDisabled = busy || !webBdmCheck.allowed || !webCompat.compatible;
+  const isWebDeployDisabled = busy || !webDeployCheck.allowed || !webCompat.compatible;
+
   const copyTextToClipboard = async (text: string): Promise<boolean> => {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       try {
@@ -314,6 +324,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onNotify(msg);
       return;
     }
+    if (!webCompat.compatible) {
+      const msg = webCompat.reason ?? 'Electron 데스크톱 전용 기능으로 인해 Store PR 번들을 생성할 수 없습니다.';
+      setResults([{ ok: false, target: 'web-bdm', message: msg }]);
+      onNotify(msg);
+      return;
+    }
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -346,6 +362,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const check = canExportTarget(project.meta.projectKind, 'web-bdm');
     if (!check.allowed) {
       const msg = check.reason ?? '현재 프로젝트 유형에서는 .web.BDM 내보내기를 지원하지 않습니다.';
+      setResults([{ ok: false, target: 'web-bdm', message: msg }]);
+      onNotify(msg);
+      return;
+    }
+    if (!webCompat.compatible) {
+      const msg = webCompat.reason ?? 'Electron 데스크톱 전용 기능으로 인해 .web.BDM으로 변환할 수 없습니다.';
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
       return;
@@ -538,12 +560,18 @@ jobs:
       onNotify(msg);
       return;
     }
+    if (!webCompat.compatible) {
+      const msg = webCompat.reason ?? 'Electron 데스크톱 전용 기능으로 인해 웹 배포 번들을 생성할 수 없습니다.';
+      setResults([{ ok: false, target: 'web-deploy', message: msg }]);
+      onNotify(msg);
+      return;
+    }
     setBusy(true);
     try {
       const bundle = await buildWebBundleFilesAsync({
         id: project.meta.id,
         name: project.meta.name,
-        projectKind: 'bodock-web',
+        projectKind: project.meta.projectKind ?? 'bodock-web',
         uiJson: project.uiJson,
         tsCode: project.tsCode,
         assets: project.assets,
@@ -668,8 +696,8 @@ jobs:
           )}
         </div>
 
-        <div className="export-option-card" style={!webBdmCheck.allowed ? { opacity: 0.6 } : undefined}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="export-option-card" style={!webBdmCheck.allowed || !webCompat.compatible ? { opacity: 0.68 } : undefined}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Globe size={16} color="#0284C7" />
               <div>
@@ -682,16 +710,22 @@ jobs:
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={busy || !webBdmCheck.allowed}
-              title={webBdmCheck.reason || 'Bo-dock Web 모듈 (.web.BDM) 빌드'}
+              disabled={isWebBdmDisabled}
+              title={webBdmBlockedReason || 'Bo-dock Web 모듈 (.web.BDM) 빌드'}
               aria-label="Bo-dock Web 모듈 (.web.BDM) 빌드"
+              style={isWebBdmDisabled ? { cursor: 'not-allowed' } : undefined}
               onClick={runWebBdm}
             >
               <Download size={13} /> 빌드
             </button>
           </div>
-          {!webBdmCheck.allowed && (
-            <div style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}>✕ {webBdmCheck.reason}</div>
+          {Boolean(webBdmBlockedReason) && (
+            <div
+              data-testid="codock-export-web-bdm-blocked"
+              style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}
+            >
+              ✕ {webBdmBlockedReason}
+            </div>
           )}
         </div>
 
@@ -857,8 +891,8 @@ jobs:
           )}
         </div>
 
-        <div className="export-option-card" style={!webDeployCheck.allowed ? { opacity: 0.6 } : undefined}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="export-option-card" style={!webDeployCheck.allowed || !webCompat.compatible ? { opacity: 0.68 } : undefined}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Globe size={16} color="#F59E0B" />
               <div>
@@ -871,16 +905,22 @@ jobs:
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={busy || !webDeployCheck.allowed}
-              title={webDeployCheck.reason || '웹 배포 번들 빌드'}
+              disabled={isWebDeployDisabled}
+              title={webDeployBlockedReason || '웹 배포 번들 빌드'}
               aria-label="웹 배포 번들 빌드"
+              style={isWebDeployDisabled ? { cursor: 'not-allowed' } : undefined}
               onClick={runWebDeployBundle}
             >
               <Download size={13} /> 웹 번들 빌드
             </button>
           </div>
-          {!webDeployCheck.allowed && (
-            <div style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}>✕ {webDeployCheck.reason}</div>
+          {Boolean(webDeployBlockedReason) && (
+            <div
+              data-testid="codock-export-web-deploy-blocked"
+              style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}
+            >
+              ✕ {webDeployBlockedReason}
+            </div>
           )}
         </div>
 

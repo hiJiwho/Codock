@@ -179,6 +179,11 @@ body {
 .cd-text { line-height: 1.55; }
 .cd-btn {
   padding: 10px 18px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   border-radius: 8px;
   border: none;
   font-size: 14px;
