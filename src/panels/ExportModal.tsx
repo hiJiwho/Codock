@@ -1056,8 +1056,8 @@ jobs:
         </div>
 
         <div className="export-option-card" style={{ borderColor: storeValidation.result.valid ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.5)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' }}>
               <GitPullRequest size={16} color={storeValidation.result.valid ? '#10B981' : '#EF4444'} />
               <div>
                 <strong>Bo-dock Store PR 사전 검증 (Schema v3)</strong>

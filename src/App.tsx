@@ -33,7 +33,14 @@ import { CodeEditor } from './editor/CodeEditor';
 import { ExportModal } from './panels/ExportModal';
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
-import { migrateAndSanitizeProject, safeReadLocalDraft, safeWriteLocalDraft, clearLocalDraftStorage } from '../sdk/project-resilience';
+import {
+  DRAFT_STORAGE_KEY,
+  computeProjectHash,
+  migrateAndSanitizeProject,
+  safeReadLocalDraft,
+  safeWriteLocalDraft,
+  clearLocalDraftStorage,
+} from '../sdk/project-resilience';
 import { useModalA11y } from './utils/useModalA11y';
 import {
   HomeScreen,
@@ -51,6 +58,7 @@ import { buildLivePreviewHtml } from './utils/liveTranspiler';
 import { inlineAssetDataUris } from '../sdk/asset-utils';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
 import {
+  DriveConflictError,
   clearGoogleAuth,
   consumeOAuthRedirectCallback,
   listDriveProjects,
@@ -149,6 +157,17 @@ type DriveSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 export const App: React.FC = () => {
   const [screen, setScreen] = useState<'home' | 'studio'>('home');
   const [project, setProject] = useState<CodockProject>(INITIAL_PROJECT);
+  const [projectSessionId, setProjectSessionId] = useState(1);
+  const [showShortcutHelp, setShowShortcutHelp] = useState(false);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false
+  );
+  const [tabConflictRaw, setTabConflictRaw] = useState<string | null>(null);
+  const [driveConflict, setDriveConflict] = useState<{
+    fileId: string;
+    remoteModifiedTime: string;
+    targetProject: CodockProject;
+  } | null>(null);
   const [mode, setMode] = useState<EditorMode>('visual');
   const [aiDockOpen, setAiDockOpen] = useState(false);
   const [aiTab, setAiTab] = useState<'mcp' | 'antigravity'>('mcp');
@@ -181,8 +200,17 @@ export const App: React.FC = () => {
   const draftHydratedRef = useRef(false);
   const draftOverwriteRef = useRef<HTMLDivElement>(null);
   const paletteDialogRef = useRef<HTMLDivElement>(null);
+  const shortcutHelpRef = useRef<HTMLDivElement>(null);
+  const driveConflictRef = useRef<HTMLDivElement>(null);
+  const lastBlockGeneratedTsRef = useRef<string | null>(null);
+  const lastDriveModifiedTimeRef = useRef<string | undefined>(undefined);
+  const lastWrittenDraftHashRef = useRef<string | null>(null);
   const latestProjectRef = useRef<CodockProject>(project);
   latestProjectRef.current = project;
+  const tsDivergedFromBlocks = Boolean(
+    lastBlockGeneratedTsRef.current !== null &&
+      project.tsCode.trim() !== lastBlockGeneratedTsRef.current.trim()
+  );
 
   const missingMetaFields = useMemo(() => {
     const missing: string[] = [];
@@ -297,6 +325,9 @@ export const App: React.FC = () => {
         const loaded = await loadDriveProject(googleAuth.accessToken, file.id);
         const sanitized = migrateAndSanitizeProject(loaded, INITIAL_PROJECT);
         setProject(sanitized.project);
+        setProjectSessionId((n) => n + 1);
+        lastBlockGeneratedTsRef.current = null;
+        lastDriveModifiedTimeRef.current = file.modifiedTime;
         setActiveDriveFileId(file.id);
         setMode('visual');
         setScreen('studio');
@@ -319,17 +350,35 @@ export const App: React.FC = () => {
   );
 
   const handleSyncToDrive = useCallback(
-    async (projToSave?: CodockProject) => {
+    async (projToSave?: CodockProject, opts?: { forceOverwrite?: boolean; asNewCopy?: boolean }) => {
       if (!googleAuth?.accessToken) {
         await handleGoogleLogin();
         return;
       }
-      const target = projToSave ?? project;
+      const target = opts?.asNewCopy
+        ? {
+            ...(projToSave ?? project),
+            meta: {
+              ...(projToSave ?? project).meta,
+              id: `${(projToSave ?? project).meta.id}-copy-${Date.now().toString(36).slice(-4)}`,
+            },
+          }
+        : (projToSave ?? project);
       setDriveBusy(true);
       setDriveSyncStatus('syncing');
       try {
-        const saved = await saveDriveProject(googleAuth.accessToken, target, activeDriveFileId);
+        const saved = await saveDriveProject(
+          googleAuth.accessToken,
+          target,
+          opts?.asNewCopy ? undefined : activeDriveFileId,
+          {
+            expectedModifiedTime: opts?.asNewCopy ? undefined : lastDriveModifiedTimeRef.current,
+            forceOverwrite: opts?.forceOverwrite,
+          }
+        );
         setActiveDriveFileId(saved.id);
+        lastDriveModifiedTimeRef.current = saved.modifiedTime;
+        setDriveConflict(null);
         setDriveSyncStatus('synced');
         setDriveFiles((prev) => {
           const rest = prev.filter((f) => f.id !== saved.id);
@@ -337,9 +386,19 @@ export const App: React.FC = () => {
         });
         notify(`Google Drive 저장 완료: ${saved.name}`);
       } catch (err) {
-        if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
+        if (err instanceof DriveConflictError) {
+          setDriveConflict({
+            fileId: err.fileId,
+            remoteModifiedTime: err.remoteModifiedTime,
+            targetProject: target,
+          });
+          setDriveSyncStatus('error');
+          notify('Google Drive 원격 버전과 충돌이 감지되었습니다. 해결 방식을 선택해 주세요.');
+        } else if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
           clearGoogleAuth();
           setGoogleAuth(null);
+          setDriveFiles([]);
+          setActiveDriveFileId(undefined);
           setDriveSyncStatus('error');
           notify('Google 세션이 만료되었습니다. 다시 로그인해주세요.');
         } else {
@@ -393,18 +452,15 @@ export const App: React.FC = () => {
       }, 800);
       return () => window.clearTimeout(timer);
     }
+    if (tabConflictRaw) return;
     setAutoSaveStatus('saving');
     const timer = window.setTimeout(() => {
       const writeRes = safeWriteLocalDraft(window.localStorage, project);
       if (writeRes.ok) {
-        const now = Date.now();
-        try {
-          localStorage.setItem('codock_draft_saved_at', String(now));
-        } catch {
-          // ignore
-        }
+        lastWrittenDraftHashRef.current = computeProjectHash(project);
+        const savedMs = writeRes.savedAt ? Date.parse(writeRes.savedAt) : Date.now();
         setHasLocalDraft(true);
-        setLastAutoSavedAt(now);
+        setLastAutoSavedAt(Number.isFinite(savedMs) ? savedMs : Date.now());
         setAutoSaveError(null);
         setAutoSaveStatus('saved');
       } else {
@@ -413,14 +469,20 @@ export const App: React.FC = () => {
       }
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [project, screen]);
+  }, [project, screen, tabConflictRaw]);
 
   // Flush pending autosave on pagehide/visibilitychange so edits within 400ms are preserved
   useEffect(() => {
     if (window.codockElectron?.workspace || screen !== 'studio') return;
     const flushNow = () => {
-      if (!draftHydratedRef.current) return;
-      safeWriteLocalDraft(window.localStorage, latestProjectRef.current);
+      if (!draftHydratedRef.current || tabConflictRaw) return;
+      const res = safeWriteLocalDraft(window.localStorage, latestProjectRef.current);
+      if (!res.ok) {
+        setAutoSaveStatus('error');
+        setAutoSaveError(res.message || '자동 저장에 실패했습니다.');
+      } else {
+        lastWrittenDraftHashRef.current = computeProjectHash(latestProjectRef.current);
+      }
     };
     const onVis = () => {
       if (document.visibilityState === 'hidden') flushNow();
@@ -431,7 +493,49 @@ export const App: React.FC = () => {
       window.removeEventListener('pagehide', flushNow);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [screen]);
+  }, [screen, tabConflictRaw]);
+
+  // Online/offline detection, multi-tab storage conflict guard, and mobile visualViewport/orientation sync
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === DRAFT_STORAGE_KEY && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          const incomingHash = computeProjectHash(parsed);
+          const localHash = computeProjectHash(latestProjectRef.current);
+          if (incomingHash !== localHash && incomingHash !== lastWrittenDraftHashRef.current) {
+            setTabConflictRaw(e.newValue);
+          }
+        } catch {
+          // ignore malformed external storage payload
+        }
+      } else if (e.key === 'codock_google_auth') {
+        setGoogleAuth(loadGoogleAuth());
+      }
+    };
+    const updateViewportVars = () => {
+      const vv = window.visualViewport;
+      if (!vv) return;
+      const kbOffset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+      document.documentElement.style.setProperty('--kb-offset', `${Math.round(kbOffset)}px`);
+    };
+    updateViewportVars();
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('orientationchange', updateViewportVars);
+    window.visualViewport?.addEventListener('resize', updateViewportVars);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('orientationchange', updateViewportVars);
+      window.visualViewport?.removeEventListener('resize', updateViewportVars);
+    };
+  }, []);
 
   // Auto-initialize writable default workspace in Electron
   useEffect(() => {
@@ -468,6 +572,20 @@ export const App: React.FC = () => {
         }
         return;
       }
+      const target = e.target as HTMLElement | null;
+      const isEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable ||
+            target.closest?.('.monaco-editor'))
+      );
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditable) {
+        e.preventDefault();
+        setShowShortcutHelp((v) => !v);
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
@@ -475,6 +593,13 @@ export const App: React.FC = () => {
         e.preventDefault();
         setPaletteQuery('');
         setShowPalette((v) => !v);
+      } else if (key === ',') {
+        e.preventDefault();
+        setShowSettings(true);
+      } else if (key === 'r' && !isEditable) {
+        e.preventDefault();
+        setPreviewRestartSignal((n) => n + 1);
+        notify('프리뷰 재시작 (⌘R)');
       } else if (key === '1') {
         e.preventDefault();
         setMode('visual');
@@ -509,6 +634,8 @@ export const App: React.FC = () => {
     setHasLocalDraft(false);
     setLastAutoSavedAt(null);
     setAutoSaveStatus('idle');
+    setProjectSessionId((n) => n + 1);
+    lastBlockGeneratedTsRef.current = null;
     setProject((prev) => ({ ...INITIAL_PROJECT, workspaceDir: prev.workspaceDir }));
   }, []);
 
@@ -528,6 +655,8 @@ export const App: React.FC = () => {
   }, [clearLocalDraft, notify]);
 
   const applyCreateProject = (opts: CreateProjectOptions) => {
+    setProjectSessionId((n) => n + 1);
+    lastBlockGeneratedTsRef.current = null;
     const nextMeta: CodockProjectMeta = {
       ...INITIAL_PROJECT.meta,
       id: opts.id,
@@ -568,6 +697,8 @@ export const App: React.FC = () => {
   };
 
   const applySelectTemplate = (template: StarterTemplate) => {
+    setProjectSessionId((n) => n + 1);
+    lastBlockGeneratedTsRef.current = null;
     const isFlutter = template.kind === 'bodock-flutter';
     const isApp = template.kind === 'electron-app';
     const widgetEnabled = isApp ? false : Boolean(template.meta.widgetEnabled ?? true);
@@ -737,13 +868,15 @@ export const App: React.FC = () => {
   const handleJumpToCode = useCallback(
     (compId: string, eventType: 'click' | 'change') => {
       const fnName = eventType === 'click' ? 'onClick' : 'onChange';
-      const marker = `codock.ui.${fnName}('${compId}'`;
+      const escapedId = JSON.stringify(compId);
+      const singleMarker = `codock.ui.${fnName}('${compId}'`;
+      const doubleMarker = `codock.ui.${fnName}(${escapedId}`;
       setProject((p) => {
-        if (p.tsCode.includes(marker)) return p;
+        if (p.tsCode.includes(singleMarker) || p.tsCode.includes(doubleMarker)) return p;
         const snippet =
           eventType === 'click'
-            ? `\ncodock.ui.onClick('${compId}', async (): Promise<void> => {\n  codock.toast('${compId} 클릭됨!', 'info');\n});\n`
-            : `\ncodock.ui.onChange('${compId}', async (val: string): Promise<void> => {\n  console.log('${compId} 변경:', val);\n});\n`;
+            ? `\ncodock.ui.onClick(${escapedId}, async (): Promise<void> => {\n  codock.toast(${JSON.stringify(`${compId} 클릭됨!`)}, 'info');\n});\n`
+            : `\ncodock.ui.onChange(${escapedId}, async (val: string): Promise<void> => {\n  console.log(${JSON.stringify(`${compId} 변경:`)}, val);\n});\n`;
         return { ...p, tsCode: p.tsCode + snippet };
       });
       setMode('split');
@@ -1064,6 +1197,8 @@ export const App: React.FC = () => {
     Boolean(pendingDraftOverwrite),
   );
   useModalA11y(paletteDialogRef, () => setShowPalette(false), showPalette);
+  useModalA11y(shortcutHelpRef, () => setShowShortcutHelp(false), showShortcutHelp);
+  useModalA11y(driveConflictRef, () => setDriveConflict(null), Boolean(driveConflict));
 
   const draftOverwriteModal = pendingDraftOverwrite ? (
     <div
@@ -1437,9 +1572,33 @@ export const App: React.FC = () => {
           </span>
         </div>
 
-        <nav className="mode-tabs" aria-label="에디터 작업 모드">
+        <nav
+          className="mode-tabs"
+          role="tablist"
+          aria-label="에디터 작업 모드"
+          onKeyDown={(e) => {
+            const order: EditorMode[] = ['visual', 'blocks', 'code', 'split'];
+            const idx = order.indexOf(mode);
+            if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              setMode(order[(idx + 1) % order.length]);
+            } else if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              setMode(order[(idx - 1 + order.length) % order.length]);
+            } else if (e.key === 'Home') {
+              e.preventDefault();
+              setMode(order[0]);
+            } else if (e.key === 'End') {
+              e.preventDefault();
+              setMode(order[order.length - 1]);
+            }
+          }}
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'visual'}
+            tabIndex={mode === 'visual' ? 0 : -1}
             className={`mode-tab ${mode === 'visual' ? 'active' : ''}`}
             onClick={() => setMode('visual')}
             title="UI 설계 (⌘1)"
@@ -1449,6 +1608,9 @@ export const App: React.FC = () => {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'blocks'}
+            tabIndex={mode === 'blocks' ? 0 : -1}
             className={`mode-tab ${mode === 'blocks' ? 'active' : ''}`}
             onClick={() => setMode('blocks')}
             title="블록 코딩 (⌘2)"
@@ -1458,6 +1620,9 @@ export const App: React.FC = () => {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'code'}
+            tabIndex={mode === 'code' ? 0 : -1}
             className={`mode-tab ${mode === 'code' ? 'active' : ''}`}
             onClick={() => setMode('code')}
             title="코드 에디터 (⌘3)"
@@ -1467,6 +1632,9 @@ export const App: React.FC = () => {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'split'}
+            tabIndex={mode === 'split' ? 0 : -1}
             className={`mode-tab ${mode === 'split' ? 'active' : ''}`}
             onClick={() => setMode('split')}
             title="분할 뷰 + 도킹 프리뷰 (⌘4)"
@@ -1706,6 +1874,7 @@ export const App: React.FC = () => {
           <div className="workspace-pane">
             {mode === 'visual' && (
               <CraftCanvas
+                key={projectSessionId}
                 uiJson={project.uiJson}
                 widgetUiJson={project.widgetUiJson}
                 projectKind={project.meta.projectKind || 'electron-app'}
@@ -1722,18 +1891,22 @@ export const App: React.FC = () => {
 
             {mode === 'blocks' && (
               <BlocklyWorkspace
+                key={projectSessionId}
                 projectKind={project.meta.projectKind || 'electron-app'}
                 blocksXml={project.blocksXml}
                 compIds={compIds}
-                onSyncFromBlocks={(blocksXml, tsCode) =>
-                  setProject((p) => ({ ...p, blocksXml, tsCode }))
-                }
+                tsDivergedFromBlocks={tsDivergedFromBlocks}
+                onSyncFromBlocks={(blocksXml, tsCode) => {
+                  lastBlockGeneratedTsRef.current = tsCode;
+                  setProject((p) => ({ ...p, blocksXml, tsCode }));
+                }}
               />
             )}
 
             {mode === 'code' && (
               <CodeEditor
                 projectId={project.meta.id}
+                projectSessionId={projectSessionId}
                 projectKind={project.meta.projectKind || 'electron-app'}
                 projectName={project.meta.name}
                 tsCode={project.tsCode}
@@ -1754,6 +1927,7 @@ export const App: React.FC = () => {
               <div className="split-grid split-grid--docked" data-testid="codock-split-docked">
                 <div className="split-pane">
                   <CraftCanvas
+                    key={projectSessionId}
                     compact
                     uiJson={project.uiJson}
                     widgetUiJson={project.widgetUiJson}
@@ -1769,6 +1943,7 @@ export const App: React.FC = () => {
                 <div className="split-pane">
                   <CodeEditor
                     projectId={project.meta.id}
+                    projectSessionId={projectSessionId}
                     projectKind={project.meta.projectKind || 'electron-app'}
                     projectName={project.meta.name}
                     tsCode={project.tsCode}
@@ -1827,9 +2002,11 @@ export const App: React.FC = () => {
 
         {aiDockOpen && (
           <aside className="ai-dock">
-            <div className="ai-dock-tabs">
+            <div className="ai-dock-tabs" role="tablist" aria-label="AI 연동 도구 탭">
               <button
                 type="button"
+                role="tab"
+                aria-selected={aiTab === 'mcp'}
                 className={`ai-dock-tab ${aiTab === 'mcp' ? 'active' : ''}`}
                 onClick={() => setAiTab('mcp')}
                 aria-label="MCP + 클라우드플레어 탭"
@@ -1838,6 +2015,8 @@ export const App: React.FC = () => {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={aiTab === 'antigravity'}
                 className={`ai-dock-tab ${aiTab === 'antigravity' ? 'active' : ''}`}
                 onClick={() => setAiTab('antigravity')}
                 aria-label="Antigravity CLI 탭"
@@ -2002,6 +2181,228 @@ export const App: React.FC = () => {
         </div>
       </footer>
 
+        {isOffline && (
+          <div
+            role="status"
+            data-testid="codock-offline-banner"
+            style={{
+              position: 'fixed',
+              bottom: 'calc(44px + var(--kb-offset, 0px))',
+              left: 12,
+              right: 12,
+              margin: '0 auto',
+              maxWidth: 'min(460px, calc(100vw - 24px))',
+              zIndex: 1180,
+              background: '#FFFBEB',
+              border: '1px solid #FCD34D',
+              color: '#92400E',
+              borderRadius: 10,
+              padding: '8px 12px',
+              fontSize: 12,
+              fontWeight: 600,
+              boxShadow: '0 6px 18px rgba(15, 23, 42, 0.12)',
+            }}
+          >
+            오프라인 모드 — 변경 사항은 브라우저 로컬 저장소에 안전하게 보관됩니다.
+          </div>
+        )}
+        {autoSaveError && (
+          <div
+            role="alert"
+            data-testid="codock-studio-autosave-error-banner"
+            style={{
+              position: 'fixed',
+              bottom: 'calc(48px + var(--kb-offset, 0px))',
+              right: 12,
+              left: 12,
+              marginLeft: 'auto',
+              zIndex: 1210,
+              maxWidth: 'min(420px, calc(100vw - 24px))',
+              background: '#FEF2F2',
+              border: '1px solid #FCA5A5',
+              color: '#991B1B',
+              borderRadius: 12,
+              padding: '10px 14px',
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.14)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ fontWeight: 700 }}>{autoSaveError}</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-sm" onClick={() => void handleSave()}>
+                저장 재시도
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  clearLocalDraftStorage(window.localStorage);
+                  void handleSave();
+                }}
+              >
+                임시 백업 정리 후 저장
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => setAutoSaveError(null)}>
+                닫기
+              </button>
+            </div>
+          </div>
+        )}
+        {tabConflictRaw && (
+          <div
+            role="alert"
+            data-testid="codock-tab-conflict-banner"
+            style={{
+              position: 'fixed',
+              bottom: 'calc(96px + var(--kb-offset, 0px))',
+              right: 12,
+              left: 12,
+              marginLeft: 'auto',
+              zIndex: 1220,
+              maxWidth: 'min(440px, calc(100vw - 24px))',
+              background: '#EFF6FF',
+              border: '1px solid #93C5FD',
+              color: '#1E3A8A',
+              borderRadius: 12,
+              padding: '10px 14px',
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.16)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ fontWeight: 700 }}>
+              다른 브라우저 탭에서 프로젝트가 저장되었습니다. 덮어쓰기를 방지하기 위해 자동저장을 일시 중지했습니다.
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  try {
+                    const parsed = JSON.parse(tabConflictRaw);
+                    const sanitized = migrateAndSanitizeProject(parsed, INITIAL_PROJECT);
+                    setProject(sanitized.project);
+                    setProjectSessionId((n) => n + 1);
+                    lastWrittenDraftHashRef.current = computeProjectHash(sanitized.project);
+                  } catch {
+                    notify('다른 탭의 데이터를 불러오지 못했습니다.');
+                  }
+                  setTabConflictRaw(null);
+                }}
+              >
+                다른 탭 최신 불러오기
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setTabConflictRaw(null);
+                  notify('현재 탭 내용을 유지합니다.');
+                }}
+              >
+                현재 탭 내용 유지
+              </button>
+            </div>
+          </div>
+        )}
+        {driveConflict && (
+          <div className="modal-backdrop" style={{ zIndex: 1350 }} onClick={() => setDriveConflict(null)}>
+            <div
+              ref={driveConflictRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="drive-conflict-title"
+              tabIndex={-1}
+              className="modal-card"
+              style={{ maxWidth: 460 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 id="drive-conflict-title" style={{ margin: 0, fontSize: 16 }}>
+                Google Drive 동기화 충돌
+              </h3>
+              <p style={{ margin: '8px 0', fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                Google Drive에 더 최신 버전({driveConflict.remoteModifiedTime})이 저장되어 있습니다. 어떻게 처리할까요?
+              </p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    const fileId = driveConflict.fileId;
+                    setDriveConflict(null);
+                    const targetFile = driveFiles.find((f) => f.id === fileId) ?? {
+                      id: fileId,
+                      name: `${project.meta.id}.codock.json`,
+                      modifiedTime: driveConflict.remoteModifiedTime,
+                    };
+                    void handleOpenDriveProject(targetFile);
+                  }}
+                >
+                  원격 불러오기
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void handleSyncToDrive(driveConflict.targetProject, { asNewCopy: true })}
+                >
+                  새 사본으로 저장
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void handleSyncToDrive(driveConflict.targetProject, { forceOverwrite: true })}
+                >
+                  로컬로 덮어쓰기
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {showShortcutHelp && (
+          <div className="modal-backdrop" style={{ zIndex: 1340 }} onClick={() => setShowShortcutHelp(false)}>
+            <div
+              ref={shortcutHelpRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="shortcut-help-title"
+              tabIndex={-1}
+              className="modal-card"
+              data-testid="codock-shortcut-help-modal"
+              style={{ maxWidth: 440 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <h3 id="shortcut-help-title" style={{ margin: 0, fontSize: 16 }}>
+                  키보드 단축키 도움말
+                </h3>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setShowShortcutHelp(false)}
+                  aria-label="단축키 도움말 닫기"
+                  title="단축키 도움말 닫기"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div style={{ display: 'grid', gap: 6, fontSize: 12.5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>UI / 블록 / TS / 분할 전환</span><kbd className="ide-kbd">⌘1~4</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>커맨드 팔레트 열기</span><kbd className="ide-kbd">⌘K</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>프로젝트 설정 열기</span><kbd className="ide-kbd">⌘,</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>내보내기 모달 열기</span><kbd className="ide-kbd">⌘E</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>AI 도크 토글</span><kbd className="ide-kbd">⌘B</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>프리뷰 재시작 / 정지</span><kbd className="ide-kbd">F5 / Shift+F5</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>실행 취소 / 다시 실행</span><kbd className="ide-kbd">⌘Z / ⌘⇧Z</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>단축키 도움말 열기</span><kbd className="ide-kbd">?</kbd></div>
+              </div>
+            </div>
+          </div>
+        )}
         {onboardingOverlay}
         {draftMigrationBanner}
         {toast && <div className="toast-bar">{toast}</div>}

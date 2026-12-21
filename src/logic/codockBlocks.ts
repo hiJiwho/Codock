@@ -726,28 +726,28 @@ export function registerCodockBlocks(): void {
   javascriptGenerator.forBlock['codock_on_event'] = (b, g) =>
     `codock.event.on(${JSON.stringify(b.getFieldValue('TOPIC') || 'event')}, async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}});\n`;
   javascriptGenerator.forBlock['codock_neis_meals'] = () => [
-    `(await codock.neis.getTodayMeals()).join(', ')`,
-    Order.FUNCTION_CALL,
+    `((await codock.neis.getTodayMeals()).join(', '))`,
+    Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_neis_timetable'] = () => [
-    `(await codock.timetable.getToday()).periods.map((p) => p.subject).join(', ')`,
-    Order.FUNCTION_CALL,
+    `((await codock.timetable.getToday()).periods.map((p) => p.subject).join(', '))`,
+    Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_bodock_school_profile'] = () => [
     `(await codock.school.getProfile())`,
-    Order.AWAIT,
+    Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_bodock_meal_offset'] = (block) => {
     const offset = Number(block.getFieldValue('OFFSET') || '0');
-    return [`(await codock.neis.getMeal({ offsetDays: ${offset} }))`, Order.AWAIT];
+    return [`(await codock.neis.getMeal({ offsetDays: ${offset} }))`, Order.ATOMIC];
   };
   javascriptGenerator.forBlock['codock_bodock_schedule'] = () => [
-    `(await codock.neis.getSchedule()).events`,
-    Order.MEMBER,
+    `((await codock.neis.getSchedule()).events)`,
+    Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_bodock_theme_mode'] = () => [
-    `(await codock.theme.get()).mode`,
-    Order.MEMBER,
+    `((await codock.theme.get()).mode)`,
+    Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_bodock_widget_size'] = () => [
     `codock.widget.getSize().sizeClass`,
@@ -769,17 +769,19 @@ export function registerCodockBlocks(): void {
   };
   javascriptGenerator.forBlock['codock_node_exec'] = (block, gen) => {
     const cmd = gen.valueToCode(block, 'CMD', Order.NONE) || `'echo hello'`;
-    return [`(await codock.node.exec(String(${cmd}))).stdout`, Order.MEMBER];
+    return [`((await codock.node.exec(String(${cmd}))).stdout)`, Order.ATOMIC];
   };
   javascriptGenerator.forBlock['codock_node_platform'] = () => [
     `codock.node.platform()`,
     Order.FUNCTION_CALL,
   ];
   javascriptGenerator.forBlock['codock_npm_import'] = (block) => {
-    const pkg = String(block.getFieldValue('PKG') || 'dayjs').trim();
-    const ver = String(block.getFieldValue('VER') || 'latest').trim();
-    const alias = String(block.getFieldValue('ALIAS') || 'mod').trim();
-    return `// @codock-npm: ${pkg}@${ver}\n// Electron 빌드 시 dependencies에 자동 포함됩니다: ${alias}\n`;
+    const sanitizeComment = (v: unknown, fb: string) =>
+      String(v || fb).replace(/[\r\n]+/g, ' ').trim() || fb;
+    const pkg = sanitizeComment(block.getFieldValue('PKG'), 'dayjs').replace(/[^@a-zA-Z0-9._/-]/g, '');
+    const ver = sanitizeComment(block.getFieldValue('VER'), 'latest').replace(/[^a-zA-Z0-9._^~+-]/g, '');
+    const alias = sanitizeComment(block.getFieldValue('ALIAS'), 'mod').replace(/[^a-zA-Z0-9_$]/g, '');
+    return `// @codock-npm: ${pkg || 'dayjs'}@${ver || 'latest'}\n// Electron 빌드 시 dependencies에 자동 포함됩니다: ${alias || 'mod'}\n`;
   };
   javascriptGenerator.forBlock['codock_ui_set_style'] = (block, gen) => {
     const id = block.getFieldValue('COMP_ID') || 'card_main';
@@ -807,9 +809,10 @@ export function registerCodockBlocks(): void {
         const idx = input.fieldRow.indexOf(field);
         if (idx >= 0) {
           input.removeField('COMP_ID');
-          const dropdown = new Blockly.FieldDropdown(() =>
-            getDynamicCompIdMenu(defaultVal)
-          );
+          const dropdown = new Blockly.FieldDropdown(function (this: Blockly.FieldDropdown) {
+            const currentVal = typeof this?.getValue === 'function' ? String(this.getValue() || '') : '';
+            return getDynamicCompIdMenu(currentVal || defaultVal);
+          });
           input.insertFieldAt(idx, dropdown, 'COMP_ID');
           break;
         }

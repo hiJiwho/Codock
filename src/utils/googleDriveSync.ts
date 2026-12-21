@@ -232,8 +232,15 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
 
     window.addEventListener('message', onMessage);
 
+    const startedAt = Date.now();
     const pollTimer = window.setInterval(() => {
-      if (popup.closed && !settled) {
+      let isClosed = false;
+      try {
+        isClosed = Boolean(popup.closed);
+      } catch {
+        isClosed = false;
+      }
+      if ((isClosed || Date.now() - startedAt > 5 * 60_000) && !settled) {
         settled = true;
         cleanup();
         resolve(null);
@@ -330,10 +337,37 @@ export async function loadDriveProject(accessToken: string, fileId: string): Pro
   return parsed;
 }
 
+export class DriveConflictError extends Error {
+  readonly code = 'DRIVE_CONFLICT';
+  readonly fileId: string;
+  readonly remoteModifiedTime: string;
+  constructor(fileId: string, remoteModifiedTime: string) {
+    super('Google Drive에 더 최신 버전이 존재합니다. 덮어쓰기 전에 충돌을 해결해 주세요.');
+    this.name = 'DriveConflictError';
+    this.fileId = fileId;
+    this.remoteModifiedTime = remoteModifiedTime;
+  }
+}
+
+export async function getDriveFileMeta(
+  accessToken: string,
+  fileId: string
+): Promise<DriveProjectFile | null> {
+  const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?fields=id,name,modifiedTime`;
+  const resp = await fetchDriveWithTimeout(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (resp.status === 401) throw new Error('GOOGLE_AUTH_EXPIRED');
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw new Error(`Drive 메타 조회 실패 (${resp.status})`);
+  return (await resp.json()) as DriveProjectFile;
+}
+
 export async function saveDriveProject(
   accessToken: string,
   project: CodockProject,
-  existingFileId?: string
+  existingFileId?: string,
+  options?: { expectedModifiedTime?: string; forceOverwrite?: boolean }
 ): Promise<DriveProjectFile> {
   const safeId = (project.meta.id || 'codock-project')
     .trim()
@@ -342,10 +376,25 @@ export async function saveDriveProject(
   const fileName = `${safeId || 'codock-project'}.codock.json`;
 
   let targetFileId = existingFileId;
+  let remoteMeta: DriveProjectFile | null = null;
   if (!targetFileId) {
     const existing = await listDriveProjects(accessToken);
     const match = existing.find((f) => f.name === fileName);
-    if (match) targetFileId = match.id;
+    if (match) {
+      targetFileId = match.id;
+      remoteMeta = match;
+    }
+  } else if (options?.expectedModifiedTime && !options?.forceOverwrite) {
+    remoteMeta = await getDriveFileMeta(accessToken, targetFileId);
+  }
+  if (
+    targetFileId &&
+    remoteMeta?.modifiedTime &&
+    options?.expectedModifiedTime &&
+    !options?.forceOverwrite &&
+    Date.parse(remoteMeta.modifiedTime) > Date.parse(options.expectedModifiedTime) + 1000
+  ) {
+    throw new DriveConflictError(targetFileId, remoteMeta.modifiedTime);
   }
 
   const boundary = `codock_drive_${Date.now()}`;

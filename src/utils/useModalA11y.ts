@@ -9,8 +9,11 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
+const activeModalStack: Array<RefObject<HTMLElement | null>> = [];
+
 function getVisibleFocusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (el.closest('[inert], [aria-hidden="true"]')) return false;
     if (el === document.activeElement) return true;
     const style = window.getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden') return false;
@@ -35,6 +38,7 @@ export function useModalA11y(
 
   useEffect(() => {
     if (!active) return;
+    activeModalStack.push(dialogRef);
     const prevFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
@@ -50,6 +54,7 @@ export function useModalA11y(
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (activeModalStack[activeModalStack.length - 1] !== dialogRef) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -79,6 +84,8 @@ export function useModalA11y(
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => {
+      const idx = activeModalStack.lastIndexOf(dialogRef);
+      if (idx >= 0) activeModalStack.splice(idx, 1);
       window.removeEventListener('keydown', handleKeyDown, true);
       if (prevFocus && prevFocus.isConnected) {
         try {

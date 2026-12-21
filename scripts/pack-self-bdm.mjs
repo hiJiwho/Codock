@@ -169,6 +169,15 @@ const manifest = {
   minKernelVersion: '0.8.0.0',
 };
 
+const semverRe = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+if (!semverRe.test(manifest.version)) {
+  console.error(`[pack-self-bdm] Invalid SemVer version in package.json: ${manifest.version}`);
+  process.exit(1);
+}
+if (manifest.id !== 'codock' || manifest.schemaVersion !== 3) {
+  console.error('[pack-self-bdm] Invalid self-BDM manifest identity or schemaVersion.');
+  process.exit(1);
+}
 const manifestJson = JSON.stringify(manifest, null, 2);
 const htmlBuffer = Buffer.from(html, 'utf8');
 

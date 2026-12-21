@@ -78,6 +78,7 @@ textarea:focus-visible,
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: var(--vvh, 100dvh);
   width: 100vw;
   overflow: hidden;
   background: var(--bg-root);
@@ -2508,6 +2509,9 @@ textarea:focus-visible,
   .input,
   .select,
   .textarea,
+  .field-input,
+  .field-select,
+  .field-textarea,
   .modal-card,
   .export-option-card {
     border-width: 1.5px;
@@ -2534,7 +2538,10 @@ textarea:focus-visible,
   }
 
   .btn-primary,
-  .tab-btn.active {
+  .tab-btn.active,
+  .mode-tab.active,
+  .ai-dock-tab.active,
+  .code-tab.active {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: auto;
@@ -2596,5 +2603,92 @@ textarea:focus-visible,
   .ide-activity-btn {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+
+/* === Track CB: Responsive (320~1024px), Virtual Keyboard, Preview Viewport & A11y Polish === */
+.preview-viewport-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.preview-iframe-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  overflow: auto;
+}
+
+.preview-iframe.vp-desktop {
+  width: 100%;
+  max-width: 100%;
+}
+
+.preview-iframe.vp-tablet {
+  width: 768px;
+  max-width: 100%;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.preview-iframe.vp-mobile {
+  width: 375px;
+  max-width: 100%;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.ide-palette-modal {
+  max-height: min(82dvh, calc(var(--vvh, 100dvh) - 48px));
+  display: flex;
+  flex-direction: column;
+}
+
+.ide-palette-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@media (max-width: 960px) {
+  .studio-body {
+    overflow-x: hidden;
+  }
+}
+
+@media (max-width: 720px) {
+  .settings-grid-2,
+  .settings-span-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .onboarding-tablist {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .preview-log-row {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+
+  .preview-log-msg {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .preview-log-clear,
+  .preview-log-filter,
+  .monaco-banner-dismiss,
+  .checkbox-pill,
+  .field-input,
+  .field-select,
+  .ide-palette-item {
+    min-height: 44px;
+  }
+
+  .monaco-banner-dismiss {
+    min-width: 44px;
   }
 }

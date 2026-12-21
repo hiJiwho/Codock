@@ -29,8 +29,36 @@ export const BODOCK_PUBLIC_API_PERMISSIONS: readonly BodockPublicApiPermission[]
 
 export const BODOCK_RESERVED_ID_PREFIXES: readonly string[] = ['sys-', 'mod-'];
 export const BODOCK_VALID_MODES: readonly string[] = ['classroom', 'teacher', 'student', 'class'];
+export const BODOCK_VALID_CATEGORIES: readonly string[] = [
+  'education',
+  'productivity',
+  'utility',
+  'tool',
+  'game',
+  'media',
+  'communication',
+  'reference',
+  'lifestyle',
+  'developer',
+  'other',
+];
 
 const BDM_ID_REGEX = /^[a-z0-9][a-z0-9-]{1,63}$/;
+const HEX_COLOR_REGEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const CODOCK_SELF_ID_REGEX = /(^|[-_])co-?dock([-_0-9]|$)/i;
+const CODOCK_SELF_NAME_REGEX = /^co-?dock(\s+studio)?$/i;
+
+export function isCodockSelfModule(meta: { id?: string; name?: string }): boolean {
+  const normId = (meta.id ?? '').trim().toLowerCase();
+  const normName = (meta.name ?? '').trim();
+  if (normId === 'codock' || normId.startsWith('codock-') || CODOCK_SELF_ID_REGEX.test(normId)) {
+    return true;
+  }
+  if (normName && CODOCK_SELF_NAME_REGEX.test(normName)) {
+    return true;
+  }
+  return false;
+}
 const BDM_SEMVER_REGEX =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
@@ -98,6 +126,7 @@ export interface BodockModuleManifest {
   entry: string;
   url?: string;
   icon?: string;
+  screenshots?: string[];
   accentColor?: string;
   permissions: string[];
   modes?: BodockMode[];
@@ -109,11 +138,18 @@ export interface BodockModuleManifest {
   minKernelVersion?: string;
 }
 
+export interface BdmValidationIssue {
+  field: string;
+  code: string;
+  message: string;
+}
+
 export interface StorePrValidationResult {
   valid: boolean;
   reviewPolicy: 'auto-merge' | 'needs-maintainer-review' | 'rejected';
   errors: string[];
   warnings: string[];
+  issues?: BdmValidationIssue[];
 }
 
 export function tierToExtension(tier: BodockTier): string {
@@ -199,8 +235,40 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   if (manifest.schemaVersion !== undefined && manifest.schemaVersion !== 3) {
     errors.push('schemaVersion은 3이어야 합니다.');
   }
+  if (manifest.kind !== undefined && !['sys', 'flutter', 'web'].includes(manifest.kind)) {
+    errors.push('kind는 sys | flutter | web 중 하나여야 합니다.');
+  }
+  if (manifest.format !== undefined && !['sys.BDM', 'flutter.BDM', 'web.BDM'].includes(manifest.format)) {
+    errors.push('format은 sys.BDM | flutter.BDM | web.BDM 중 하나여야 합니다.');
+  }
+  if (manifest.tier && manifest.kind && tierToKind(manifest.tier) !== manifest.kind) {
+    errors.push(`tier("${manifest.tier}")와 kind("${manifest.kind}")가 일치하지 않습니다. (기대값: "${tierToKind(manifest.tier)}")`);
+  }
   if (manifest.permissions !== undefined && (!Array.isArray(manifest.permissions) || !manifest.permissions.every((p) => typeof p === 'string'))) {
     errors.push('permissions는 문자열 배열이어야 합니다.');
+  }
+  if (manifest.icon !== undefined && typeof manifest.icon === 'string' && manifest.icon.trim()) {
+    const ic = manifest.icon.trim();
+    if (!ic.startsWith('https://') && !ic.startsWith('data:image/') && hasUnsafeRelativeEntryPath(ic)) {
+      errors.push('icon 경로에 상위 디렉터리(..) 또는 안전하지 않은 절대 경로를 사용할 수 없습니다.');
+    }
+  }
+  if (manifest.accentColor !== undefined && typeof manifest.accentColor === 'string' && manifest.accentColor.trim() && !HEX_COLOR_REGEX.test(manifest.accentColor.trim())) {
+    errors.push('accentColor는 유효한 HEX 색상(예: #2563EB)이어야 합니다.');
+  }
+  if (manifest.screenshots !== undefined) {
+    if (!Array.isArray(manifest.screenshots) || !manifest.screenshots.every((s) => typeof s === 'string')) {
+      errors.push('screenshots는 문자열 배열이어야 합니다.');
+    } else {
+      manifest.screenshots.forEach((shot, idx) => {
+        const s = shot.trim();
+        if (!s) {
+          errors.push(`screenshots[${idx}]가 비어 있습니다.`);
+        } else if (!s.startsWith('https://') && !s.startsWith('data:image/') && hasUnsafeRelativeEntryPath(s)) {
+          errors.push(`screenshots[${idx}] 경로에 상위 디렉터리(..) 또는 안전하지 않은 경로를 사용할 수 없습니다.`);
+        }
+      });
+    }
   }
   if (!manifest.entry?.trim() && !manifest.url?.trim()) {
     errors.push('entry 파일 경로 또는 url이 필요합니다.');
@@ -224,7 +292,7 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
       manifest.modes.length === 0 ||
       !manifest.modes.every((m) => BODOCK_VALID_MODES.includes(m))
     ) {
-      errors.push('modes는 "classroom", "teacher", "student" 중 하나 이상을 포함하는 배열이어야 합니다.');
+      errors.push(`modes는 ${BODOCK_VALID_MODES.map((m) => `"${m}"`).join(', ')} 중 하나 이상을 포함하는 배열이어야 합니다.`);
     }
   }
 
@@ -269,16 +337,18 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
       errors.push('widgets는 위젯 객체 배열이어야 합니다.');
     } else {
       const seenIds = new Set<string>();
-      for (const item of manifest.widgets) {
+      for (let idx = 0; idx < manifest.widgets.length; idx += 1) {
+        const item = manifest.widgets[idx];
+        const wLabel = item.id ? `"${item.id}"` : `widgets[${idx}]`;
         if (!item.id || !BDM_ID_REGEX.test(item.id)) {
-          errors.push(`위젯 id("${item.id ?? ''}")는 kebab-case 2~64자여야 합니다.`);
+          errors.push(`widgets[${idx}].id("${item.id ?? ''}")는 kebab-case 2~64자여야 합니다.`);
         } else if (seenIds.has(item.id)) {
           errors.push(`중복된 위젯 id("${item.id}")가 있습니다.`);
         } else {
           seenIds.add(item.id);
         }
         if (!item.name?.trim()) {
-          errors.push(`위젯 "${item.id || '?'}"의 name이 비어 있습니다.`);
+          errors.push(`위젯 ${wLabel}(widgets[${idx}].name)이 비어 있습니다.`);
         }
         const spanFields = ['defaultSpanX', 'defaultSpanY', 'minSpanX', 'minSpanY', 'maxSpanX', 'maxSpanY'] as const;
         for (const field of spanFields) {
@@ -326,11 +396,18 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
   const warnings: string[] = [];
   const perms = Array.isArray(manifest.permissions) ? manifest.permissions.filter((p): p is string => typeof p === 'string') : [];
 
-  const normId = (manifest.id ?? '').trim().toLowerCase();
-  if (normId === 'codock' || normId.startsWith('codock-')) {
+  if (isCodockSelfModule({ id: manifest.id, name: manifest.name })) {
     errors.push(
-      `Bo-dock 스토어에는 Codock 자체 모듈("${manifest.id}")을 제출할 수 없습니다. Bo-dock과 Codock은 분리 운영됩니다.`
+      `Bo-dock 스토어에는 Codock 자체 모듈("${manifest.id || manifest.name}")을 제출할 수 없습니다. Bo-dock과 Codock은 분리 운영됩니다.`
     );
+  }
+  if (manifest.category !== undefined && manifest.category.trim()) {
+    const normCat = manifest.category.trim().toLowerCase();
+    if (!BODOCK_VALID_CATEGORIES.includes(normCat)) {
+      warnings.push(
+        `category("${manifest.category}")는 표준 스토어 카테고리(${BODOCK_VALID_CATEGORIES.join(', ')}) 외의 값입니다.`
+      );
+    }
   }
 
   if (manifest.tier === 'system' || manifest.tier === 'first') {
@@ -435,6 +512,8 @@ export function detectPrivilegedApis(rawCode: string): string[] {
   const re = /\bcodock\.(node|net|os)\.[A-Za-z_$][\w$]*/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(code)) !== null) found.add(m[0]);
+  const nodeGlobalsRe = /\b(?:child_process|process\.env|require\s*\(\s*['"](?:fs|path|os|child_process|net|http|https)['"]\s*\))/g;
+  while ((m = nodeGlobalsRe.exec(code)) !== null) found.add(m[0]);
   return Array.from(found);
 }
 
@@ -459,8 +538,11 @@ export function getWebExportCompatibility(
   const code = tsCode ?? '';
   const privilegedApis = detectPrivilegedApis(code);
   const inferred = inferPermissionsFromCode(code);
+  const safeExtraPerms = Array.isArray(extraPermissions)
+    ? extraPermissions.filter((p): p is string => typeof p === 'string')
+    : [];
   const forbiddenPermissions = Array.from(
-    new Set([...inferred, ...extraPermissions].filter(isForbiddenPermission))
+    new Set([...inferred, ...safeExtraPerms].filter(isForbiddenPermission))
   ).sort();
   const electronOnly = isElectronOnlyCode(code) || forbiddenPermissions.includes('fs');
   const reasons: string[] = [];

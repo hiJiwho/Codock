@@ -13,6 +13,7 @@ import {
   validateBdmManifest,
 } from '../../sdk/bdm-manifest';
 import { canExportTarget, type ConversionProjectKind } from '../../sdk/conversion-rules';
+import { findDuplicateCompIds, isValidCraftUiJson } from '../../sdk/ir-core';
 import { buildFlutterDartSource } from './irTranspiler';
 import type { ExportCommonOptions, ExporterProjectInput, ExporterResult } from './webBdmExporter';
 import {
@@ -148,11 +149,21 @@ export async function exportFlutterBdm(
     zip.file('module.evc', evcBytes);
     zip.file('lib/main.dart', dartSource);
     zip.file('ui_ir.json', project.uiJson);
-    if (project.meta.widgetEnabled && project.widgetUiJson?.trim()) {
-      zip.file('widget_ir.json', project.widgetUiJson);
-    }
-
     const warnings: string[] = [];
+    const rawWidgetJson = project.widgetUiJson?.trim() ?? '';
+    const widgetJsonValid = isValidCraftUiJson(rawWidgetJson);
+    if (project.meta.widgetEnabled && widgetJsonValid) {
+      zip.file('widget_ir.json', project.widgetUiJson!);
+    } else if (project.meta.widgetEnabled && rawWidgetJson && !widgetJsonValid) {
+      warnings.push('widgetUiJson이 손상되었거나 ROOT 노드가 없어 widget_ir.json을 제외했습니다.');
+    }
+    const dupCompIds = findDuplicateCompIds(project.uiJson);
+    if (dupCompIds.length > 0) {
+      warnings.push(`uiJson에 중복된 compId(${dupCompIds.join(', ')})가 있습니다.`);
+    }
+    if (Array.isArray(project.assets) && project.assets.length > 0) {
+      warnings.push(`.flutter.BDM은 현재 인라인 바이너리 에셋(${project.assets.length}개)을 번들하지 않습니다.`);
+    }
     if (emptyCheck.empty && emptyCheck.reason) {
       warnings.push(emptyCheck.reason);
     }

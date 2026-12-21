@@ -114,20 +114,18 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
     <div
       className="modal-backdrop"
       data-testid="codock-onboarding-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Codock 첫 실행 3단계 가이드"
-      aria-labelledby="onboarding-dialog-title"
       style={{ zIndex: 1300 }}
     >
       <div
         ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onboarding-dialog-title"
         tabIndex={-1}
-        className="modal-card"
+        className="modal-card onboarding-modal-card"
         style={{
           maxWidth: 520,
           width: '92vw',
-          padding: '24px 26px',
           borderRadius: 22,
           gap: 18,
           background: '#FFFFFF',
@@ -136,7 +134,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <span
               role="progressbar"
@@ -178,7 +176,27 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
         </div>
 
         {/* Step Progress Tabs */}
-        <div role="tablist" aria-label="온보딩 단계" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+        <div
+          role="tablist"
+          aria-label="온보딩 단계"
+          className="onboarding-tablist"
+          style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              goToStep((stepIndex + 1) % ONBOARDING_STEPS.length);
+            } else if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              goToStep((stepIndex - 1 + ONBOARDING_STEPS.length) % ONBOARDING_STEPS.length);
+            } else if (e.key === 'Home') {
+              e.preventDefault();
+              goToStep(0);
+            } else if (e.key === 'End') {
+              e.preventDefault();
+              goToStep(ONBOARDING_STEPS.length - 1);
+            }
+          }}
+        >
           {ONBOARDING_STEPS.map((step, idx) => {
             const active = idx === stepIndex;
             const done = idx < stepIndex;
@@ -236,6 +254,8 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
 
         {/* Active Step Card */}
         <div
+          role="tabpanel"
+          aria-label={`온보딩 ${current.stepNumber}단계`}
           data-testid={`codock-onboarding-step-${current.stepNumber}`}
           style={{
             padding: 20,
@@ -293,7 +313,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
         </div>
 
         {/* Footer Controls */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
             type="button"
             data-testid="codock-onboarding-prev"

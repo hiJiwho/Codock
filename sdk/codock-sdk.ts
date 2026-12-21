@@ -310,12 +310,66 @@ export function createCodockSDK(): CodockRuntimeAPI {
   const STORAGE_PREFIX = 'codock_storage_';
   const eventListeners = new Map<string, Set<(payload: unknown) => void | Promise<void>>>();
 
-  const searchParams =
-    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-  const widgetId = window.BodockSDK?.widget?.id ?? searchParams?.get('widget') ?? 'default';
+  const win = typeof window !== 'undefined' ? window : undefined;
+  const searchParams = win ? new URLSearchParams(win.location?.search ?? '') : null;
+  const hashQuery = (() => {
+    const h = win?.location?.hash ?? '';
+    const qIdx = h.indexOf('?');
+    return qIdx >= 0 ? new URLSearchParams(h.slice(qIdx + 1)) : null;
+  })();
+  const memStorage = new Map<string, string>();
+  const safeStorage = {
+    getItem(key: string): string | null {
+      try {
+        return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : (memStorage.get(key) ?? null);
+      } catch {
+        return memStorage.get(key) ?? null;
+      }
+    },
+    setItem(key: string, value: string): void {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(key, value);
+          return;
+        }
+      } catch {
+        // opaque origin / sandboxed iframe fallback
+      }
+      memStorage.set(key, value);
+    },
+    removeItem(key: string): void {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem(key);
+        }
+      } catch {
+        // ignore
+      }
+      memStorage.delete(key);
+    },
+    keys(): string[] {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          return Object.keys(localStorage);
+        }
+      } catch {
+        // ignore
+      }
+      return Array.from(memStorage.keys());
+    },
+  };
+  const widgetId =
+    win?.BodockSDK?.widget?.id ??
+    searchParams?.get('widget') ??
+    hashQuery?.get('widget') ??
+    'default';
   const isWidgetMode =
-    window.BodockSDK?.widget?.isWidgetMode ??
-    (searchParams?.get('mode') === 'widget' || searchParams?.get('bodock_mode') === 'widget');
+    win?.BodockSDK?.widget?.isWidgetMode ??
+    Boolean((win as unknown as { __BODOCK_WIDGET_MODE__?: unknown })?.__BODOCK_WIDGET_MODE__) ??
+    (searchParams?.get('mode') === 'widget' ||
+      searchParams?.get('bodock_mode') === 'widget' ||
+      hashQuery?.get('mode') === 'widget' ||
+      hashQuery?.get('bodock_mode') === 'widget');
 
   const getMealImpl = async (options?: MealOptions): Promise<MealResult> => {
     if (hasBodock && window.BodockSDK?.neis?.getMeal) {
@@ -390,7 +444,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (hasElectron && window.codockDesktop?.kvGet) {
           return (await window.codockDesktop.kvGet(key)) as T | null;
         }
-        const raw = localStorage.getItem(KV_PREFIX + key);
+        const raw = safeStorage.getItem(KV_PREFIX + key);
         if (raw === null) return null;
         try {
           return JSON.parse(raw) as T;
@@ -404,18 +458,18 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (hasElectron && window.codockDesktop?.kvSet) {
           return window.codockDesktop.kvSet(key, serialized);
         }
-        localStorage.setItem(KV_PREFIX + key, serialized);
+        safeStorage.setItem(KV_PREFIX + key, serialized);
       },
       async remove(key: string): Promise<void> {
         if (hasBodock && window.BodockSDK?.kv) return window.BodockSDK.kv.remove(key);
         if (hasElectron && window.codockDesktop?.kvRemove) return window.codockDesktop.kvRemove(key);
-        localStorage.removeItem(KV_PREFIX + key);
+        safeStorage.removeItem(KV_PREFIX + key);
       },
     },
     storage: {
       async get<T = unknown>(key: string): Promise<T | null> {
         if (hasBodock && window.BodockSDK?.storage) return window.BodockSDK.storage.get<T>(key);
-        const raw = localStorage.getItem(STORAGE_PREFIX + key);
+        const raw = safeStorage.getItem(STORAGE_PREFIX + key);
         if (raw === null) return null;
         try {
           return JSON.parse(raw) as T;
@@ -425,17 +479,17 @@ export function createCodockSDK(): CodockRuntimeAPI {
       },
       async set<T = unknown>(key: string, value: T): Promise<void> {
         if (hasBodock && window.BodockSDK?.storage) return window.BodockSDK.storage.set(key, value);
-        localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+        safeStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
       },
       async remove(key: string): Promise<void> {
         if (hasBodock && window.BodockSDK?.storage) return window.BodockSDK.storage.remove(key);
-        localStorage.removeItem(STORAGE_PREFIX + key);
+        safeStorage.removeItem(STORAGE_PREFIX + key);
       },
       async clear(): Promise<void> {
         if (hasBodock && window.BodockSDK?.storage) return window.BodockSDK.storage.clear();
-        Object.keys(localStorage)
+        safeStorage.keys()
           .filter((k) => k.startsWith(STORAGE_PREFIX))
-          .forEach((k) => localStorage.removeItem(k));
+          .forEach((k) => safeStorage.removeItem(k));
       },
     },
     theme: {
@@ -554,8 +608,12 @@ export function createCodockSDK(): CodockRuntimeAPI {
           warnUnsupportedInBodock('os.clipboardSet');
           return;
         }
-        if (typeof navigator !== 'undefined' && navigator.clipboard) {
-          await navigator.clipboard.writeText(text);
+        try {
+          if (typeof navigator !== 'undefined' && navigator.clipboard) {
+            await navigator.clipboard.writeText(text);
+          }
+        } catch {
+          console.warn('[Codock] 클립보드 쓰기 권한이 거부되었거나 지원되지 않습니다.');
         }
       },
       async clipboardGet(): Promise<string> {
@@ -563,8 +621,12 @@ export function createCodockSDK(): CodockRuntimeAPI {
           warnUnsupportedInBodock('os.clipboardGet');
           return '';
         }
-        if (typeof navigator !== 'undefined' && navigator.clipboard) {
-          return navigator.clipboard.readText();
+        try {
+          if (typeof navigator !== 'undefined' && navigator.clipboard) {
+            return await navigator.clipboard.readText();
+          }
+        } catch {
+          console.warn('[Codock] 클립보드 읽기 권한이 거부되었거나 지원되지 않습니다.');
         }
         return '';
       },
@@ -573,8 +635,20 @@ export function createCodockSDK(): CodockRuntimeAPI {
           warnUnsupportedInBodock('os.openUrl');
           return;
         }
-        if (typeof window !== 'undefined' && typeof window.open === 'function') {
-          window.open(url, '_blank', 'noopener,noreferrer');
+        try {
+          const parsed = new URL(String(url));
+          if (!['https:', 'http:', 'mailto:', 'bodock:', 'boardest:'].includes(parsed.protocol)) {
+            console.warn(`[Codock] 허용되지 않은 URL 스킴입니다: ${parsed.protocol}`);
+            return;
+          }
+          if (typeof window !== 'undefined' && typeof window.open === 'function') {
+            const opened = window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+            if (!opened) {
+              console.warn('[Codock] 팝업이 차단되었습니다. 브라우저 팝업 설정을 확인해 주세요.');
+            }
+          }
+        } catch {
+          console.warn(`[Codock] 유효하지 않은 URL입니다: ${url}`);
         }
       },
     },
@@ -760,7 +834,11 @@ export function createCodockSDK(): CodockRuntimeAPI {
        */
       getModuleUrl(sysModId: string): string {
         if (sysModId === 'store') return 'https://store.753210.xyz';
-        return `https://${encodeURIComponent(sysModId)}.sys.mod.bodock.753210.xyz`;
+        const clean = String(sysModId ?? '').trim().toLowerCase();
+        if (!/^[a-z0-9-]+$/.test(clean)) {
+          throw new Error(`유효하지 않은 sysModId입니다: ${sysModId}`);
+        }
+        return `https://${clean}.sys.mod.bodock.753210.xyz`;
       },
       async call<T = unknown>(sysModId: string, action: string, payload?: Record<string, unknown>): Promise<T> {
         if (hasBodock && (window as unknown as { bodockCall?: (a: string, p: string) => Promise<string> }).bodockCall) {

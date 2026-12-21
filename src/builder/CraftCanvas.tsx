@@ -1716,13 +1716,15 @@ const KeyboardShortcutsBridge: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          Boolean(target.closest?.('.monaco-editor, .blocklyWorkspace, [role="dialog"]')))
       ) {
         return;
       }
@@ -1831,6 +1833,7 @@ const ExternalSyncBridge: React.FC<{
         JSON.parse(uiJson);
         lastEmittedRef.current = uiJson;
         actions.deserialize(uiJson);
+        actions.history.clear();
       } catch {
         // ignore
       }
@@ -1961,6 +1964,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
   return (
     <CodockAssetsContext.Provider value={assets}>
       <Editor
+        key={activeSurface}
         resolver={CODOCK_CRAFT_RESOLVER}
         onNodesChange={(query) => {
           const serialized = query.serialize();
