@@ -8,6 +8,7 @@ import { exportWebBdm, type ExporterProjectInput } from '../exporters/webBdmExpo
 import { exportFlutterBdm } from '../exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from '../exporters/electronExporter';
 import { buildBdmManifest, validateForStorePr } from '../../sdk/bdm-manifest';
+import { CODOCK_PROJECT_SCHEMA_VERSION, migrateAndSanitizeProject } from '../../sdk/project-resilience';
 
 export interface McpServerStatus {
   running: boolean;
@@ -58,38 +59,141 @@ function createDefaultProject(workspaceDir: string): StoredCodockProject {
   };
 }
 
+const PROJECT_BACKUP_FILE = 'codock.project.json.bak';
+const RECOVERY_SNAPSHOT_FILE = '.codock.recovery.json';
+
+function writeFileAtomicSync(targetPath: string, content: string): void {
+  const dir = path.dirname(targetPath);
+  const base = path.basename(targetPath);
+  const tmpPath = path.join(dir, `.${base}.${process.pid}.${Date.now()}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+}
+
 export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
   const filePath = path.join(workspaceDir, PROJECT_FILE);
+  const backupPath = path.join(workspaceDir, PROJECT_BACKUP_FILE);
+  const defaults = createDefaultProject(workspaceDir);
+
   if (fs.existsSync(filePath)) {
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<StoredCodockProject>;
-    const defaults = createDefaultProject(workspaceDir);
-    return {
-      ...defaults,
-      ...parsed,
-      meta: {
-        ...defaults.meta,
-        ...(parsed.meta || {}),
-      },
-      // Explicitly preserve optional project fields when present
-      ...(parsed.widgetUiJson !== undefined ? { widgetUiJson: parsed.widgetUiJson } : {}),
-      ...(parsed.customHtml !== undefined ? { customHtml: parsed.customHtml } : {}),
-      ...(parsed.customCss !== undefined ? { customCss: parsed.customCss } : {}),
-      ...(parsed.npmDependencies !== undefined ? { npmDependencies: parsed.npmDependencies } : {}),
-      ...(parsed.assets !== undefined ? { assets: parsed.assets } : {}),
-      workspaceDir,
-    };
+    try {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<StoredCodockProject>;
+      const migrated = migrateAndSanitizeProject(parsed, defaults);
+      if (!migrated.wasCorrupt) {
+        return {
+          ...migrated.project,
+          workspaceDir,
+        };
+      }
+    } catch {
+      // Corrupt primary file — quarantine before falling back to backup/default.
+      try {
+        const quarantinePath = path.join(workspaceDir, `codock.project.json.corrupt.${Date.now()}`);
+        fs.copyFileSync(filePath, quarantinePath);
+      } catch {
+        // ignore quarantine error
+      }
+    }
+
+    if (fs.existsSync(backupPath)) {
+      try {
+        const bakRaw = fs.readFileSync(backupPath, 'utf8');
+        const bakParsed = JSON.parse(bakRaw) as Partial<StoredCodockProject>;
+        const migrated = migrateAndSanitizeProject(bakParsed, defaults);
+        if (!migrated.wasCorrupt) {
+          return {
+            ...migrated.project,
+            workspaceDir,
+          };
+        }
+      } catch {
+        // Backup also unreadable; fall through to defaults.
+      }
+    }
   }
-  return createDefaultProject(workspaceDir);
+  return defaults;
 }
 
 export function saveProjectToDir(workspaceDir: string, project: StoredCodockProject): string {
   fs.mkdirSync(workspaceDir, { recursive: true });
   const filePath = path.join(workspaceDir, PROJECT_FILE);
+  const backupPath = path.join(workspaceDir, PROJECT_BACKUP_FILE);
   const { workspaceDir: _omitWorkspaceDir, ...toSave } = project;
   void _omitWorkspaceDir;
-  fs.writeFileSync(filePath, JSON.stringify(toSave, null, 2), 'utf8');
+  const payload = JSON.stringify(
+    { ...toSave, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION },
+    null,
+    2,
+  );
+  if (fs.existsSync(filePath)) {
+    try {
+      fs.copyFileSync(filePath, backupPath);
+    } catch {
+      // Best-effort backup copy
+    }
+  }
+  writeFileAtomicSync(filePath, payload);
   return filePath;
+}
+
+export function saveRecoverySnapshotToDir(
+  workspaceDir: string,
+  project: StoredCodockProject,
+): { ok: boolean; path?: string; savedAt?: string; error?: string } {
+  try {
+    fs.mkdirSync(workspaceDir, { recursive: true });
+    const snapPath = path.join(workspaceDir, RECOVERY_SNAPSHOT_FILE);
+    const savedAt = new Date().toISOString();
+    const { workspaceDir: _omit, ...rest } = project;
+    void _omit;
+    writeFileAtomicSync(
+      snapPath,
+      JSON.stringify({ savedAt, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION, project: rest }, null, 2),
+    );
+    return { ok: true, path: snapPath, savedAt };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function loadRecoverySnapshotFromDir(
+  workspaceDir: string,
+): { ok: boolean; savedAt: string | null; project: StoredCodockProject | null } {
+  const snapPath = path.join(workspaceDir, RECOVERY_SNAPSHOT_FILE);
+  if (!fs.existsSync(snapPath)) return { ok: true, savedAt: null, project: null };
+  try {
+    const raw = fs.readFileSync(snapPath, 'utf8');
+    const parsed = JSON.parse(raw) as { savedAt?: string; project?: unknown };
+    const defaults = createDefaultProject(workspaceDir);
+    const migrated = migrateAndSanitizeProject(parsed?.project, defaults);
+    if (migrated.wasCorrupt) return { ok: false, savedAt: null, project: null };
+    return {
+      ok: true,
+      savedAt: typeof parsed?.savedAt === 'string' ? parsed.savedAt : null,
+      project: { ...migrated.project, workspaceDir },
+    };
+  } catch {
+    return { ok: false, savedAt: null, project: null };
+  }
+}
+
+export function clearRecoverySnapshotFromDir(workspaceDir: string): void {
+  const snapPath = path.join(workspaceDir, RECOVERY_SNAPSHOT_FILE);
+  try {
+    if (fs.existsSync(snapPath)) fs.unlinkSync(snapPath);
+  } catch {
+    // ignore
+  }
 }
 
 function resolveApiReferencePath(): string | null {

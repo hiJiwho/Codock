@@ -22,6 +22,12 @@ contextBridge.exposeInMainWorld('codockElectron', {
     loadProject: (dir: string) => ipcRenderer.invoke('workspace:loadProject', dir),
     saveProject: (dir: string, project: unknown) =>
       ipcRenderer.invoke('workspace:saveProject', dir, project),
+    saveRecoverySnapshot: (dir: string, project: unknown) =>
+      ipcRenderer.invoke('workspace:saveRecoverySnapshot', dir, project),
+    loadRecoverySnapshot: (dir: string) =>
+      ipcRenderer.invoke('workspace:loadRecoverySnapshot', dir),
+    clearRecoverySnapshot: (dir: string) =>
+      ipcRenderer.invoke('workspace:clearRecoverySnapshot', dir),
     openPath: (targetPath: string) => ipcRenderer.invoke('shell:openPath', targetPath),
   },
   export: {

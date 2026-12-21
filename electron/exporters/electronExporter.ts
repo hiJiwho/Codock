@@ -7,11 +7,21 @@ import { buildWebBundleFiles } from './irTranspiler';
 import { escapeHtml } from '../../sdk/ir-core';
 import { inlineAssetDataUris } from '../../sdk/asset-utils';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
-import type { ExporterProjectInput, ExporterResult } from './webBdmExporter';
+import { checkEmptyProject } from '../../sdk/bdm-manifest';
+import type { ExportCommonOptions, ExporterProjectInput, ExporterResult } from './webBdmExporter';
+import {
+  assertWithinBundleSizeLimit,
+  checkExportAbort,
+  classifyExportFsError,
+  resolveCollisionSafePath,
+  sanitizeExportFilename,
+  writeBufferAtomic,
+} from './exportSafety';
 
 export type ElectronTargetPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
 
 const DEFAULT_ELECTRON_VERSION = '35.2.0';
+const RUNTIME_DOWNLOAD_TIMEOUT_MS = 60_000;
 
 function getRuntimeCacheDir(): string {
   return path.join(os.homedir(), '.codock', 'electron-cache', `v${DEFAULT_ELECTRON_VERSION}`);
@@ -108,38 +118,73 @@ contextBridge.exposeInMainWorld('codockDesktop', {
 `;
 }
 
-async function ensureCachedRuntime(platform: ElectronTargetPlatform): Promise<string> {
-  const cachePlatformDir = path.join(getRuntimeCacheDir(), platform);
+async function ensureCachedRuntime(
+  platform: ElectronTargetPlatform,
+  signal?: AbortSignal
+): Promise<string> {
+  const cachePlatformDir = path.resolve(getRuntimeCacheDir(), platform);
   if (fs.existsSync(cachePlatformDir) && fs.readdirSync(cachePlatformDir).length > 0) {
     return cachePlatformDir;
   }
 
+  checkExportAbort(signal);
   const downloadUrl = `https://github.com/electron/electron/releases/download/v${DEFAULT_ELECTRON_VERSION}/electron-v${DEFAULT_ELECTRON_VERSION}-${platform}.zip`;
-  const resp = await fetch(downloadUrl);
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), RUNTIME_DOWNLOAD_TIMEOUT_MS);
+
+  let resp: Response;
+  try {
+    resp = await fetch(downloadUrl, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+
   if (!resp.ok) {
     throw new Error(`Electron 런타임 다운로드 실패 (${resp.status}): ${downloadUrl}`);
   }
   const arrayBuf = await resp.arrayBuffer();
+  checkExportAbort(signal);
   const zip = await JSZip.loadAsync(Buffer.from(arrayBuf));
 
-  fs.mkdirSync(cachePlatformDir, { recursive: true });
-  for (const [relPath, entry] of Object.entries(zip.files)) {
-    const dest = path.join(cachePlatformDir, relPath);
-    if (entry.dir) {
-      fs.mkdirSync(dest, { recursive: true });
-    } else {
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      const content = await entry.async('nodebuffer');
-      fs.writeFileSync(dest, content);
-      if (process.platform !== 'win32' && entry.unixPermissions) {
-        try {
-          fs.chmodSync(dest, Number(entry.unixPermissions) & 0o777);
-        } catch {
-          // ignore chmod error
+  const stagingDir = `${cachePlatformDir}.staging-${process.pid}-${Date.now()}`;
+  try {
+    fs.mkdirSync(stagingDir, { recursive: true });
+    for (const [relPath, entry] of Object.entries(zip.files)) {
+      checkExportAbort(signal);
+      const dest = path.resolve(stagingDir, relPath);
+      if (!dest.startsWith(stagingDir + path.sep) && dest !== stagingDir) {
+        continue;
+      }
+      if (entry.dir) {
+        fs.mkdirSync(dest, { recursive: true });
+      } else {
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const content = await entry.async('nodebuffer');
+        fs.writeFileSync(dest, content);
+        if (process.platform !== 'win32' && entry.unixPermissions) {
+          try {
+            fs.chmodSync(dest, Number(entry.unixPermissions) & 0o777);
+          } catch {
+            // ignore chmod error
+          }
         }
       }
     }
+    fs.rmSync(cachePlatformDir, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(cachePlatformDir), { recursive: true });
+    fs.renameSync(stagingDir, cachePlatformDir);
+  } catch (err) {
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
   }
+
   return cachePlatformDir;
 }
 
@@ -167,134 +212,209 @@ export async function exportElectronApp(
   project: ExporterProjectInput,
   platforms: ElectronTargetPlatform[],
   outDir: string,
-  autoDownloadRuntime = false
+  autoDownloadRuntime = false,
+  opts?: ExportCommonOptions
 ): Promise<ExporterResult[]> {
-  const safeId = (project.meta.id || 'codock-app').trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'codock-app';
-  const { html, css, js } = buildWebBundleFiles({
-    id: safeId,
-    name: project.meta.name,
-    projectKind: (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind,
-    uiJson: project.uiJson,
-    tsCode: project.tsCode,
-    assets: project.assets,
-  });
+  try {
+    checkExportAbort(opts?.signal);
 
-  const finalHtml = project.customHtml?.trim()
-    ? injectWebTitlebar(
-        `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtml(project.meta.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${project.customHtml}<script src="./app.js"></script></body></html>`,
-        project.meta.name,
-        { isPreview: false }
-      )
-    : html;
-  const finalCss = inlineAssetDataUris(project.customCss?.trim() ? project.customCss : css, project.assets);
-  const dependencies = parseNpmDependencies(project.tsCode, project.npmDependencies);
-  const safeVersion = (project.meta.version || '0.1.0').split('.').slice(0, 3).join('.');
-
-  const appPkgJson = JSON.stringify(
-    {
-      name: safeId,
-      productName: project.meta.name,
-      version: safeVersion,
-      main: 'main.js',
-      description: project.meta.description || 'Exported from Codock Studio',
-      author: project.meta.author || 'Codock User',
-      ...(Object.keys(dependencies).length > 0 ? { dependencies } : {}),
-    },
-    null,
-    2
-  );
-
-  const mainJs = buildStandaloneMainJs(project.meta.name);
-  const preloadJs = buildStandalonePreloadJs();
-
-  fs.mkdirSync(outDir, { recursive: true });
-  const results: ExporterResult[] = [];
-
-  for (const platform of platforms) {
-    let cachePlatformDir = path.join(getRuntimeCacheDir(), platform);
-    let hasCachedRuntime =
-      fs.existsSync(cachePlatformDir) && fs.readdirSync(cachePlatformDir).length > 0;
-    const warnings: string[] = [];
-
-    if (!hasCachedRuntime && autoDownloadRuntime) {
-      try {
-        cachePlatformDir = await ensureCachedRuntime(platform);
-        hasCachedRuntime = true;
-      } catch (err) {
-        warnings.push(
-          `런타임 자동 다운로드 실패(${err instanceof Error ? err.message : String(err)}) — 번들 ZIP으로 대체 출력합니다.`
-        );
-      }
+    const emptyCheck = checkEmptyProject(project);
+    if (emptyCheck.empty && opts?.rejectEmpty) {
+      return [
+        {
+          ok: false,
+          target: 'electron',
+          errorCode: 'EMPTY_PROJECT',
+          message: emptyCheck.reason ?? '빈 프로젝트는 내보낼 수 없습니다.',
+        },
+      ];
     }
 
-    if (hasCachedRuntime) {
-      const resolvedOut = path.resolve(outDir);
-      const targetDir = path.resolve(resolvedOut, `${safeId}-${platform}`);
-      if (!targetDir.startsWith(resolvedOut + path.sep)) {
-        throw new Error(`안전하지 않은 출력 경로입니다: ${targetDir}`);
-      }
-      fs.rmSync(targetDir, { recursive: true, force: true });
-      fs.cpSync(cachePlatformDir, targetDir, { recursive: true });
-
-      const appResDir =
-        platform === 'darwin-arm64'
-          ? path.join(targetDir, 'Electron.app', 'Contents', 'Resources', 'app')
-          : path.join(targetDir, 'resources', 'app');
-
-      fs.mkdirSync(appResDir, { recursive: true });
-      fs.writeFileSync(path.join(appResDir, 'package.json'), appPkgJson);
-      fs.writeFileSync(path.join(appResDir, 'main.js'), mainJs);
-      fs.writeFileSync(path.join(appResDir, 'preload.js'), preloadJs);
-      fs.writeFileSync(path.join(appResDir, 'index.html'), finalHtml);
-      fs.writeFileSync(path.join(appResDir, 'styles.css'), finalCss);
-      fs.writeFileSync(path.join(appResDir, 'app.js'), js);
-
-      results.push({
-        ok: true,
-        target: 'electron',
-        outputPath: targetDir,
-        message: `[${platform}] 실행 가능한 Electron 앱 폴더 빌드 완료`,
-      });
-      continue;
-    }
-
-    const zip = new JSZip();
-    const appFolder = zip.folder('app')!;
-    appFolder.file('package.json', appPkgJson);
-    appFolder.file('main.js', mainJs);
-    appFolder.file('preload.js', preloadJs);
-    appFolder.file('index.html', finalHtml);
-    appFolder.file('styles.css', finalCss);
-    appFolder.file('app.js', js);
-
-    const downloadUrl = `https://github.com/electron/electron/releases/download/v${DEFAULT_ELECTRON_VERSION}/electron-v${DEFAULT_ELECTRON_VERSION}-${platform}.zip`;
-    zip.file(
-      'README_PACKAGING.md',
-      `# ${project.meta.name} (${platform})\n\n` +
-        `Codock Export 창에서 "Electron 런타임 자동 다운로드" 옵션을 켜면 바로 실행 가능한 앱 폴더를 생성할 수 있습니다.\n` +
-        `수동 캐시 경로: ${cachePlatformDir}\n` +
-        `런타임 URL: ${downloadUrl}\n`
-    );
-
-    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-    const zipPath = path.join(outDir, `${project.meta.id}-electron-${platform}.zip`);
-    fs.writeFileSync(zipPath, buf);
-    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-
-    warnings.push(
-      `Electron ${platform} 런타임 캐시가 없어 앱 번들 ZIP으로 출력했습니다. Export 창에서 '런타임 자동 다운로드'를 체크하면 즉시 실행 가능한 앱으로 패키징됩니다.`
-    );
-
-    results.push({
-      ok: true,
-      target: 'electron',
-      outputPath: zipPath,
-      sha256,
-      bytes: buf.length,
-      message: `[${platform}] Electron 앱 번들 ZIP 생성 완료 (${(buf.length / 1024).toFixed(1)} KB)`,
-      warnings,
+    const safeId = sanitizeExportFilename(project.meta.id || 'codock-app', 'codock-app');
+    const { html, css, js } = buildWebBundleFiles({
+      id: safeId,
+      name: project.meta.name,
+      projectKind: (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind,
+      uiJson: project.uiJson,
+      tsCode: project.tsCode,
+      assets: project.assets,
     });
-  }
 
-  return results;
+    const finalHtml = project.customHtml?.trim()
+      ? injectWebTitlebar(
+          `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtml(project.meta.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${project.customHtml}<script src="./app.js"></script></body></html>`,
+          project.meta.name,
+          { isPreview: false }
+        )
+      : html;
+    const finalCss = inlineAssetDataUris(project.customCss?.trim() ? project.customCss : css, project.assets);
+    const dependencies = parseNpmDependencies(project.tsCode, project.npmDependencies);
+    const safeVersion = (project.meta.version || '0.1.0').split('.').slice(0, 3).join('.');
+
+    const appPkgJson = JSON.stringify(
+      {
+        name: safeId,
+        productName: project.meta.name,
+        version: safeVersion,
+        main: 'main.js',
+        description: project.meta.description || 'Exported from Codock Studio',
+        author: project.meta.author || 'Codock User',
+        ...(Object.keys(dependencies).length > 0 ? { dependencies } : {}),
+      },
+      null,
+      2
+    );
+
+    const mainJs = buildStandaloneMainJs(project.meta.name);
+    const preloadJs = buildStandalonePreloadJs();
+
+    fs.mkdirSync(outDir, { recursive: true });
+    const results: ExporterResult[] = [];
+
+    for (const platform of platforms) {
+      try {
+        checkExportAbort(opts?.signal);
+        let cachePlatformDir = path.join(getRuntimeCacheDir(), platform);
+        let hasCachedRuntime =
+          fs.existsSync(cachePlatformDir) && fs.readdirSync(cachePlatformDir).length > 0;
+        const warnings: string[] = [];
+        if (emptyCheck.empty && emptyCheck.reason) {
+          warnings.push(emptyCheck.reason);
+        }
+
+        if (!hasCachedRuntime && autoDownloadRuntime) {
+          try {
+            cachePlatformDir = await ensureCachedRuntime(platform, opts?.signal);
+            hasCachedRuntime = true;
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code === 'EXPORT_ABORTED') {
+              throw err;
+            }
+            warnings.push(
+              `런타임 자동 다운로드 실패(${err instanceof Error ? err.message : String(err)}) — 번들 ZIP으로 대체 출력합니다.`
+            );
+          }
+        }
+
+        if (hasCachedRuntime) {
+          const resolvedOut = path.resolve(outDir);
+          const targetDir = path.resolve(resolvedOut, `${safeId}-${platform}`);
+          if (!targetDir.startsWith(resolvedOut + path.sep)) {
+            const err = new Error(`안전하지 않은 출력 경로입니다: ${targetDir}`) as NodeJS.ErrnoException;
+            err.code = 'UNSAFE_PATH';
+            throw err;
+          }
+          const stagingDir = `${targetDir}.staging-${process.pid}-${Date.now()}`;
+          try {
+            fs.cpSync(cachePlatformDir, stagingDir, { recursive: true });
+            const appResDir =
+              platform === 'darwin-arm64'
+                ? path.join(stagingDir, 'Electron.app', 'Contents', 'Resources', 'app')
+                : path.join(stagingDir, 'resources', 'app');
+
+            fs.mkdirSync(appResDir, { recursive: true });
+            fs.writeFileSync(path.join(appResDir, 'package.json'), appPkgJson);
+            fs.writeFileSync(path.join(appResDir, 'main.js'), mainJs);
+            fs.writeFileSync(path.join(appResDir, 'preload.js'), preloadJs);
+            fs.writeFileSync(path.join(appResDir, 'index.html'), finalHtml);
+            fs.writeFileSync(path.join(appResDir, 'styles.css'), finalCss);
+            fs.writeFileSync(path.join(appResDir, 'app.js'), js);
+            checkExportAbort(opts?.signal);
+            fs.rmSync(targetDir, { recursive: true, force: true });
+            fs.renameSync(stagingDir, targetDir);
+          } catch (err) {
+            try {
+              fs.rmSync(stagingDir, { recursive: true, force: true });
+            } catch {
+              // ignore cleanup error
+            }
+            throw err;
+          }
+
+          results.push({
+            ok: true,
+            target: 'electron',
+            outputPath: targetDir,
+            message: `[${platform}] 실행 가능한 Electron 앱 폴더 빌드 완료`,
+            warnings: warnings.length > 0 ? warnings : undefined,
+          });
+          continue;
+        }
+
+        const zip = new JSZip();
+        const appFolder = zip.folder('app')!;
+        appFolder.file('package.json', appPkgJson);
+        appFolder.file('main.js', mainJs);
+        appFolder.file('preload.js', preloadJs);
+        appFolder.file('index.html', finalHtml);
+        appFolder.file('styles.css', finalCss);
+        appFolder.file('app.js', js);
+
+        const downloadUrl = `https://github.com/electron/electron/releases/download/v${DEFAULT_ELECTRON_VERSION}/electron-v${DEFAULT_ELECTRON_VERSION}-${platform}.zip`;
+        zip.file(
+          'README_PACKAGING.md',
+          `# ${project.meta.name} (${platform})\n\n` +
+            `Codock Export 창에서 "Electron 런타임 자동 다운로드" 옵션을 켜면 바로 실행 가능한 앱 폴더를 생성할 수 있습니다.\n` +
+            `수동 캐시 경로: ${cachePlatformDir}\n` +
+            `런타임 URL: ${downloadUrl}\n`
+        );
+
+        checkExportAbort(opts?.signal);
+        const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+        assertWithinBundleSizeLimit(buf.length, opts?.maxBundleBytes);
+        checkExportAbort(opts?.signal);
+
+        const { filePath: zipPath, renamed } = resolveCollisionSafePath(
+          outDir,
+          `${safeId}-electron-${platform}`,
+          '.zip',
+          { avoidCollision: opts?.avoidCollision }
+        );
+        writeBufferAtomic(zipPath, buf, opts?.signal);
+        const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+
+        if (renamed) {
+          warnings.push(`기존 파일과 이름이 충돌하여 '${path.basename(zipPath)}'(으)로 저장했습니다.`);
+        }
+        warnings.push(
+          `Electron ${platform} 런타임 캐시가 없어 앱 번들 ZIP으로 출력했습니다. Export 창에서 '런타임 자동 다운로드'를 체크하면 즉시 실행 가능한 앱으로 패키징됩니다.`
+        );
+
+        results.push({
+          ok: true,
+          target: 'electron',
+          outputPath: zipPath,
+          sha256,
+          bytes: buf.length,
+          message: `[${platform}] Electron 앱 번들 ZIP 생성 완료 (${(buf.length / 1024).toFixed(1)} KB)`,
+          warnings,
+        });
+      } catch (err) {
+        const info = classifyExportFsError(err);
+        results.push({
+          ok: false,
+          target: 'electron',
+          canceled: info.canceled,
+          errorCode: info.code,
+          message: `[${platform}] ${info.message}`,
+        });
+        if (info.canceled) {
+          break;
+        }
+      }
+    }
+
+    return results;
+  } catch (err) {
+    const info = classifyExportFsError(err);
+    return [
+      {
+        ok: false,
+        target: 'electron',
+        canceled: info.canceled,
+        errorCode: info.code,
+        message: info.message,
+      },
+    ];
+  }
 }

@@ -4,6 +4,9 @@ import crypto from 'crypto';
 import JSZip from 'jszip';
 import {
   buildBdmManifest,
+  checkEmptyProject,
+  formatMissingBdmMetaKo,
+  formatReviewPolicyKo,
   getMissingRequiredBdmMeta,
   getWebExportCompatibility,
   serializeBdmManifest,
@@ -18,6 +21,13 @@ import {
 import { getAssetUsageSummary, inlineAssetDataUris, type CodockAsset } from '../../sdk/asset-utils';
 import { canExportTarget } from '../../sdk/conversion-rules';
 import { findDuplicateCompIds, isValidCraftUiJson } from '../../sdk/ir-core';
+import {
+  assertWithinBundleSizeLimit,
+  checkExportAbort,
+  classifyExportFsError,
+  resolveCollisionSafePath,
+  writeBufferAtomic,
+} from './exportSafety';
 
 export interface ExporterProjectInput {
   meta: {
@@ -49,146 +59,226 @@ export interface ExporterResult {
   bytes?: number;
   message: string;
   warnings?: string[];
+  canceled?: boolean;
+  errorCode?: string;
+}
+
+export interface ExportCommonOptions {
+  signal?: AbortSignal;
+  avoidCollision?: boolean;
+  rejectEmpty?: boolean;
+  maxBundleBytes?: number;
 }
 
 export async function exportWebBdm(
   project: ExporterProjectInput,
   outDir: string,
-  opts?: { storePrFolder?: boolean }
+  opts?: ExportCommonOptions & { storePrFolder?: boolean }
 ): Promise<ExporterResult> {
-  const projectKind = (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind;
-  const targetCheck = canExportTarget(projectKind, 'web-bdm');
-  if (!targetCheck.allowed) {
-    return {
-      ok: false,
-      target: 'web-bdm',
-      message: targetCheck.reason ?? '현재 프로젝트 유형에서는 .web.BDM 패키지를 생성할 수 없습니다.',
-    };
-  }
+  try {
+    checkExportAbort(opts?.signal);
 
-  const missingFields = getMissingRequiredBdmMeta(project.meta);
-  if (missingFields.length > 0) {
-    return {
-      ok: false,
-      target: 'web-bdm',
-      message: `BDM 필수 메타데이터 누락: ${missingFields.join(', ')}`,
-    };
-  }
+    const projectKind = (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind;
+    const targetCheck = canExportTarget(projectKind, 'web-bdm');
+    if (!targetCheck.allowed) {
+      return {
+        ok: false,
+        target: 'web-bdm',
+        errorCode: 'UNSUPPORTED_TARGET',
+        message: targetCheck.reason ?? '현재 프로젝트 유형에서는 .web.BDM 패키지를 생성할 수 없습니다.',
+      };
+    }
 
-  const rawWidgetJson = project.widgetUiJson?.trim() ?? '';
-  const widgetJsonValid = isValidCraftUiJson(rawWidgetJson);
-  const hasCustomWidget = Boolean(project.meta.widgetEnabled && widgetJsonValid);
-  const uiJsonValid = !project.uiJson?.trim() || isValidCraftUiJson(project.uiJson);
-  const dupUiCompIds = findDuplicateCompIds(project.uiJson);
-  const dupWidgetCompIds = hasCustomWidget ? findDuplicateCompIds(rawWidgetJson) : [];
-  const manifest = buildBdmManifest(project, { kind: 'web', hasCustomWidget });
+    const missingFields = getMissingRequiredBdmMeta(project.meta);
+    if (missingFields.length > 0) {
+      return {
+        ok: false,
+        target: 'web-bdm',
+        errorCode: 'MISSING_META',
+        message: formatMissingBdmMetaKo(missingFields),
+      };
+    }
 
-  const errors = validateBdmManifest(manifest);
-  if (errors.length > 0) {
-    return { ok: false, target: 'web-bdm', message: `매니페스트 오류: ${errors.join(' / ')}` };
-  }
+    const emptyCheck = checkEmptyProject(project);
+    if (emptyCheck.empty && opts?.rejectEmpty) {
+      return {
+        ok: false,
+        target: 'web-bdm',
+        errorCode: 'EMPTY_PROJECT',
+        message: emptyCheck.reason ?? '빈 프로젝트는 내보낼 수 없습니다.',
+      };
+    }
 
-  const webCompat = getWebExportCompatibility(project.tsCode, manifest.permissions);
-  if (!webCompat.compatible) {
-    return {
-      ok: false,
-      target: 'web-bdm',
-      message:
-        webCompat.reason ??
-        'Electron 데스크톱 전용 기능 또는 금지 권한이 포함되어 웹(.web.BDM)으로 변환할 수 없습니다.',
-    };
-  }
+    const rawWidgetJson = project.widgetUiJson?.trim() ?? '';
+    const widgetJsonValid = isValidCraftUiJson(rawWidgetJson);
+    const hasCustomWidget = Boolean(project.meta.widgetEnabled && widgetJsonValid);
+    const uiJsonValid = !project.uiJson?.trim() || isValidCraftUiJson(project.uiJson);
+    const dupUiCompIds = findDuplicateCompIds(project.uiJson);
+    const dupWidgetCompIds = hasCustomWidget ? findDuplicateCompIds(rawWidgetJson) : [];
+    const manifest = buildBdmManifest(project, { kind: 'web', hasCustomWidget });
 
-  const storeCheck = validateForStorePr(manifest);
+    const errors = validateBdmManifest(manifest);
+    if (errors.length > 0) {
+      return {
+        ok: false,
+        target: 'web-bdm',
+        errorCode: 'INVALID_MANIFEST',
+        message: `매니페스트 오류: ${errors.join(' / ')}`,
+      };
+    }
 
-  const { html, css, js } = buildWebBundleFiles({
-    id: project.meta.id,
-    name: project.meta.name,
-    projectKind:
-      (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind ??
-      'bodock-web',
-    uiJson: project.uiJson,
-    tsCode: project.tsCode,
-    assets: project.assets,
-  });
+    const webCompat = getWebExportCompatibility(project.tsCode, manifest.permissions);
+    if (!webCompat.compatible) {
+      return {
+        ok: false,
+        target: 'web-bdm',
+        errorCode: 'WEB_INCOMPATIBLE',
+        message:
+          webCompat.reason ??
+          'Electron 데스크톱 전용 기능 또는 금지 권한이 포함되어 웹(.web.BDM)으로 변환할 수 없습니다.',
+      };
+    }
 
-  const finalCss = project.customCss?.trim() ? project.customCss : css;
-  const finalHtml = buildWebBdmIndexHtml({
-    name: manifest.name,
-    bundleHtml: html,
-    finalCss,
-    js,
-    customHtml: project.customHtml,
-    customCss: project.customCss,
-    assets: project.assets,
-  });
-  const assetSummary = getAssetUsageSummary(project.assets);
+    const storeCheck = validateForStorePr(manifest);
+    if (opts?.storePrFolder && !storeCheck.valid) {
+      return {
+        ok: false,
+        target: 'web-bdm',
+        errorCode: 'STORE_PR_VALIDATION_FAILED',
+        message: `Store PR 검증 실패: ${storeCheck.errors.join(' / ')}`,
+      };
+    }
 
-  const inlinedCss = inlineAssetDataUris(finalCss, project.assets);
-  const zip = new JSZip();
-  zip.file('manifest.json', serializeBdmManifest(manifest));
-  zip.file('index.html', finalHtml);
-  zip.file('styles.css', inlinedCss);
-  zip.file('app.js', js);
+    checkExportAbort(opts?.signal);
 
-  if (hasCustomWidget && project.widgetUiJson) {
-    const widgetBundle = buildWebBundleFiles({
-      id: `${manifest.id}-widget`,
-      name: `${manifest.name} Widget`,
-      projectKind: 'bodock-web',
-      uiJson: project.widgetUiJson,
+    const { html, css, js } = buildWebBundleFiles({
+      id: project.meta.id,
+      name: project.meta.name,
+      projectKind:
+        (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind ??
+        'bodock-web',
+      uiJson: project.uiJson,
       tsCode: project.tsCode,
       assets: project.assets,
     });
-    const widgetHtml = buildWebBdmWidgetHtml({
-      moduleId: manifest.id,
-      widgetBundleHtml: widgetBundle.html,
-      widgetCss: widgetBundle.css,
-      mainJs: js,
+
+    const finalCss = project.customCss?.trim() ? project.customCss : css;
+    const finalHtml = buildWebBdmIndexHtml({
+      name: manifest.name,
+      bundleHtml: html,
+      finalCss,
+      js,
+      customHtml: project.customHtml,
+      customCss: project.customCss,
       assets: project.assets,
     });
-    zip.file('widget.html', widgetHtml);
-    zip.file('widget.css', inlineAssetDataUris(widgetBundle.css, project.assets));
-  }
+    const assetSummary = getAssetUsageSummary(project.assets);
 
-  const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-  fs.mkdirSync(outDir, { recursive: true });
-  const filePath = path.join(outDir, `${manifest.id}.web.BDM`);
-  fs.writeFileSync(filePath, buf);
+    const inlinedCss = inlineAssetDataUris(finalCss, project.assets);
+    const zip = new JSZip();
+    zip.file('manifest.json', serializeBdmManifest(manifest));
+    zip.file('index.html', finalHtml);
+    zip.file('styles.css', inlinedCss);
+    zip.file('app.js', js);
 
-  let storePrDir: string | undefined;
-  if (opts?.storePrFolder) {
-    storePrDir = path.join(outDir, 'store-pr', manifest.id);
-    fs.mkdirSync(storePrDir, { recursive: true });
-    for (const [name, entry] of Object.entries(zip.files)) {
-      if (entry.dir) continue;
-      const target = path.join(storePrDir, name);
-      if (!target.startsWith(storePrDir + path.sep)) continue;
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, await entry.async('nodebuffer'));
+    if (hasCustomWidget && project.widgetUiJson) {
+      const widgetBundle = buildWebBundleFiles({
+        id: `${manifest.id}-widget`,
+        name: `${manifest.name} Widget`,
+        projectKind: 'bodock-web',
+        uiJson: project.widgetUiJson,
+        tsCode: project.tsCode,
+        assets: project.assets,
+      });
+      const widgetHtml = buildWebBdmWidgetHtml({
+        moduleId: manifest.id,
+        widgetBundleHtml: widgetBundle.html,
+        widgetCss: widgetBundle.css,
+        mainJs: js,
+        assets: project.assets,
+      });
+      zip.file('widget.html', widgetHtml);
+      zip.file('widget.css', inlineAssetDataUris(widgetBundle.css, project.assets));
     }
-  }
 
-  const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-  return {
-    ok: true,
-    target: 'web-bdm',
-    outputPath: storePrDir ?? filePath,
-    sha256,
-    bytes: buf.length,
-    message: `${manifest.id}.web.BDM 패키지 생성 완료 (${(buf.length / 1024).toFixed(1)} KB)`,
-    warnings: [
-      `Store PR 심사 예상: ${storeCheck.reviewPolicy}`,
-      ...storeCheck.warnings,
-      ...assetSummary.warnings,
-      ...(!uiJsonValid ? ['uiJson이 손상되었거나 ROOT 노드가 없어 빈 기본 페이지로 대체되었습니다.'] : []),
-      ...(dupUiCompIds.length > 0 ? [`uiJson에 중복된 compId(${dupUiCompIds.join(', ')})가 있습니다.`] : []),
-      ...(dupWidgetCompIds.length > 0 ? [`widgetUiJson에 중복된 compId(${dupWidgetCompIds.join(', ')})가 있습니다.`] : []),
-      ...(project.meta.widgetEnabled && rawWidgetJson && !widgetJsonValid
-        ? ['widgetUiJson이 손상되었거나 ROOT 노드가 없어 index.html이 홈 위젯으로 표시됩니다.']
-        : project.meta.widgetEnabled && !hasCustomWidget
-          ? ['widgetUiJson이 비어 있어 widget.html 대신 index.html이 홈 위젯으로 표시됩니다.']
-          : []),
-    ],
-  };
+    checkExportAbort(opts?.signal);
+    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    assertWithinBundleSizeLimit(buf.length, opts?.maxBundleBytes);
+    checkExportAbort(opts?.signal);
+
+    fs.mkdirSync(outDir, { recursive: true });
+    const { filePath, renamed } = resolveCollisionSafePath(outDir, manifest.id, '.web.BDM', {
+      avoidCollision: opts?.avoidCollision,
+    });
+    writeBufferAtomic(filePath, buf, opts?.signal);
+
+    let storePrDir: string | undefined;
+    if (opts?.storePrFolder) {
+      const resolvedOut = path.resolve(outDir);
+      storePrDir = path.resolve(resolvedOut, 'store-pr', manifest.id);
+      if (!storePrDir.startsWith(resolvedOut + path.sep)) {
+        const err = new Error(`안전하지 않은 출력 경로입니다: ${storePrDir}`) as NodeJS.ErrnoException;
+        err.code = 'UNSAFE_PATH';
+        throw err;
+      }
+      const stagingDir = `${storePrDir}.staging-${process.pid}-${Date.now()}`;
+      try {
+        fs.mkdirSync(stagingDir, { recursive: true });
+        for (const [name, entry] of Object.entries(zip.files)) {
+          checkExportAbort(opts?.signal);
+          if (entry.dir) continue;
+          const target = path.resolve(stagingDir, name);
+          if (!target.startsWith(stagingDir + path.sep)) continue;
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.writeFileSync(target, await entry.async('nodebuffer'));
+        }
+        checkExportAbort(opts?.signal);
+        fs.rmSync(storePrDir, { recursive: true, force: true });
+        fs.mkdirSync(path.dirname(storePrDir), { recursive: true });
+        fs.renameSync(stagingDir, storePrDir);
+      } catch (err) {
+        try {
+          fs.rmSync(stagingDir, { recursive: true, force: true });
+        } catch {
+          // ignore cleanup error
+        }
+        throw err;
+      }
+    }
+
+    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+    const outputBaseName = path.basename(filePath);
+    return {
+      ok: true,
+      target: 'web-bdm',
+      outputPath: storePrDir ?? filePath,
+      sha256,
+      bytes: buf.length,
+      message: `${outputBaseName} 패키지 생성 완료 (${(buf.length / 1024).toFixed(1)} KB)`,
+      warnings: [
+        `Store PR 심사 예상: ${formatReviewPolicyKo(storeCheck.reviewPolicy)}`,
+        ...(renamed ? [`기존 파일과 이름이 충돌하여 '${outputBaseName}'(으)로 저장했습니다.`] : []),
+        ...(emptyCheck.empty && emptyCheck.reason ? [emptyCheck.reason] : []),
+        ...storeCheck.warnings,
+        ...assetSummary.warnings,
+        ...(!uiJsonValid ? ['uiJson이 손상되었거나 ROOT 노드가 없어 빈 기본 페이지로 대체되었습니다.'] : []),
+        ...(dupUiCompIds.length > 0 ? [`uiJson에 중복된 compId(${dupUiCompIds.join(', ')})가 있습니다.`] : []),
+        ...(dupWidgetCompIds.length > 0 ? [`widgetUiJson에 중복된 compId(${dupWidgetCompIds.join(', ')})가 있습니다.`] : []),
+        ...(project.meta.widgetEnabled && rawWidgetJson && !widgetJsonValid
+          ? ['widgetUiJson이 손상되었거나 ROOT 노드가 없어 index.html이 홈 위젯으로 표시됩니다.']
+          : project.meta.widgetEnabled && !hasCustomWidget
+            ? ['widgetUiJson이 비어 있어 widget.html 대신 index.html이 홈 위젯으로 표시됩니다.']
+            : []),
+      ],
+    };
+  } catch (err) {
+    const info = classifyExportFsError(err);
+    return {
+      ok: false,
+      target: 'web-bdm',
+      canceled: info.canceled,
+      errorCode: info.code,
+      message: info.message,
+    };
+  }
 }

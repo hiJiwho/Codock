@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
+import { clearLocalDraftStorage } from '../sdk/project-resilience';
 import './styles/studio.css';
 
 interface ErrorBoundaryState {
@@ -15,6 +16,10 @@ class CodockErrorBoundary extends React.Component<
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return { error };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error('[CodockErrorBoundary]', error, info.componentStack);
   }
 
   render() {
@@ -48,24 +53,50 @@ class CodockErrorBoundary extends React.Component<
             <p style={{ fontSize: 13, color: '#94A3B8', marginBottom: 14, lineHeight: 1.5 }}>
               {this.state.error.message}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                this.setState({ error: null });
-                window.location.reload();
-              }}
-              style={{
-                background: '#3B82F6',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 10,
-                padding: '10px 18px',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              스튜디오 다시 불러오기
-            </button>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ error: null });
+                  window.location.reload();
+                }}
+                style={{
+                  background: '#3B82F6',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 10,
+                  padding: '10px 18px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                스튜디오 다시 불러오기
+              </button>
+              <button
+                type="button"
+                data-testid="codock-reset-corrupt-draft-btn"
+                onClick={() => {
+                  try {
+                    clearLocalDraftStorage(window.localStorage);
+                  } catch {
+                    // ignore
+                  }
+                  this.setState({ error: null });
+                  window.location.reload();
+                }}
+                style={{
+                  background: 'transparent',
+                  color: '#FCA5A5',
+                  border: '1px solid #EF4444',
+                  borderRadius: 10,
+                  padding: '10px 16px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                손상된 로컬 초안 초기화 후 다시 불러오기
+              </button>
+            </div>
           </div>
         </div>
       );

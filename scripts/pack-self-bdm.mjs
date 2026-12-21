@@ -12,6 +12,7 @@ import JSZip from 'jszip';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
 
+const MAX_SELF_BDM_BYTES = 50 * 1024 * 1024; // 50 MB
 const root = process.cwd();
 const outDir = path.join(root, 'release');
 const pkgPath = path.join(root, 'package.json');
@@ -24,6 +25,22 @@ const version = typeof pkg.version === 'string' && pkg.version.trim()
 function toText(source) {
   if (typeof source === 'string') return source;
   return Buffer.from(source).toString('utf8');
+}
+
+function writeBufferAtomic(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(tmpPath, data);
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
 }
 
 const buildResult = await build({
@@ -159,14 +176,21 @@ const zip = new JSZip();
 zip.file('manifest.json', manifestJson);
 zip.file('index.html', htmlBuffer);
 
-fs.mkdirSync(outDir, { recursive: true });
 const outPath = path.join(outDir, 'codock.web.BDM');
 const buf = await zip.generateAsync({
   type: 'nodebuffer',
   compression: 'DEFLATE',
   compressionOptions: { level: 9 },
 });
-fs.writeFileSync(outPath, buf);
+
+if (buf.length > MAX_SELF_BDM_BYTES) {
+  console.error(
+    `[pack-self-bdm] Bundle size ${(buf.length / (1024 * 1024)).toFixed(1)} MB exceeds 50 MB safety cap.`,
+  );
+  process.exit(1);
+}
+
+writeBufferAtomic(outPath, buf);
 
 const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
 const fileList = Object.keys(zip.files);

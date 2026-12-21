@@ -63,6 +63,8 @@ export interface CodockProjectMeta {
 }
 
 export interface CodockProject {
+  /** Project persistence schema version (Track P-1 migration support) */
+  schemaVersion?: number;
   meta: CodockProjectMeta;
   /** Serialized Craft.js JSON node tree for the main app screen */
   uiJson: string;
@@ -112,6 +114,8 @@ export interface ExportResult {
   bytes?: number;
   message: string;
   warnings?: string[];
+  canceled?: boolean;
+  errorCode?: string;
 }
 
 export interface CodockWindowControlsAPI {

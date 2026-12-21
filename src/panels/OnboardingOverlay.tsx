@@ -139,6 +139,11 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <span
+              role="progressbar"
+              aria-label="온보딩 진행 단계"
+              aria-valuemin={1}
+              aria-valuemax={ONBOARDING_STEPS.length}
+              aria-valuenow={stepIndex + 1}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -173,7 +178,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
         </div>
 
         {/* Step Progress Tabs */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+        <div role="tablist" aria-label="온보딩 단계" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
           {ONBOARDING_STEPS.map((step, idx) => {
             const active = idx === stepIndex;
             const done = idx < stepIndex;
@@ -181,6 +186,8 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
               <button
                 key={step.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 data-testid={`codock-onboarding-step-tab-${idx + 1}`}
                 onClick={() => goToStep(idx)}
                 style={{

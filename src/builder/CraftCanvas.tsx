@@ -312,7 +312,7 @@ const StageToolbar: React.FC<{
   })();
 
   return (
-    <div className="fb-toolbar">
+    <div className="fb-toolbar" role="toolbar" aria-label="캔버스 도구 모음">
       {/* Left: Surface Switch + History + Delete/Clear */}
       <div className="fb-toolbar-group">
         {showWidgetTab && (
@@ -655,9 +655,11 @@ const PaletteAndLayers: React.FC<{
 
   return (
     <aside className="fb-left-panel">
-      <div className="fb-panel-tabs">
+      <div className="fb-panel-tabs" role="tablist" aria-label="좌측 빌더 패널">
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'layers'}
           className={`fb-panel-tab ${tab === 'layers' ? 'active' : ''}`}
           onClick={() => setTab('layers')}
         >
@@ -667,6 +669,8 @@ const PaletteAndLayers: React.FC<{
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'palette'}
           className={`fb-panel-tab ${tab === 'palette' ? 'active' : ''}`}
           onClick={() => setTab('palette')}
         >
@@ -676,6 +680,8 @@ const PaletteAndLayers: React.FC<{
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'assets'}
           className={`fb-panel-tab ${tab === 'assets' ? 'active' : ''}`}
           data-testid="codock-assets-tab"
           onClick={() => setTab('assets')}
@@ -696,7 +702,7 @@ const PaletteAndLayers: React.FC<{
             compact
           />
         ) : tab === 'layers' ? (
-          <div className="fb-layer-tree">
+          <div className="fb-layer-tree" role="tree" aria-label="레이어 트리">
             {layerTree.map((layer) => {
               const isSelected = selectedId === layer.id;
               const isCollapsed = Boolean(collapsedIds[layer.id]);
@@ -705,6 +711,7 @@ const PaletteAndLayers: React.FC<{
                   key={layer.id}
                   role="button"
                   tabIndex={0}
+                  aria-selected={isSelected}
                   className={`fb-layer-row ${isSelected ? 'selected' : ''}`}
                   style={{ paddingLeft: `${8 + layer.depth * 14}px` }}
                   onClick={() => actions.selectNode(layer.id)}
@@ -754,6 +761,7 @@ const PaletteAndLayers: React.FC<{
                 type="text"
                 className="fb-search-input"
                 placeholder="컴포넌트 검색..."
+                aria-label="컴포넌트 검색"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -788,9 +796,18 @@ const PaletteAndLayers: React.FC<{
                       {items.map((def) => (
                         <div
                           key={def.key}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`${def.label} 컴포넌트 추가`}
                           className="fb-asset-card"
                           onClick={() => quickAdd(def)}
-                          title="클릭하여 추가하거나 캔버스로 드래그하세요"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              quickAdd(def);
+                            }
+                          }}
+                          title="클릭하거나 Enter/Space로 추가, 또는 캔버스로 드래그하세요"
                           ref={(ref) => {
                             if (ref) {
                               connectors.create(ref, () =>
@@ -991,10 +1008,20 @@ const ArtboardHeader: React.FC<{
 
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-pressed={isRootSelected}
+      aria-label={`${title} 루트 페이지 선택`}
       className={`fb-artboard-header ${isRootSelected ? 'fb-artboard-header--selected' : ''}`}
       onClick={() => actions.selectNode('ROOT')}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          actions.selectNode('ROOT');
+        }
+      }}
       style={{ cursor: 'pointer' }}
-      title="클릭하여 루트 페이지 선택"
+      title="클릭하거나 Enter/Space로 루트 페이지 선택"
     >
       <span>{title}</span>
       <span className="fb-artboard-dims">{dims}</span>
@@ -1730,6 +1757,45 @@ const KeyboardShortcutsBridge: React.FC = () => {
           }
         } catch {
           // node may no longer exist
+        }
+        return;
+      }
+
+      if (e.key === 'Escape' && selectedId) {
+        e.preventDefault();
+        try {
+          actions.selectNode(undefined);
+        } catch {
+          // ignore deselect failure
+        }
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        try {
+          if (e.shiftKey) {
+            if (query.history.canRedo()) {
+              e.preventDefault();
+              actions.history.redo();
+            }
+          } else if (query.history.canUndo()) {
+            e.preventDefault();
+            actions.history.undo();
+          }
+        } catch {
+          // ignore history failure
+        }
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        try {
+          if (query.history.canRedo()) {
+            e.preventDefault();
+            actions.history.redo();
+          }
+        } catch {
+          // ignore history failure
         }
         return;
       }

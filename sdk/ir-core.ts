@@ -60,7 +60,7 @@ export function isValidCraftUiJson(uiJson?: string): boolean {
   if (!uiJson || !uiJson.trim()) return false;
   try {
     const parsed = JSON.parse(uiJson);
-    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.ROOT && typeof parsed.ROOT === 'object');
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.ROOT && typeof parsed.ROOT === 'object' && !Array.isArray(parsed.ROOT) && (parsed.ROOT.nodes === undefined || Array.isArray(parsed.ROOT.nodes)));
   } catch {
     return false;
   }
@@ -90,7 +90,7 @@ function getTypeName(node: CraftSerializedNode): string {
 export function parseCraftTree(uiJson: string): CraftSerializedTree {
   try {
     const parsed = JSON.parse(uiJson);
-    if (parsed && typeof parsed === 'object' && parsed.ROOT) {
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.ROOT && typeof parsed.ROOT === 'object') {
       return parsed as CraftSerializedTree;
     }
   } catch {
@@ -114,13 +114,14 @@ function formatBgImageCss(raw: unknown): string {
 export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visited = new Set<string>()): string {
   if (visited.has(nodeId)) return '';
   const node = tree[nodeId];
-  if (!node) return '';
+  if (!node || typeof node !== 'object') return '';
   const nextVisited = new Set(visited);
   nextVisited.add(nodeId);
   const type = getTypeName(node);
-  const p = node.props || {};
+  const p = (node.props && typeof node.props === 'object') ? node.props : {};
   const compId = escapeHtml(String(p.compId || nodeId));
-  const childrenHtml = (node.nodes || []).map((cid) => renderNodeToHtml(tree, cid, nextVisited)).join('\n');
+  const childIds = Array.isArray(node.nodes) ? node.nodes : [];
+  const childrenHtml = childIds.map((cid) => renderNodeToHtml(tree, cid, nextVisited)).join('\n');
 
   switch (type) {
     case 'PageContainer':

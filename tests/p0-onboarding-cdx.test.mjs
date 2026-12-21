@@ -85,7 +85,7 @@ describe('CDX-1: Web login gate relaxation & local browser guest editing', () =>
     assert.match(appSrc, /동기화 오류/);
     assert.match(appSrc, /data-testid="codock-draft-migration-prompt"/);
     assert.match(appSrc, /로컬 드래프트를 Drive로 옮기시겠어요\?/);
-    assert.match(appSrc, /localStorage\.setItem\('codock_draft_project'/);
+    assert.match(appSrc, /localStorage\.setItem\('codock_draft_project'|safeWriteLocalDraft\(/);
   });
 
   it('prompts login when submitting Store PR in unauthenticated mode', () => {
