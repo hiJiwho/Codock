@@ -66,7 +66,7 @@ function makeCategoryCssConfig(key: EntryCategoryKey) {
   };
 }
 
-let dynamicCompIdOptions: Array<[string, string]> = [
+const DEFAULT_COMP_ID_OPTIONS: Array<[string, string]> = [
   ['btn_save', 'btn_save'],
   ['btn_copy', 'btn_copy'],
   ['input_notice', 'input_notice'],
@@ -75,6 +75,8 @@ let dynamicCompIdOptions: Array<[string, string]> = [
   ['stat_time', 'stat_time'],
   ['card_main', 'card_main'],
 ];
+
+let dynamicCompIdOptions: Array<[string, string]> = [...DEFAULT_COMP_ID_OPTIONS];
 
 export function setCodockCompIdOptions(
   entries: Array<{ compId: string; label?: string }>
@@ -88,9 +90,7 @@ export function setCodockCompIdOptions(
     const display = e.label && e.label !== id ? `${id} (${e.label})` : id;
     next.push([display, id]);
   }
-  if (next.length > 0) {
-    dynamicCompIdOptions = next;
-  }
+  dynamicCompIdOptions = next.length > 0 ? next : [...DEFAULT_COMP_ID_OPTIONS];
 }
 
 function getDynamicCompIdMenu(currentVal?: string): Array<[string, string]> {

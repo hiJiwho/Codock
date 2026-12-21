@@ -241,10 +241,15 @@ export async function exportElectronApp(
     });
 
     const finalHtml = project.customHtml?.trim()
-      ? injectWebTitlebar(
-          `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtml(project.meta.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${project.customHtml}<script src="./app.js"></script></body></html>`,
-          project.meta.name,
-          { isPreview: false }
+      ? inlineAssetDataUris(
+          injectWebTitlebar(
+            /^\s*(?:<!doctype\s+html|<html\b)/i.test(project.customHtml)
+              ? project.customHtml
+              : `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtml(project.meta.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${project.customHtml}<script src="./app.js"></script></body></html>`,
+            project.meta.name,
+            { isPreview: false }
+          ),
+          project.assets
         )
       : html;
     const finalCss = inlineAssetDataUris(project.customCss?.trim() ? project.customCss : css, project.assets);

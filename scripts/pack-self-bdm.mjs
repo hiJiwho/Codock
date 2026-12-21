@@ -176,6 +176,16 @@ const zip = new JSZip();
 zip.file('manifest.json', manifestJson);
 zip.file('index.html', htmlBuffer);
 
+const blocklyMediaDir = path.join(root, 'public', 'blockly', 'media');
+if (fs.existsSync(blocklyMediaDir)) {
+  for (const entry of fs.readdirSync(blocklyMediaDir)) {
+    const full = path.join(blocklyMediaDir, entry);
+    if (fs.statSync(full).isFile()) {
+      zip.file(`blockly/media/${entry}`, fs.readFileSync(full));
+    }
+  }
+}
+
 const outPath = path.join(outDir, 'codock.web.BDM');
 const buf = await zip.generateAsync({
   type: 'nodebuffer',

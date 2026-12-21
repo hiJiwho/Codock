@@ -33,7 +33,7 @@ import { CodeEditor } from './editor/CodeEditor';
 import { ExportModal } from './panels/ExportModal';
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
-import { safeReadLocalDraft, safeWriteLocalDraft, clearLocalDraftStorage } from '../sdk/project-resilience';
+import { migrateAndSanitizeProject, safeReadLocalDraft, safeWriteLocalDraft, clearLocalDraftStorage } from '../sdk/project-resilience';
 import { useModalA11y } from './utils/useModalA11y';
 import {
   HomeScreen,
@@ -295,7 +295,8 @@ export const App: React.FC = () => {
       setDriveSyncStatus('syncing');
       try {
         const loaded = await loadDriveProject(googleAuth.accessToken, file.id);
-        setProject({ ...INITIAL_PROJECT, ...loaded });
+        const sanitized = migrateAndSanitizeProject(loaded, INITIAL_PROJECT);
+        setProject(sanitized.project);
         setActiveDriveFileId(file.id);
         setMode('visual');
         setScreen('studio');
@@ -985,9 +986,11 @@ export const App: React.FC = () => {
         style={{
           position: 'fixed',
           bottom: 56,
-          right: 20,
+          right: 12,
+          left: 12,
+          marginLeft: 'auto',
           zIndex: 1200,
-          maxWidth: 380,
+          maxWidth: 'min(380px, calc(100vw - 24px))',
           background: '#111827',
           color: '#f8fafc',
           border: '1px solid #3b82f6',
@@ -1219,9 +1222,11 @@ export const App: React.FC = () => {
             style={{
               position: 'fixed',
               bottom: 48,
-              right: 20,
+              right: 12,
+              left: 12,
+              marginLeft: 'auto',
               zIndex: 1200,
-              maxWidth: 420,
+              maxWidth: 'min(420px, calc(100vw - 24px))',
               background: '#FEF2F2',
               border: '1px solid #FCA5A5',
               color: '#991B1B',
@@ -1728,6 +1733,7 @@ export const App: React.FC = () => {
 
             {mode === 'code' && (
               <CodeEditor
+                projectId={project.meta.id}
                 projectKind={project.meta.projectKind || 'electron-app'}
                 projectName={project.meta.name}
                 tsCode={project.tsCode}
@@ -1762,6 +1768,7 @@ export const App: React.FC = () => {
                 </div>
                 <div className="split-pane">
                   <CodeEditor
+                    projectId={project.meta.id}
                     projectKind={project.meta.projectKind || 'electron-app'}
                     projectName={project.meta.name}
                     tsCode={project.tsCode}
@@ -1779,6 +1786,7 @@ export const App: React.FC = () => {
                 </div>
                 <div className="split-pane split-pane--preview" style={{ borderRight: 'none' }}>
                   <PreviewPane
+                    key={project.meta.id}
                     docked
                     project={project}
                     restartSignal={previewRestartSignal}

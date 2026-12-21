@@ -11,8 +11,13 @@ import type { CodeLanguage, ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
 
 const MONACO_LOAD_TIMEOUT_MS = 5000;
+const CODOCK_SDK_DTS_URI = 'ts:filename/codock-sdk.d.ts';
+
+let codockExtraLibRegistered = false;
+let monacoPreviouslyLoaded = false;
 
 interface CodeEditorProps {
+  projectId?: string;
   projectKind?: ProjectKind;
   projectName: string;
   tsCode: string;
@@ -28,7 +33,17 @@ interface CodeEditorProps {
   onChangeCss?: (val: string) => void;
 }
 
+function isValidUiJsonObject(raw: string): boolean {
+  try {
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+  } catch {
+    return false;
+  }
+}
+
 export const CodeEditor: React.FC<CodeEditorProps> = ({
+  projectId,
   projectKind = 'electron-app',
   projectName,
   tsCode,
@@ -48,9 +63,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const [lang, setLang] = useState<CodeLanguage>(isFlutter ? 'dart' : 'typescript');
   const [useFallback, setUseFallback] = useState(false);
-  const [monacoMounted, setMonacoMounted] = useState(false);
+  const [monacoMounted, setMonacoMounted] = useState(monacoPreviouslyLoaded);
   const [autoFallbackNotice, setAutoFallbackNotice] = useState(false);
   const [monacoRetryKey, setMonacoRetryKey] = useState(0);
+  const [uiJsonDraft, setUiJsonDraft] = useState<string>(uiJson);
+  const [uiJsonError, setUiJsonError] = useState<string | null>(null);
+
+  // Sync local ui.json draft when uiJson changes externally (e.g. visual builder edit or project switch)
+  useEffect(() => {
+    setUiJsonDraft(uiJson);
+    setUiJsonError(null);
+  }, [uiJson]);
 
   // Automatically switch primary language when projectKind changes
   useEffect(() => {
@@ -59,7 +82,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     } else if (!isFlutter && lang === 'dart') {
       setLang('typescript');
     }
-  }, [isFlutter]);
+  }, [isFlutter, lang]);
 
   // Auto-switch to Lightweight Mode if Monaco fails to mount within 5 seconds (or fails to load)
   useEffect(() => {
@@ -141,7 +164,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             ? isCustomCss
               ? customCss
               : DEFAULT_CODOCK_PREVIEW_CSS
-            : uiJson;
+            : uiJsonDraft;
 
   const handleChange = (val: string | undefined) => {
     const next = val ?? '';
@@ -149,7 +172,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     else if (lang === 'dart') onChangeDart(next);
     else if (lang === 'html') onChangeHtml?.(next);
     else if (lang === 'css') onChangeCss?.(next);
-    else onChangeUiJson(next);
+    else {
+      setUiJsonDraft(next);
+      if (isValidUiJsonObject(next)) {
+        setUiJsonError(null);
+        onChangeUiJson(next);
+      } else {
+        setUiJsonError('ui.json 문법이 유효하지 않습니다. 올바른 JSON 객체가 될 때까지 UI 설계 반영을 보류합니다.');
+      }
+    }
   };
 
   const monacoLanguage =
@@ -162,6 +193,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           : lang === 'css'
             ? 'css'
             : 'json';
+
+  const modelFileName =
+    lang === 'typescript'
+      ? 'app.ts'
+      : lang === 'dart'
+        ? 'main.dart'
+        : lang === 'html'
+          ? 'index.html'
+          : lang === 'css'
+            ? 'styles.css'
+            : 'ui.json';
+
+  const safeProjectKey = encodeURIComponent(projectId || projectName || 'default');
+  const modelPath = `codock://${safeProjectKey}/${modelFileName}`;
 
   return (
     <div className="code-pane">
@@ -259,6 +304,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       </div>
 
+      {lang === 'json' && uiJsonError && (
+        <div className="monaco-fallback-banner" role="alert" aria-live="polite">
+          <div className="monaco-fallback-banner-text">
+            <AlertCircle size={14} />
+            <span>{uiJsonError}</span>
+          </div>
+        </div>
+      )}
+
       {useFallback && autoFallbackNotice && (
         <div className="monaco-fallback-banner" role="status" aria-live="polite">
           <div className="monaco-fallback-banner-text">
@@ -315,7 +369,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       )}
 
-      <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+      <div className="code-editor-stage" style={{ flex: 1, minHeight: 0, display: 'flex' }}>
         {useFallback ? (
           <textarea
             aria-label="코드 에디터 (오프라인 경량 모드)"
@@ -340,22 +394,26 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         ) : (
           <Editor
             key={monacoRetryKey}
+            path={modelPath}
             height="100%"
             theme="light"
             language={monacoLanguage}
             value={value}
             onChange={handleChange}
             beforeMount={(monaco: Monaco) => {
+              if (codockExtraLibRegistered) return;
               try {
                 monaco.languages?.typescript?.typescriptDefaults?.addExtraLib(
                   CODOCK_MONACO_DTS,
-                  'ts:filename/codock-sdk.d.ts'
+                  CODOCK_SDK_DTS_URI
                 );
+                codockExtraLibRegistered = true;
               } catch {
                 // Ignore if TypeScript worker failed to initialize offline
               }
             }}
             onMount={() => {
+              monacoPreviouslyLoaded = true;
               setMonacoMounted(true);
               setAutoFallbackNotice(false);
             }}

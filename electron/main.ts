@@ -131,9 +131,13 @@ function createMainWindow(): void {
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
-    void mainWindow.loadURL(devUrl);
+    void mainWindow.loadURL(devUrl).catch((err) => {
+      console.error('[Codock] Failed to load dev URL:', err);
+    });
   } else {
-    void mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
+    void mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html')).catch((err) => {
+      console.error('[Codock] Failed to load dist/index.html:', err);
+    });
   }
 
   mainWindow.maximize();
@@ -205,6 +209,12 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
         nodeIntegration: false,
       },
     });
+    previewWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    previewWindow.webContents.on('will-navigate', (event, targetUrl) => {
+      if (!targetUrl.startsWith('file://')) {
+        event.preventDefault();
+      }
+    });
     attachMaximizedStateSync(previewWindow);
     previewWindow.maximize();
     previewWindow.on('closed', () => {
@@ -215,7 +225,9 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
     previewWindow.focus();
   }
 
-  void previewWindow.loadFile(path.join(previewDir, 'index.html'));
+  void previewWindow.loadFile(path.join(previewDir, 'index.html')).catch((err) => {
+    console.error('[Codock] Failed to load preview index.html:', err);
+  });
   return { ok: true };
 }
 
@@ -275,10 +287,14 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('workspace:pickFolder', async () => {
-    const res = await dialog.showOpenDialog({
+    const opts: Electron.OpenDialogOptions = {
       properties: ['openDirectory', 'createDirectory'],
       title: 'Codock 프로젝트 폴더 선택',
-    });
+    };
+    const res =
+      mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(mainWindow, opts)
+        : await dialog.showOpenDialog(opts);
     if (res.canceled || res.filePaths.length === 0) return null;
     return res.filePaths[0];
   });
@@ -333,12 +349,16 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('shell:openPath', async (_, targetPath: string) => {
-    if (!targetPath) return;
-    const stat = fs.existsSync(targetPath) ? fs.statSync(targetPath) : null;
-    if (stat?.isFile()) {
-      shell.showItemInFolder(targetPath);
-    } else if (stat?.isDirectory()) {
-      await shell.openPath(targetPath);
+    if (typeof targetPath !== 'string' || !targetPath.trim()) return;
+    try {
+      const stat = fs.existsSync(targetPath) ? fs.statSync(targetPath) : null;
+      if (stat?.isFile()) {
+        shell.showItemInFolder(targetPath);
+      } else if (stat?.isDirectory()) {
+        await shell.openPath(targetPath);
+      }
+    } catch (err) {
+      console.error('[Codock] shell:openPath failed:', err);
     }
   });
 
@@ -434,12 +454,12 @@ app.on('before-quit', (event) => {
   isQuitting = true;
   event.preventDefault();
   cliBridge.killAll();
-  void mcpServer
-    .stop()
-    .catch(() => undefined)
-    .finally(() => {
-      app.quit();
-    });
+  void Promise.race([
+    mcpServer.stop().catch(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+  ]).finally(() => {
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {

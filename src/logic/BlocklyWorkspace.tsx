@@ -24,6 +24,8 @@ interface BlocklyWorkspaceProps {
   onSyncFromBlocks: (xml: string, generatedTs: string) => void;
 }
 
+export const BLOCKLY_LOCAL_MEDIA_PATH = './blockly/media/';
+
 export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
   projectKind,
   blocksXml,
@@ -32,6 +34,9 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
+  const autoConnectRef = useRef<ReturnType<typeof createClickAutoConnectController> | null>(null);
+  const lastEmittedXmlRef = useRef<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const onSyncRef = useRef(onSyncFromBlocks);
   onSyncRef.current = onSyncFromBlocks;
 
@@ -44,11 +49,21 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
   }, [compIds]);
 
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     registerCodockBlocks();
     if (!containerRef.current) return;
 
     const ws = Blockly.inject(containerRef.current, {
       renderer: 'zelos',
+      media: BLOCKLY_LOCAL_MEDIA_PATH,
       toolbox: getCodockToolbox(projectKind),
       theme: CODOCK_BLOCKLY_THEME,
       grid: { spacing: 24, length: 2, colour: '#CBD5E1', snap: true },
@@ -69,9 +84,11 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
       sounds: false,
     });
 
+    let disposed = false;
     workspaceRef.current = ws;
 
     const updateEmptyState = () => {
+      if (disposed || workspaceRef.current !== ws) return;
       const realBlockCount = ws
         .getAllBlocks(false)
         .filter((b) => !b.isShadow() && !b.isInsertionMarker()).length;
@@ -96,8 +113,10 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
         }
       },
     });
+    autoConnectRef.current = autoConnect;
 
     const initialXml = resolveInitialBlocksXml(blocksXml);
+    lastEmittedXmlRef.current = blocksXml;
     if (initialXml) {
       autoConnect.setLoading(true);
       Blockly.Events.disable();
@@ -123,6 +142,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
     updateEmptyState();
 
     const listener = (ev: Blockly.Events.Abstract) => {
+      if (disposed || workspaceRef.current !== ws) return;
       try {
         autoConnect.handleEvent(ev as unknown as BlocklyEventLike);
       } catch {
@@ -142,8 +162,10 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
         const xmlText = Blockly.Xml.domToText(xmlDom);
         const code = javascriptGenerator.workspaceToCode(ws);
         if (code.trim()) {
+          lastEmittedXmlRef.current = xmlText;
           onSyncRef.current(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${code}`);
         } else if (ev.type === Blockly.Events.BLOCK_DELETE) {
+          lastEmittedXmlRef.current = xmlText;
           onSyncRef.current(xmlText, '');
         }
       } catch {
@@ -152,24 +174,71 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
     };
 
     ws.addChangeListener(listener);
-    const resizeObs = new ResizeObserver(() => Blockly.svgResize(ws));
+    const resizeObs = new ResizeObserver(() => {
+      if (!disposed && workspaceRef.current === ws) {
+        Blockly.svgResize(ws);
+      }
+    });
     resizeObs.observe(containerRef.current);
 
     return () => {
+      disposed = true;
       resizeObs.disconnect();
       ws.removeChangeListener(listener);
       ws.dispose();
       workspaceRef.current = null;
+      autoConnectRef.current = null;
     };
   }, [projectKind]);
+
+  // Synchronize workspace if blocksXml changes externally (e.g., template/project/Drive/MCP switch)
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws) return;
+    if (blocksXml === lastEmittedXmlRef.current) return;
+
+    lastEmittedXmlRef.current = blocksXml;
+    const nextXml = resolveInitialBlocksXml(blocksXml);
+    const autoConnect = autoConnectRef.current;
+    autoConnect?.setLoading(true);
+    Blockly.Events.disable();
+    try {
+      ws.clear();
+      if (nextXml) {
+        const dom = Blockly.utils.xml.textToDom(nextXml);
+        Blockly.Xml.domToWorkspace(dom, ws);
+      }
+      setXmlRecoveryNotice(null);
+    } catch {
+      setXmlRecoveryNotice('손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.');
+      try {
+        ws.clear();
+        const fallbackDom = Blockly.utils.xml.textToDom(resolveInitialBlocksXml(''));
+        Blockly.Xml.domToWorkspace(fallbackDom, ws);
+      } catch {
+        // leave clean empty workspace
+      }
+    } finally {
+      Blockly.Events.enable();
+      autoConnect?.setLoading(false);
+    }
+    const realBlockCount = ws
+      .getAllBlocks(false)
+      .filter((b) => !b.isShadow() && !b.isInsertionMarker()).length;
+    setIsWorkspaceEmpty(realBlockCount === 0);
+  }, [blocksXml]);
 
   const isBodock = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
 
   const handleCopyCompId = (compId: string) => {
     void navigator.clipboard?.writeText(compId).catch(() => {});
     setCopiedCompId(compId);
-    window.setTimeout(() => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
       setCopiedCompId((prev) => (prev === compId ? null : prev));
+      copyTimerRef.current = null;
     }, 1200);
   };
 

@@ -205,8 +205,9 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 10, alignItems: 'end' }}>
             <div className="field-group">
-              <span className="field-label">위젯 가로 (SpanX · 1~6)</span>
+              <label htmlFor="settings-widget-span-x" className="field-label">위젯 가로 (SpanX · 1~6)</label>
               <input
+                id="settings-widget-span-x"
                 type="number"
                 min={1}
                 max={6}
@@ -217,8 +218,9 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               />
             </div>
             <div className="field-group">
-              <span className="field-label">위젯 세로 (SpanY · 1~6)</span>
+              <label htmlFor="settings-widget-span-y" className="field-label">위젯 세로 (SpanY · 1~6)</label>
               <input
+                id="settings-widget-span-y"
                 type="number"
                 min={1}
                 max={6}

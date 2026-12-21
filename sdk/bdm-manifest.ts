@@ -166,6 +166,20 @@ export function isForbiddenPermission(perm: string): boolean {
   return false;
 }
 
+function hasUnsafeRelativeEntryPath(entry: string): boolean {
+  if (entry.includes('\0') || /^[a-zA-Z]:/.test(entry)) return true;
+  if (entry.includes('..') || entry.startsWith('/') || entry.includes('\\')) return true;
+  try {
+    const decoded = decodeURIComponent(entry);
+    if (decoded.includes('\0') || decoded.includes('..') || decoded.startsWith('/') || decoded.includes('\\')) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): string[] {
   const errors: string[] = [];
   if (!manifest.id || !BDM_ID_REGEX.test(manifest.id)) {
@@ -182,9 +196,15 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   if (!manifest.tier || !['system', 'first', 'second', 'third'].includes(manifest.tier)) {
     errors.push('tier는 system | first | second | third 중 하나여야 합니다.');
   }
+  if (manifest.schemaVersion !== undefined && manifest.schemaVersion !== 3) {
+    errors.push('schemaVersion은 3이어야 합니다.');
+  }
+  if (manifest.permissions !== undefined && (!Array.isArray(manifest.permissions) || !manifest.permissions.every((p) => typeof p === 'string'))) {
+    errors.push('permissions는 문자열 배열이어야 합니다.');
+  }
   if (!manifest.entry?.trim() && !manifest.url?.trim()) {
     errors.push('entry 파일 경로 또는 url이 필요합니다.');
-  } else if (manifest.entry && (manifest.entry.includes('..') || manifest.entry.startsWith('/') || manifest.entry.includes('\\'))) {
+  } else if (manifest.entry && hasUnsafeRelativeEntryPath(manifest.entry)) {
     errors.push('entry 경로에 상위 디렉터리(..) 또는 절대 경로를 사용할 수 없습니다.');
   }
   if (manifest.minKernelVersion !== undefined && !BDM_SEMVER_REGEX.test(manifest.minKernelVersion)) {
@@ -236,7 +256,7 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
     if (w.defaultSpanY !== undefined && w.maxSpanY !== undefined && w.defaultSpanY > w.maxSpanY) {
       errors.push('widget.defaultSpanY는 widget.maxSpanY보다 클 수 없습니다.');
     }
-    if (w.entry && (w.entry.includes('..') || w.entry.startsWith('/') || w.entry.includes('\\'))) {
+    if (w.entry && hasUnsafeRelativeEntryPath(w.entry)) {
       errors.push('widget.entry 경로에 상위 디렉터리(..) 또는 절대 경로를 사용할 수 없습니다.');
     }
     if (w.refreshSec !== undefined && (typeof w.refreshSec !== 'number' || !Number.isFinite(w.refreshSec) || w.refreshSec < 0)) {
@@ -267,6 +287,30 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
             errors.push(`위젯 "${item.id || '?'}"의 ${field}는 1~6 사이의 정수여야 합니다.`);
           }
         }
+        if (item.minSpanX && item.maxSpanX && item.minSpanX > item.maxSpanX) {
+          errors.push(`위젯 "${item.id || '?'}"의 minSpanX는 maxSpanX보다 클 수 없습니다.`);
+        }
+        if (item.minSpanY && item.maxSpanY && item.minSpanY > item.maxSpanY) {
+          errors.push(`위젯 "${item.id || '?'}"의 minSpanY는 maxSpanY보다 클 수 없습니다.`);
+        }
+        if (item.defaultSpanX !== undefined && item.minSpanX !== undefined && item.defaultSpanX < item.minSpanX) {
+          errors.push(`위젯 "${item.id || '?'}"의 defaultSpanX는 minSpanX보다 작을 수 없습니다.`);
+        }
+        if (item.defaultSpanX !== undefined && item.maxSpanX !== undefined && item.defaultSpanX > item.maxSpanX) {
+          errors.push(`위젯 "${item.id || '?'}"의 defaultSpanX는 maxSpanX보다 클 수 없습니다.`);
+        }
+        if (item.defaultSpanY !== undefined && item.minSpanY !== undefined && item.defaultSpanY < item.minSpanY) {
+          errors.push(`위젯 "${item.id || '?'}"의 defaultSpanY는 minSpanY보다 작을 수 없습니다.`);
+        }
+        if (item.defaultSpanY !== undefined && item.maxSpanY !== undefined && item.defaultSpanY > item.maxSpanY) {
+          errors.push(`위젯 "${item.id || '?'}"의 defaultSpanY는 maxSpanY보다 클 수 없습니다.`);
+        }
+        if (item.entry && hasUnsafeRelativeEntryPath(item.entry)) {
+          errors.push(`위젯 "${item.id || '?'}"의 entry 경로에 상위 디렉터리(..) 또는 절대 경로를 사용할 수 없습니다.`);
+        }
+        if (item.refreshSec !== undefined && (typeof item.refreshSec !== 'number' || !Number.isFinite(item.refreshSec) || item.refreshSec < 0)) {
+          errors.push(`위젯 "${item.id || '?'}"의 refreshSec는 0 이상의 유한한 숫자여야 합니다.`);
+        }
       }
     }
   }
@@ -280,7 +324,7 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
 export function validateForStorePr(manifest: Partial<BodockModuleManifest>): StorePrValidationResult {
   const errors = validateBdmManifest(manifest);
   const warnings: string[] = [];
-  const perms = manifest.permissions ?? [];
+  const perms = Array.isArray(manifest.permissions) ? manifest.permissions.filter((p): p is string => typeof p === 'string') : [];
 
   const normId = (manifest.id ?? '').trim().toLowerCase();
   if (normId === 'codock' || normId.startsWith('codock-')) {

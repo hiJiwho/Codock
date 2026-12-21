@@ -510,3 +510,24 @@
     transition: none !important;
   }
 }
+
+/* === Track CA: Mobile/Tablet Blockly Stage Height & 44px Touch Targets === */
+@media (max-width: 768px) {
+  .codock-blockly-stage {
+    min-height: 280px;
+  }
+
+  .codock-entry-cat-row,
+  .blocklyTreeRow,
+  .codock-blockly-comp-chip {
+    min-height: 44px;
+  }
+}
+
+@media (pointer: coarse) {
+  .codock-entry-cat-row,
+  .blocklyTreeRow,
+  .codock-blockly-comp-chip {
+    min-height: 44px;
+  }
+}

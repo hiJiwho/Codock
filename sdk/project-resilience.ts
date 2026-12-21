@@ -449,21 +449,33 @@ export function safeWriteLocalDraft<T extends Record<string, any>>(
   }
 
   const nowIso = new Date().toISOString();
-  const payload = JSON.stringify({
-    ...project,
-    schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION,
-  });
+  let payload: string;
+  try {
+    payload = JSON.stringify({
+      ...project,
+      schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION,
+    });
+  } catch {
+    return {
+      ok: false,
+      code: 'UNKNOWN',
+      message: formatStorageErrorKo('UNKNOWN'),
+    };
+  }
 
-  // Preserve previous valid draft in rolling backup slot (best effort; skip if payload is huge)
+  // Preserve previous valid draft in rolling backup slot (best effort; skip if corrupt or huge)
   try {
     const prevRaw = storage.getItem(DRAFT_STORAGE_KEY);
     const prevSavedAt = storage.getItem(DRAFT_SAVED_AT_KEY);
     if (prevRaw && prevRaw !== payload && prevRaw.length < 1_500_000) {
-      storage.setItem(DRAFT_RECOVERY_BACKUP_KEY, prevRaw);
-      if (prevSavedAt) storage.setItem(DRAFT_RECOVERY_SAVED_AT_KEY, prevSavedAt);
+      const prevParsed = JSON.parse(prevRaw);
+      if (isPlainObject(prevParsed) && isPlainObject(prevParsed.meta)) {
+        storage.setItem(DRAFT_RECOVERY_BACKUP_KEY, prevRaw);
+        if (prevSavedAt) storage.setItem(DRAFT_RECOVERY_SAVED_AT_KEY, prevSavedAt);
+      }
     }
   } catch {
-    // Ignore backup quota failures; primary write takes precedence.
+    // Ignore backup parse/quota failures; primary write takes precedence.
   }
 
   try {

@@ -80,7 +80,10 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
   useEffect(() => {
     return () => {
       if (audioRef.current) {
+        audioRef.current.onended = null;
+        audioRef.current.onerror = null;
         audioRef.current.pause();
+        audioRef.current.src = '';
         audioRef.current = null;
       }
     };
@@ -88,8 +91,11 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
 
   const stopAudio = () => {
     if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
+      audioRef.current.src = '';
       audioRef.current = null;
     }
     setPlayingId(null);

@@ -565,9 +565,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       zip.file('build-local.ps1', buildLocalWindowsPs1(project.meta.name));
       zip.file('build-local.sh', buildLocalPosixSh(project.meta.name), { unixPermissions: '755' });
       zip.file('BUILD_LOCAL.md', buildLocalReadmeMd(project.meta.name));
+      const safeWorkflowName = JSON.stringify(`Build ${project.meta.name.replace(/[\r\n]+/g, ' ').trim()} (Android · Windows · macOS)`);
       zip.file(
         '.github/workflows/build.yml',
-        `name: Build ${project.meta.name} (Android · Windows · macOS)
+        `name: ${safeWorkflowName}
 on:
   push:
     branches: [main]
@@ -661,7 +662,7 @@ jobs:
       const assetSummary = getAssetUsageSummary(project.assets);
       zip.file(
         'wrangler.toml',
-        `name = "${project.meta.id}"\ncompatibility_date = "2026-01-01"\n\n[assets]\ndirectory = "."\nnot_found_handling = "single-page-application"\n`,
+        `name = ${JSON.stringify(project.meta.id)}\ncompatibility_date = "2026-01-01"\n\n[assets]\ndirectory = "."\nnot_found_handling = "single-page-application"\n`,
       );
       const blob = await zip.generateAsync({ type: 'blob' });
       if (!isMountedRef.current || signal.aborted) return;
@@ -1070,7 +1071,7 @@ jobs:
               type="button"
               data-testid="codock-export-store-pr-bundle-btn"
               className="btn btn-sm"
-              disabled={!storeValidation.result.valid || busy || !webBdmCheck.allowed}
+              disabled={!storeValidation.result.valid || busy || !webBdmCheck.allowed || !webCompat.compatible}
               onClick={runStorePrFolder}
               aria-label={
                 isElectronEnv
