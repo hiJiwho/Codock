@@ -6,8 +6,12 @@ import {
   CodockMcpServer,
   loadProjectFromDir,
   saveProjectToDir,
+  saveRecoverySnapshotToDir,
+  loadRecoverySnapshotFromDir,
+  clearRecoverySnapshotFromDir,
   type StoredCodockProject,
 } from './mcp/mcpServer';
+import { classifyStorageError, formatStorageErrorKo } from '../sdk/project-resilience';
 import { AntigravityCliBridge } from './cli/antigravityBridge';
 import { exportWebBdm } from './exporters/webBdmExporter';
 import { exportFlutterBdm } from './exporters/flutterBdmExporter';
@@ -284,9 +288,48 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('workspace:saveProject', async (_, dir: string, project: StoredCodockProject) => {
-    const safeDir = resolveSafeWorkspaceDir(dir);
-    const savedPath = saveProjectToDir(safeDir, project);
-    return { ok: true, path: savedPath, dir: safeDir };
+    try {
+      const safeDir = resolveSafeWorkspaceDir(dir);
+      const savedPath = saveProjectToDir(safeDir, project);
+      clearRecoverySnapshotFromDir(safeDir);
+      return { ok: true, path: savedPath, dir: safeDir };
+    } catch (err) {
+      const errorCode = classifyStorageError(err);
+      return {
+        ok: false,
+        errorCode,
+        message: formatStorageErrorKo(errorCode, err instanceof Error ? err.message : String(err)),
+      };
+    }
+  });
+
+  ipcMain.handle('workspace:saveRecoverySnapshot', async (_, dir: string, project: StoredCodockProject) => {
+    try {
+      const safeDir = resolveSafeWorkspaceDir(dir);
+      return saveRecoverySnapshotToDir(safeDir, project);
+    } catch (err) {
+      const errorCode = classifyStorageError(err);
+      return { ok: false, errorCode, error: formatStorageErrorKo(errorCode) };
+    }
+  });
+
+  ipcMain.handle('workspace:loadRecoverySnapshot', async (_, dir: string) => {
+    try {
+      const safeDir = resolveSafeWorkspaceDir(dir);
+      return loadRecoverySnapshotFromDir(safeDir);
+    } catch {
+      return { ok: false, savedAt: null, project: null };
+    }
+  });
+
+  ipcMain.handle('workspace:clearRecoverySnapshot', async (_, dir: string) => {
+    try {
+      const safeDir = resolveSafeWorkspaceDir(dir);
+      clearRecoverySnapshotFromDir(safeDir);
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
   });
 
   ipcMain.handle('shell:openPath', async (_, targetPath: string) => {

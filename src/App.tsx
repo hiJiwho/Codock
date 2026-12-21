@@ -33,6 +33,8 @@ import { CodeEditor } from './editor/CodeEditor';
 import { ExportModal } from './panels/ExportModal';
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
+import { safeReadLocalDraft, safeWriteLocalDraft, clearLocalDraftStorage } from '../sdk/project-resilience';
+import { useModalA11y } from './utils/useModalA11y';
 import {
   HomeScreen,
   type CreateProjectOptions,
@@ -169,13 +171,18 @@ export const App: React.FC = () => {
   const [driveBusy, setDriveBusy] = useState(false);
   const [showDraftMigrationPrompt, setShowDraftMigrationPrompt] = useState(false);
   const [hasLocalDraft, setHasLocalDraft] = useState(false);
-  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
   const [lastAutoSavedAt, setLastAutoSavedAt] = useState<number | null>(null);
   const [pendingDraftOverwrite, setPendingDraftOverwrite] = useState<{
     label: string;
     onConfirm: () => void;
   } | null>(null);
   const draftHydratedRef = useRef(false);
+  const draftOverwriteRef = useRef<HTMLDivElement>(null);
+  const paletteDialogRef = useRef<HTMLDivElement>(null);
+  const latestProjectRef = useRef<CodockProject>(project);
+  latestProjectRef.current = project;
 
   const missingMetaFields = useMemo(() => {
     const missing: string[] = [];
@@ -352,45 +359,78 @@ export const App: React.FC = () => {
       return;
     }
     try {
-      const raw = localStorage.getItem('codock_draft_project');
-      if (raw) {
-        const parsed = JSON.parse(raw) as CodockProject;
-        if (parsed && typeof parsed === 'object' && parsed.meta) {
-          setProject({ ...INITIAL_PROJECT, ...parsed });
-          setHasLocalDraft(true);
-          const savedAtRaw = localStorage.getItem('codock_draft_saved_at');
-          const parsedSavedAt = savedAtRaw ? Number(savedAtRaw) : NaN;
-          if (Number.isFinite(parsedSavedAt) && parsedSavedAt > 0) {
-            setLastAutoSavedAt(parsedSavedAt);
-          }
-          setAutoSaveStatus('saved');
+      const readRes = safeReadLocalDraft(window.localStorage, INITIAL_PROJECT);
+      if (readRes.project) {
+        setProject(readRes.project);
+        setHasLocalDraft(true);
+        const savedAtRaw = readRes.savedAt ?? localStorage.getItem('codock_draft_saved_at');
+        const parsedSavedAt = savedAtRaw ? Number(savedAtRaw) || Date.parse(savedAtRaw) : NaN;
+        if (Number.isFinite(parsedSavedAt) && parsedSavedAt > 0) {
+          setLastAutoSavedAt(parsedSavedAt);
+        }
+        setAutoSaveStatus('saved');
+        if ((readRes.recoveredFromBackup || readRes.wasCorrupt) && readRes.message) {
+          setToast(readRes.message);
         }
       }
     } catch {
-      /* ignore corrupt draft */
+      /* ignore storage access error */
     } finally {
       draftHydratedRef.current = true;
     }
   }, []);
 
-  // Auto-save browser draft (non-Electron) whenever project changes in studio
+  // Auto-save browser draft (or Electron crash-recovery snapshot) whenever project changes in studio
   useEffect(() => {
-    if (window.codockElectron?.workspace || !draftHydratedRef.current || screen !== 'studio') return;
+    if (!draftHydratedRef.current || screen !== 'studio') return;
+    const ws = window.codockElectron?.workspace;
+    if (ws) {
+      const saveSnap = (ws as unknown as { saveRecoverySnapshot?: (d: string, p: unknown) => Promise<unknown> }).saveRecoverySnapshot;
+      if (!saveSnap || !project.workspaceDir) return;
+      const timer = window.setTimeout(() => {
+        void saveSnap(project.workspaceDir!, project).catch(() => {});
+      }, 800);
+      return () => window.clearTimeout(timer);
+    }
     setAutoSaveStatus('saving');
     const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem('codock_draft_project', JSON.stringify(project));
+      const writeRes = safeWriteLocalDraft(window.localStorage, project);
+      if (writeRes.ok) {
         const now = Date.now();
-        localStorage.setItem('codock_draft_saved_at', String(now));
+        try {
+          localStorage.setItem('codock_draft_saved_at', String(now));
+        } catch {
+          // ignore
+        }
         setHasLocalDraft(true);
         setLastAutoSavedAt(now);
+        setAutoSaveError(null);
         setAutoSaveStatus('saved');
-      } catch {
-        // ignore storage quota errors
+      } else {
+        setAutoSaveStatus('error');
+        setAutoSaveError(writeRes.message || '자동 저장에 실패했습니다.');
       }
     }, 400);
     return () => window.clearTimeout(timer);
   }, [project, screen]);
+
+  // Flush pending autosave on pagehide/visibilitychange so edits within 400ms are preserved
+  useEffect(() => {
+    if (window.codockElectron?.workspace || screen !== 'studio') return;
+    const flushNow = () => {
+      if (!draftHydratedRef.current) return;
+      safeWriteLocalDraft(window.localStorage, latestProjectRef.current);
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [screen]);
 
   // Auto-initialize writable default workspace in Electron
   useEffect(() => {
@@ -596,26 +636,63 @@ export const App: React.FC = () => {
   const handleSave = useCallback(async () => {
     const ws = window.codockElectron?.workspace;
     if (!ws) {
-      localStorage.setItem('codock_draft_project', JSON.stringify(project));
+      const writeRes = safeWriteLocalDraft(window.localStorage, project);
+      if (!writeRes.ok) {
+        setAutoSaveStatus('error');
+        setAutoSaveError(writeRes.message || '브라우저 저장에 실패했습니다.');
+        notify(writeRes.message || '브라우저 저장 공간이 부족합니다. 프로젝트 백업을 내보내 주세요.');
+        return;
+      }
       const now = Date.now();
-      localStorage.setItem('codock_draft_saved_at', String(now));
+      try {
+        localStorage.setItem('codock_draft_saved_at', String(now));
+      } catch {
+        // ignore
+      }
       setHasLocalDraft(true);
       setLastAutoSavedAt(now);
+      setAutoSaveError(null);
       setAutoSaveStatus('saved');
       if (googleAuth?.accessToken) {
         await handleSyncToDrive(project);
       } else {
-        notify('브라우저 로컬 스토리지에 저장했습니다.');
+        notify(
+          writeRes.retriedAfterCleanup
+            ? '임시 백업을 정리한 뒤 브라우저 로컬 스토리지에 저장했습니다.'
+            : '브라우저 로컬 스토리지에 저장했습니다.',
+        );
       }
       return;
     }
-    const dir = project.workspaceDir || (await ws.getDefaultDir());
-    const res = await ws.saveProject(dir, { ...project, workspaceDir: dir });
-    setProject((prev) => ({ ...prev, workspaceDir: res.dir }));
-    if (googleAuth?.accessToken) {
-      await handleSyncToDrive({ ...project, workspaceDir: res.dir });
-    } else {
-      notify(`저장 완료: ${res.path}`);
+    try {
+      const dir = project.workspaceDir || (await ws.getDefaultDir());
+      const res = (await ws.saveProject(dir, { ...project, workspaceDir: dir })) as {
+        ok?: boolean;
+        path?: string;
+        dir?: string;
+        message?: string;
+      };
+      if (res && res.ok === false) {
+        setAutoSaveStatus('error');
+        setAutoSaveError(res.message || '워크스페이스 저장에 실패했습니다.');
+        notify(res.message || '워크스페이스 저장에 실패했습니다.');
+        return;
+      }
+      setAutoSaveError(null);
+      setAutoSaveStatus('saved');
+      if (res?.dir) {
+        setProject((prev) => ({ ...prev, workspaceDir: res.dir }));
+      }
+      if (googleAuth?.accessToken) {
+        await handleSyncToDrive({ ...project, workspaceDir: res?.dir || dir });
+      } else {
+        notify(`저장 완료: ${res?.path || dir}`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAutoSaveStatus('error');
+      setAutoSaveError(`저장 실패: ${msg}`);
+      notify(`저장 실패: ${msg}`);
     }
   }, [googleAuth, handleSyncToDrive, notify, project]);
 
@@ -752,7 +829,9 @@ export const App: React.FC = () => {
 
   const kindLabel = formatProjectBranchLabel(project.meta);
   const autoSaveStatusLabel =
-    autoSaveStatus === 'saving'
+    autoSaveStatus === 'error'
+      ? '자동 저장 실패 — 다시 시도'
+      : autoSaveStatus === 'saving'
       ? '자동 저장 중...'
       : autoSaveStatus === 'saved'
       ? lastAutoSavedAt && Date.now() - lastAutoSavedAt >= 60_000
@@ -976,6 +1055,13 @@ export const App: React.FC = () => {
     />
   ) : null;
 
+  useModalA11y(
+    draftOverwriteRef,
+    () => setPendingDraftOverwrite(null),
+    Boolean(pendingDraftOverwrite),
+  );
+  useModalA11y(paletteDialogRef, () => setShowPalette(false), showPalette);
+
   const draftOverwriteModal = pendingDraftOverwrite ? (
     <div
       className="modal-backdrop"
@@ -983,13 +1069,18 @@ export const App: React.FC = () => {
       onClick={() => setPendingDraftOverwrite(null)}
     >
       <div
+        ref={draftOverwriteRef}
+        tabIndex={-1}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="draft-overwrite-title"
         className="modal-card"
         style={{ maxWidth: 440, gap: 14 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <AlertTriangle size={20} color="#D97706" />
-          <h2 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+          <AlertTriangle size={20} color="#D97706" aria-hidden="true" />
+          <h2 id="draft-overwrite-title" style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
             기존 로컬 드래프트를 덮어쓸까요?
           </h2>
         </div>
@@ -1121,6 +1212,59 @@ export const App: React.FC = () => {
             </button>
           </div>
         </div>
+        {autoSaveError && screen === 'studio' && (
+          <div
+            role="alert"
+            data-testid="codock-autosave-error-banner"
+            style={{
+              position: 'fixed',
+              bottom: 48,
+              right: 20,
+              zIndex: 1200,
+              maxWidth: 420,
+              background: '#FEF2F2',
+              border: '1px solid #FCA5A5',
+              color: '#991B1B',
+              borderRadius: 12,
+              padding: '10px 14px',
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.14)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ fontWeight: 700 }}>{autoSaveError}</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="codock-autosave-retry-btn"
+                onClick={() => void handleSave()}
+              >
+                저장 재시도
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="codock-autosave-clear-backup-btn"
+                onClick={() => {
+                  clearLocalDraftStorage(window.localStorage);
+                  void handleSave();
+                }}
+              >
+                임시 백업 정리 후 저장
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setAutoSaveError(null)}
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        )}
         {toast && <div className="toast-bar">{toast}</div>}
       </div>
     );
@@ -1737,11 +1881,20 @@ export const App: React.FC = () => {
 
       {showPalette && (
         <div className="ide-palette-backdrop" onClick={() => setShowPalette(false)}>
-          <div className="ide-palette-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={paletteDialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label="명령 팔레트"
+            className="ide-palette-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="ide-palette-input-row">
-              <Search size={15} color="#64748B" />
+              <Search size={15} color="#64748B" aria-hidden="true" />
               <input
                 autoFocus
+                aria-label="명령 검색"
                 className="ide-palette-input"
                 placeholder="명령 검색... (예: 저장, 실행, Export, Drive, 코드, 블록, 설정)"
                 value={paletteQuery}

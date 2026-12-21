@@ -399,7 +399,7 @@ export function tryAutoConnectOrPlace(
   for (const candidate of candidates) {
     const match = findCompatibleTargetConnection(workspace, candidate, newBlock);
     if (match) {
-      match.targetConnection.connect(match.newConnection);
+      try { match.targetConnection.connect(match.newConnection); } catch { continue; }
       const resolvedTarget = match.targetBlock ?? candidate;
       const nextTargetBlockId = canAcceptFurtherConnections(newBlock)
         ? newBlock.id

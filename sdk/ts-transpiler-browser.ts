@@ -13,9 +13,14 @@ let tsModulePromise: Promise<typeof import('typescript')> | null = null;
 
 export async function transpileCodockTsAsync(tsCode: string): Promise<string> {
   if (!tsCode || !tsCode.trim()) return '';
-  tsModulePromise ??= import('typescript').then(
-    (m) => (m.default ?? m) as typeof import('typescript')
-  );
+  if (!tsModulePromise) {
+    tsModulePromise = import('typescript')
+      .then((m) => (m.default ?? m) as typeof import('typescript'))
+      .catch((err) => {
+        tsModulePromise = null;
+        throw err;
+      });
+  }
   const ts = await tsModulePromise;
   const out = ts.transpileModule(tsCode, {
     compilerOptions: {

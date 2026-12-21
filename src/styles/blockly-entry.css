@@ -477,3 +477,36 @@
     font-size: 11px !important;
   }
 }
+
+
+/* ==========================================================================
+   Track P-3: Blockly Focus Visible, High Contrast & Reduced Motion
+   ========================================================================== */
+.codock-blockly-comp-chip:focus-visible,
+.codock-blockly-shell .blocklyTreeRow:focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: 2px;
+}
+
+@media (prefers-contrast: more) {
+  .codock-blockly-comp-chip,
+  .codock-blockly-header,
+  .codock-blockly-hint {
+    border-color: #334155;
+  }
+}
+
+@media (forced-colors: active) {
+  .codock-blockly-comp-chip:focus-visible,
+  .codock-blockly-shell .blocklyTreeRow:focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .codock-blockly-comp-chip:hover {
+    transform: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,533 @@
+/**
+ * Track P-1: Project Persistence, Schema Migration & Storage Resilience Helpers
+ *
+ * Shared between renderer (src/App.tsx) and Electron main (electron/mcp/mcpServer.ts)
+ * so corrupt localStorage / disk JSON, old project schemas, and QuotaExceededError
+ * never crash Codock Studio into a blank screen.
+ */
+
+export const CODOCK_PROJECT_SCHEMA_VERSION = 2;
+
+export const DRAFT_STORAGE_KEY = 'codock_draft_project';
+export const DRAFT_SAVED_AT_KEY = 'codock_draft_saved_at';
+export const DRAFT_RECOVERY_BACKUP_KEY = 'codock_draft_recovery_backup';
+export const DRAFT_RECOVERY_SAVED_AT_KEY = 'codock_draft_recovery_saved_at';
+export const DRAFT_MIGRATED_KEY = 'codock_draft_migrated';
+
+export type StorageErrorCode =
+  | 'QUOTA_EXCEEDED'
+  | 'SECURITY_ERROR'
+  | 'CORRUPT_JSON'
+  | 'PERMISSION_DENIED'
+  | 'DISK_FULL'
+  | 'NOT_FOUND'
+  | 'READ_ONLY_FS'
+  | 'UNKNOWN';
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  readonly length?: number;
+  key?(index: number): string | null;
+}
+
+export interface ProjectMigrationResult<T extends Record<string, any>> {
+  project: T;
+  migratedFrom: number | null;
+  repairedFields: string[];
+  wasCorrupt: boolean;
+}
+
+export interface SafeReadDraftResult<T extends Record<string, any>> {
+  ok: boolean;
+  project: T | null;
+  savedAt: string | null;
+  recoveredFromBackup: boolean;
+  wasCorrupt: boolean;
+  migratedFrom: number | null;
+  repairedFields: string[];
+  errorCode?: StorageErrorCode;
+  message?: string;
+}
+
+export interface SafeWriteDraftResult {
+  ok: boolean;
+  savedAt?: string;
+  retriedAfterCleanup?: boolean;
+  code?: StorageErrorCode;
+  message?: string;
+}
+
+export function classifyStorageError(err: unknown): StorageErrorCode {
+  if (!err || typeof err !== 'object') return 'UNKNOWN';
+  const anyErr = err as { name?: string; code?: string | number; message?: string };
+  const name = String(anyErr.name ?? '');
+  const code = String(anyErr.code ?? '');
+  const msg = String(anyErr.message ?? '');
+
+  if (
+    name === 'QuotaExceededError' ||
+    name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    code === '22' ||
+    code === '1014' ||
+    /quota|exceeded|storage full/i.test(msg)
+  ) {
+    return 'QUOTA_EXCEEDED';
+  }
+  if (name === 'SecurityError' || /access is denied|security/i.test(msg)) {
+    return 'SECURITY_ERROR';
+  }
+  if (code === 'EACCES' || code === 'EPERM') {
+    return 'PERMISSION_DENIED';
+  }
+  if (code === 'ENOSPC' || /no space left/i.test(msg)) {
+    return 'DISK_FULL';
+  }
+  if (code === 'EROFS' || /read-only file system/i.test(msg)) {
+    return 'READ_ONLY_FS';
+  }
+  if (code === 'ENOENT') {
+    return 'NOT_FOUND';
+  }
+  if (name === 'SyntaxError' || /unexpected token|json/i.test(msg)) {
+    return 'CORRUPT_JSON';
+  }
+  return 'UNKNOWN';
+}
+
+export function formatStorageErrorKo(code: StorageErrorCode, detail?: string): string {
+  const suffix = detail ? ` (${detail})` : '';
+  switch (code) {
+    case 'QUOTA_EXCEEDED':
+      return `브라우저 저장 공간이 부족해 자동 저장에 실패했습니다. 큰 이미지/오디오 에셋을 줄이거나 임시 백업을 정리한 뒤 다시 시도해 주세요.${suffix}`;
+    case 'SECURITY_ERROR':
+      return `브라우저 보안 설정(사생활 보호 모드 등)으로 로컬 저장소에 접근할 수 없습니다. 프로젝트 파일로 내보내 백업해 주세요.${suffix}`;
+    case 'CORRUPT_JSON':
+      return `저장된 프로젝트 데이터가 손상되어 안전한 기본값 또는 이전 백업으로 복구했습니다.${suffix}`;
+    case 'PERMISSION_DENIED':
+      return `폴더 또는 파일 쓰기 권한이 없습니다. 다른 저장 폴더를 선택하거나 권한을 확인해 주세요.${suffix}`;
+    case 'DISK_FULL':
+      return `디스크 여유 공간이 부족해 저장에 실패했습니다. 용량을 확보한 뒤 다시 시도해 주세요.${suffix}`;
+    case 'READ_ONLY_FS':
+      return `읽기 전용 저장소에는 저장할 수 없습니다. 쓰기 가능한 폴더를 선택해 주세요.${suffix}`;
+    case 'NOT_FOUND':
+      return `저장 경로를 찾을 수 없습니다. 작업 폴더가 이동되었거나 삭제되었는지 확인해 주세요.${suffix}`;
+    default:
+      return `저장소 처리 중 오류가 발생했습니다. 다시 시도하거나 프로젝트 백업을 내보내 주세요.${suffix}`;
+  }
+}
+
+function isPlainObject(v: unknown): v is Record<string, any> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function isValidCraftJsonString(value: unknown): boolean {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const parsed = JSON.parse(value);
+    return isPlainObject(parsed) && isPlainObject(parsed.ROOT);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates, repairs, and migrates a raw deserialized project object to
+ * CODOCK_PROJECT_SCHEMA_VERSION without throwing.
+ */
+export function migrateAndSanitizeProject<T extends Record<string, any>>(
+  raw: unknown,
+  fallback: T,
+): ProjectMigrationResult<T> {
+  const repairedFields: string[] = [];
+
+  if (!isPlainObject(raw)) {
+    return {
+      project: {
+        ...fallback,
+        schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION,
+      },
+      migratedFrom: null,
+      repairedFields: ['root'],
+      wasCorrupt: true,
+    };
+  }
+
+  const rawSchema =
+    typeof raw.schemaVersion === 'number' && Number.isFinite(raw.schemaVersion)
+      ? Math.floor(raw.schemaVersion)
+      : 1;
+  const migratedFrom = rawSchema < CODOCK_PROJECT_SCHEMA_VERSION ? rawSchema : null;
+
+  const fallbackMeta = isPlainObject(fallback.meta) ? fallback.meta : {};
+  const rawMeta = isPlainObject(raw.meta) ? raw.meta : null;
+  if (!rawMeta) {
+    repairedFields.push('meta');
+  }
+
+  const sanitizedMeta: Record<string, any> = { ...fallbackMeta };
+  if (rawMeta) {
+    const stringKeys = [
+      'id',
+      'name',
+      'version',
+      'description',
+      'author',
+      'category',
+      'icon',
+      'accentColor',
+      'projectKind',
+      'permissionScope',
+      'packagingMode',
+      'widgetEntry',
+    ];
+    for (const k of stringKeys) {
+      if (typeof rawMeta[k] === 'string') {
+        sanitizedMeta[k] = rawMeta[k];
+      } else if (rawMeta[k] !== undefined) {
+        repairedFields.push(`meta.${k}`);
+      }
+    }
+    const boolKeys = ['widgetEnabled', 'branchLocked'];
+    for (const k of boolKeys) {
+      if (typeof rawMeta[k] === 'boolean') {
+        sanitizedMeta[k] = rawMeta[k];
+      } else if (rawMeta[k] !== undefined) {
+        repairedFields.push(`meta.${k}`);
+      }
+    }
+    const numKeys = ['widgetDefaultSpanX', 'widgetDefaultSpanY'];
+    for (const k of numKeys) {
+      if (typeof rawMeta[k] === 'number' && Number.isFinite(rawMeta[k]) && rawMeta[k] >= 1 && rawMeta[k] <= 6) {
+        sanitizedMeta[k] = Math.round(rawMeta[k]);
+      } else if (rawMeta[k] !== undefined) {
+        repairedFields.push(`meta.${k}`);
+      }
+    }
+    if (Array.isArray(rawMeta.permissions)) {
+      sanitizedMeta.permissions = rawMeta.permissions.filter((p): p is string => typeof p === 'string');
+    } else if (rawMeta.permissions !== undefined) {
+      repairedFields.push('meta.permissions');
+    }
+  }
+
+  if (typeof sanitizedMeta.id !== 'string' || !sanitizedMeta.id.trim()) {
+    sanitizedMeta.id = fallbackMeta.id || 'my-classroom-app';
+    repairedFields.push('meta.id');
+  }
+  if (typeof sanitizedMeta.name !== 'string' || !sanitizedMeta.name.trim()) {
+    sanitizedMeta.name = fallbackMeta.name || '새 교실 앱';
+    repairedFields.push('meta.name');
+  }
+  if (typeof sanitizedMeta.version !== 'string' || !sanitizedMeta.version.trim()) {
+    sanitizedMeta.version = fallbackMeta.version || '0.3.0.0';
+    repairedFields.push('meta.version');
+  }
+
+  // uiJson
+  let uiJson = fallback.uiJson;
+  if (typeof raw.uiJson === 'string') {
+    if (!raw.uiJson.trim() || isValidCraftJsonString(raw.uiJson)) {
+      uiJson = raw.uiJson;
+    } else {
+      repairedFields.push('uiJson');
+    }
+  } else if (raw.uiJson !== undefined) {
+    repairedFields.push('uiJson');
+  }
+
+  // widgetUiJson
+  let widgetUiJson = fallback.widgetUiJson ?? '';
+  if (typeof raw.widgetUiJson === 'string') {
+    if (!raw.widgetUiJson.trim() || isValidCraftJsonString(raw.widgetUiJson)) {
+      widgetUiJson = raw.widgetUiJson;
+    } else {
+      widgetUiJson = '';
+      repairedFields.push('widgetUiJson');
+    }
+  } else if (raw.widgetUiJson !== undefined) {
+    repairedFields.push('widgetUiJson');
+  }
+
+  // string code fields
+  const tsCode = typeof raw.tsCode === 'string' ? raw.tsCode : (raw.tsCode !== undefined ? (repairedFields.push('tsCode'), fallback.tsCode) : fallback.tsCode);
+  const blocksXml = typeof raw.blocksXml === 'string' ? raw.blocksXml : (raw.blocksXml !== undefined ? (repairedFields.push('blocksXml'), fallback.blocksXml) : fallback.blocksXml);
+  const dartCode = typeof raw.dartCode === 'string' ? raw.dartCode : (raw.dartCode !== undefined ? (repairedFields.push('dartCode'), fallback.dartCode) : fallback.dartCode);
+
+  const customHtml = typeof raw.customHtml === 'string' ? raw.customHtml : undefined;
+  const customCss = typeof raw.customCss === 'string' ? raw.customCss : undefined;
+
+  // assets array
+  let assets: any[] = Array.isArray(fallback.assets) ? [...fallback.assets] : [];
+  if (raw.assets !== undefined) {
+    if (Array.isArray(raw.assets)) {
+      const validAssets = raw.assets.filter(
+        (a) => isPlainObject(a) && typeof a.id === 'string' && typeof a.name === 'string' && typeof a.dataUri === 'string',
+      );
+      if (validAssets.length !== raw.assets.length) {
+        repairedFields.push('assets');
+      }
+      assets = validAssets;
+    } else {
+      repairedFields.push('assets');
+    }
+  }
+
+  // npmDependencies
+  let npmDependencies: Record<string, string> = isPlainObject(fallback.npmDependencies)
+    ? { ...fallback.npmDependencies }
+    : {};
+  if (raw.npmDependencies !== undefined) {
+    if (isPlainObject(raw.npmDependencies)) {
+      const cleanDeps: Record<string, string> = {};
+      for (const [k, v] of Object.entries(raw.npmDependencies)) {
+        if (typeof v === 'string') cleanDeps[k] = v;
+      }
+      npmDependencies = cleanDeps;
+    } else {
+      repairedFields.push('npmDependencies');
+    }
+  }
+
+  const project: T = {
+    ...fallback,
+    ...raw,
+    schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION,
+    meta: sanitizedMeta,
+    uiJson,
+    widgetUiJson,
+    tsCode,
+    blocksXml,
+    dartCode,
+    ...(customHtml !== undefined ? { customHtml } : {}),
+    ...(customCss !== undefined ? { customCss } : {}),
+    assets,
+    npmDependencies,
+  };
+
+  return {
+    project,
+    migratedFrom,
+    repairedFields,
+    wasCorrupt: !rawMeta || repairedFields.includes('uiJson'),
+  };
+}
+
+export function safeReadLocalDraft<T extends Record<string, any>>(
+  storage: StorageLike | null | undefined,
+  fallback: T,
+): SafeReadDraftResult<T> {
+  if (!storage) {
+    return {
+      ok: false,
+      project: null,
+      savedAt: null,
+      recoveredFromBackup: false,
+      wasCorrupt: false,
+      migratedFrom: null,
+      repairedFields: [],
+      errorCode: 'SECURITY_ERROR',
+      message: formatStorageErrorKo('SECURITY_ERROR'),
+    };
+  }
+
+  let primaryRaw: string | null = null;
+  let primarySavedAt: string | null = null;
+  try {
+    primaryRaw = storage.getItem(DRAFT_STORAGE_KEY);
+    primarySavedAt = storage.getItem(DRAFT_SAVED_AT_KEY);
+  } catch (err) {
+    const code = classifyStorageError(err);
+    return {
+      ok: false,
+      project: null,
+      savedAt: null,
+      recoveredFromBackup: false,
+      wasCorrupt: false,
+      migratedFrom: null,
+      repairedFields: [],
+      errorCode: code,
+      message: formatStorageErrorKo(code),
+    };
+  }
+
+  if (primaryRaw) {
+    try {
+      const parsed = JSON.parse(primaryRaw);
+      const migrated = migrateAndSanitizeProject(parsed, fallback);
+      if (!migrated.wasCorrupt) {
+        return {
+          ok: true,
+          project: migrated.project,
+          savedAt: primarySavedAt,
+          recoveredFromBackup: false,
+          wasCorrupt: false,
+          migratedFrom: migrated.migratedFrom,
+          repairedFields: migrated.repairedFields,
+        };
+      }
+    } catch {
+      // Primary draft JSON is corrupt — fall through to backup recovery.
+    }
+  }
+
+  // Try rolling recovery backup if primary was corrupt or missing
+  let backupRaw: string | null = null;
+  let backupSavedAt: string | null = null;
+  try {
+    backupRaw = storage.getItem(DRAFT_RECOVERY_BACKUP_KEY);
+    backupSavedAt = storage.getItem(DRAFT_RECOVERY_SAVED_AT_KEY);
+  } catch {
+    backupRaw = null;
+  }
+
+  if (backupRaw) {
+    try {
+      const parsed = JSON.parse(backupRaw);
+      const migrated = migrateAndSanitizeProject(parsed, fallback);
+      if (!migrated.wasCorrupt) {
+        return {
+          ok: true,
+          project: migrated.project,
+          savedAt: backupSavedAt,
+          recoveredFromBackup: true,
+          wasCorrupt: Boolean(primaryRaw),
+          migratedFrom: migrated.migratedFrom,
+          repairedFields: migrated.repairedFields,
+          message: primaryRaw
+            ? '손상된 초안 대신 마지막 정상 자동저장 백업으로 복구했습니다.'
+            : undefined,
+        };
+      }
+    } catch {
+      // Backup also corrupt
+    }
+  }
+
+  if (primaryRaw) {
+    // Primary existed but was unrecoverable JSON -> quarantine by removing bad primary so Studio does not crash-loop
+    try {
+      storage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    return {
+      ok: false,
+      project: { ...fallback, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION },
+      savedAt: null,
+      recoveredFromBackup: false,
+      wasCorrupt: true,
+      migratedFrom: null,
+      repairedFields: ['root'],
+      errorCode: 'CORRUPT_JSON',
+      message: formatStorageErrorKo('CORRUPT_JSON'),
+    };
+  }
+
+  return {
+    ok: true,
+    project: null,
+    savedAt: null,
+    recoveredFromBackup: false,
+    wasCorrupt: false,
+    migratedFrom: null,
+    repairedFields: [],
+  };
+}
+
+export function safeWriteLocalDraft<T extends Record<string, any>>(
+  storage: StorageLike | null | undefined,
+  project: T,
+): SafeWriteDraftResult {
+  if (!storage) {
+    return {
+      ok: false,
+      code: 'SECURITY_ERROR',
+      message: formatStorageErrorKo('SECURITY_ERROR'),
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const payload = JSON.stringify({
+    ...project,
+    schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION,
+  });
+
+  // Preserve previous valid draft in rolling backup slot (best effort; skip if payload is huge)
+  try {
+    const prevRaw = storage.getItem(DRAFT_STORAGE_KEY);
+    const prevSavedAt = storage.getItem(DRAFT_SAVED_AT_KEY);
+    if (prevRaw && prevRaw !== payload && prevRaw.length < 1_500_000) {
+      storage.setItem(DRAFT_RECOVERY_BACKUP_KEY, prevRaw);
+      if (prevSavedAt) storage.setItem(DRAFT_RECOVERY_SAVED_AT_KEY, prevSavedAt);
+    }
+  } catch {
+    // Ignore backup quota failures; primary write takes precedence.
+  }
+
+  try {
+    storage.setItem(DRAFT_STORAGE_KEY, payload);
+    storage.setItem(DRAFT_SAVED_AT_KEY, nowIso);
+    return { ok: true, savedAt: nowIso };
+  } catch (err) {
+    const code = classifyStorageError(err);
+    if (code === 'QUOTA_EXCEEDED') {
+      // Free rolling backup slot and retry once automatically
+      try {
+        storage.removeItem(DRAFT_RECOVERY_BACKUP_KEY);
+        storage.removeItem(DRAFT_RECOVERY_SAVED_AT_KEY);
+        storage.setItem(DRAFT_STORAGE_KEY, payload);
+        storage.setItem(DRAFT_SAVED_AT_KEY, nowIso);
+        return { ok: true, savedAt: nowIso, retriedAfterCleanup: true };
+      } catch (retryErr) {
+        const retryCode = classifyStorageError(retryErr);
+        return {
+          ok: false,
+          code: retryCode,
+          message: formatStorageErrorKo(retryCode),
+        };
+      }
+    }
+    return {
+      ok: false,
+      code,
+      message: formatStorageErrorKo(code),
+    };
+  }
+}
+
+export function clearLocalDraftStorage(storage: StorageLike | null | undefined): void {
+  if (!storage) return;
+  const keys = [
+    DRAFT_STORAGE_KEY,
+    DRAFT_SAVED_AT_KEY,
+    DRAFT_RECOVERY_BACKUP_KEY,
+    DRAFT_RECOVERY_SAVED_AT_KEY,
+  ];
+  for (const k of keys) {
+    try {
+      storage.removeItem(k);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function estimateStorageUsageBytes(storage: StorageLike | null | undefined): number {
+  if (!storage || typeof storage.length !== 'number' || typeof storage.key !== 'function') {
+    return 0;
+  }
+  let total = 0;
+  try {
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (!k) continue;
+      const v = storage.getItem(k) ?? '';
+      total += (k.length + v.length) * 2;
+    }
+  } catch {
+    return total;
+  }
+  return total;
+}

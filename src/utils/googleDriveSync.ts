@@ -242,9 +242,47 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
   });
 }
 
+const DRIVE_FETCH_TIMEOUT_MS = 15_000;
+
+async function fetchDriveWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('오프라인 상태입니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.');
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), DRIVE_FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Google Drive 요청 시간이 초과되었습니다. 네트워크 상태를 확인해 주세요.');
+    }
+    throw new Error('네트워크 오류로 Google Drive에 연결할 수 없습니다.');
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+async function parseDriveJsonSafe<T>(resp: Response, fallbackMsg: string): Promise<T> {
+  try {
+    return (await resp.json()) as T;
+  } catch {
+    throw new Error(fallbackMsg);
+  }
+}
+
+function formatDriveHttpError(action: string, status: number, detail: string): string {
+  if (status === 403 && /storageQuotaExceeded|quota/i.test(detail)) {
+    return `Google Drive 저장 용량이 부족해 ${action}에 실패했습니다.`;
+  }
+  if (status === 429 || (status === 403 && /rateLimitExceeded/i.test(detail))) {
+    return `Google Drive 요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.`;
+  }
+  return `Google Drive ${action} 실패 (${status})${detail ? `: ${detail}` : ''}`;
+}
+
 export async function listDriveProjects(accessToken: string): Promise<DriveProjectFile[]> {
   const url = `${DRIVE_FILES_API}?spaces=appDataFolder&q=trashed=false&fields=files(id,name,modifiedTime)`;
-  const resp = await fetch(url, {
+  const resp = await fetchDriveWithTimeout(url, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -255,9 +293,12 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
   }
   if (!resp.ok) {
     const detail = await resp.text().catch(() => '');
-    throw new Error(`Google Drive 목록 조회 실패 (${resp.status})${detail ? `: ${detail}` : ''}`);
+    throw new Error(formatDriveHttpError('목록 조회', resp.status, detail));
   }
-  const data = (await resp.json()) as { files?: DriveProjectFile[] };
+  const data = await parseDriveJsonSafe<{ files?: DriveProjectFile[] }>(
+    resp,
+    'Google Drive 목록 응답을 해석할 수 없습니다.',
+  );
   const files = Array.isArray(data.files) ? data.files : [];
   return files
     .filter((f) => f.name.endsWith('.codock.json'))
@@ -266,7 +307,7 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
 
 export async function loadDriveProject(accessToken: string, fileId: string): Promise<CodockProject> {
   const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`;
-  const resp = await fetch(url, {
+  const resp = await fetchDriveWithTimeout(url, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -277,9 +318,12 @@ export async function loadDriveProject(accessToken: string, fileId: string): Pro
   }
   if (!resp.ok) {
     const detail = await resp.text().catch(() => '');
-    throw new Error(`Google Drive 프로젝트 불러오기 실패 (${resp.status})${detail ? `: ${detail}` : ''}`);
+    throw new Error(formatDriveHttpError('프로젝트 불러오기', resp.status, detail));
   }
-  const parsed = (await resp.json()) as CodockProject;
+  const parsed = await parseDriveJsonSafe<CodockProject>(
+    resp,
+    '유효한 .codock.json 프로젝트 형식이 아닙니다.',
+  );
   if (!parsed || typeof parsed !== 'object' || !parsed.meta) {
     throw new Error('유효한 .codock.json 프로젝트 형식이 아닙니다.');
   }
@@ -326,7 +370,7 @@ export async function saveDriveProject(
     ? `${DRIVE_UPLOAD_API}/${encodeURIComponent(targetFileId)}?uploadType=multipart&fields=id,name,modifiedTime`
     : `${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,name,modifiedTime`;
 
-  const resp = await fetch(url, {
+  let resp = await fetchDriveWithTimeout(url, {
     method: targetFileId ? 'PATCH' : 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -335,12 +379,40 @@ export async function saveDriveProject(
     body,
   });
 
+  // If cached existingFileId was deleted externally (404), fall back to creating a fresh file.
+  if (resp.status === 404 && targetFileId) {
+    const createMeta = { name: fileName, parents: ['appDataFolder'], mimeType: 'application/json' };
+    const createBody = [
+      `--${boundary}`,
+      'Content-Type: application/json; charset=UTF-8',
+      '',
+      JSON.stringify(createMeta),
+      `--${boundary}`,
+      'Content-Type: application/json; charset=UTF-8',
+      '',
+      JSON.stringify(project, null, 2),
+      `--${boundary}--`,
+      '',
+    ].join('\r\n');
+    resp = await fetchDriveWithTimeout(
+      `${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,name,modifiedTime`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: createBody,
+      },
+    );
+  }
+
   if (resp.status === 401) {
     throw new Error('GOOGLE_AUTH_EXPIRED');
   }
   if (!resp.ok) {
     const detail = await resp.text().catch(() => '');
-    throw new Error(`Google Drive 저장 실패 (${resp.status})${detail ? `: ${detail}` : ''}`);
+    throw new Error(formatDriveHttpError('저장', resp.status, detail));
   }
-  return (await resp.json()) as DriveProjectFile;
+  return parseDriveJsonSafe<DriveProjectFile>(resp, 'Google Drive 저장 응답을 해석할 수 없습니다.');
 }

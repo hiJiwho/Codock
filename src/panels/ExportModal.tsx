@@ -9,6 +9,9 @@ import {
 import { Copy, Download, FolderOpen, GitPullRequest, Globe, Layers, Monitor, X } from 'lucide-react';
 import {
   buildBdmManifest,
+  checkEmptyProject,
+  formatMissingBdmMetaKo,
+  formatReviewPolicyKo,
   getMissingRequiredBdmMeta,
   getWebExportCompatibility,
   serializeBdmManifest,
@@ -198,6 +201,37 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [results, setResults] = useState<ExportResult[]>([]);
   const isElectronEnv = typeof window !== 'undefined' && Boolean(window.codockElectron);
   const [evcCompilerConfigured, setEvcCompilerConfigured] = useState<boolean>(false);
+  const isMountedRef = useRef(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const lastActionRef = useRef<(() => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const beginExportSignal = (): AbortSignal => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    return controller.signal;
+  };
+
+  const cancelCurrentExport = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    if (isMountedRef.current) {
+      setBusy(false);
+      const msg = '내보내기가 사용자에 의해 취소되었습니다.';
+      setResults([{ ok: false, target: 'web-bdm', canceled: true, errorCode: 'EXPORT_ABORTED', message: msg }]);
+      onNotify(msg);
+    }
+  };
+
+  const emptyProjectCheck = useMemo(() => checkEmptyProject(project), [project]);
 
   useEffect(() => {
     const getCaps = window.codockElectron?.export?.getCapabilities;
@@ -303,13 +337,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     );
   };
 
+  const sanitizeDownloadName = (name: string) =>
+    name.replace(/[\\/:*?"<>|]+/g, '-').replace(/\.\./g, '-').trim() || 'codock-export.zip';
+
   const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename;
+    a.download = sanitizeDownloadName(filename);
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const runStorePrFolder = async () => {
@@ -331,31 +370,37 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onNotify(msg);
       return;
     }
+    lastActionRef.current = runStorePrFolder;
+    const signal = beginExportSignal();
     setBusy(true);
     try {
       if (window.codockElectron) {
         const res = await window.codockElectron.export.webBdm(project, undefined, { storePrFolder: true });
+        if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
         onNotify(res.message);
       } else {
-        const bundle = await buildBrowserStorePrBundle(project);
+        const bundle = await buildBrowserStorePrBundle(project, { signal });
+        if (!isMountedRef.current) return;
         if (!bundle.ok) {
-          setResults([{ ok: false, target: 'web-bdm', message: bundle.message }]);
+          setResults([{ ok: false, target: 'web-bdm', canceled: bundle.canceled, errorCode: bundle.errorCode, message: bundle.message }]);
           onNotify(bundle.message);
           return;
         }
         const blob = await bundle.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+        if (!isMountedRef.current || signal.aborted) return;
         downloadBlob(blob, bundle.filename);
         const msg = `${bundle.filename} 다운로드 완료 (${(blob.size / 1024).toFixed(1)} KB · ${bundle.bundleDir}/)`;
         setResults([{ ok: true, target: 'web-bdm', message: msg, warnings: bundle.warnings }]);
         onNotify(msg);
       }
     } catch (e) {
-      const msg = String(e);
+      if (!isMountedRef.current) return;
+      const msg = `Store PR 번들 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) setBusy(false);
     }
   };
 
@@ -373,29 +418,37 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onNotify(msg);
       return;
     }
+    lastActionRef.current = runWebBdm;
+    const signal = beginExportSignal();
     setBusy(true);
     try {
       if (window.codockElectron) {
         const res = await window.codockElectron.export.webBdm(project);
+        if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
         onNotify(res.message);
       } else {
-        const pkg = await buildBrowserWebBdmPackage(project);
+        const pkg = await buildBrowserWebBdmPackage(project, { signal });
+        if (!isMountedRef.current) return;
         if (!pkg.ok) {
-          setResults([{ ok: false, target: 'web-bdm', message: pkg.message }]);
+          setResults([{ ok: false, target: 'web-bdm', canceled: pkg.canceled, errorCode: pkg.errorCode, message: pkg.message }]);
           onNotify(pkg.message);
           return;
         }
         const blob = await pkg.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+        if (!isMountedRef.current || signal.aborted) return;
         downloadBlob(blob, `${pkg.manifest.id}.web.BDM`);
         const msg = `${pkg.manifest.id}.web.BDM 다운로드 완료 (${(blob.size / 1024).toFixed(1)} KB)`;
         setResults([{ ok: true, target: 'web-bdm', message: msg, warnings: pkg.warnings }]);
         onNotify(msg);
       }
     } catch (e) {
-      setResults([{ ok: false, target: 'web-bdm', message: String(e) }]);
+      if (!isMountedRef.current) return;
+      const msg = `.web.BDM 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
+      setResults([{ ok: false, target: 'web-bdm', message: msg }]);
+      onNotify(msg);
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) setBusy(false);
     }
   };
 
@@ -419,16 +472,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onNotify(msg);
       return;
     }
+    lastActionRef.current = runFlutterBdm;
+    const signal = beginExportSignal();
     setBusy(true);
     try {
       if (window.codockElectron) {
         const res = await window.codockElectron.export.flutterBdm(project);
+        if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
         onNotify(res.message);
       } else {
         const missing = getMissingRequiredBdmMeta(project.meta);
         if (missing.length > 0) {
-          const msg = `BDM 필수 메타데이터 누락: ${missing.join(', ')}`;
+          const msg = formatMissingBdmMetaKo(missing);
           setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
           onNotify(msg);
           return;
@@ -462,11 +518,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
         zip.file('lib/main.dart', generatedDart);
         const blob = await zip.generateAsync({ type: 'blob' });
+        if (!isMountedRef.current || signal.aborted) return;
         downloadBlob(blob, `${manifest.id}.flutter.BDM`);
         setResults([{ ok: true, target: 'flutter-bdm', message: `${manifest.id}.flutter.BDM 다운로드 완료` }]);
       }
+    } catch (e) {
+      if (!isMountedRef.current) return;
+      const msg = `.flutter.BDM 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
+      setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
+      onNotify(msg);
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) setBusy(false);
     }
   };
 
@@ -478,6 +540,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onNotify(msg);
       return;
     }
+    lastActionRef.current = runFlutterStandaloneApp;
+    const signal = beginExportSignal();
     setBusy(true);
     try {
       const dart = buildLiveFlutterStandaloneDartPreview(
@@ -544,12 +608,18 @@ jobs:
 `,
       );
       const blob = await zip.generateAsync({ type: 'blob' });
+      if (!isMountedRef.current || signal.aborted) return;
       downloadBlob(blob, `${project.meta.id}-flutter-app.zip`);
-      setResults([{ ok: true, target: 'flutter-app', message: `${project.meta.id}-flutter-app.zip 다운로드 완료` }]);
+      const msg = `${project.meta.id}-flutter-app.zip 다운로드 완료`;
+      setResults([{ ok: true, target: 'flutter-app', message: msg }]);
+      onNotify(msg);
     } catch (e) {
-      setResults([{ ok: false, target: 'flutter-app', message: String(e) }]);
+      if (!isMountedRef.current) return;
+      const msg = `Flutter 독립 앱 패키지 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
+      setResults([{ ok: false, target: 'flutter-app', message: msg }]);
+      onNotify(msg);
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) setBusy(false);
     }
   };
 
@@ -567,6 +637,8 @@ jobs:
       onNotify(msg);
       return;
     }
+    lastActionRef.current = runWebDeployBundle;
+    const signal = beginExportSignal();
     setBusy(true);
     try {
       const bundle = await buildWebBundleFilesAsync({
@@ -592,19 +664,25 @@ jobs:
         `name = "${project.meta.id}"\ncompatibility_date = "2026-01-01"\n\n[assets]\ndirectory = "."\nnot_found_handling = "single-page-application"\n`,
       );
       const blob = await zip.generateAsync({ type: 'blob' });
+      if (!isMountedRef.current || signal.aborted) return;
       downloadBlob(blob, `${project.meta.id}-web-deploy.zip`);
+      const msg = `${project.meta.id}-web-deploy.zip 다운로드 완료 (HTML/JS 분리)`;
       setResults([
         {
           ok: true,
           target: 'web-deploy',
-          message: `${project.meta.id}-web-deploy.zip 다운로드 완료 (HTML/JS 분리)`,
+          message: msg,
           warnings: assetSummary.warnings.length > 0 ? assetSummary.warnings : undefined,
         },
       ]);
+      onNotify(msg);
     } catch (e) {
-      setResults([{ ok: false, target: 'web-deploy', message: String(e) }]);
+      if (!isMountedRef.current) return;
+      const msg = `웹 배포 번들 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
+      setResults([{ ok: false, target: 'web-deploy', message: msg }]);
+      onNotify(msg);
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) setBusy(false);
     }
   };
 
@@ -617,6 +695,8 @@ jobs:
       return;
     }
     if (selectedPlatforms.length === 0) return;
+    lastActionRef.current = runElectronExport;
+    const signal = beginExportSignal();
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -625,19 +705,26 @@ jobs:
           selectedPlatforms,
           autoDownloadRuntime
         );
+        if (!isMountedRef.current || signal.aborted) return;
         setResults(resList);
-        onNotify(`Electron ${resList.length}개 플랫폼 빌드 완료`);
+        const failedCount = resList.filter((r) => !r.ok).length;
+        onNotify(
+          failedCount > 0
+            ? `Electron 빌드 완료 (성공 ${resList.length - failedCount}건, 실패 ${failedCount}건)`
+            : `Electron ${resList.length}개 플랫폼 빌드 완료`
+        );
       } else {
-        setResults([
-          {
-            ok: false,
-            target: 'electron',
-            message: '크로스 플랫폼 Electron 빌드는 Codock 데스크톱 앱에서 실행할 수 있습니다.',
-          },
-        ]);
+        const msg = '크로스 플랫폼 Electron 빌드는 Codock 데스크톱 앱에서 실행할 수 있습니다.';
+        setResults([{ ok: false, target: 'electron', message: msg }]);
+        onNotify(msg);
       }
+    } catch (e) {
+      if (!isMountedRef.current) return;
+      const msg = `Electron 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
+      setResults([{ ok: false, target: 'electron', message: msg }]);
+      onNotify(msg);
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) setBusy(false);
     }
   };
 
@@ -662,16 +749,47 @@ jobs:
               Craft.js + TypeScript 프로젝트에서 Bo-dock 모듈 및 멀티 OS 앱을 즉시 빌드합니다.
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={onClose}
-            title="닫기"
-            aria-label="내보내기 모달 닫기"
-          >
-            <X size={14} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {busy && (
+              <button
+                type="button"
+                data-testid="codock-export-cancel-btn"
+                className="btn btn-sm"
+                onClick={cancelCurrentExport}
+                title="진행 중인 내보내기 취소"
+                aria-label="진행 중인 내보내기 취소"
+              >
+                취소
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={onClose}
+              title="닫기"
+              aria-label="내보내기 모달 닫기"
+            >
+              <X size={14} />
+            </button>
+          </div>
         </div>
+
+        {emptyProjectCheck.empty && (
+          <div
+            role="alert"
+            data-testid="codock-export-empty-warning"
+            className="export-option-card"
+            style={{
+              background: 'rgba(254, 243, 199, 0.85)',
+              borderColor: 'rgba(217, 119, 6, 0.5)',
+              color: '#92400E',
+              padding: '8px 12px',
+              fontSize: 12,
+            }}
+          >
+            ⚠ {emptyProjectCheck.reason}
+          </div>
+        )}
 
         <div
           className="export-option-card"
@@ -943,7 +1061,7 @@ jobs:
               <div>
                 <strong>Bo-dock Store PR 사전 검증 (Schema v3)</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  예상 심사: <strong>{storeValidation.result.reviewPolicy}</strong> · 감지 권한:{' '}
+                  예상 심사: <strong>{formatReviewPolicyKo(storeValidation.result.reviewPolicy)}</strong> · 감지 권한:{' '}
                   {storeValidation.perms.length > 0 ? storeValidation.perms.join(', ') : '없음 (안전)'}
                 </div>
               </div>
@@ -1005,17 +1123,32 @@ jobs:
                   <span style={{ color: r.ok ? '#047857' : '#DC2626', fontWeight: 700 }}>
                     {r.ok ? '✓' : '✕'} {r.message}
                   </span>
-                  {r.outputPath && window.codockElectron && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => void window.codockElectron?.workspace.openPath(r.outputPath!)}
-                      title="출력 폴더 열기"
-                      aria-label="출력 폴더 열기"
-                    >
-                      <FolderOpen size={12} /> 폴더 열기
-                    </button>
-                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {!r.ok && lastActionRef.current && (
+                      <button
+                        type="button"
+                        data-testid="codock-export-retry-btn"
+                        className="btn btn-sm"
+                        disabled={busy}
+                        onClick={() => void lastActionRef.current?.()}
+                        title="실패한 내보내기 다시 시도"
+                        aria-label="실패한 내보내기 다시 시도"
+                      >
+                        다시 시도
+                      </button>
+                    )}
+                    {r.outputPath && window.codockElectron && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void window.codockElectron?.workspace.openPath(r.outputPath!)}
+                        title="출력 폴더 열기"
+                        aria-label="출력 폴더 열기"
+                      >
+                        <FolderOpen size={12} /> 폴더 열기
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {r.outputPath && <div style={{ color: '#475569' }}>경로: {r.outputPath}</div>}
                 {r.warnings?.map((w, j) => (

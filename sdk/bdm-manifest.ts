@@ -282,6 +282,13 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
   const warnings: string[] = [];
   const perms = manifest.permissions ?? [];
 
+  const normId = (manifest.id ?? '').trim().toLowerCase();
+  if (normId === 'codock' || normId.startsWith('codock-')) {
+    errors.push(
+      `Bo-dock 스토어에는 Codock 자체 모듈("${manifest.id}")을 제출할 수 없습니다. Bo-dock과 Codock은 분리 운영됩니다.`
+    );
+  }
+
   if (manifest.tier === 'system' || manifest.tier === 'first') {
     errors.push(`외부 Store PR에서는 tier "${manifest.tier}" 제출이 자동 반려됩니다. ("second" 또는 "third"만 허용)`);
   }
@@ -469,6 +476,15 @@ export interface BuildBdmManifestOptions {
   minKernelVersion?: string;
 }
 
+const BDM_META_LABELS_KO: Record<string, string> = {
+  id: '모듈 ID',
+  name: '모듈 이름',
+  version: '버전',
+  description: '설명',
+  author: '작성자',
+  category: '카테고리',
+};
+
 export function getMissingRequiredBdmMeta(meta: BdmManifestProjectInput['meta']): string[] {
   const missing: string[] = [];
   if (!meta.id?.trim()) missing.push('id');
@@ -478,6 +494,47 @@ export function getMissingRequiredBdmMeta(meta: BdmManifestProjectInput['meta'])
   if (!meta.author?.trim()) missing.push('author');
   if (!meta.category?.trim()) missing.push('category');
   return missing;
+}
+
+export function formatMissingBdmMetaKo(missing: string[]): string {
+  return missing.map((key) => BDM_META_LABELS_KO[key] ? `${BDM_META_LABELS_KO[key]}(${key})` : key).join(', ');
+}
+
+export function formatReviewPolicyKo(policy: StorePrValidationResult['reviewPolicy']): string {
+  switch (policy) {
+    case 'auto-merge':
+      return '자동 병합 예정 (auto-merge)';
+    case 'needs-maintainer-review':
+      return '관리자 검토 필요 (needs-maintainer-review)';
+    case 'rejected':
+      return '제출 불가 (반려)';
+  }
+}
+
+export function checkEmptyProject(project: {
+  uiJson?: string;
+  tsCode?: string;
+  dartCode?: string;
+  customHtml?: string;
+}): { empty: boolean; reason?: string } {
+  const hasCode = Boolean(project.tsCode?.trim() || project.dartCode?.trim() || project.customHtml?.trim());
+  let hasUiNodes = false;
+  if (project.uiJson?.trim()) {
+    try {
+      const parsed = JSON.parse(project.uiJson) as Record<string, { nodes?: unknown }>;
+      const rootNodes = parsed?.ROOT?.nodes;
+      hasUiNodes = Array.isArray(rootNodes) && rootNodes.length > 0;
+    } catch {
+      hasUiNodes = false;
+    }
+  }
+  if (!hasUiNodes && !hasCode) {
+    return {
+      empty: true,
+      reason: '빈 프로젝트입니다. 캔버스에 컴포넌트를 배치하거나 코드/블록 로직을 작성한 뒤 내보내기를 진행해 주세요.',
+    };
+  }
+  return { empty: false };
 }
 
 export function buildBdmManifest(

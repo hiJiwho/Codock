@@ -37,6 +37,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
 
   const [isWorkspaceEmpty, setIsWorkspaceEmpty] = useState(true);
   const [copiedCompId, setCopiedCompId] = useState<string | null>(null);
+  const [xmlRecoveryNotice, setXmlRecoveryNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setCodockCompIdOptions(compIds);
@@ -103,8 +104,16 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
       try {
         const dom = Blockly.utils.xml.textToDom(initialXml);
         Blockly.Xml.domToWorkspace(dom, ws);
+        setXmlRecoveryNotice(null);
       } catch {
-        // Ignore malformed XML
+        setXmlRecoveryNotice('손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.');
+        try {
+          ws.clear();
+          const fallbackDom = Blockly.utils.xml.textToDom(resolveInitialBlocksXml(''));
+          Blockly.Xml.domToWorkspace(fallbackDom, ws);
+        } catch {
+          // leave clean empty workspace
+        }
       } finally {
         Blockly.Events.enable();
         autoConnect.setLoading(false);
@@ -114,7 +123,11 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
     updateEmptyState();
 
     const listener = (ev: Blockly.Events.Abstract) => {
-      autoConnect.handleEvent(ev as unknown as BlocklyEventLike);
+      try {
+        autoConnect.handleEvent(ev as unknown as BlocklyEventLike);
+      } catch {
+        // Guard against stale Blockly connections during rapid edits
+      }
       if (
         ev.type === Blockly.Events.BLOCK_CREATE ||
         ev.type === Blockly.Events.BLOCK_DELETE ||
@@ -124,11 +137,17 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
       }
       if (ev.isUiEvent) return;
       updateEmptyState();
-      const xmlDom = Blockly.Xml.workspaceToDom(ws);
-      const xmlText = Blockly.Xml.domToText(xmlDom);
-      const code = javascriptGenerator.workspaceToCode(ws);
-      if (code.trim()) {
-        onSyncRef.current(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${code}`);
+      try {
+        const xmlDom = Blockly.Xml.workspaceToDom(ws);
+        const xmlText = Blockly.Xml.domToText(xmlDom);
+        const code = javascriptGenerator.workspaceToCode(ws);
+        if (code.trim()) {
+          onSyncRef.current(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${code}`);
+        } else if (ev.type === Blockly.Events.BLOCK_DELETE) {
+          onSyncRef.current(xmlText, '');
+        }
+      } catch {
+        setXmlRecoveryNotice('블록 코드 변환 중 일시적인 오류가 발생했습니다. 마지막 정상 상태를 유지합니다.');
       }
     };
 
@@ -147,7 +166,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
   const isBodock = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
 
   const handleCopyCompId = (compId: string) => {
-    void navigator.clipboard.writeText(compId);
+    void navigator.clipboard?.writeText(compId).catch(() => {});
     setCopiedCompId(compId);
     window.setTimeout(() => {
       setCopiedCompId((prev) => (prev === compId ? null : prev));
@@ -156,6 +175,33 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
 
   return (
     <div className="codock-blockly-shell">
+      {xmlRecoveryNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="codock-blockly-recovery-notice"
+          style={{
+            background: '#FFFBEB',
+            borderBottom: '1px solid #FDE68A',
+            color: '#92400E',
+            padding: '6px 12px',
+            fontSize: 12,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+          }}
+        >
+          <span>{xmlRecoveryNotice}</span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setXmlRecoveryNotice(null)}
+          >
+            닫기
+          </button>
+        </div>
+      )}
       <div className="codock-blockly-header">
         <div className="codock-blockly-mode">
           <span

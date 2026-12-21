@@ -2,6 +2,9 @@ import JSZip from 'jszip';
 import {
   BodockModuleManifest,
   buildBdmManifest,
+  checkEmptyProject,
+  formatMissingBdmMetaKo,
+  formatReviewPolicyKo,
   getMissingRequiredBdmMeta,
   getWebExportCompatibility,
   serializeBdmManifest,
@@ -17,6 +20,14 @@ import {
 } from './ir-core';
 import { getAssetUsageSummary, inlineAssetDataUris, type CodockAsset } from './asset-utils';
 import { buildWebBundleFilesAsync } from './ts-transpiler-browser';
+
+export const MAX_BROWSER_BUNDLE_BYTES = 50 * 1024 * 1024; // 50 MB
+
+export interface BrowserExportOptions {
+  signal?: AbortSignal;
+  rejectEmpty?: boolean;
+  maxBundleBytes?: number;
+}
 
 export interface WebBdmPackageProjectInput {
   meta: {
@@ -51,6 +62,8 @@ export type BrowserWebBdmPackageResult =
   | {
       ok: false;
       message: string;
+      canceled?: boolean;
+      errorCode?: string;
     };
 
 export type BrowserStorePrBundleResult =
@@ -68,10 +81,19 @@ export type BrowserStorePrBundleResult =
       ok: false;
       message: string;
       errors?: string[];
+      canceled?: boolean;
+      errorCode?: string;
     };
 
 function sanitizeShellDoubleQuoted(value: string): string {
   return String(value ?? '').replace(/["`$\\\r\n]/g, '').trim();
+}
+
+function estimateUtf8Bytes(text: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text).byteLength;
+  }
+  return text.length * 2;
 }
 
 export function buildStorePrCommand(
@@ -90,12 +112,23 @@ export function buildStorePrCommand(
 }
 
 export async function buildBrowserWebBdmPackage(
-  project: WebBdmPackageProjectInput
+  project: WebBdmPackageProjectInput,
+  options?: BrowserExportOptions
 ): Promise<BrowserWebBdmPackageResult> {
+  if (options?.signal?.aborted) {
+    return {
+      ok: false,
+      canceled: true,
+      errorCode: 'EXPORT_ABORTED',
+      message: '내보내기가 취소되었습니다.',
+    };
+  }
+
   const targetCheck = canExportTarget(project.meta.projectKind, 'web-bdm');
   if (!targetCheck.allowed) {
     return {
       ok: false,
+      errorCode: 'UNSUPPORTED_TARGET',
       message: targetCheck.reason ?? '현재 프로젝트 유형에서는 .web.BDM 패키지를 생성할 수 없습니다.',
     };
   }
@@ -104,7 +137,17 @@ export async function buildBrowserWebBdmPackage(
   if (missingFields.length > 0) {
     return {
       ok: false,
-      message: `BDM 필수 메타데이터 누락: ${missingFields.join(', ')}`,
+      errorCode: 'MISSING_META',
+      message: formatMissingBdmMetaKo(missingFields),
+    };
+  }
+
+  const emptyCheck = checkEmptyProject(project);
+  if (emptyCheck.empty && options?.rejectEmpty) {
+    return {
+      ok: false,
+      errorCode: 'EMPTY_PROJECT',
+      message: emptyCheck.reason ?? '빈 프로젝트는 내보낼 수 없습니다.',
     };
   }
 
@@ -119,6 +162,7 @@ export async function buildBrowserWebBdmPackage(
   if (errors.length > 0) {
     return {
       ok: false,
+      errorCode: 'INVALID_MANIFEST',
       message: `매니페스트 오류: ${errors.join(' / ')}`,
     };
   }
@@ -127,6 +171,7 @@ export async function buildBrowserWebBdmPackage(
   if (!webCompat.compatible) {
     return {
       ok: false,
+      errorCode: 'WEB_INCOMPATIBLE',
       message:
         webCompat.reason ??
         'Electron 데스크톱 전용 기능 또는 금지 권한이 포함되어 웹(.web.BDM)으로 변환할 수 없습니다.',
@@ -143,6 +188,15 @@ export async function buildBrowserWebBdmPackage(
     assets: project.assets,
   });
 
+  if (options?.signal?.aborted) {
+    return {
+      ok: false,
+      canceled: true,
+      errorCode: 'EXPORT_ABORTED',
+      message: '내보내기가 취소되었습니다.',
+    };
+  }
+
   const finalCss = project.customCss?.trim() ? project.customCss : css;
   const finalHtml = buildWebBdmIndexHtml({
     name: manifest.name,
@@ -155,8 +209,15 @@ export async function buildBrowserWebBdmPackage(
   });
   const assetSummary = getAssetUsageSummary(project.assets);
   const manifestJson = serializeBdmManifest(manifest);
-
   const inlinedCss = inlineAssetDataUris(finalCss, project.assets);
+
+  const maxBytes = options?.maxBundleBytes ?? MAX_BROWSER_BUNDLE_BYTES;
+  let totalRawBytes =
+    estimateUtf8Bytes(manifestJson) +
+    estimateUtf8Bytes(finalHtml) +
+    estimateUtf8Bytes(inlinedCss) +
+    estimateUtf8Bytes(js);
+
   const zip = new JSZip();
   zip.file('manifest.json', manifestJson);
   zip.file('index.html', finalHtml);
@@ -172,6 +233,14 @@ export async function buildBrowserWebBdmPackage(
       tsCode: project.tsCode,
       assets: project.assets,
     });
+    if (options?.signal?.aborted) {
+      return {
+        ok: false,
+        canceled: true,
+        errorCode: 'EXPORT_ABORTED',
+        message: '내보내기가 취소되었습니다.',
+      };
+    }
     const widgetHtml = buildWebBdmWidgetHtml({
       moduleId: manifest.id,
       widgetBundleHtml: widgetBundle.html,
@@ -179,8 +248,20 @@ export async function buildBrowserWebBdmPackage(
       mainJs: js,
       assets: project.assets,
     });
+    const widgetCssInlined = inlineAssetDataUris(widgetBundle.css, project.assets);
+    totalRawBytes += estimateUtf8Bytes(widgetHtml) + estimateUtf8Bytes(widgetCssInlined);
     zip.file('widget.html', widgetHtml);
-    zip.file('widget.css', inlineAssetDataUris(widgetBundle.css, project.assets));
+    zip.file('widget.css', widgetCssInlined);
+  }
+
+  if (totalRawBytes > maxBytes) {
+    const actualMb = (totalRawBytes / (1024 * 1024)).toFixed(1);
+    const maxMb = (maxBytes / (1024 * 1024)).toFixed(0);
+    return {
+      ok: false,
+      errorCode: 'BUNDLE_TOO_LARGE',
+      message: `내보내기 번들 크기(${actualMb} MB)가 최대 허용 용량(${maxMb} MB)을 초과했습니다. 대용량 이미지/에셋을 줄인 뒤 다시 시도해 주세요.`,
+    };
   }
 
   return {
@@ -189,9 +270,10 @@ export async function buildBrowserWebBdmPackage(
     manifest,
     manifestJson,
     warnings: [
-      `Store PR 심사 예상: ${storeCheck.reviewPolicy}`,
+      `Store PR 심사 예상: ${formatReviewPolicyKo(storeCheck.reviewPolicy)}`,
       ...storeCheck.warnings,
       ...assetSummary.warnings,
+      ...(emptyCheck.empty && emptyCheck.reason ? [emptyCheck.reason] : []),
       ...(!uiJsonValid ? ['uiJson이 손상되었거나 ROOT 노드가 없어 빈 기본 페이지로 대체되었습니다.'] : []),
       ...(dupUiCompIds.length > 0 ? [`uiJson에 중복된 compId(${dupUiCompIds.join(', ')})가 있습니다.`] : []),
       ...(dupWidgetCompIds.length > 0 ? [`widgetUiJson에 중복된 compId(${dupWidgetCompIds.join(', ')})가 있습니다.`] : []),
@@ -205,12 +287,23 @@ export async function buildBrowserWebBdmPackage(
 }
 
 export async function buildBrowserStorePrBundle(
-  project: WebBdmPackageProjectInput
+  project: WebBdmPackageProjectInput,
+  options?: BrowserExportOptions
 ): Promise<BrowserStorePrBundleResult> {
+  if (options?.signal?.aborted) {
+    return {
+      ok: false,
+      canceled: true,
+      errorCode: 'EXPORT_ABORTED',
+      message: '내보내기가 취소되었습니다.',
+    };
+  }
+
   const targetCheck = canExportTarget(project.meta.projectKind, 'web-bdm');
   if (!targetCheck.allowed) {
     return {
       ok: false,
+      errorCode: 'UNSUPPORTED_TARGET',
       message: targetCheck.reason ?? '현재 프로젝트 유형에서는 Web BDM Store PR 번들을 생성할 수 없습니다.',
     };
   }
@@ -223,15 +316,18 @@ export async function buildBrowserStorePrBundle(
   if (!preStoreCheck.valid) {
     return {
       ok: false,
+      errorCode: 'STORE_PR_VALIDATION_FAILED',
       message: `Store PR 검증 실패: ${preStoreCheck.errors.join(' / ')}`,
       errors: preStoreCheck.errors,
     };
   }
 
-  const pkg = await buildBrowserWebBdmPackage(project);
+  const pkg = await buildBrowserWebBdmPackage(project, options);
   if (!pkg.ok) {
     return {
       ok: false,
+      canceled: pkg.canceled,
+      errorCode: pkg.errorCode,
       message: pkg.message,
     };
   }
@@ -240,6 +336,7 @@ export async function buildBrowserStorePrBundle(
   if (!storeCheck.valid) {
     return {
       ok: false,
+      errorCode: 'STORE_PR_VALIDATION_FAILED',
       message: `Store PR 검증 실패: ${storeCheck.errors.join(' / ')}`,
       errors: storeCheck.errors,
     };
@@ -248,6 +345,14 @@ export async function buildBrowserStorePrBundle(
   const bundleDir = `third/${pkg.manifest.id}`;
   const storeZip = new JSZip();
   for (const [name, entry] of Object.entries(pkg.zip.files)) {
+    if (options?.signal?.aborted) {
+      return {
+        ok: false,
+        canceled: true,
+        errorCode: 'EXPORT_ABORTED',
+        message: '내보내기가 취소되었습니다.',
+      };
+    }
     if (entry.dir) continue;
     const content = await entry.async('uint8array');
     storeZip.file(`${bundleDir}/${name}`, content);

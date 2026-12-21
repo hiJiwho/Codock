@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -9,29 +9,43 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
+function getVisibleFocusables(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (el === document.activeElement) return true;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    return el.offsetParent !== null || style.position === 'fixed';
+  });
+}
+
 /**
- * Shared CDX modal accessibility hook:
- * - Saves previously focused element and restores focus on close
- * - Moves initial focus into the dialog container on mount
- * - Traps Tab / Shift+Tab within focusable elements inside the dialog
+ * Shared accessibility hook for Codock Studio modal dialogs (Track H-2 / Track P-3):
+ * - Traps Tab / Shift+Tab keyboard focus inside `dialogRef`
  * - Closes dialog on Escape key
+ * - Restores keyboard focus to the triggering element on unmount/close
+ * - Uses a ref for `onClose` so re-renders inside dialogs never reset focus
  */
 export function useModalA11y(
   dialogRef: RefObject<HTMLElement | null>,
   onClose: () => void,
-  active = true
+  active = true,
 ): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!active) return;
-    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const dialog = dialogRef.current;
+    const prevFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
+    const dialog = dialogRef.current;
     if (dialog) {
-      const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-      if (focusables.length > 0) {
-        focusables[0].focus();
-      } else {
-        dialog.focus();
+      const focusables = getVisibleFocusables(dialog);
+      const target = focusables[0] ?? dialog;
+      try {
+        target.focus();
+      } catch {
+        // Ignore non-focusable fallback in headless/test environments
       }
     }
 
@@ -39,31 +53,25 @@ export function useModalA11y(
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key !== 'Tab' || !dialogRef.current) return;
-
-      const focusables = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-
+      const focusables = getVisibleFocusables(dialogRef.current);
       if (focusables.length === 0) {
         e.preventDefault();
         dialogRef.current.focus();
         return;
       }
-
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      const current = document.activeElement;
-
+      const activeEl = document.activeElement as HTMLElement | null;
       if (e.shiftKey) {
-        if (current === first || !dialogRef.current.contains(current)) {
+        if (!activeEl || activeEl === first || !dialogRef.current.contains(activeEl)) {
           e.preventDefault();
           last.focus();
         }
-      } else if (current === last || !dialogRef.current.contains(current)) {
+      } else if (!activeEl || activeEl === last || !dialogRef.current.contains(activeEl)) {
         e.preventDefault();
         first.focus();
       }
@@ -73,8 +81,12 @@ export function useModalA11y(
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true);
       if (prevFocus && prevFocus.isConnected) {
-        prevFocus.focus();
+        try {
+          prevFocus.focus();
+        } catch {
+          // Ignore focus restoration error
+        }
       }
     };
-  }, [active, dialogRef, onClose]);
+  }, [active, dialogRef]);
 }

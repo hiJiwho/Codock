@@ -107,14 +107,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   };
 
-  const autoDart = useMemo(
-    () => buildLiveFlutterDartPreview(projectName, uiJson),
-    [projectName, uiJson]
-  );
-  const autoHtml = useMemo(
-    () => buildLiveHtmlBodyFromUiJson(uiJson),
-    [uiJson]
-  );
+  const autoDart = useMemo(() => {
+    try {
+      return buildLiveFlutterDartPreview(projectName, uiJson);
+    } catch {
+      return '// UI 트리 파싱 오류로 Dart 미리보기를 생성할 수 없습니다.';
+    }
+  }, [projectName, uiJson]);
+  const autoHtml = useMemo(() => {
+    try {
+      return buildLiveHtmlBodyFromUiJson(uiJson);
+    } catch {
+      return '<!-- UI 트리 파싱 오류로 HTML 미리보기를 생성할 수 없습니다. -->';
+    }
+  }, [uiJson]);
 
   const isCustomDart = dartCode.trim().length > 0;
   const isCustomHtml = customHtml.trim().length > 0;
@@ -300,7 +306,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               type="button"
               className="btn btn-sm"
               style={{ padding: '1px 6px', fontSize: 11, whiteSpace: 'nowrap' }}
-              onClick={() => void navigator.clipboard.writeText(c.compId)}
+              onClick={() => void navigator.clipboard?.writeText(c.compId).catch(() => {})}
               title={`${c.type} (${c.label}) — 클릭해서 복사`}
             >
               #{c.compId}
@@ -312,6 +318,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
         {useFallback ? (
           <textarea
+            aria-label="코드 에디터 (오프라인 경량 모드)"
             value={value}
             onChange={(e) => handleChange(e.target.value)}
             spellCheck={false}
@@ -339,10 +346,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             value={value}
             onChange={handleChange}
             beforeMount={(monaco: Monaco) => {
-              monaco.languages.typescript.typescriptDefaults.addExtraLib(
-                CODOCK_MONACO_DTS,
-                'ts:filename/codock-sdk.d.ts'
-              );
+              try {
+                monaco.languages?.typescript?.typescriptDefaults?.addExtraLib(
+                  CODOCK_MONACO_DTS,
+                  'ts:filename/codock-sdk.d.ts'
+                );
+              } catch {
+                // Ignore if TypeScript worker failed to initialize offline
+              }
             }}
             onMount={() => {
               setMonacoMounted(true);

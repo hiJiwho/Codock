@@ -2491,3 +2491,70 @@ textarea:focus-visible,
     scroll-behavior: auto !important;
   }
 }
+
+
+/* ==========================================================================
+   Track P-3: High Contrast, Forced Colors, Reduced Motion & Zoom Scaling
+   ========================================================================== */
+@media (prefers-contrast: more) {
+  :root {
+    --border: #475569;
+    --border-strong: #0F172A;
+    --text-secondary: #1E293B;
+    --text-muted: #334155;
+  }
+
+  .btn,
+  .input,
+  .select,
+  .textarea,
+  .modal-card,
+  .export-option-card {
+    border-width: 1.5px;
+    border-color: var(--border-strong);
+  }
+
+  :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3px solid #1D4ED8;
+    outline-offset: 2px;
+  }
+}
+
+@media (forced-colors: active) {
+  :is(button, a, input, select, textarea, [role="button"], [role="tab"], [tabindex]):focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+
+  .btn,
+  .modal-card,
+  .export-option-card,
+  .status-pill {
+    border: 1px solid CanvasText;
+  }
+
+  .btn-primary,
+  .tab-btn.active {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn:hover,
+  .export-option-card:hover,
+  .template-card:hover,
+  .modal-card {
+    transform: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Support 200% browser text zoom without vertical clipping */
+.topbar,
+.statusbar {
+  min-height: 36px;
+  height: auto;
+}
