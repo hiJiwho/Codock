@@ -1461,9 +1461,9 @@ export const App: React.FC = () => {
             className={`mode-tab ${mode === 'code' ? 'active' : ''}`}
             onClick={() => setMode('code')}
             title="코드 에디터 (⌘3)"
-            aria-label="2. TS 코드"
+            aria-label="3. TS 코드"
           >
-            <Code2 size={14} /> 2. TS 코드
+            <Code2 size={14} /> 3. TS 코드
           </button>
           <button
             type="button"

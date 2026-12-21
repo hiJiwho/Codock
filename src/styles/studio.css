@@ -27,7 +27,7 @@ html, body, #root {
   width: 100%;
   background: var(--bg-root);
   color: var(--text-primary);
-  font-family: 'Pretendard', 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: 'Pretendard', 'Inter', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Segoe UI', system-ui, -apple-system, sans-serif;
   overflow: hidden;
   font-size: 13px;
 }
