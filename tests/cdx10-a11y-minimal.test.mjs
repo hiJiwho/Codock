@@ -121,7 +121,7 @@ describe('CDX-10: Minimal Accessibility (aria-label / title & :focus-visible rin
           'aria-label="홈 화면으로 돌아가기"',
           'aria-label="1. UI 설계"',
           'aria-label="2. 블록 코딩"',
-          'aria-label="2. TS 코드"',
+          'aria-label="3. TS 코드"',
           'aria-label="분할 뷰"',
           'aria-label="Export / BDM 패키징"',
           'aria-label="저장 (Ctrl+S)"',

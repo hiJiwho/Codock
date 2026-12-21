@@ -164,7 +164,7 @@ export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visi
       return `<div id="${compId}" class="cd-alert cd-alert-${escapeHtml(tone)}">${escapeHtml(String(p.text ?? '안내 메시지입니다.'))}</div>`;
     }
     case 'CodockImage':
-      return `<img id="${compId}" class="cd-img" src="${escapeHtml(String(p.src || 'https://placehold.co/600x260/111827/22D3EE?text=Codock+Image'))}" alt="${escapeHtml(String(p.alt || 'image'))}" style="height:${Number(p.height ?? 180)}px;border-radius:${Number(p.radius ?? 10)}px;" />`;
+      return `<img id="${compId}" class="cd-img" src="${escapeHtml(String(p.src || 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22600%22%20height%3D%22240%22%20viewBox%3D%220%200%20600%20240%22%3E%3Crect%20width%3D%22600%22%20height%3D%22240%22%20fill%3D%22%23111827%22/%3E%3Ctext%20x%3D%2250%25%22%20y%3D%2250%25%22%20dominant-baseline%3D%22middle%22%20text-anchor%3D%22middle%22%20fill%3D%22%2322D3EE%22%20font-family%3D%22sans-serif%22%20font-size%3D%2224%22%3ECodock%20Image%3C/text%3E%3C/svg%3E'))}" alt="${escapeHtml(String(p.alt || 'image'))}" style="height:${Number(p.height ?? 180)}px;border-radius:${Number(p.radius ?? 10)}px;" />`;
     case 'CodockStat':
       return `<div id="${compId}" class="cd-stat"><span class="cd-stat-label">${escapeHtml(String(p.label ?? '오늘의 지표'))}</span><strong class="cd-stat-val" style="color:${escapeHtml(String(p.color || '#22D3EE'))};">${escapeHtml(String(p.value ?? '0'))}</strong></div>`;
     case 'CodockProgress': {
@@ -212,7 +212,7 @@ body {
 }
 .cd-card-title { font-size: 15.5px; font-weight: 700; color: #22D3EE; }
 .cd-divider { border: none; border-top: 1px solid #1F2937; width: 100%; margin: 4px 0; }
-.cd-text { line-height: 1.55; }
+.cd-text { line-height: 1.55; white-space: pre-line; }
 .cd-btn {
   padding: 10px 18px;
   min-height: 44px;

@@ -34,8 +34,11 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
   useEffect(() => {
     const cli = window.codockElectron?.cli;
     if (!cli) return;
-    void cli.detectTools().then(setTools);
-    return cli.onOutput((ev) => {
+    let cancelled = false;
+    void cli.detectTools().then((detected) => {
+      if (!cancelled) setTools(detected);
+    }).catch(() => {});
+    const unsubscribe = cli.onOutput((ev) => {
       setLines((prev) => [...prev.slice(-300), ev]);
       if (
         ev.sessionId === sessionIdRef.current &&
@@ -45,6 +48,10 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
         setSessionId(null);
       }
     });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -52,17 +59,23 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     endRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
   }, [lines]);
 
-  const launch = async (command: string, args: string[] = []) => {
+  const launch = async (command: string, args: string[] = []): Promise<boolean> => {
     const cli = window.codockElectron?.cli;
     if (!cli) {
       onNotify('임베드 Antigravity CLI는 Electron 데스크톱 앱에서 실행됩니다.');
-      return;
+      return false;
     }
-    if (sessionId) {
-      await cli.kill(sessionId);
+    try {
+      if (sessionId) {
+        await cli.kill(sessionId);
+      }
+      const res = await cli.start(command, args, workspaceDir);
+      setSessionId(res.sessionId);
+      return true;
+    } catch (err) {
+      onNotify(`CLI 실행 오류: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
     }
-    const res = await cli.start(command, args, workspaceDir);
-    setSessionId(res.sessionId);
   };
 
   const runAntigravityPrompt = async () => {
@@ -71,14 +84,19 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       onNotify('Antigravity CLI에 전달할 프롬프트를 입력하세요.');
       return;
     }
-    await launch('antigravity', [text]);
-    setPromptText('');
+    const started = await launch('antigravity', [text]);
+    if (started) setPromptText('');
   };
 
   const stopSession = async () => {
     if (!sessionId || !window.codockElectron?.cli) return;
-    await window.codockElectron.cli.kill(sessionId);
-    setSessionId(null);
+    try {
+      await window.codockElectron.cli.kill(sessionId);
+    } catch {
+      // ignore kill errors
+    } finally {
+      setSessionId(null);
+    }
   };
 
   const sendLine = async (e: React.FormEvent) => {
@@ -87,10 +105,14 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     const text = stdinInput;
     setStdinInput('');
     setLines((prev) => [
-      ...prev,
+      ...prev.slice(-300),
       { sessionId, stream: 'system', data: `> ${text}\n`, timestamp: Date.now() },
     ]);
-    await window.codockElectron.cli.sendInput(sessionId, text);
+    try {
+      await window.codockElectron.cli.sendInput(sessionId, text);
+    } catch (err) {
+      onNotify(`CLI 입력 전송 오류: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   return (

@@ -30,10 +30,17 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   useEffect(() => {
     const api = window.codockElectron?.mcp;
     if (!api) return;
-    void api.status().then(setStatus);
-    return api.onLog((msg) => {
+    let cancelled = false;
+    void api.status().then((s) => {
+      if (!cancelled) setStatus(s);
+    }).catch(() => {});
+    const unsubscribe = api.onLog((msg) => {
       setLogs((prev) => [...prev.slice(-80), msg]);
     });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, []);
 
   const toggleServer = async () => {
@@ -61,9 +68,13 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     }
   };
 
-  const copyText = (text: string, label: string) => {
-    void navigator.clipboard.writeText(text);
-    onNotify(`${label} 복사됨`);
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotify(`${label} 복사됨`);
+    } catch {
+      onNotify(`${label} 복사에 실패했습니다.`);
+    }
   };
 
   const activeEndpoint = status.tunnelUrl || status.localUrl || '';

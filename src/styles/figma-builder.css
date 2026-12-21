@@ -1127,3 +1127,23 @@
     transition: none !important;
   }
 }
+
+/* === Track CA: Touch-Accessible Layer Delete & 44px Mobile Targets === */
+.fb-layer-row.selected .fb-layer-del {
+  display: inline-flex;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .fb-layer-del {
+    display: inline-flex;
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .fb-panel-tab,
+  .fb-icon-btn,
+  .fb-seg-btn,
+  .fb-layer-row {
+    min-height: 44px;
+  }
+}
