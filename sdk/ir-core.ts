@@ -394,8 +394,19 @@ const codock = (() => {
   }
 
   if (IS_PREVIEW && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    const _origConsoleError = console.error.bind(console);
+    const _origConsoleWarn = console.warn.bind(console);
+    console.error = (...args) => {
+      _origConsoleError(...args);
+      emitPreviewLog('error', 'error', 'console.error', args.map((a) => (a instanceof Error ? a.message : String(a))).join(' '));
+    };
+    console.warn = (...args) => {
+      _origConsoleWarn(...args);
+      emitPreviewLog('system', 'warn', 'console.warn', args.map((a) => String(a)).join(' '));
+    };
     window.addEventListener('message', (ev) => {
-      if (ev.data?.type === 'codock-preview-control') {
+      if ((ev.source !== undefined && ev.source !== window.parent) || !ev.data || typeof ev.data !== 'object') return;
+      if (ev.data.type === 'codock-preview-control') {
         if (ev.data.action === 'pause') {
           __codockPaused = true;
           emitPreviewLog('system', 'warn', 'control', '프리뷰 일시정지됨');
@@ -673,14 +684,22 @@ const codock = (() => {
           warnUnsupportedInBodock('os.clipboardSet');
           return;
         }
-        if (navigator.clipboard) await navigator.clipboard.writeText(String(text));
+        try {
+          if (navigator.clipboard) await navigator.clipboard.writeText(String(text));
+        } catch {
+          codock.toast('클립보드 복사가 차단되었거나 지원되지 않습니다.', 'warn');
+        }
       },
       async clipboardGet() {
         if (hasBodock) {
           warnUnsupportedInBodock('os.clipboardGet');
           return '';
         }
-        if (navigator.clipboard) return await navigator.clipboard.readText();
+        try {
+          if (navigator.clipboard) return await navigator.clipboard.readText();
+        } catch {
+          codock.toast('클립보드 읽기가 차단되었거나 지원되지 않습니다.', 'warn');
+        }
         return '';
       },
       openUrl(url) {
@@ -688,7 +707,49 @@ const codock = (() => {
           warnUnsupportedInBodock('os.openUrl');
           return;
         }
-        window.open(String(url), '_blank', 'noopener');
+        try {
+          const parsed = new URL(String(url));
+          const allowed = ['https:', 'http:', 'mailto:', 'bodock:', 'boardest:'];
+          if (!allowed.includes(parsed.protocol)) {
+            codock.toast('허용되지 않은 URL 형식입니다: ' + parsed.protocol, 'warn');
+            return;
+          }
+          if (parsed.protocol === 'bodock:' || parsed.protocol === 'boardest:') {
+            codock.os.openDeepLink(parsed.toString());
+            return;
+          }
+          const opened = window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+          if (!opened) {
+            codock.toast('팝업이 차단되었습니다. 브라우저 팝업 허용을 확인해 주세요.', 'warn');
+          }
+        } catch {
+          codock.toast('유효하지 않은 URL입니다.', 'warn');
+        }
+      },
+      openDeepLink(url, fallbackUrl) {
+        try {
+          const parsed = new URL(String(url));
+          if (parsed.protocol !== 'bodock:' && parsed.protocol !== 'boardest:') {
+            codock.toast('지원되지 않는 딥링크 스킴입니다: ' + parsed.protocol, 'warn');
+            return;
+          }
+          if (IS_PREVIEW) {
+            emitPreviewLog('system', 'info', 'deeplink', '딥링크 호출 시뮬레이션: ' + parsed.toString());
+            codock.toast('미리보기에서는 딥링크(' + parsed.protocol + ')를 시뮬레이션합니다.', 'info');
+            return;
+          }
+          const opened = window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+          if (!opened && fallbackUrl) {
+            const fb = new URL(String(fallbackUrl));
+            if (fb.protocol === 'https:' || fb.protocol === 'http:') {
+              window.open(fb.toString(), '_blank', 'noopener,noreferrer');
+            }
+          } else if (!opened) {
+            codock.toast('Bo-dock 앱이 설치되지 않았거나 팝업이 차단되었습니다.', 'warn');
+          }
+        } catch {
+          codock.toast('유효하지 않은 딥링크입니다.', 'warn');
+        }
       },
     },
     net: {
@@ -1075,8 +1136,8 @@ export function assembleLivePreviewHtml(input: TranspileInput, runnableJs: strin
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(input.name)}</title>
   <style>
-${CODOCK_BASE_CSS}
-${toastCss}
+${escapeInlineStyle(CODOCK_BASE_CSS)}
+${escapeInlineStyle(toastCss)}
   </style>${customStyleTag ? `\n${customStyleTag}` : ''}
 </head>
 <body>

@@ -18,6 +18,7 @@ let monacoPreviouslyLoaded = false;
 
 interface CodeEditorProps {
   projectId?: string;
+  projectSessionId?: number;
   projectKind?: ProjectKind;
   projectName: string;
   tsCode: string;
@@ -44,6 +45,7 @@ function isValidUiJsonObject(raw: string): boolean {
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   projectId,
+  projectSessionId = 0,
   projectKind = 'electron-app',
   projectName,
   tsCode,
@@ -205,16 +207,48 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             ? 'styles.css'
             : 'ui.json';
 
-  const safeProjectKey = encodeURIComponent(projectId || projectName || 'default');
-  const modelPath = `codock://${safeProjectKey}/${modelFileName}`;
+  const safeProjectKey = encodeURIComponent(projectId || 'default');
+  const modelPath = `codock://s${projectSessionId}/${safeProjectKey}/${modelFileName}`;
+
+  const availableLangs: Array<'typescript' | 'dart' | 'html' | 'css' | 'json'> = [
+    ...(isFlutter ? (['dart'] as const) : (['typescript'] as const)),
+    ...(supportsDirectHtml ? (['html', 'css'] as const) : []),
+    'json',
+  ];
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = availableLangs.indexOf(lang);
+    if (idx < 0) return;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setLang(availableLangs[(idx + 1) % availableLangs.length]);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setLang(availableLangs[(idx - 1 + availableLangs.length) % availableLangs.length]);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setLang(availableLangs[0]);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setLang(availableLangs[availableLangs.length - 1]);
+    }
+  };
 
   return (
     <div className="code-pane">
       <div className="code-tabs" style={{ flexWrap: 'wrap', gap: 6 }}>
-        <div className="code-tab-group">
+        <div
+          className="code-tab-group"
+          role="tablist"
+          aria-label="코드 파일 탭"
+          onKeyDown={handleTabKeyDown}
+        >
           {!isFlutter && (
             <button
               type="button"
+              role="tab"
+              aria-selected={lang === 'typescript'}
+              tabIndex={lang === 'typescript' ? 0 : -1}
               className={`code-tab ${lang === 'typescript' ? 'active' : ''}`}
               onClick={() => setLang('typescript')}
             >
@@ -224,6 +258,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           {isFlutter && (
             <button
               type="button"
+              role="tab"
+              aria-selected={lang === 'dart'}
+              tabIndex={lang === 'dart' ? 0 : -1}
               className={`code-tab ${lang === 'dart' ? 'active' : ''}`}
               onClick={() => setLang('dart')}
             >
@@ -234,6 +271,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             <>
               <button
                 type="button"
+                role="tab"
+                aria-selected={lang === 'html'}
+                tabIndex={lang === 'html' ? 0 : -1}
                 className={`code-tab ${lang === 'html' ? 'active' : ''}`}
                 onClick={() => setLang('html')}
                 title="비주얼 빌더 대신 직접 HTML로 UI 작성"
@@ -242,6 +282,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={lang === 'css'}
+                tabIndex={lang === 'css' ? 0 : -1}
                 className={`code-tab ${lang === 'css' ? 'active' : ''}`}
                 onClick={() => setLang('css')}
                 title="직접 CSS 스타일 작성"
@@ -252,6 +295,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           )}
           <button
             type="button"
+            role="tab"
+            aria-selected={lang === 'json'}
+            tabIndex={lang === 'json' ? 0 : -1}
             className={`code-tab ${lang === 'json' ? 'active' : ''}`}
             onClick={() => setLang('json')}
           >
@@ -429,6 +475,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               tabSize: 2,
               scrollBeyondLastLine: false,
               wordWrap: 'on',
+              accessibilitySupport: 'auto',
+              ariaLabel: `${modelFileName} 코드 에디터`,
             }}
           />
         )}

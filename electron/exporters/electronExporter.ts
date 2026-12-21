@@ -313,7 +313,7 @@ export async function exportElectronApp(
           try {
             fs.cpSync(cachePlatformDir, stagingDir, { recursive: true });
             const appResDir =
-              platform === 'darwin-arm64'
+              platform.startsWith('darwin-')
                 ? path.join(stagingDir, 'Electron.app', 'Contents', 'Resources', 'app')
                 : path.join(stagingDir, 'resources', 'app');
 

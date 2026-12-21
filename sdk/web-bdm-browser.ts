@@ -7,6 +7,7 @@ import {
   formatReviewPolicyKo,
   getMissingRequiredBdmMeta,
   getWebExportCompatibility,
+  isCodockSelfModule,
   serializeBdmManifest,
   validateBdmManifest,
   validateForStorePr,
@@ -99,11 +100,15 @@ function estimateUtf8Bytes(text: string): number {
 export function buildStorePrCommand(
   meta: {
     id: string;
+    name?: string;
     version: string;
     projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web';
   },
   options?: { isFlutterTarget?: boolean }
 ): string {
+  if (isCodockSelfModule({ id: meta.id, name: meta.name })) {
+    throw new Error('Bo-dock 스토어에는 Codock 자체 모듈 PR 명령을 생성할 수 없습니다. Bo-dock과 Codock은 분리 운영됩니다.');
+  }
   const isFlutter = options?.isFlutterTarget ?? meta.projectKind === 'bodock-flutter';
   const ext = isFlutter ? 'flutter.BDM' : 'web.BDM';
   const safeId = sanitizeShellDoubleQuoted(meta.id);
@@ -179,14 +184,29 @@ export async function buildBrowserWebBdmPackage(
   }
 
   const storeCheck = validateForStorePr(manifest);
-  const { html, css, js } = await buildWebBundleFilesAsync({
-    id: project.meta.id,
-    name: project.meta.name,
-    projectKind: project.meta.projectKind ?? 'bodock-web',
-    uiJson: project.uiJson,
-    tsCode: project.tsCode,
-    assets: project.assets,
-  });
+  let html: string;
+  let css: string;
+  let js: string;
+  try {
+    const built = await buildWebBundleFilesAsync({
+      id: project.meta.id,
+      name: project.meta.name,
+      projectKind: project.meta.projectKind ?? 'bodock-web',
+      uiJson: project.uiJson,
+      tsCode: project.tsCode,
+      assets: project.assets,
+    });
+    html = built.html;
+    css = built.css;
+    js = built.js;
+  } catch (err) {
+    return {
+      ok: false,
+      errorCode: 'BUILD_BUNDLE_FAILED',
+      message: `웹 번들 빌드 실패: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
 
   if (options?.signal?.aborted) {
     return {
@@ -310,7 +330,7 @@ export async function buildBrowserStorePrBundle(
 
   const preManifest = buildBdmManifest(project, {
     kind: 'web',
-    hasCustomWidget: Boolean(project.meta.widgetEnabled && project.widgetUiJson?.trim()),
+    hasCustomWidget: Boolean(project.meta.widgetEnabled && isValidCraftUiJson(project.widgetUiJson?.trim() ?? '')),
   });
   const preStoreCheck = validateForStorePr(preManifest);
   if (!preStoreCheck.valid) {

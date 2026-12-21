@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -13,6 +14,11 @@ export function sanitizeExportFilename(raw: string, fallback = 'codock-app'): st
     .replace(/[^a-zA-Z0-9._-]+/g, '-')
     .replace(/^[.-]+|[.-]+$/g, '');
   if (!cleaned || WINDOWS_RESERVED_NAMES.test(cleaned)) {
+    const trimmed = String(raw ?? '').trim();
+    if (trimmed && !WINDOWS_RESERVED_NAMES.test(trimmed)) {
+      const suffix = crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 8);
+      return `${fallback}-${suffix}`;
+    }
     return fallback;
   }
   return cleaned.slice(0, 80);

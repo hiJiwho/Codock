@@ -83,6 +83,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   );
   const [logs, setLogs] = useState<PreviewLogEntry[]>([]);
   const [logFilter, setLogFilter] = useState<'all' | PreviewLogKind>('all');
+  const [viewportPreset, setViewportPreset] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
 
   const { requestedScenario: scenario, stopped, paused, restartCount } = previewState;
   const { shouldMount, key: iframeKey, srcDoc } = getIframeMountProps(previewState);
@@ -200,7 +201,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
           }
         );
         if (!active || activeBuildVersionRef.current !== docVersion) return;
-        if (project.customHtml?.trim()) {
+        if (project.customHtml?.trim() && !doc.includes('data-codock-titlebar=')) {
           doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
         }
         setPreviewState((prev) =>
@@ -240,7 +241,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
 
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
-      if (ev.data?.type !== 'codock-preview-log') return;
+      if (!ev.data || typeof ev.data !== 'object' || ev.data.type !== 'codock-preview-log') return;
       const cw = iframeRef.current?.contentWindow;
       if (stoppedRef.current || !cw || ev.source !== cw) {
         return;
@@ -250,11 +251,11 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
         levelRaw === 'success' || levelRaw === 'warn' || levelRaw === 'error' ? levelRaw : 'info';
       const kind = normalizeLogKind(ev.data.kind, level);
       appendLog({
-        timestamp: typeof ev.data.timestamp === 'number' ? ev.data.timestamp : Date.now(),
+        timestamp: typeof ev.data.timestamp === 'number' && Number.isFinite(ev.data.timestamp) ? ev.data.timestamp : Date.now(),
         kind,
         level,
-        source: String(ev.data.source || (kind === 'toast' ? 'toast' : 'runtime')),
-        msg: String(ev.data.msg || ''),
+        source: String(ev.data.source || (kind === 'toast' ? 'toast' : 'runtime')).slice(0, 80),
+        msg: String(ev.data.msg || '').slice(0, 2000),
       });
     };
     window.addEventListener('message', onMsg);
@@ -359,6 +360,35 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
             </option>
           ))}
         </select>
+        <div className="preview-viewport-bar" role="group" aria-label="미리보기 화면 크기">
+          <button
+            type="button"
+            className={`preview-ctrl-btn ${viewportPreset === 'desktop' ? 'active' : ''}`}
+            aria-label="데스크톱 뷰포트 (100%)"
+            aria-pressed={viewportPreset === 'desktop'}
+            onClick={() => setViewportPreset('desktop')}
+          >
+            PC
+          </button>
+          <button
+            type="button"
+            className={`preview-ctrl-btn ${viewportPreset === 'tablet' ? 'active' : ''}`}
+            aria-label="태블릿 뷰포트 (768px)"
+            aria-pressed={viewportPreset === 'tablet'}
+            onClick={() => setViewportPreset('tablet')}
+          >
+            768
+          </button>
+          <button
+            type="button"
+            className={`preview-ctrl-btn ${viewportPreset === 'mobile' ? 'active' : ''}`}
+            aria-label="모바일 뷰포트 (375px)"
+            aria-pressed={viewportPreset === 'mobile'}
+            onClick={() => setViewportPreset('mobile')}
+          >
+            375
+          </button>
+        </div>
         <span className="preview-shortcut-hint">F5 / Shift+F5</span>
       </div>
 
@@ -382,7 +412,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
                 title="Codock Live Preview"
                 sandbox="allow-scripts"
                 srcDoc={srcDoc}
-                className="preview-iframe"
+                className={`preview-iframe vp-${viewportPreset}`}
                 style={{ pointerEvents: paused ? 'none' : 'auto' }}
               />
             ) : (

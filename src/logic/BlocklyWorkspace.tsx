@@ -22,6 +22,7 @@ interface BlocklyWorkspaceProps {
   blocksXml: string;
   compIds?: UiComponentEntry[];
   onSyncFromBlocks: (xml: string, generatedTs: string) => void;
+  tsDivergedFromBlocks?: boolean;
 }
 
 export const BLOCKLY_LOCAL_MEDIA_PATH = './blockly/media/';
@@ -31,11 +32,13 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
   blocksXml,
   compIds = [],
   onSyncFromBlocks,
+  tsDivergedFromBlocks = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const autoConnectRef = useRef<ReturnType<typeof createClickAutoConnectController> | null>(null);
   const lastEmittedXmlRef = useRef<string | null>(null);
+  const isApplyingExternalXmlRef = useRef<boolean>(false);
   const copyTimerRef = useRef<number | null>(null);
   const onSyncRef = useRef(onSyncFromBlocks);
   onSyncRef.current = onSyncFromBlocks;
@@ -118,11 +121,13 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
     const initialXml = resolveInitialBlocksXml(blocksXml);
     lastEmittedXmlRef.current = blocksXml;
     if (initialXml) {
+      isApplyingExternalXmlRef.current = true;
       autoConnect.setLoading(true);
       Blockly.Events.disable();
       try {
         const dom = Blockly.utils.xml.textToDom(initialXml);
         Blockly.Xml.domToWorkspace(dom, ws);
+        ws.clearUndo();
         setXmlRecoveryNotice(null);
       } catch {
         setXmlRecoveryNotice('손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.');
@@ -130,19 +135,21 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
           ws.clear();
           const fallbackDom = Blockly.utils.xml.textToDom(resolveInitialBlocksXml(''));
           Blockly.Xml.domToWorkspace(fallbackDom, ws);
+          ws.clearUndo();
         } catch {
           // leave clean empty workspace
         }
       } finally {
         Blockly.Events.enable();
         autoConnect.setLoading(false);
+        isApplyingExternalXmlRef.current = false;
       }
     }
 
     updateEmptyState();
 
     const listener = (ev: Blockly.Events.Abstract) => {
-      if (disposed || workspaceRef.current !== ws) return;
+      if (disposed || isApplyingExternalXmlRef.current || workspaceRef.current !== ws) return;
       try {
         autoConnect.handleEvent(ev as unknown as BlocklyEventLike);
       } catch {
@@ -162,11 +169,17 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
         const xmlText = Blockly.Xml.domToText(xmlDom);
         const code = javascriptGenerator.workspaceToCode(ws);
         if (code.trim()) {
+          const hasTopLevelAwait = /(?:^|\n)\s*(?:const\s+|let\s+|var\s+)?await\b/.test(code);
+          const wrappedCode = hasTopLevelAwait
+            ? `(async (): Promise<void> => {\n${code}})();\n`
+            : code;
           lastEmittedXmlRef.current = xmlText;
-          onSyncRef.current(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${code}`);
-        } else if (ev.type === Blockly.Events.BLOCK_DELETE) {
+          onSyncRef.current(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${wrappedCode}`);
+        } else {
           lastEmittedXmlRef.current = xmlText;
-          onSyncRef.current(xmlText, '');
+          if (ev.type === Blockly.Events.BLOCK_DELETE || ev.type === Blockly.Events.BLOCK_MOVE) {
+            onSyncRef.current(xmlText, '');
+          }
         }
       } catch {
         setXmlRecoveryNotice('블록 코드 변환 중 일시적인 오류가 발생했습니다. 마지막 정상 상태를 유지합니다.');
@@ -200,6 +213,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
     lastEmittedXmlRef.current = blocksXml;
     const nextXml = resolveInitialBlocksXml(blocksXml);
     const autoConnect = autoConnectRef.current;
+    isApplyingExternalXmlRef.current = true;
     autoConnect?.setLoading(true);
     Blockly.Events.disable();
     try {
@@ -208,6 +222,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
         const dom = Blockly.utils.xml.textToDom(nextXml);
         Blockly.Xml.domToWorkspace(dom, ws);
       }
+      ws.clearUndo();
       setXmlRecoveryNotice(null);
     } catch {
       setXmlRecoveryNotice('손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.');
@@ -215,12 +230,14 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
         ws.clear();
         const fallbackDom = Blockly.utils.xml.textToDom(resolveInitialBlocksXml(''));
         Blockly.Xml.domToWorkspace(fallbackDom, ws);
+        ws.clearUndo();
       } catch {
         // leave clean empty workspace
       }
     } finally {
       Blockly.Events.enable();
       autoConnect?.setLoading(false);
+      isApplyingExternalXmlRef.current = false;
     }
     const realBlockCount = ws
       .getAllBlocks(false)
@@ -318,8 +335,25 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
         </span>
       </div>
 
+      {tsDivergedFromBlocks && (
+        <div
+          role="status"
+          className="codock-blockly-hint"
+          style={{ background: '#FEF3C7', color: '#92400E', borderBottom: '1px solid #FDE68A' }}
+          data-testid="codock-blocks-ts-diverged-banner"
+        >
+          <span>
+            TS 코드 탭에서 직접 수정된 내용이 있습니다. 블록을 편집하면 블록 기준으로 TS 코드가 다시 생성됩니다.
+          </span>
+        </div>
+      )}
       <div className="codock-blockly-stage">
-        <div ref={containerRef} className="codock-blockly-canvas" />
+        <div
+          ref={containerRef}
+          className="codock-blockly-canvas"
+          role="application"
+          aria-label="블록 코딩 작업 영역"
+        />
         {isWorkspaceEmpty && (
           <div className="codock-blockly-empty" aria-hidden="true">
             <div className="codock-blockly-empty-card">

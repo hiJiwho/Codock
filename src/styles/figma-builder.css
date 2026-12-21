@@ -1147,3 +1147,11 @@
     min-height: 44px;
   }
 }
+
+@media (max-width: 768px), (pointer: coarse) {
+  .fb-layer-del,
+  .fb-layer-toggle {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

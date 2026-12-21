@@ -145,10 +145,10 @@ export function estimateDataUriBytes(dataUri: string): number {
 }
 
 export function getAssetUsageSummary(assets: CodockAsset[] = []): AssetUsageSummary {
-  const totalBytes = assets.reduce((sum, a) => sum + (a.sizeBytes || estimateDataUriBytes(a.dataUri)), 0);
-  const oversizedAssets = assets.filter(
-    (a) => (a.sizeBytes || estimateDataUriBytes(a.dataUri)) > ASSET_MAX_FILE_BYTES
-  );
+  const actualBytes = (a: CodockAsset) =>
+    Math.max(Number(a.sizeBytes) || 0, estimateDataUriBytes(a.dataUri || ''));
+  const totalBytes = assets.reduce((sum, a) => sum + actualBytes(a), 0);
+  const oversizedAssets = assets.filter((a) => actualBytes(a) > ASSET_MAX_FILE_BYTES);
   const exceedsRecommendedTotal = totalBytes > ASSET_RECOMMENDED_TOTAL_BYTES;
   const warnings: string[] = [];
 
@@ -225,10 +225,11 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
     return null;
   };
 
-  // 1. HTML src / poster attributes (img, audio, source, video, etc.)
+  // 1. HTML src / poster / SVG href attributes (img, audio, source, video, image, etc.)
   let out = html.replace(
-    /\b(src|poster)\s*=\s*(["'])([^"']+)\2/gi,
+    /\b(src|poster|xlink:href|href)\s*=\s*(["'])([^"']+)\2/gi,
     (match, attr: string, quote: string, val: string) => {
+      if (/^(?:https?:|mailto:|tel:|#|javascript:)/i.test(val.trim())) return match;
       const dataUri = resolveKey(val);
       return dataUri ? `${attr}=${quote}${dataUri}${quote}` : match;
     }

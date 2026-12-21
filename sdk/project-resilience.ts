@@ -467,7 +467,7 @@ export function safeWriteLocalDraft<T extends Record<string, any>>(
   try {
     const prevRaw = storage.getItem(DRAFT_STORAGE_KEY);
     const prevSavedAt = storage.getItem(DRAFT_SAVED_AT_KEY);
-    if (prevRaw && prevRaw !== payload && prevRaw.length < 1_500_000) {
+    if (prevRaw && prevRaw !== payload && prevRaw.length < 750_000) {
       const prevParsed = JSON.parse(prevRaw);
       if (isPlainObject(prevParsed) && isPlainObject(prevParsed.meta)) {
         storage.setItem(DRAFT_RECOVERY_BACKUP_KEY, prevRaw);
@@ -542,4 +542,56 @@ export function estimateStorageUsageBytes(storage: StorageLike | null | undefine
     return total;
   }
   return total;
+}
+
+
+/** Fast deterministic FNV-1a 32-bit hex hash for comparing local vs remote/tab project states. */
+export function computeProjectHash(project: unknown): string {
+  let raw = '';
+  try {
+    raw = JSON.stringify(project) ?? '';
+  } catch {
+    raw = String(project ?? '');
+  }
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i += 1) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export type SyncConflictResolution = 'in_sync' | 'local_newer' | 'remote_newer' | 'conflict';
+
+export function compareSyncVersions(params: {
+  localHash: string;
+  remoteHash?: string;
+  lastSyncedHash?: string;
+  localSavedAtMs?: number;
+  remoteModifiedAtMs?: number;
+  lastSyncedRemoteModifiedAtMs?: number;
+}): SyncConflictResolution {
+  const {
+    localHash,
+    remoteHash,
+    lastSyncedHash,
+    localSavedAtMs,
+    remoteModifiedAtMs,
+    lastSyncedRemoteModifiedAtMs,
+  } = params;
+  if (remoteHash && localHash === remoteHash) return 'in_sync';
+  const localChanged = Boolean(lastSyncedHash && localHash !== lastSyncedHash);
+  const remoteChanged = Boolean(
+    lastSyncedRemoteModifiedAtMs &&
+      remoteModifiedAtMs &&
+      remoteModifiedAtMs > lastSyncedRemoteModifiedAtMs
+  );
+  if (localChanged && remoteChanged) return 'conflict';
+  if (remoteChanged) return 'remote_newer';
+  if (localChanged) return 'local_newer';
+  if (localSavedAtMs && remoteModifiedAtMs) {
+    if (Math.abs(localSavedAtMs - remoteModifiedAtMs) < 1000) return 'in_sync';
+    return remoteModifiedAtMs > localSavedAtMs ? 'remote_newer' : 'local_newer';
+  }
+  return 'in_sync';
 }

@@ -228,7 +228,11 @@ export async function exportWebBdm(
           checkExportAbort(opts?.signal);
           if (entry.dir) continue;
           const target = path.resolve(stagingDir, name);
-          if (!target.startsWith(stagingDir + path.sep)) continue;
+          if (!target.startsWith(stagingDir + path.sep)) {
+            const unsafeErr = new Error(`안전하지 않은 ZIP 항목 경로입니다: ${name}`) as NodeJS.ErrnoException;
+            unsafeErr.code = 'UNSAFE_PATH';
+            throw unsafeErr;
+          }
           fs.mkdirSync(path.dirname(target), { recursive: true });
           fs.writeFileSync(target, await entry.async('nodebuffer'));
         }
