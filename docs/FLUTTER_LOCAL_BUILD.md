@@ -12,7 +12,9 @@ Codock은 런타임 경계와 동작 신뢰성을 보장하기 위해 아래 전
 
 > **참고**: 웹 프로젝트는 DOM/HTML/CSS 런타임에 의존하므로 Flutter 위젯 트리로 자동 전환되지 않습니다. Flutter 앱이나 `.flutter.BDM`이 필요하면 프로젝트 생성 단계에서 **Flutter 프로젝트(`bodock-flutter`)**로 시작해 주세요.
 >
-> **`.flutter.BDM` 빌드 현황 (준비 중)**: `.flutter.BDM` 패키징에는 `dart_eval` 바이트코드(`module.evc`) 컴파일러(`CODOCK_EVC_COMPILER` 환경변수)가 필요합니다. 기본 웹/데스크톱 환경에서는 컴파일러가 포함되어 있지 않아 `.flutter.BDM` 내보내기가 **준비 중(비활성)** 상태로 표시됩니다. Flutter 앱은 **`*-flutter-app.zip` (Flutter 독립 앱)**으로, Bo-dock 모듈은 **`.web.BDM`**으로 빌드해 주세요.
+> **`.flutter.BDM` 빌드 현황 (준비 중)**: `.flutter.BDM` 패키징에는 `dart_eval` 바이트코드(`module.evc`) 컴파일러(`CODOCK_EVC_COMPILER` 환경변수)가 필요합니다. 기본 웹/데스크톱 환경에서는 컴파일러가 포함되어 있지 않아 `.flutter.BDM` 내보내기가 **준비 중(비활성)** 상태로 표시됩니다.
+> - **활성화 방법**: ① `dart_eval` `module.evc` 컴파일러를 설치 → ② `CODOCK_EVC_COMPILER` 환경변수에 실행 파일 경로를 지정(Windows 예: `setx CODOCK_EVC_COMPILER C:\path\to\evc-compiler.exe`) → ③ **Codock Studio 재시작**.
+> - **대체 내보내기**: 지금은 **`*-flutter-app.zip` (Flutter 독립 앱)** 또는 **`.web.BDM`**으로 빌드해 주세요.
 
 ---
 

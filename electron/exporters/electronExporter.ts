@@ -23,8 +23,109 @@ export type ElectronTargetPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
 const DEFAULT_ELECTRON_VERSION = '35.2.0';
 const RUNTIME_DOWNLOAD_TIMEOUT_MS = 60_000;
 
+export interface ElectronRuntimeValidationResult {
+  valid: boolean;
+  reason?: string;
+}
+
 function getRuntimeCacheDir(): string {
   return path.join(os.homedir(), '.codock', 'electron-cache', `v${DEFAULT_ELECTRON_VERSION}`);
+}
+
+function getRequiredRuntimePaths(platform: ElectronTargetPlatform): {
+  executable: string;
+  asar: string;
+} {
+  if (platform.startsWith('darwin-')) {
+    return {
+      executable: path.join('Electron.app', 'Contents', 'MacOS', 'Electron'),
+      asar: path.join('Electron.app', 'Contents', 'Resources', 'default_app.asar'),
+    };
+  }
+  return {
+    executable: platform === 'win32-x64' ? 'electron.exe' : 'electron',
+    asar: path.join('resources', 'default_app.asar'),
+  };
+}
+
+function validateAsarHeader(asarPath: string): ElectronRuntimeValidationResult {
+  let fd: number | undefined;
+  try {
+    const stat = fs.statSync(asarPath);
+    if (!stat.isFile() || stat.size < 16) {
+      return { valid: false, reason: 'default_app.asar 파일이 비어 있거나 너무 작습니다.' };
+    }
+    fd = fs.openSync(asarPath, 'r');
+    const header = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, header, 0, 16, 0);
+    if (bytesRead < 16) {
+      return { valid: false, reason: 'default_app.asar 헤더를 읽을 수 없습니다.' };
+    }
+    const sizePicklePayload = header.readUInt32LE(0);
+    const headerSize = header.readUInt32LE(4);
+    if (sizePicklePayload !== 4) {
+      return { valid: false, reason: `default_app.asar 헤더 매직 값이 올바르지 않습니다(${sizePicklePayload}).` };
+    }
+    if (headerSize < 8 || 8 + headerSize > stat.size) {
+      return { valid: false, reason: `default_app.asar 헤더 크기가 손상되었습니다(${headerSize} / ${stat.size} bytes).` };
+    }
+    return { valid: true };
+  } catch (err) {
+    return {
+      valid: false,
+      reason: `default_app.asar 확인 실패(${err instanceof Error ? err.message : String(err)})`,
+    };
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+}
+
+export function validateElectronRuntimeDir(
+  runtimeDir: string,
+  platform: ElectronTargetPlatform
+): ElectronRuntimeValidationResult {
+  try {
+    if (!fs.existsSync(runtimeDir) || !fs.statSync(runtimeDir).isDirectory()) {
+      return { valid: false, reason: '런타임 캐시 디렉터리가 없습니다.' };
+    }
+    const entries = fs.readdirSync(runtimeDir);
+    if (entries.length === 0) {
+      return { valid: false, reason: '런타임 캐시 디렉터리가 비어 있습니다.' };
+    }
+  } catch (err) {
+    return {
+      valid: false,
+      reason: `런타임 캐시 디렉터리 확인 실패(${err instanceof Error ? err.message : String(err)})`,
+    };
+  }
+
+  const required = getRequiredRuntimePaths(platform);
+  const exePath = path.join(runtimeDir, required.executable);
+  try {
+    const exeStat = fs.statSync(exePath);
+    if (!exeStat.isFile() || exeStat.size <= 0) {
+      return { valid: false, reason: `필수 실행 파일이 비어 있습니다(${required.executable}).` };
+    }
+  } catch {
+    return { valid: false, reason: `필수 실행 파일이 없습니다(${required.executable}).` };
+  }
+
+  const asarPath = path.join(runtimeDir, required.asar);
+  if (!fs.existsSync(asarPath)) {
+    return { valid: false, reason: `필수 파일이 없습니다(${required.asar}).` };
+  }
+  const asarCheck = validateAsarHeader(asarPath);
+  if (!asarCheck.valid) {
+    return asarCheck;
+  }
+
+  return { valid: true };
 }
 
 function buildStandaloneMainJs(appName: string): string {
@@ -123,8 +224,11 @@ async function ensureCachedRuntime(
   signal?: AbortSignal
 ): Promise<string> {
   const cachePlatformDir = path.resolve(getRuntimeCacheDir(), platform);
-  if (fs.existsSync(cachePlatformDir) && fs.readdirSync(cachePlatformDir).length > 0) {
+  if (validateElectronRuntimeDir(cachePlatformDir, platform).valid) {
     return cachePlatformDir;
+  }
+  if (fs.existsSync(cachePlatformDir)) {
+    fs.rmSync(cachePlatformDir, { recursive: true, force: true });
   }
 
   checkExportAbort(signal);
@@ -172,6 +276,12 @@ async function ensureCachedRuntime(
           }
         }
       }
+    }
+    const stagingCheck = validateElectronRuntimeDir(stagingDir, platform);
+    if (!stagingCheck.valid) {
+      throw new Error(
+        `다운로드한 Electron ${platform} 런타임 검증 실패: ${stagingCheck.reason ?? '손상되었거나 불완전한 아카이브입니다.'}`
+      );
     }
     fs.rmSync(cachePlatformDir, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(cachePlatformDir), { recursive: true });
@@ -279,12 +389,22 @@ export async function exportElectronApp(
     for (const platform of platforms) {
       try {
         checkExportAbort(opts?.signal);
-        let cachePlatformDir = path.join(getRuntimeCacheDir(), platform);
-        let hasCachedRuntime =
-          fs.existsSync(cachePlatformDir) && fs.readdirSync(cachePlatformDir).length > 0;
+        let cachePlatformDir = path.resolve(getRuntimeCacheDir(), platform);
+        const cacheExists = fs.existsSync(cachePlatformDir);
+        const cacheValidation = validateElectronRuntimeDir(cachePlatformDir, platform);
+        let hasCachedRuntime = cacheValidation.valid;
+        const cacheWasInvalid = cacheExists && !cacheValidation.valid;
         const warnings: string[] = [];
         if (emptyCheck.empty && emptyCheck.reason) {
           warnings.push(emptyCheck.reason);
+        }
+
+        if (cacheWasInvalid) {
+          try {
+            fs.rmSync(cachePlatformDir, { recursive: true, force: true });
+          } catch {
+            // ignore cleanup error and proceed to download/fallback
+          }
         }
 
         if (!hasCachedRuntime && autoDownloadRuntime) {
@@ -360,6 +480,7 @@ export async function exportElectronApp(
           'README_PACKAGING.md',
           `# ${project.meta.name} (${platform})\n\n` +
             `Codock Export 창에서 "Electron 런타임 자동 다운로드" 옵션을 켜면 바로 실행 가능한 앱 폴더를 생성할 수 있습니다.\n` +
+            `캐시된 Electron 런타임이 손상되었거나 불완전한 경우에도 Export 창에서 "런타임 자동 다운로드"를 켜거나 아래 캐시 폴더를 삭제한 뒤 다시 내보내면 정상 복구됩니다.\n` +
             `수동 캐시 경로: ${cachePlatformDir}\n` +
             `런타임 URL: ${downloadUrl}\n`
         );
@@ -381,9 +502,15 @@ export async function exportElectronApp(
         if (renamed) {
           warnings.push(`기존 파일과 이름이 충돌하여 '${path.basename(zipPath)}'(으)로 저장했습니다.`);
         }
-        warnings.push(
-          `Electron ${platform} 런타임 캐시가 없어 앱 번들 ZIP으로 출력했습니다. Export 창에서 '런타임 자동 다운로드'를 체크하면 즉시 실행 가능한 앱으로 패키징됩니다.`
-        );
+        if (cacheWasInvalid) {
+          warnings.push(
+            `캐시된 Electron ${platform} 런타임이 손상되었거나 불완전하여 앱 번들 ZIP으로 출력했습니다(${cachePlatformDir} · 원인: ${cacheValidation.reason ?? '유효하지 않은 캐시'}). Export 창에서 '런타임 자동 다운로드'를 켜거나 해당 폴더를 삭제한 뒤 다시 내보내 주세요.`
+          );
+        } else {
+          warnings.push(
+            `Electron ${platform} 런타임 캐시가 없어 앱 번들 ZIP으로 출력했습니다. Export 창에서 '런타임 자동 다운로드'를 체크하면 즉시 실행 가능한 앱으로 패키징됩니다.`
+          );
+        }
 
         results.push({
           ok: true,

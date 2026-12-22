@@ -42,6 +42,10 @@ describe('CDX-6: .flutter.BDM availability helper & desktop/web UI consistency',
     assert.match(res.reason, /준비 중/);
     assert.match(res.reason, /CODOCK_EVC_COMPILER/);
     assert.match(res.reason, /\.web\.BDM만 생성 가능/);
+    assert.match(res.reason, /setx CODOCK_EVC_COMPILER/);
+    assert.match(res.reason, /재시작/);
+    assert.match(res.reason, /Flutter 독립 앱/);
+    assert.match(res.reason, /\.web\.BDM/);
   });
 
   it('marks .flutter.BDM as 준비 중 on desktop when CODOCK_EVC_COMPILER is unset', () => {
@@ -56,6 +60,10 @@ describe('CDX-6: .flutter.BDM availability helper & desktop/web UI consistency',
     assert.equal(res.reason, FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON);
     assert.match(res.reason, /준비 중\(컴파일러 미설정\)/);
     assert.match(res.reason, /CODOCK_EVC_COMPILER/);
+    assert.match(res.reason, /setx CODOCK_EVC_COMPILER/);
+    assert.match(res.reason, /재시작/);
+    assert.match(res.reason, /Flutter 독립 앱/);
+    assert.match(res.reason, /\.web\.BDM/);
   });
 
   it('enables .flutter.BDM only on desktop when CODOCK_EVC_COMPILER is configured', () => {
@@ -81,6 +89,8 @@ describe('CDX-6: .flutter.BDM availability helper & desktop/web UI consistency',
     assert.match(exportSrc, /aria-disabled=\{flutterBdmDisabled\}/);
     assert.match(exportSrc, /title=\{flutterBdmUnavailableReason\}/);
     assert.match(exportSrc, /cursor:\s*'not-allowed'/);
+    assert.match(exportSrc, /FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON/);
+    assert.match(exportSrc, /FLUTTER_BDM_WEB_UNAVAILABLE_REASON/);
 
     assert.match(homeSrc, /getFlutterBdmAvailability\(/);
     assert.match(homeSrc, /data-testid="codock-home-branch-flutter-bdm-badge"/);
@@ -116,8 +126,14 @@ describe('CDX-6: .flutter.BDM availability helper & desktop/web UI consistency',
       );
       assert.equal(res.ok, false);
       assert.equal(res.target, 'flutter-bdm');
+      assert.equal(res.errorCode, 'COMPILER_NOT_CONFIGURED');
+      assert.equal(res.message, FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON);
       assert.match(res.message, /준비 중/);
       assert.match(res.message, /CODOCK_EVC_COMPILER/);
+      assert.match(res.message, /setx CODOCK_EVC_COMPILER/);
+      assert.match(res.message, /재시작/);
+      assert.match(res.message, /Flutter 독립 앱/);
+      assert.match(res.message, /\.web\.BDM/);
     } finally {
       if (prev !== undefined) process.env.CODOCK_EVC_COMPILER = prev;
     }
@@ -132,7 +148,11 @@ describe('CDX-6: .flutter.BDM availability helper & desktop/web UI consistency',
     assert.match(readme, /준비 중/);
     assert.match(localBuildDoc, /CODOCK_EVC_COMPILER/);
     assert.match(localBuildDoc, /준비 중/);
+    assert.match(localBuildDoc, /setx CODOCK_EVC_COMPILER/);
+    assert.match(localBuildDoc, /재시작/);
     assert.match(apiDoc, /CODOCK_EVC_COMPILER/);
     assert.match(apiDoc, /준비 중/);
+    assert.match(apiDoc, /setx CODOCK_EVC_COMPILER/);
+    assert.match(apiDoc, /재시작/);
   });
 });
