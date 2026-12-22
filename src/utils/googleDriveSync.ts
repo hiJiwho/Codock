@@ -16,6 +16,11 @@ export const GOOGLE_AUTH_STORAGE_KEY = 'codock_google_auth';
 export const GOOGLE_ACCESS_TOKEN_KEY = 'codock_google_access_token';
 export const GOOGLE_EMAIL_KEY = 'codock_google_email';
 
+// Canonical Firebase Web App ID for Codock inside the unified `bodock` (502474443872) project.
+// Separated from Bo-dock main web app; deprecated unassigned web app IDs are never used.
+export const CODOCK_FIREBASE_WEB_APP_ID = '1:502474443872:web:78b5911745c2be2b19c705';
+export const CODOCK_FIREBASE_HOSTING_SITE = 'codock-by-jiwho';
+
 const LOGIN_ORIGIN_BASE = 'https://login.bodock.753210.xyz/';
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
