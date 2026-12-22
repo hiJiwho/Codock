@@ -202,14 +202,13 @@ export const App: React.FC = () => {
   const paletteDialogRef = useRef<HTMLDivElement>(null);
   const shortcutHelpRef = useRef<HTMLDivElement>(null);
   const driveConflictRef = useRef<HTMLDivElement>(null);
-  const lastBlockGeneratedTsRef = useRef<string | null>(null);
+  const lastBlockGeneratedTsRef = useRef<string>('');
   const lastDriveModifiedTimeRef = useRef<string | undefined>(undefined);
   const lastWrittenDraftHashRef = useRef<string | null>(null);
   const latestProjectRef = useRef<CodockProject>(project);
   latestProjectRef.current = project;
   const tsDivergedFromBlocks = Boolean(
-    lastBlockGeneratedTsRef.current !== null &&
-      project.tsCode.trim() !== lastBlockGeneratedTsRef.current.trim()
+    project.tsCode.trim() !== (lastBlockGeneratedTsRef.current ?? '').trim()
   );
 
   const missingMetaFields = useMemo(() => {
@@ -326,7 +325,7 @@ export const App: React.FC = () => {
         const sanitized = migrateAndSanitizeProject(loaded, INITIAL_PROJECT);
         setProject(sanitized.project);
         setProjectSessionId((n) => n + 1);
-        lastBlockGeneratedTsRef.current = null;
+        lastBlockGeneratedTsRef.current = '';
         lastDriveModifiedTimeRef.current = file.modifiedTime;
         setActiveDriveFileId(file.id);
         setMode('visual');
@@ -421,6 +420,7 @@ export const App: React.FC = () => {
     try {
       const readRes = safeReadLocalDraft(window.localStorage, INITIAL_PROJECT);
       if (readRes.project) {
+        lastBlockGeneratedTsRef.current = '';
         setProject(readRes.project);
         setHasLocalDraft(true);
         const savedAtRaw = readRes.savedAt ?? localStorage.getItem('codock_draft_saved_at');
@@ -551,6 +551,7 @@ export const App: React.FC = () => {
     const api = window.codockElectron?.mcp;
     if (!api) return;
     return api.onProjectMutated((updated) => {
+      lastBlockGeneratedTsRef.current = '';
       setProject(updated);
       notify('외부 MCP AI가 프로젝트를 업데이트했습니다.');
     });
@@ -635,7 +636,7 @@ export const App: React.FC = () => {
     setLastAutoSavedAt(null);
     setAutoSaveStatus('idle');
     setProjectSessionId((n) => n + 1);
-    lastBlockGeneratedTsRef.current = null;
+    lastBlockGeneratedTsRef.current = '';
     setProject((prev) => ({ ...INITIAL_PROJECT, workspaceDir: prev.workspaceDir }));
   }, []);
 
@@ -656,7 +657,7 @@ export const App: React.FC = () => {
 
   const applyCreateProject = (opts: CreateProjectOptions) => {
     setProjectSessionId((n) => n + 1);
-    lastBlockGeneratedTsRef.current = null;
+    lastBlockGeneratedTsRef.current = '';
     const nextMeta: CodockProjectMeta = {
       ...INITIAL_PROJECT.meta,
       id: opts.id,
@@ -698,7 +699,7 @@ export const App: React.FC = () => {
 
   const applySelectTemplate = (template: StarterTemplate) => {
     setProjectSessionId((n) => n + 1);
-    lastBlockGeneratedTsRef.current = null;
+    lastBlockGeneratedTsRef.current = '';
     const isFlutter = template.kind === 'bodock-flutter';
     const isApp = template.kind === 'electron-app';
     const widgetEnabled = isApp ? false : Boolean(template.meta.widgetEnabled ?? true);
@@ -759,6 +760,8 @@ export const App: React.FC = () => {
     const loaded = await ws.loadProject(dir);
     if (loaded) {
       setProject(loaded);
+      setProjectSessionId((n) => n + 1);
+      lastBlockGeneratedTsRef.current = '';
       setScreen('studio');
       setMode('visual');
       notify(`워크스페이스 열림: ${dir}`);
@@ -1889,7 +1892,18 @@ export const App: React.FC = () => {
               />
             )}
 
-            {mode === 'blocks' && (
+            <div
+              data-testid="codock-blockly-pane"
+              style={{
+                display: mode === 'blocks' ? 'flex' : 'none',
+                flex: 1,
+                minWidth: 0,
+                minHeight: 0,
+                width: '100%',
+                height: '100%',
+              }}
+              aria-hidden={mode !== 'blocks'}
+            >
               <BlocklyWorkspace
                 key={projectSessionId}
                 projectKind={project.meta.projectKind || 'electron-app'}
@@ -1897,11 +1911,23 @@ export const App: React.FC = () => {
                 compIds={compIds}
                 tsDivergedFromBlocks={tsDivergedFromBlocks}
                 onSyncFromBlocks={(blocksXml, tsCode) => {
+                  const currentTs = latestProjectRef.current.tsCode;
+                  const isDiverged =
+                    currentTs.trim() !== (lastBlockGeneratedTsRef.current ?? '').trim();
+                  if (isDiverged) {
+                    const confirmed = window.confirm(
+                      'TS 코드 탭에 직접 수정하거나 템플릿에서 불러온 코드가 있습니다.\n블록 기준으로 TS 코드를 덮어쓰시겠습니까?\n(취소를 누르면 블록만 저장되고 기존 TS 코드는 유지됩니다.)'
+                    );
+                    if (!confirmed) {
+                      setProject((p) => ({ ...p, blocksXml }));
+                      return;
+                    }
+                  }
                   lastBlockGeneratedTsRef.current = tsCode;
                   setProject((p) => ({ ...p, blocksXml, tsCode }));
                 }}
               />
-            )}
+            </div>
 
             {mode === 'code' && (
               <CodeEditor
@@ -2288,6 +2314,7 @@ export const App: React.FC = () => {
                     const sanitized = migrateAndSanitizeProject(parsed, INITIAL_PROJECT);
                     setProject(sanitized.project);
                     setProjectSessionId((n) => n + 1);
+                    lastBlockGeneratedTsRef.current = '';
                     lastWrittenDraftHashRef.current = computeProjectHash(sanitized.project);
                   } catch {
                     notify('다른 탭의 데이터를 불러오지 못했습니다.');
