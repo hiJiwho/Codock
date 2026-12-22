@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import './monacoSetup';
 import Editor, { loader, type Monaco } from '@monaco-editor/react';
 import { AlertCircle, RefreshCw, RotateCcw, X } from 'lucide-react';
 import {
@@ -67,6 +68,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [useFallback, setUseFallback] = useState(false);
   const [monacoMounted, setMonacoMounted] = useState(monacoPreviouslyLoaded);
   const [autoFallbackNotice, setAutoFallbackNotice] = useState(false);
+  const [monacoError, setMonacoError] = useState<string | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
   const [monacoRetryKey, setMonacoRetryKey] = useState(0);
   const [uiJsonDraft, setUiJsonDraft] = useState<string>(uiJson);
   const [uiJsonError, setUiJsonError] = useState<string | null>(null);
@@ -91,23 +94,37 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     if (useFallback || monacoMounted) return;
     let cancelled = false;
 
-    const switchToLightweight = () => {
+    const switchToLightweight = (reason?: string) => {
       if (cancelled) return;
+      window.clearTimeout(timer);
+      setIsRetrying(false);
+      setMonacoError(
+        reason ||
+          `Monaco 에디터 로딩이 ${MONACO_LOAD_TIMEOUT_MS / 1000}초 이상 지연되어 경량 모드로 자동 전환했습니다.`
+      );
       setUseFallback(true);
       setAutoFallbackNotice(true);
     };
 
-    const timer = window.setTimeout(switchToLightweight, MONACO_LOAD_TIMEOUT_MS);
+    const timer = window.setTimeout(() => {
+      switchToLightweight();
+    }, MONACO_LOAD_TIMEOUT_MS);
 
     try {
       const initPromise = loader.init();
       if (initPromise && typeof initPromise.catch === 'function') {
-        initPromise.catch(() => {
-          switchToLightweight();
+        initPromise.catch((err: unknown) => {
+          const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+          switchToLightweight(
+            `Monaco 에디터 초기화에 실패하여 경량 모드로 전환했습니다.${detail}`
+          );
         });
       }
-    } catch {
-      switchToLightweight();
+    } catch (err: unknown) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      switchToLightweight(
+        `Monaco 에디터 초기화 중 오류가 발생하여 경량 모드로 전환했습니다.${detail}`
+      );
     }
 
     return () => {
@@ -117,6 +134,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   }, [useFallback, monacoMounted, monacoRetryKey]);
 
   const handleRetryMonaco = () => {
+    if (isRetrying) return;
+    setIsRetrying(true);
+    setMonacoError(null);
     setMonacoMounted(false);
     setAutoFallbackNotice(false);
     setUseFallback(false);
@@ -363,21 +383,30 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         <div className="monaco-fallback-banner" role="status" aria-live="polite">
           <div className="monaco-fallback-banner-text">
             <AlertCircle size={14} />
-            <span>Monaco 에디터 로딩이 지연되어 경량 모드로 자동 전환했습니다.</span>
+            <span>
+              {monacoError ||
+                'Monaco 에디터 로딩이 지연되어 경량 모드로 자동 전환했습니다.'}
+            </span>
           </div>
           <div className="monaco-fallback-banner-actions">
             <button
               type="button"
               className="btn btn-sm monaco-retry-btn"
               onClick={handleRetryMonaco}
+              disabled={isRetrying}
+              aria-busy={isRetrying}
               aria-label="Monaco 에디터 다시 시도"
             >
-              <RefreshCw size={12} /> Monaco 다시 시도
+              <RefreshCw size={12} className={isRetrying ? 'codock-spin' : undefined} />{' '}
+              {isRetrying ? '다시 시도 중...' : 'Monaco 다시 시도'}
             </button>
             <button
               type="button"
               className="monaco-banner-dismiss"
-              onClick={() => setAutoFallbackNotice(false)}
+              onClick={() => {
+                setAutoFallbackNotice(false);
+                setMonacoError(null);
+              }}
               title="알림 닫기"
               aria-label="알림 닫기"
             >
@@ -461,11 +490,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             onMount={() => {
               monacoPreviouslyLoaded = true;
               setMonacoMounted(true);
+              setIsRetrying(false);
+              setMonacoError(null);
               setAutoFallbackNotice(false);
             }}
             loading={
               <div style={{ padding: 20, color: '#64748B', fontSize: 12 }}>
-                Monaco 에디터 로딩 중... (5초 이상 지연 시 자동으로 경량 모드로 전환됩니다)
+                {isRetrying
+                  ? '로컬 Monaco 에디터를 다시 불러오는 중... (오류 또는 5초 지연 시 경량 모드로 복귀합니다)'
+                  : '로컬 Monaco 에디터 초기화 중... (5초 이상 지연 시 자동으로 경량 모드로 전환됩니다)'}
               </div>
             }
             options={{
