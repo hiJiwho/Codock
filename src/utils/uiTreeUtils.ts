@@ -66,7 +66,7 @@ export const STARTER_WIDGET_UI_JSON = JSON.stringify({
   w_txt_1: {
     type: { resolvedName: 'CodockText' },
     isCanvas: false,
-    props: { compId: 'widget_status', text: '위젯 데이터를 불러오는 중...', fontSize: 13, bold: false, color: '#E2E8F0' },
+    props: { compId: 'widget_status', text: '저장된 상태가 없습니다. 앱을 열어 시작해 보세요.', fontSize: 13, bold: false, color: '#E2E8F0' },
     displayName: 'CodockText',
     custom: {},
     parent: 'w_card_1',

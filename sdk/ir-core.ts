@@ -1065,6 +1065,180 @@ export function buildWebBdmIndexHtml(opts: {
   return injectWebTitlebar(inlined, opts.name, { isPreview: false });
 }
 
+function buildWebWidgetBridgeScript(moduleId: string): string {
+  const safeModuleId = JSON.stringify(moduleId);
+  return `
+(function () {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const MODULE_ID = (typeof window.__BODOCK_MODULE_ID__ === 'string' && window.__BODOCK_MODULE_ID__) || ${safeModuleId};
+  const STORAGE_PREFIX = 'codock_storage_' + MODULE_ID + '_';
+  const KV_PREFIX = 'codock_kv_' + MODULE_ID + '_';
+  const LEGACY_LOADING_TEXT = '위젯 데이터를 불러오는 중...';
+  const EMPTY_STATE_TEXT = '저장된 상태가 없습니다. 앱을 열어 시작해 보세요.';
+  const COMMON_STATE_KEYS = ['latest_notice', 'count', 'status', 'summary', 'state'];
+  let initialStatusText = null;
+  let lastAppliedStatusText = null;
+
+  function formatValue(val) {
+    if (val === null || val === undefined) return '';
+    if (Array.isArray(val)) return val.length + '개 항목';
+    if (typeof val === 'object') {
+      try {
+        const s = JSON.stringify(val);
+        return s.length > 48 ? s.slice(0, 48) + '…' : s;
+      } catch {
+        return String(val);
+      }
+    }
+    const str = String(val).trim();
+    return str.length > 60 ? str.slice(0, 60) + '…' : str;
+  }
+
+  function parseStoredRaw(raw) {
+    if (raw === null || raw === undefined) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return raw;
+    }
+  }
+
+  async function readStoredStateEntries() {
+    const entries = [];
+    try {
+      const ls = window.localStorage;
+      if (ls && typeof ls.length === 'number' && typeof ls.key === 'function') {
+        for (let i = 0; i < ls.length; i++) {
+          const fullKey = ls.key(i);
+          if (!fullKey) continue;
+          let shortKey = '';
+          if (fullKey.startsWith(STORAGE_PREFIX)) {
+            shortKey = fullKey.slice(STORAGE_PREFIX.length);
+          } else if (fullKey.startsWith(KV_PREFIX)) {
+            shortKey = fullKey.slice(KV_PREFIX.length);
+          } else {
+            continue;
+          }
+          const raw = ls.getItem(fullKey);
+          const parsed = parseStoredRaw(raw);
+          const formatted = formatValue(parsed);
+          if (formatted) entries.push({ key: shortKey, value: formatted });
+        }
+      }
+    } catch {
+      // Sandboxed iframe may block localStorage; fall back to codock.storage below
+    }
+
+    if (entries.length === 0 && typeof codock !== 'undefined' && codock && codock.storage && typeof codock.storage.get === 'function') {
+      for (const k of COMMON_STATE_KEYS) {
+        try {
+          const v = await codock.storage.get(k);
+          const formatted = formatValue(v);
+          if (formatted) entries.push({ key: k, value: formatted });
+        } catch {
+          // ignore individual key read errors
+        }
+      }
+    }
+    return entries;
+  }
+
+  function formatEntriesSummary(entries) {
+    if (!entries || entries.length === 0) return EMPTY_STATE_TEXT;
+    if (entries.length === 1) {
+      return entries[0].key === 'count' ? '현재 값: ' + entries[0].value : entries[0].value;
+    }
+    return entries
+      .slice(0, 3)
+      .map((e) => e.key + ': ' + e.value)
+      .join(' · ');
+  }
+
+  async function refreshWidgetStatus() {
+    const statusEl = document.getElementById('widget_status');
+    if (!statusEl) return;
+    const currentText = (statusEl.textContent || '').trim();
+    if (initialStatusText === null) {
+      initialStatusText = currentText;
+    }
+    const isManagedText =
+      !currentText ||
+      currentText === initialStatusText ||
+      currentText === LEGACY_LOADING_TEXT ||
+      currentText === EMPTY_STATE_TEXT ||
+      currentText === lastAppliedStatusText;
+    if (!isManagedText) return;
+
+    const entries = await readStoredStateEntries();
+    const nextText = formatEntriesSummary(entries);
+    statusEl.textContent = nextText;
+    lastAppliedStatusText = nextText;
+  }
+
+  function openAppFromWidget() {
+    try {
+      if (window.BodockSDK && window.BodockSDK.widget && typeof window.BodockSDK.widget.openApp === 'function') {
+        return window.BodockSDK.widget.openApp({ moduleId: MODULE_ID });
+      }
+      if (window.parent && window.parent !== window && typeof window.parent.postMessage === 'function') {
+        window.parent.postMessage(
+          {
+            type: 'bodock:widget:open-app',
+            action: 'openApp',
+            moduleId: MODULE_ID,
+          },
+          '*'
+        );
+        return;
+      }
+      if (typeof codock !== 'undefined' && codock && codock.widget && typeof codock.widget.openApp === 'function') {
+        return codock.widget.openApp({ moduleId: MODULE_ID });
+      }
+      if (typeof window.location !== 'undefined' && typeof window.location.assign === 'function') {
+        window.location.assign('index.html');
+      }
+    } catch (err) {
+      console.warn('[Codock Widget] openApp failed:', err);
+    }
+  }
+
+  function wireWidgetOpenButton() {
+    const openBtn = document.getElementById('widget_open_btn');
+    if (!openBtn || openBtn.dataset.codockWidgetOpenWired === '1') return;
+    openBtn.dataset.codockWidgetOpenWired = '1';
+    openBtn.addEventListener('click', () => {
+      void openAppFromWidget();
+    });
+  }
+
+  function initWidgetBridge() {
+    wireWidgetOpenButton();
+    window.setTimeout(() => {
+      void refreshWidgetStatus();
+    }, 0);
+    window.addEventListener('storage', (ev) => {
+      const key = ev && typeof ev.key === 'string' ? ev.key : null;
+      if (key === null || key.startsWith(STORAGE_PREFIX) || key.startsWith(KV_PREFIX)) {
+        void refreshWidgetStatus();
+      }
+    });
+    const refreshTimer = window.setInterval(() => {
+      void refreshWidgetStatus();
+    }, 5000);
+    window.addEventListener('beforeunload', () => {
+      window.clearInterval(refreshTimer);
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initWidgetBridge);
+  } else {
+    initWidgetBridge();
+  }
+})();
+`;
+}
+
 export function buildWebBdmWidgetHtml(opts: {
   moduleId: string;
   widgetBundleHtml: string;
@@ -1079,13 +1253,21 @@ export function buildWebBdmWidgetHtml(opts: {
     ? opts.widgetBundleHtml.replace(/<head[^>]*>/i, (m) => `${m}${widgetModeScript}`)
     : `${widgetModeScript}${opts.widgetBundleHtml}`;
 
-  return inlineHtmlAssets(withMode, {
+  const inlined = inlineHtmlAssets(withMode, {
     css: opts.widgetCss,
     js: opts.mainJs,
     assets: opts.assets,
     injectCssIfMissing: true,
     injectJsIfMissing: true,
   });
+
+  const bridgeTag = `<script data-codock-widget-bridge="1">\n${escapeInlineScript(
+    buildWebWidgetBridgeScript(opts.moduleId)
+  )}\n</script>`;
+  if (/<\/body>/i.test(inlined)) {
+    return inlined.replace(/<\/body>/i, (m) => `${bridgeTag}\n${m}`);
+  }
+  return `${inlined}\n${bridgeTag}`;
 }
 
 export function assembleLivePreviewHtml(input: TranspileInput, runnableJs: string): string {
