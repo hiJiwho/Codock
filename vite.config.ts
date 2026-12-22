@@ -4,6 +4,9 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   base: './',
+  worker: {
+    format: 'es',
+  },
   server: {
     port: 5173,
     strictPort: true,
@@ -17,6 +20,7 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
           if (/node_modules[\\/]typescript[\\/]/.test(id)) return undefined;
+          if (/node_modules[\\/]monaco-editor[\\/]/.test(id)) return 'vendor-monaco';
           if (/node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'vendor-react';
           if (/node_modules[\\/]@craftjs[\\/]/.test(id)) return 'vendor-craft';
           if (/node_modules[\\/]jszip[\\/]/.test(id)) return 'vendor-jszip';
