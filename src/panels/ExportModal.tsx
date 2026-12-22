@@ -18,7 +18,13 @@ import {
   validateBdmManifest,
   validateForStorePr,
 } from '../../sdk/bdm-manifest';
-import { canExportTarget, CONVERSION_RULES_SUMMARY, getFlutterBdmAvailability } from '../../sdk/conversion-rules';
+import {
+  canExportTarget,
+  CONVERSION_RULES_SUMMARY,
+  FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
+  FLUTTER_BDM_WEB_UNAVAILABLE_REASON,
+  getFlutterBdmAvailability,
+} from '../../sdk/conversion-rules';
 import {
   buildBrowserStorePrBundle,
   buildBrowserWebBdmPackage,
@@ -461,13 +467,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return;
     }
     if (!window.codockElectron) {
-      const msg = '웹에서는 .web.BDM만 생성 가능합니다. .flutter.BDM 내보내기는 Codock 데스크톱 앱에서 지원됩니다.';
+      const msg = FLUTTER_BDM_WEB_UNAVAILABLE_REASON;
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
       return;
     }
     if (!evcCompilerConfigured) {
-      const msg = '.flutter.BDM 내보내기 준비 중(컴파일러 미설정) — CODOCK_EVC_COMPILER 환경변수가 필요합니다.';
+      const msg = FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON;
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
       return;

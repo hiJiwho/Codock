@@ -12,7 +12,11 @@ import {
   serializeBdmManifest,
   validateBdmManifest,
 } from '../../sdk/bdm-manifest';
-import { canExportTarget, type ConversionProjectKind } from '../../sdk/conversion-rules';
+import {
+  canExportTarget,
+  FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
+  type ConversionProjectKind,
+} from '../../sdk/conversion-rules';
 import { findDuplicateCompIds, isValidCraftUiJson } from '../../sdk/ir-core';
 import { buildFlutterDartSource } from './irTranspiler';
 import type { ExportCommonOptions, ExporterProjectInput, ExporterResult } from './webBdmExporter';
@@ -104,8 +108,7 @@ export async function exportFlutterBdm(
         ok: false,
         target: 'flutter-bdm',
         errorCode: 'COMPILER_NOT_CONFIGURED',
-        message:
-          '.flutter.BDM 내보내기 준비 중(컴파일러 미설정): BDM 필수 파일(module.evc) 생성에 필요한 CODOCK_EVC_COMPILER 환경변수가 설정되지 않았습니다. Flutter 독립 앱(*-flutter-app.zip) 또는 .web.BDM을 이용해 주세요.',
+        message: FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
       };
     }
 

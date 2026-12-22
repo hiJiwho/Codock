@@ -151,10 +151,10 @@ export interface FlutterBdmAvailability {
 }
 
 export const FLUTTER_BDM_WEB_UNAVAILABLE_REASON =
-  '준비 중 · 웹에서는 .web.BDM만 생성 가능합니다. .flutter.BDM 빌드는 module.evc 컴파일러(CODOCK_EVC_COMPILER)가 필요해 Codock 데스크톱 앱에서 컴파일러 설정 후 이용할 수 있습니다.';
+  '.flutter.BDM 내보내기 준비 중(컴파일러 미설정) · 웹에서는 .web.BDM만 생성 가능합니다. 활성화하려면 Codock 데스크톱 앱에서 dart_eval(module.evc) 컴파일러를 설치하고 CODOCK_EVC_COMPILER 환경변수에 실행 파일 경로를 지정한 뒤(Windows 예: setx CODOCK_EVC_COMPILER C:\\path\\to\\evc-compiler.exe) Codock Studio를 재시작해 주세요. 지금은 Flutter 독립 앱(*-flutter-app.zip) 또는 .web.BDM 내보내기를 이용해 주세요.';
 
 export const FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON =
-  '.flutter.BDM 내보내기 준비 중(컴파일러 미설정) — module.evc 빌드에 CODOCK_EVC_COMPILER 환경변수가 필요합니다. Flutter 독립 앱(*-flutter-app.zip) 또는 .web.BDM을 이용해 주세요.';
+  '.flutter.BDM 내보내기 준비 중(컴파일러 미설정) — BDM 필수 파일(module.evc) 컴파일러가 설정되지 않았습니다. 활성화 방법: ① dart_eval(module.evc) 컴파일러 설치 → ② CODOCK_EVC_COMPILER 환경변수에 실행 파일 경로 설정(Windows 예: setx CODOCK_EVC_COMPILER C:\\path\\to\\evc-compiler.exe) → ③ Codock Studio 재시작. 지금은 Flutter 독립 앱(*-flutter-app.zip) 또는 .web.BDM 내보내기를 이용해 주세요.';
 
 /**
  * Evaluates whether `.flutter.BDM` (tier: second) build/export is currently available.

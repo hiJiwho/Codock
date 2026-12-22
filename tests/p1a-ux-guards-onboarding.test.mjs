@@ -181,8 +181,10 @@ describe('3) CDX-6: .flutter.BDM compiler unconfigured guard & web mode guidance
   });
 
   it('disables .flutter.BDM in ExportModal with clear compiler/web notices while keeping desktop guidance', () => {
+    const { FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON } = require('../dist-electron/sdk/conversion-rules.js');
     const exportSrc = fs.readFileSync(path.join(ROOT, 'src/panels/ExportModal.tsx'), 'utf8');
-    assert.match(exportSrc, /\.flutter\.BDM 내보내기 준비 중\(컴파일러 미설정\)/);
+    assert.match(exportSrc, /FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON/);
+    assert.match(FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON, /\.flutter\.BDM 내보내기 준비 중\(컴파일러 미설정\)/);
     assert.match(exportSrc, /\.web\.BDM만 생성 가능/);
     assert.match(exportSrc, /data-testid="codock-export-web-notice"/);
     assert.match(exportSrc, /data-testid="codock-export-flutter-bdm-btn"/);
