@@ -29,6 +29,7 @@ import {
 import { CraftCanvas } from './builder/CraftCanvas';
 import { STARTER_UI_JSON } from './builder/components';
 import { BlocklyWorkspace } from './logic/BlocklyWorkspace';
+import { createTsDivergenceGuard } from './logic/tsDivergenceGuard';
 import { CodeEditor } from './editor/CodeEditor';
 import { ExportModal } from './panels/ExportModal';
 import { McpPanel } from './panels/McpPanel';
@@ -203,6 +204,10 @@ export const App: React.FC = () => {
   const shortcutHelpRef = useRef<HTMLDivElement>(null);
   const driveConflictRef = useRef<HTMLDivElement>(null);
   const lastBlockGeneratedTsRef = useRef<string>('');
+  const tsDivergenceGuardRef = useRef(createTsDivergenceGuard());
+  useEffect(() => {
+    tsDivergenceGuardRef.current.reset();
+  }, [projectSessionId]);
   const lastDriveModifiedTimeRef = useRef<string | undefined>(undefined);
   const lastWrittenDraftHashRef = useRef<string | null>(null);
   const latestProjectRef = useRef<CodockProject>(project);
@@ -1915,8 +1920,10 @@ export const App: React.FC = () => {
                   const isDiverged =
                     currentTs.trim() !== (lastBlockGeneratedTsRef.current ?? '').trim();
                   if (isDiverged) {
-                    const confirmed = window.confirm(
-                      'TS 코드 탭에 직접 수정하거나 템플릿에서 불러온 코드가 있습니다.\n블록 기준으로 TS 코드를 덮어쓰시겠습니까?\n(취소를 누르면 블록만 저장되고 기존 TS 코드는 유지됩니다.)'
+                    const confirmed = tsDivergenceGuardRef.current.confirmOverwrite(true, () =>
+                      window.confirm(
+                        'TS 코드 탭에 직접 수정하거나 템플릿에서 불러온 코드가 있습니다.\n블록 기준으로 TS 코드를 덮어쓰시겠습니까?\n(취소를 누르면 블록만 저장되고 기존 TS 코드는 유지됩니다.)'
+                      )
                     );
                     if (!confirmed) {
                       setProject((p) => ({ ...p, blocksXml }));
@@ -1941,7 +1948,10 @@ export const App: React.FC = () => {
                 customHtml={project.customHtml}
                 customCss={project.customCss}
                 compIds={compIds}
-                onChangeTs={(tsCode) => setProject((p) => ({ ...p, tsCode }))}
+                onChangeTs={(tsCode) => {
+                  tsDivergenceGuardRef.current.reset();
+                  setProject((p) => ({ ...p, tsCode }));
+                }}
                 onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
                 onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
                 onChangeHtml={(customHtml) => setProject((p) => ({ ...p, customHtml }))}
@@ -1978,7 +1988,10 @@ export const App: React.FC = () => {
                     customHtml={project.customHtml}
                     customCss={project.customCss}
                     compIds={compIds}
-                    onChangeTs={(tsCode) => setProject((p) => ({ ...p, tsCode }))}
+                    onChangeTs={(tsCode) => {
+                      tsDivergenceGuardRef.current.reset();
+                      setProject((p) => ({ ...p, tsCode }));
+                    }}
                     onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
                     onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
                     onChangeHtml={(customHtml) => setProject((p) => ({ ...p, customHtml }))}
