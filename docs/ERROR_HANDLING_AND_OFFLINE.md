@@ -13,13 +13,13 @@
   - 원본 `project` 객체를 변형(mutate)하지 않고 새 객체를 반환합니다.
 
 ### 1.2 브라우저 `localStorage` 안전 저장 및 쿼터 복구
-- `safeWriteLocalDraft()`는 저장 전 기존 정상 초안을 롤링 백업 키(`codock_studio_draft_v1_backup`)에 보관합니다.
+- `safeWriteLocalDraft()`는 저장 전 기존 정상 초안을 롤링 백업 키(`codock_draft_recovery_backup` / `codock_draft_recovery_saved_at`)에 보관합니다.
 - `QuotaExceededError` 발생 시 백업 키를 정리한 뒤 자동으로 1회 재시도합니다.
 - 재시도에도 실패하거나 `SecurityError`(프라이빗 브라우징/저장소 차단)가 발생하면:
   - 상단 상태 표시와 `role="alert"` 복구 배너에 한국어 원인 안내를 표시합니다.
   - 사용자는 **다시 시도** 또는 **백업 정리** 버튼으로 즉시 복구할 수 있습니다.
 - `pagehide` 및 `visibilitychange(hidden)` 이벤트에서 디바운스 대기 중인 변경사항을 즉시 플러시하여 탭 종료 시 데이터 유실을 최소화합니다.
-- 손상된 초안이 감지되면 `safeReadLocalDraft()`가 손상본을 격리 키에 보관하고 정상 백업본으로 자동 복원합니다. 치명적 렌더링 오류 시 `CodockErrorBoundary`에서 **손상된 초안 초기화** 버튼을 제공합니다.
+- 손상된 초안(JSON 파싱 실패 또는 필수 구조 손상)이 감지되면 `safeReadLocalDraft()`가 손상 원문을 격리 키(`codock_draft_corrupt_backup` / `codock_draft_corrupt_saved_at`)에 best-effort로 보관한 뒤 손상된 기본 초안 키(`codock_draft_project`)를 제거하고 정상 백업본(`codock_draft_recovery_backup`)으로 자동 복원합니다. 치명적 렌더링 오류 시 `CodockErrorBoundary`에서 **손상된 초안 초기화** 버튼을 제공합니다.
 
 ### 1.3 Electron 데스크톱 원자적 파일 쓰기 및 크래시 복구
 - `electron/mcp/mcpServer.ts`의 `saveProjectToDir()`는 임시 파일(`.tmp-<pid>-<ts>`)에 먼저 기록한 뒤 `fs.renameSync`로 원자적 교체를 수행하며, 직전 정상본을 `codock.project.json.bak`에 보관합니다.

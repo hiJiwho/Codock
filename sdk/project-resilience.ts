@@ -12,6 +12,8 @@ export const DRAFT_STORAGE_KEY = 'codock_draft_project';
 export const DRAFT_SAVED_AT_KEY = 'codock_draft_saved_at';
 export const DRAFT_RECOVERY_BACKUP_KEY = 'codock_draft_recovery_backup';
 export const DRAFT_RECOVERY_SAVED_AT_KEY = 'codock_draft_recovery_saved_at';
+export const DRAFT_CORRUPT_BACKUP_KEY = 'codock_draft_corrupt_backup';
+export const DRAFT_CORRUPT_SAVED_AT_KEY = 'codock_draft_corrupt_saved_at';
 export const DRAFT_MIGRATED_KEY = 'codock_draft_migrated';
 
 export type StorageErrorCode =
@@ -353,6 +355,7 @@ export function safeReadLocalDraft<T extends Record<string, any>>(
   }
 
   if (primaryRaw) {
+    let primaryCorrupt = false;
     try {
       const parsed = JSON.parse(primaryRaw);
       const migrated = migrateAndSanitizeProject(parsed, fallback);
@@ -367,8 +370,24 @@ export function safeReadLocalDraft<T extends Record<string, any>>(
           repairedFields: migrated.repairedFields,
         };
       }
+      primaryCorrupt = true;
     } catch {
-      // Primary draft JSON is corrupt — fall through to backup recovery.
+      // Primary draft JSON is corrupt — quarantine raw payload and fall through to backup recovery.
+      primaryCorrupt = true;
+    }
+
+    if (primaryCorrupt) {
+      try {
+        storage.setItem(DRAFT_CORRUPT_BACKUP_KEY, primaryRaw);
+        storage.setItem(DRAFT_CORRUPT_SAVED_AT_KEY, new Date().toISOString());
+      } catch {
+        // Best-effort quarantine: ignore storage/quota errors and continue recovery.
+      }
+      try {
+        storage.removeItem(DRAFT_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -406,12 +425,7 @@ export function safeReadLocalDraft<T extends Record<string, any>>(
   }
 
   if (primaryRaw) {
-    // Primary existed but was unrecoverable JSON -> quarantine by removing bad primary so Studio does not crash-loop
-    try {
-      storage.removeItem(DRAFT_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
+    // Primary existed but was corrupt and already quarantined/removed above; return fallback without crash-looping.
     return {
       ok: false,
       project: { ...fallback, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION },
