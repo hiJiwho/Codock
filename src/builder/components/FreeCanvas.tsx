@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useNode } from '@craftjs/core';
 
 const SNAP = 8;
 const CENTER_SNAP_THRESHOLD = 6;
+const DRAG_HISTORY_THROTTLE_MS = 500;
 const snapVal = (v: number) => Math.round(v / SNAP) * SNAP;
 
 interface SnapGuides {
@@ -46,10 +47,14 @@ export const FreeCanvas: React.FC<{
   }));
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
-  const [guides, setGuides] = useState<SnapGuides>({ x: null, y: null });
+  const [guides, setGuidesState] = useState<SnapGuides>({ x: null, y: null });
+  const setGuides = useCallback((next: SnapGuides) => {
+    setGuidesState((prev) => (prev.x === next.x && prev.y === next.y ? prev : next));
+  }, []);
+  const contextValue = useMemo(() => ({ canvasRef, setGuides }), [setGuides]);
 
   return (
-    <FreeCanvasContext.Provider value={{ canvasRef, setGuides }}>
+    <FreeCanvasContext.Provider value={contextValue}>
       <div
         ref={(ref) => {
           canvasRef.current = ref;
@@ -192,6 +197,7 @@ export const FreeItem: React.FC<{
   const [draftText, setDraftText] = useState(text);
   const startRef = useRef({ mx: 0, my: 0, x: 0, y: 0, w: 0, h: 0 });
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
+  const skipBlurCommitRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -209,6 +215,7 @@ export const FreeItem: React.FC<{
     if (!selected || editingText) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -246,6 +253,10 @@ export const FreeItem: React.FC<{
   }, [selected, editingText, setProp]);
 
   const commitInlineText = () => {
+    if (skipBlurCommitRef.current) {
+      skipBlurCommitRef.current = false;
+      return;
+    }
     setEditingText(false);
     setProp((props: Record<string, unknown>) => {
       props.text = draftText;
@@ -253,6 +264,7 @@ export const FreeItem: React.FC<{
   };
 
   const startMove = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
     if (editingText) {
       e.stopPropagation();
       return;
@@ -294,7 +306,7 @@ export const FreeItem: React.FC<{
       setProp((props: Record<string, unknown>) => {
         props.x = nextX;
         props.y = nextY;
-      });
+      }, DRAG_HISTORY_THROTTLE_MS);
     };
 
     const cleanup = () => {
@@ -315,6 +327,7 @@ export const FreeItem: React.FC<{
   };
 
   const startResize = (e: React.MouseEvent, dir: 'se' | 'e' | 's') => {
+    if (e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
     activeDragCleanupRef.current?.();
@@ -328,7 +341,7 @@ export const FreeItem: React.FC<{
       setProp((props: Record<string, unknown>) => {
         if (dir !== 's') props.width = nextW;
         if (dir !== 'e') props.height = nextH;
-      });
+      }, DRAG_HISTORY_THROTTLE_MS);
     };
 
     const cleanup = () => {
@@ -412,15 +425,18 @@ export const FreeItem: React.FC<{
       {editingText ? (
         <input
           type="text"
+          aria-label={`${compId} 텍스트 편집`}
           autoFocus
           value={draftText}
           onChange={(e) => setDraftText(e.target.value)}
           onBlur={commitInlineText}
           onKeyDown={(e) => {
             e.stopPropagation();
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter') {
               commitInlineText();
             } else if (e.key === 'Escape') {
+              skipBlurCommitRef.current = true;
               setDraftText(text);
               setEditingText(false);
             }
@@ -472,7 +488,7 @@ export const FreeItem: React.FC<{
           {/* Right edge resize handle */}
           <div
             onMouseDown={(e) => startResize(e, 'e')}
-            title="드래그하여 너비 조절"
+            role="separator" aria-orientation="vertical" aria-label="너비 조절 핸들" title="드래그하여 너비 조절"
             style={{
               position: 'absolute',
               right: -4,
@@ -489,7 +505,7 @@ export const FreeItem: React.FC<{
           {/* Bottom edge resize handle */}
           <div
             onMouseDown={(e) => startResize(e, 's')}
-            title="드래그하여 높이 조절"
+            role="separator" aria-orientation="horizontal" aria-label="높이 조절 핸들" title="드래그하여 높이 조절"
             style={{
               position: 'absolute',
               bottom: -4,
@@ -506,7 +522,7 @@ export const FreeItem: React.FC<{
           {/* Bottom-right corner resize handle */}
           <div
             onMouseDown={(e) => startResize(e, 'se')}
-            title="드래그하여 크기 조절"
+            role="separator" aria-label="크기 조절 핸들" title="드래그하여 크기 조절"
             style={{
               ...cornerHandleStyle,
               right: -4,
