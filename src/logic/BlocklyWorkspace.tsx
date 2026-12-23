@@ -157,6 +157,13 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
     updateEmptyState();
     updateHistoryState();
 
+    const emitSync = (xmlText: string, ts: string) => {
+      lastEmittedXmlRef.current = xmlText;
+      queueMicrotask(() => {
+        if (!disposed && workspaceRef.current === ws) onSyncRef.current(xmlText, ts);
+      });
+    };
+
     const listener = (ev: Blockly.Events.Abstract) => {
       if (disposed || isApplyingExternalXmlRef.current || workspaceRef.current !== ws) return;
       updateHistoryState();
@@ -174,7 +181,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
       ) {
         updateEmptyState();
       }
-      if (ev.isUiEvent) return;
+      if (ev.isUiEvent || ev.type === Blockly.Events.BLOCK_FIELD_INTERMEDIATE_CHANGE) return;
       updateEmptyState();
       try {
         const xmlDom = Blockly.Xml.workspaceToDom(ws);
@@ -185,8 +192,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
           const wrappedCode = hasTopLevelAwait
             ? `(async (): Promise<void> => {\n${code}})();\n`
             : code;
-          lastEmittedXmlRef.current = xmlText;
-          onSyncRef.current(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${wrappedCode}`);
+          emitSync(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${wrappedCode}`);
         } else {
           if (
             ev.type === Blockly.Events.BLOCK_DELETE ||
@@ -194,7 +200,9 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
             ev.type === Blockly.Events.BLOCK_CHANGE
           ) {
             lastEmittedXmlRef.current = xmlText;
-            onSyncRef.current(xmlText, '');
+            queueMicrotask(() => {
+              if (!disposed && workspaceRef.current === ws) onSyncRef.current(xmlText, '');
+            });
           }
         }
       } catch {
