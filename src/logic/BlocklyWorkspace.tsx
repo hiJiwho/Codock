@@ -165,6 +165,8 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
       } catch {
         // Guard against stale Blockly connections during rapid edits
       }
+      updateHistoryState();
+      queueMicrotask(updateHistoryState);
       if (
         ev.type === Blockly.Events.BLOCK_CREATE ||
         ev.type === Blockly.Events.BLOCK_DELETE ||
@@ -186,8 +188,12 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
           lastEmittedXmlRef.current = xmlText;
           onSyncRef.current(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${wrappedCode}`);
         } else {
-          lastEmittedXmlRef.current = xmlText;
-          if (ev.type === Blockly.Events.BLOCK_DELETE || ev.type === Blockly.Events.BLOCK_MOVE) {
+          if (
+            ev.type === Blockly.Events.BLOCK_DELETE ||
+            ev.type === Blockly.Events.BLOCK_MOVE ||
+            ev.type === Blockly.Events.BLOCK_CHANGE
+          ) {
+            lastEmittedXmlRef.current = xmlText;
             onSyncRef.current(xmlText, '');
           }
         }
