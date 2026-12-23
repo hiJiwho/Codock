@@ -8,7 +8,7 @@ export interface UiComponentEntry {
  * Extracts all component IDs (`compId`) from a serialized Craft.js JSON string.
  */
 export function extractCompIdsFromUiJson(uiJson: string): UiComponentEntry[] {
-  if (!uiJson) return [];
+  if (!uiJson || typeof uiJson !== 'string') return [];
   try {
     const parsed = JSON.parse(uiJson) as Record<
       string,
@@ -30,9 +30,11 @@ export function extractCompIdsFromUiJson(uiJson: string): UiComponentEntry[] {
         typeof node.type === 'string'
           ? node.type
           : node.type?.resolvedName || node.displayName || 'Component';
-      const label = String(
-        node.props?.label || node.props?.title || node.props?.text || compId
-      ).slice(0, 24);
+      const rawLabel =
+        [node.props?.label, node.props?.title, node.props?.text]
+          .map((v) => (typeof v === 'string' ? v.trim() : ''))
+          .find((v) => v.length > 0) || compId;
+      const label = rawLabel.slice(0, 24);
       list.push({ compId, type: typeName, label });
     }
     return list;
