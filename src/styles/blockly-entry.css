@@ -62,6 +62,51 @@
   text-overflow: ellipsis;
 }
 
+.codock-blockly-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.codock-blockly-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.codock-blockly-history-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #1E293B;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.codock-blockly-history-btn:hover:not(:disabled) {
+  background: #F1F5F9;
+  border-color: #94A3B8;
+}
+
+.codock-blockly-history-btn:focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: 1px;
+}
+
+.codock-blockly-history-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .codock-blockly-comp-list {
   display: flex;
   align-items: center;

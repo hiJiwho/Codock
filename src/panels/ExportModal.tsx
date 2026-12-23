@@ -32,6 +32,7 @@ import {
 } from '../../sdk/web-bdm-browser';
 import { buildFlutterStandalonePubspecYaml, sanitizeDartPackageName } from '../../sdk/flutter-pubspec';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
+import { getElectronRuntimeFallbackAction } from './exportResultHelpers';
 
 interface ExportModalProps {
   project: CodockProject;
@@ -683,7 +684,10 @@ jobs:
     }
   };
 
-  const runElectronExport = async () => {
+  const runElectronExport = async (override?: {
+    platforms?: ElectronPlatform[];
+    autoDownload?: boolean;
+  }) => {
     const check = canExportTarget(project.meta.projectKind, 'electron');
     if (!check.allowed) {
       const msg = check.reason ?? '현재 프로젝트 유형에서는 Electron 내보내기를 지원하지 않습니다.';
@@ -691,16 +695,18 @@ jobs:
       onNotify(msg);
       return;
     }
-    if (selectedPlatforms.length === 0) return;
-    lastActionRef.current = runElectronExport;
+    const targetPlatforms = override?.platforms?.length ? override.platforms : selectedPlatforms;
+    const useAutoDownload = override?.autoDownload ?? autoDownloadRuntime;
+    if (targetPlatforms.length === 0) return;
+    lastActionRef.current = () => runElectronExport(override);
     const signal = beginExportSignal();
     setBusy(true);
     try {
       if (window.codockElectron) {
         const resList = await window.codockElectron.export.electronApp(
           project,
-          selectedPlatforms,
-          autoDownloadRuntime
+          targetPlatforms,
+          useAutoDownload
         );
         if (!isMountedRef.current || signal.aborted) return;
         setResults(resList);
@@ -957,7 +963,7 @@ jobs:
               disabled={busy || selectedPlatforms.length === 0 || !electronCheck.allowed}
               title={electronCheck.reason || 'Electron 멀티 OS 빌드'}
               aria-label="Electron 멀티 OS 빌드"
-              onClick={runElectronExport}
+              onClick={() => void runElectronExport()}
             >
               <Download size={13} /> 멀티 OS 빌드
             </button>
@@ -1114,47 +1120,76 @@ jobs:
 
         {results.length > 0 && (
           <div className="mono-box" role="status" aria-live="polite" aria-atomic="true" style={{ maxHeight: 170, overflowY: 'auto' }}>
-            {results.map((r, i) => (
-              <div key={i} style={{ marginBottom: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ color: r.ok ? '#047857' : '#DC2626', fontWeight: 700 }}>
-                    {r.ok ? '✓' : '✕'} {r.message}
-                  </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {!r.ok && lastActionRef.current && (
-                      <button
-                        type="button"
-                        data-testid="codock-export-retry-btn"
-                        className="btn btn-sm"
-                        disabled={busy}
-                        onClick={() => void lastActionRef.current?.()}
-                        title="실패한 내보내기 다시 시도"
-                        aria-label="실패한 내보내기 다시 시도"
-                      >
-                        다시 시도
-                      </button>
-                    )}
-                    {r.outputPath && window.codockElectron && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => void window.codockElectron?.workspace.openPath(r.outputPath!)}
-                        title="출력 폴더 열기"
-                        aria-label="출력 폴더 열기"
-                      >
-                        <FolderOpen size={12} /> 폴더 열기
-                      </button>
-                    )}
+            {results.map((r, i) => {
+              const fallbackAction = getElectronRuntimeFallbackAction(r);
+              return (
+                <div key={i} style={{ marginBottom: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ color: r.ok ? '#047857' : '#DC2626', fontWeight: 700 }}>
+                      {r.ok ? '✓' : '✕'} {r.message}
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {fallbackAction.showFallback && (
+                        <button
+                          type="button"
+                          data-testid="codock-electron-bundle-fallback-btn"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={() =>
+                            void runElectronExport({
+                              platforms: fallbackAction.platform ? [fallbackAction.platform] : selectedPlatforms,
+                              autoDownload: false,
+                            })
+                          }
+                          title="런타임 없이 경량 번들 ZIP으로 대체 내보내기"
+                          aria-label="번들 ZIP으로 대체 내보내기"
+                        >
+                          번들 ZIP으로 대체 내보내기
+                        </button>
+                      )}
+                      {!r.ok && lastActionRef.current && (
+                        <button
+                          type="button"
+                          data-testid="codock-export-retry-btn"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={() => void lastActionRef.current?.()}
+                          title="실패한 내보내기 다시 시도"
+                          aria-label="실패한 내보내기 다시 시도"
+                        >
+                          다시 시도
+                        </button>
+                      )}
+                      {r.outputPath && window.codockElectron && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => void window.codockElectron?.workspace.openPath(r.outputPath!)}
+                          title="출력 폴더 열기"
+                          aria-label="출력 폴더 열기"
+                        >
+                          <FolderOpen size={12} /> 폴더 열기
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {fallbackAction.showFallback && fallbackAction.guidance && (
+                    <div
+                      data-testid="codock-electron-runtime-fallback-notice"
+                      style={{ color: '#92400E', marginTop: 4, fontSize: 11.5, lineHeight: 1.45 }}
+                    >
+                      {fallbackAction.guidance}
+                    </div>
+                  )}
+                  {r.outputPath && <div style={{ color: '#475569' }}>경로: {r.outputPath}</div>}
+                  {r.warnings?.map((w, j) => (
+                    <div key={j} style={{ color: '#B45309' }}>
+                      ⚠ {w}
+                    </div>
+                  ))}
                 </div>
-                {r.outputPath && <div style={{ color: '#475569' }}>경로: {r.outputPath}</div>}
-                {r.warnings?.map((w, j) => (
-                  <div key={j} style={{ color: '#B45309' }}>
-                    ⚠ {w}
-                  </div>
-                ))}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

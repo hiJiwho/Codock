@@ -135,7 +135,7 @@ const INITIAL_PROJECT: CodockProject = {
     version: '0.3.0.0',
     author: 'hiJiwho',
     description: 'Craft.js + TS/Blockly로 만든 Codock 프로젝트',
-    category: 'classroom',
+    category: 'education',
     runtimeEngine: 'web',
     distributionMode: 'standalone-app',
     packagingMode: 'app',
@@ -2452,7 +2452,7 @@ export const App: React.FC = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>내보내기 모달 열기</span><kbd className="ide-kbd">⌘E</kbd></div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>AI 도크 토글</span><kbd className="ide-kbd">⌘B</kbd></div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>프리뷰 재시작 / 정지</span><kbd className="ide-kbd">F5 / Shift+F5</kbd></div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>실행 취소 / 다시 실행</span><kbd className="ide-kbd">⌘Z / ⌘⇧Z</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>실행 취소 / 다시 실행</span><kbd className="ide-kbd">⌘Z / ⌘⇧Z · Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y</kbd></div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>단축키 도움말 열기</span><kbd className="ide-kbd">?</kbd></div>
               </div>
             </div>
