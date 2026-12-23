@@ -17,6 +17,7 @@
     "src/logic/blocklyAutoConnect.ts",
     "src/logic/tsDivergenceGuard.ts",
     "src/panels/previewState.ts",
-    "src/panels/exportResultHelpers.ts"
+    "src/panels/exportResultHelpers.ts",
+    "src/utils/autosaveHelper.ts"
   ]
 }

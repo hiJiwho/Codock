@@ -47,6 +47,7 @@ import {
   clearLocalDraftStorage,
 } from '../sdk/project-resilience';
 import { useModalA11y } from './utils/useModalA11y';
+import { writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
 import {
   HomeScreen,
   type CreateProjectOptions,
@@ -214,6 +215,7 @@ export const App: React.FC = () => {
   }, [projectSessionId]);
   const lastDriveModifiedTimeRef = useRef<string | undefined>(undefined);
   const lastWrittenDraftHashRef = useRef<string | null>(null);
+  const autosaveBackupTrackerRef = useRef<AutosaveBackupTracker>({ lastBackupAt: 0 });
   const latestProjectRef = useRef<CodockProject>(project);
   latestProjectRef.current = project;
   const tsDivergedFromBlocks = isTsCodeDiverged(
@@ -470,9 +472,13 @@ export const App: React.FC = () => {
     if (tabConflictRaw) return;
     setAutoSaveStatus('saving');
     const timer = window.setTimeout(() => {
-      const writeRes = safeWriteLocalDraft(window.localStorage, project);
+      const writeRes = writeLocalDraftThrottled(
+        window.localStorage,
+        project,
+        autosaveBackupTrackerRef.current
+      );
       if (writeRes.ok) {
-        lastWrittenDraftHashRef.current = computeProjectHash(project);
+        lastWrittenDraftHashRef.current = writeRes.hash ?? computeProjectHash(project);
         const savedMs = writeRes.savedAt ? Date.parse(writeRes.savedAt) : Date.now();
         setHasLocalDraft(true);
         setLastAutoSavedAt(Number.isFinite(savedMs) ? savedMs : Date.now());
@@ -491,12 +497,17 @@ export const App: React.FC = () => {
     if (window.codockElectron?.workspace || screen !== 'studio') return;
     const flushNow = () => {
       if (!draftHydratedRef.current || tabConflictRaw) return;
-      const res = safeWriteLocalDraft(window.localStorage, latestProjectRef.current);
+      const res = writeLocalDraftThrottled(
+        window.localStorage,
+        latestProjectRef.current,
+        autosaveBackupTrackerRef.current,
+        { forceBackup: true }
+      );
       if (!res.ok) {
         setAutoSaveStatus('error');
         setAutoSaveError(res.message || '자동 저장에 실패했습니다.');
       } else {
-        lastWrittenDraftHashRef.current = computeProjectHash(latestProjectRef.current);
+        lastWrittenDraftHashRef.current = res.hash ?? computeProjectHash(latestProjectRef.current);
       }
     };
     const onVis = () => {
