@@ -13,7 +13,7 @@ import { normalizeLineEndings } from '../logic/tsDivergenceGuard';
 import type { CodeLanguage, ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
 
-const MONACO_LOAD_TIMEOUT_MS = 5000;
+export const MONACO_LOAD_TIMEOUT_MS = 18000;
 const CODOCK_SDK_DTS_URI = 'ts:filename/codock-sdk.d.ts';
 
 let codockExtraLibRegistered = false;
@@ -47,7 +47,7 @@ function isValidUiJsonObject(raw: string): boolean {
   }
 }
 
-export const CodeEditor: React.FC<CodeEditorProps> = ({
+export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   isActive = true,
   projectId,
   projectSessionId = 0,
@@ -121,7 +121,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   }, [isFlutter, lang]);
 
-  // Auto-switch to Lightweight Mode if Monaco fails to mount within 5 seconds (or fails to load)
+  // Auto-switch to Lightweight Mode if Monaco fails to mount within 18 seconds (or fails to load)
   useEffect(() => {
     if (useFallback || monacoMounted) return;
     let cancelled = false;
@@ -561,4 +561,4 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       </div>
     </div>
   );
-};
+});

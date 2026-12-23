@@ -31,7 +31,7 @@ test('CDX-9 Defect 2: split-view initial entry does not mount iframe before srcD
   const mounted = getIframeMountProps(afterReady);
   assert.equal(mounted.shouldMount, true);
   assert.equal(mounted.srcDoc, '<html><body>meal-ok</body></html>');
-  assert.equal(mounted.key, 'meal-ok:1:0');
+  assert.equal(mounted.key, 'meal-ok:0');
 });
 
 test('CDX-9 Defect 1: scenario switch unmounts stale doc immediately and commits new doc atomically with fresh key', () => {
@@ -43,7 +43,7 @@ test('CDX-9 Defect 1: scenario switch unmounts stale doc immediately and commits
   );
   const firstMount = getIframeMountProps(state);
   assert.equal(firstMount.shouldMount, true);
-  assert.equal(firstMount.key, 'meal-ok:1:0');
+  assert.equal(firstMount.key, 'meal-ok:0');
 
   // Switch scenario: must NOT mount iframe with stale meal-ok HTML
   state = requestScenarioSwitch(state, 'meal-empty');
@@ -61,7 +61,7 @@ test('CDX-9 Defect 1: scenario switch unmounts stale doc immediately and commits
   const secondMount = getIframeMountProps(state);
   assert.equal(secondMount.shouldMount, true);
   assert.equal(secondMount.srcDoc, '<html>meal-empty</html>');
-  assert.equal(secondMount.key, 'meal-empty:2:0');
+  assert.equal(secondMount.key, 'meal-empty:0');
   assert.notEqual(secondMount.key, firstMount.key);
 });
 
@@ -94,7 +94,7 @@ test('CDX-9 race guard: ignores out-of-order stale async compile results across 
     3
   );
   assert.equal(getIframeMountProps(state).srcDoc, '<html>fresh-error</html>');
-  assert.equal(getIframeMountProps(state).key, 'meal-error:3:0');
+  assert.equal(getIframeMountProps(state).key, 'meal-error:0');
 });
 
 test('CDX-9 lifecycle: stop cancels in-flight compile and restart bumps key cleanly', () => {
@@ -119,7 +119,7 @@ test('CDX-9 lifecycle: stop cancels in-flight compile and restart bumps key clea
   );
   const mounted = getIframeMountProps(state);
   assert.equal(mounted.shouldMount, true);
-  assert.equal(mounted.key, 'meal-ok:2:1');
+  assert.equal(mounted.key, 'meal-ok:1');
 });
 
 test('PreviewPane.tsx wires atomic previewState, mount guard, and fail-closed message source check', () => {

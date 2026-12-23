@@ -247,14 +247,31 @@ export async function buildBrowserWebBdmPackage(
   zip.file('app.js', js);
 
   if (hasCustomWidget && project.widgetUiJson) {
-    const widgetBundle = await buildWebBundleFilesAsync({
-      id: `${manifest.id}-widget`,
-      name: `${manifest.name} Widget`,
-      projectKind: 'bodock-web',
-      uiJson: project.widgetUiJson,
-      tsCode: project.tsCode,
-      assets: project.assets,
-    });
+    if (options?.signal?.aborted) {
+      return {
+        ok: false,
+        canceled: true,
+        errorCode: 'EXPORT_ABORTED',
+        message: '내보내기가 취소되었습니다.',
+      };
+    }
+    let widgetBundle: Awaited<ReturnType<typeof buildWebBundleFilesAsync>>;
+    try {
+      widgetBundle = await buildWebBundleFilesAsync({
+        id: `${manifest.id}-widget`,
+        name: `${manifest.name} Widget`,
+        projectKind: 'bodock-web',
+        uiJson: project.widgetUiJson,
+        tsCode: project.tsCode,
+        assets: project.assets,
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        errorCode: 'BUILD_BUNDLE_FAILED',
+        message: `위젯 웹 번들 빌드 실패: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
     if (options?.signal?.aborted) {
       return {
         ok: false,

@@ -25,7 +25,8 @@ describe('PreviewRuntimeState resets paused flag when committing a freshly remou
     // User edits code -> new docVersion=2 compiles and remounts a fresh running iframe
     state = commitCompiledPreview(state, { scenario: 'meal-ok', docVersion: 2, html: '<h1>v2</h1>' }, 2);
     const mount2 = getIframeMountProps(state);
-    assert.notEqual(mount2.key, mount1.key, 'new docVersion remounts iframe');
+    assert.equal(mount2.key, mount1.key, 'editing same scenario keeps iframe key stable without remount');
+    assert.equal(mount2.srcDoc, '<h1>v2</h1>', 'new docVersion updates srcDoc');
     assert.equal(
       state.paused,
       false,

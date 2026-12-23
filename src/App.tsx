@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Blocks,
@@ -26,16 +26,16 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { CraftCanvas } from './builder/CraftCanvas';
+const CraftCanvas = lazy(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas })));
 import { STARTER_UI_JSON } from './builder/components';
-import { BlocklyWorkspace } from './logic/BlocklyWorkspace';
+const BlocklyWorkspace = lazy(() => import('./logic/BlocklyWorkspace').then((m) => ({ default: m.BlocklyWorkspace })));
 import {
   createTsDivergenceGuard,
   isTsCodeDiverged,
   normalizeLineEndings,
 } from './logic/tsDivergenceGuard';
-import { CodeEditor } from './editor/CodeEditor';
-import { ExportModal } from './panels/ExportModal';
+const CodeEditor = lazy(() => import('./editor/CodeEditor').then((m) => ({ default: m.CodeEditor })));
+const ExportModal = lazy(() => import('./panels/ExportModal').then((m) => ({ default: m.ExportModal })));
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
 import {
@@ -47,6 +47,7 @@ import {
   clearLocalDraftStorage,
 } from '../sdk/project-resilience';
 import { useModalA11y } from './utils/useModalA11y';
+import { writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
 import {
   HomeScreen,
   type CreateProjectOptions,
@@ -218,6 +219,7 @@ export const App: React.FC = () => {
   }, [projectSessionId]);
   const lastDriveModifiedTimeRef = useRef<string | undefined>(undefined);
   const lastWrittenDraftHashRef = useRef<string | null>(null);
+  const autosaveBackupTrackerRef = useRef<AutosaveBackupTracker>({ lastBackupAt: 0 });
   const latestProjectRef = useRef<CodockProject>(project);
   latestProjectRef.current = project;
   const tsDivergedFromBlocks = isTsCodeDiverged(
@@ -474,9 +476,13 @@ export const App: React.FC = () => {
     if (tabConflictRaw) return;
     setAutoSaveStatus('saving');
     const timer = window.setTimeout(() => {
-      const writeRes = safeWriteLocalDraft(window.localStorage, project);
+      const writeRes = writeLocalDraftThrottled(
+        window.localStorage,
+        project,
+        autosaveBackupTrackerRef.current
+      );
       if (writeRes.ok) {
-        lastWrittenDraftHashRef.current = computeProjectHash(project);
+        lastWrittenDraftHashRef.current = writeRes.hash ?? computeProjectHash(project);
         const savedMs = writeRes.savedAt ? Date.parse(writeRes.savedAt) : Date.now();
         setHasLocalDraft(true);
         setLastAutoSavedAt(Number.isFinite(savedMs) ? savedMs : Date.now());
@@ -495,12 +501,17 @@ export const App: React.FC = () => {
     if (window.codockElectron?.workspace || screen !== 'studio') return;
     const flushNow = () => {
       if (!draftHydratedRef.current || tabConflictRaw) return;
-      const res = safeWriteLocalDraft(window.localStorage, latestProjectRef.current);
+      const res = writeLocalDraftThrottled(
+        window.localStorage,
+        latestProjectRef.current,
+        autosaveBackupTrackerRef.current,
+        { forceBackup: true }
+      );
       if (!res.ok) {
         setAutoSaveStatus('error');
         setAutoSaveError(res.message || '자동 저장에 실패했습니다.');
       } else {
-        lastWrittenDraftHashRef.current = computeProjectHash(latestProjectRef.current);
+        lastWrittenDraftHashRef.current = res.hash ?? computeProjectHash(latestProjectRef.current);
       }
     };
     const onVis = () => {
@@ -939,12 +950,78 @@ export const App: React.FC = () => {
     [project.uiJson]
   );
 
+  const [hasMountedBlocks, setHasMountedBlocks] = useState(false);
+  useEffect(() => {
+    if (mode === 'blocks' && !hasMountedBlocks) {
+      setHasMountedBlocks(true);
+    }
+  }, [mode, hasMountedBlocks]);
+
+  const handleChangeAssets = useCallback((assets: CodockProject['assets']) => {
+    setProject((p) => ({ ...p, assets }));
+  }, []);
+  const handleChangeUiJson = useCallback((uiJson: string) => {
+    setProject((p) => ({ ...p, uiJson }));
+  }, []);
+  const handleChangeWidgetUiJson = useCallback((widgetUiJson: string) => {
+    setProject((p) => ({ ...p, widgetUiJson }));
+  }, []);
+  const handleLeftTabRequestHandled = useCallback(() => {
+    setRequestedCraftLeftTab(null);
+  }, []);
+  const handleChangeDart = useCallback((dartCode: string) => {
+    setProject((p) => ({ ...p, dartCode }));
+  }, []);
+  const handleChangeHtml = useCallback((customHtml: string) => {
+    setProject((p) => ({ ...p, customHtml }));
+  }, []);
+  const handleChangeCss = useCallback((customCss: string) => {
+    setProject((p) => ({ ...p, customCss }));
+  }, []);
+  const handleChangeTs = useCallback((tsCode: string) => {
+    if (
+      normalizeLineEndings(tsCode) ===
+      normalizeLineEndings(latestProjectRef.current.tsCode)
+    ) {
+      return;
+    }
+    tsDivergenceGuardRef.current.reset();
+    latestProjectRef.current = { ...latestProjectRef.current, tsCode };
+    setProject((p) => ({ ...p, tsCode }));
+  }, []);
+  const handleSyncFromBlocks = useCallback((blocksXml: string, tsCode: string) => {
+    const currentTs = latestProjectRef.current.tsCode;
+    const isDiverged = isTsCodeDiverged(currentTs, lastBlockGeneratedTsRef.current);
+    if (isDiverged && isTsCodeDiverged(currentTs, tsCode)) {
+      const confirmed = tsDivergenceGuardRef.current.confirmOverwrite(true, () =>
+        window.confirm(
+          'TS 코드 탭에 직접 수정하거나 템플릿에서 불러온 코드가 있습니다.\n블록 기준으로 TS 코드를 덮어쓰시겠습니까?\n(취소를 누르면 블록만 저장되고 기존 TS 코드는 유지됩니다.)'
+        )
+      );
+      if (!confirmed) {
+        latestProjectRef.current = { ...latestProjectRef.current, blocksXml };
+        setProject((p) => ({ ...p, blocksXml }));
+        return;
+      }
+    }
+    lastBlockGeneratedTsRef.current = tsCode;
+    latestProjectRef.current = { ...latestProjectRef.current, blocksXml, tsCode };
+    setProject((p) => ({ ...p, blocksXml, tsCode }));
+  }, []);
+
   // Ctrl+S / Cmd+S keyboard shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (screen === 'studio') void handleSave();
+        if (screen === 'studio') {
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+          queueMicrotask(() => {
+            void handleSave();
+          });
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1912,6 +1989,7 @@ export const App: React.FC = () => {
 
         <main className="studio-main">
           <div className="workspace-pane">
+            <Suspense fallback={<div style={{ padding: 24, color: "#64748B", fontSize: 13 }}>작업 공간을 불러오는 중...</div>}>
             {mode === 'visual' && (
               <CraftCanvas
                 key={projectSessionId}
@@ -1919,12 +1997,12 @@ export const App: React.FC = () => {
                 widgetUiJson={project.widgetUiJson}
                 projectKind={project.meta.projectKind || 'electron-app'}
                 assets={project.assets || []}
-                onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
+                onChangeAssets={handleChangeAssets}
                 onNotify={notify}
                 requestedLeftTab={requestedCraftLeftTab}
-                onLeftTabRequestHandled={() => setRequestedCraftLeftTab(null)}
-                onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
-                onChangeWidgetUiJson={(widgetUiJson) => setProject((p) => ({ ...p, widgetUiJson }))}
+                onLeftTabRequestHandled={handleLeftTabRequestHandled}
+                onChangeUiJson={handleChangeUiJson}
+                onChangeWidgetUiJson={handleChangeWidgetUiJson}
                 onJumpToCode={handleJumpToCode}
               />
             )}
@@ -1941,32 +2019,16 @@ export const App: React.FC = () => {
               }}
               aria-hidden={mode !== 'blocks'}
             >
-              <BlocklyWorkspace
-                key={projectSessionId}
-                projectKind={project.meta.projectKind || 'electron-app'}
-                blocksXml={project.blocksXml}
-                compIds={compIds}
-                tsDivergedFromBlocks={tsDivergedFromBlocks}
-                onSyncFromBlocks={(blocksXml, tsCode) => {
-                  const currentTs = latestProjectRef.current.tsCode;
-                  const isDiverged = isTsCodeDiverged(currentTs, lastBlockGeneratedTsRef.current);
-                  if (isDiverged && isTsCodeDiverged(currentTs, tsCode)) {
-                    const confirmed = tsDivergenceGuardRef.current.confirmOverwrite(true, () =>
-                      window.confirm(
-                        'TS 코드 탭에 직접 수정하거나 템플릿에서 불러온 코드가 있습니다.\n블록 기준으로 TS 코드를 덮어쓰시겠습니까?\n(취소를 누르면 블록만 저장되고 기존 TS 코드는 유지됩니다.)'
-                      )
-                    );
-                    if (!confirmed) {
-                      latestProjectRef.current = { ...latestProjectRef.current, blocksXml };
-                      setProject((p) => ({ ...p, blocksXml }));
-                      return;
-                    }
-                  }
-                  lastBlockGeneratedTsRef.current = tsCode;
-                  latestProjectRef.current = { ...latestProjectRef.current, blocksXml, tsCode };
-                  setProject((p) => ({ ...p, blocksXml, tsCode }));
-                }}
-              />
+              {hasMountedBlocks && (
+                <BlocklyWorkspace
+                  key={projectSessionId}
+                  projectKind={project.meta.projectKind || 'electron-app'}
+                  blocksXml={project.blocksXml}
+                  compIds={compIds}
+                  tsDivergedFromBlocks={tsDivergedFromBlocks}
+                  onSyncFromBlocks={handleSyncFromBlocks}
+                />
+              )}
             </div>
 
             {hasMountedCode && (
@@ -1994,21 +2056,11 @@ export const App: React.FC = () => {
                   customHtml={project.customHtml}
                   customCss={project.customCss}
                   compIds={compIds}
-                  onChangeTs={(tsCode) => {
-                    if (
-                      normalizeLineEndings(tsCode) ===
-                      normalizeLineEndings(latestProjectRef.current.tsCode)
-                    ) {
-                      return;
-                    }
-                    tsDivergenceGuardRef.current.reset();
-                    latestProjectRef.current = { ...latestProjectRef.current, tsCode };
-                    setProject((p) => ({ ...p, tsCode }));
-                  }}
-                  onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
-                  onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
-                  onChangeHtml={(customHtml) => setProject((p) => ({ ...p, customHtml }))}
-                  onChangeCss={(customCss) => setProject((p) => ({ ...p, customCss }))}
+                  onChangeTs={handleChangeTs}
+                  onChangeDart={handleChangeDart}
+                  onChangeUiJson={handleChangeUiJson}
+                  onChangeHtml={handleChangeHtml}
+                  onChangeCss={handleChangeCss}
                 />
               </div>
             )}
@@ -2023,10 +2075,10 @@ export const App: React.FC = () => {
                     widgetUiJson={project.widgetUiJson}
                     projectKind={project.meta.projectKind || 'electron-app'}
                     assets={project.assets || []}
-                    onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
+                    onChangeAssets={handleChangeAssets}
                     onNotify={notify}
-                    onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
-                    onChangeWidgetUiJson={(widgetUiJson) => setProject((p) => ({ ...p, widgetUiJson }))}
+                    onChangeUiJson={handleChangeUiJson}
+                    onChangeWidgetUiJson={handleChangeWidgetUiJson}
                     onJumpToCode={handleJumpToCode}
                   />
                 </div>
@@ -2042,21 +2094,11 @@ export const App: React.FC = () => {
                     customHtml={project.customHtml}
                     customCss={project.customCss}
                     compIds={compIds}
-                    onChangeTs={(tsCode) => {
-                      if (
-                        normalizeLineEndings(tsCode) ===
-                        normalizeLineEndings(latestProjectRef.current.tsCode)
-                      ) {
-                        return;
-                      }
-                      tsDivergenceGuardRef.current.reset();
-                      latestProjectRef.current = { ...latestProjectRef.current, tsCode };
-                      setProject((p) => ({ ...p, tsCode }));
-                    }}
-                    onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
-                    onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
-                    onChangeHtml={(customHtml) => setProject((p) => ({ ...p, customHtml }))}
-                    onChangeCss={(customCss) => setProject((p) => ({ ...p, customCss }))}
+                    onChangeTs={handleChangeTs}
+                    onChangeDart={handleChangeDart}
+                    onChangeUiJson={handleChangeUiJson}
+                    onChangeHtml={handleChangeHtml}
+                    onChangeCss={handleChangeCss}
                   />
                 </div>
                 <div className="split-pane split-pane--preview" style={{ borderRight: 'none' }}>
@@ -2070,6 +2112,7 @@ export const App: React.FC = () => {
                 </div>
               </div>
             )}
+            </Suspense>
           </div>
         </main>
 
@@ -2157,13 +2200,15 @@ export const App: React.FC = () => {
       )}
 
       {showExport && (
-        <ExportModal
-          project={project}
-          onClose={() => setShowExport(false)}
-          onNotify={notify}
-          isSignedIn={Boolean(googleAuth)}
-          onRequireLogin={() => void handleGoogleLogin()}
-        />
+        <Suspense fallback={null}>
+          <ExportModal
+            project={project}
+            onClose={() => setShowExport(false)}
+            onNotify={notify}
+            isSignedIn={Boolean(googleAuth)}
+            onRequireLogin={() => void handleGoogleLogin()}
+          />
+        </Suspense>
       )}
 
       {showPalette && (

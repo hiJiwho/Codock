@@ -223,7 +223,7 @@ describe('PR #49: TS divergence single-confirm / burst-debounce guard', () => {
       APP_SRC.includes('tsDivergenceGuardRef = useRef(createTsDivergenceGuard())'),
       'App.tsx must hold a tsDivergenceGuardRef'
     );
-    const syncIdx = APP_SRC.indexOf('onSyncFromBlocks={(blocksXml, tsCode) => {');
+    const syncIdx = APP_SRC.indexOf('const handleSyncFromBlocks = useCallback((blocksXml: string, tsCode: string) => {');
     assert.ok(syncIdx > -1);
     const syncSlice = APP_SRC.slice(syncIdx, syncIdx + 900);
     assert.ok(
@@ -317,10 +317,9 @@ describe('PR #50: no repeat confirm after visiting 3. TS 코드 tab without edit
     const guardMatches = APP_SRC.match(
       /normalizeLineEndings\(tsCode\)\s*===\s*normalizeLineEndings\(latestProjectRef\.current\.tsCode\)/g
     );
-    assert.equal(
-      guardMatches?.length,
-      2,
-      'App.tsx must guard both code and split onChangeTs handlers against no-op/EOL-only updates'
+    assert.ok(
+      (guardMatches?.length ?? 0) >= 1 && (APP_SRC.match(/onChangeTs=\{handleChangeTs\}/g) || []).length === 2,
+      'App.tsx must wire EOL-guarded handleChangeTs to both code and split CodeEditor instances'
     );
     assert.ok(
       CODE_EDITOR_SRC.includes(
@@ -436,7 +435,7 @@ describe('PR #54: no false confirm on consecutive onSyncFromBlocks calls before 
   });
 
   it('synchronously updates latestProjectRef.current in App.tsx onSyncFromBlocks and onChangeTs', () => {
-    const syncStart = APP_SRC.indexOf('onSyncFromBlocks={(blocksXml, tsCode) => {');
+    const syncStart = APP_SRC.indexOf('const handleSyncFromBlocks = useCallback((blocksXml: string, tsCode: string) => {');
     assert.ok(syncStart > 0);
     const syncSlice = APP_SRC.slice(syncStart, syncStart + 1200);
     assert.ok(
@@ -447,10 +446,9 @@ describe('PR #54: no false confirm on consecutive onSyncFromBlocks calls before 
     const manualRefUpdates = APP_SRC.match(
       /latestProjectRef\.current\s*=\s*\{\s*\.\.\.latestProjectRef\.current,\s*tsCode\s*\};/g
     );
-    assert.equal(
-      manualRefUpdates?.length,
-      2,
-      'both code and split onChangeTs handlers must synchronously update latestProjectRef.current.tsCode'
+    assert.ok(
+      (manualRefUpdates?.length ?? 0) >= 1 && (APP_SRC.match(/onChangeTs=\{handleChangeTs\}/g) || []).length === 2,
+      'shared handleChangeTs wired to both code and split editors must synchronously update latestProjectRef.current.tsCode'
     );
   });
 
@@ -490,7 +488,7 @@ describe('PR #54: no false confirm on consecutive onSyncFromBlocks calls before 
       'handleJumpToCode must reset tsDivergenceGuardRef and synchronously update latestProjectRef.current'
     );
 
-    const syncStart = APP_SRC.indexOf('onSyncFromBlocks={(blocksXml, tsCode) => {');
+    const syncStart = APP_SRC.indexOf('const handleSyncFromBlocks = useCallback((blocksXml: string, tsCode: string) => {');
     assert.ok(syncStart > 0);
     const syncSlice = APP_SRC.slice(syncStart, syncStart + 500);
     assert.ok(
