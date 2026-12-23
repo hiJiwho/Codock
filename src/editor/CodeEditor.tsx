@@ -194,9 +194,16 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     if (lang === 'typescript') {
       if (normalizeLineEndings(next) === normalizeLineEndings(tsCode)) return;
       onChangeTs(next);
-    } else if (lang === 'dart') onChangeDart(next);
-    else if (lang === 'html') onChangeHtml?.(next);
-    else if (lang === 'css') onChangeCss?.(next);
+    } else if (lang === 'dart') {
+      if (normalizeLineEndings(next) === normalizeLineEndings(value)) return;
+      onChangeDart(next);
+    } else if (lang === 'html') {
+      if (normalizeLineEndings(next) === normalizeLineEndings(value)) return;
+      onChangeHtml?.(next);
+    } else if (lang === 'css') {
+      if (normalizeLineEndings(next) === normalizeLineEndings(value)) return;
+      onChangeCss?.(next);
+    }
     else {
       setUiJsonDraft(next);
       if (isValidUiJsonObject(next)) {
