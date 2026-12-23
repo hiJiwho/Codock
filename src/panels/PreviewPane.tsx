@@ -185,6 +185,19 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
     }
   }, [stopSignal, handleStop]);
 
+  // Reset stale logs and stopped/paused runtime state when switching projects
+  const prevProjectIdRef = useRef(project.meta.id);
+  useEffect(() => {
+    if (project.meta.id !== prevProjectIdRef.current) {
+      prevProjectIdRef.current = project.meta.id;
+      stoppedRef.current = false;
+      activeBuildVersionRef.current += 1;
+      setLogs([]);
+      setLogFilter('all');
+      setPreviewState((prev) => createInitialPreviewState(prev.requestedScenario));
+    }
+  }, [project.meta.id]);
+
   const lastImmediateBuildKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -414,11 +427,16 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
       <div className="preview-stage">
         {stopped ? (
           <div className="preview-stopped-state" data-testid="codock-preview-stopped">
-            <Square size={22} />
+            <Square size={22} aria-hidden="true" />
             <strong>프리뷰가 정지되었습니다</strong>
             <span>다시 시작 버튼 또는 F5를 눌러 모의 SDK 런타임을 실행하세요.</span>
-            <button type="button" className="btn btn-primary btn-sm" onClick={handleRestart}>
-              <Play size={12} /> 다시 시작 (F5)
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleRestart}
+              aria-label="프리뷰 다시 시작 (F5)"
+            >
+              <Play size={12} aria-hidden="true" /> 다시 시작 (F5)
             </button>
           </div>
         ) : (
@@ -440,10 +458,15 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
             )}
             {paused && shouldMount && (
               <div className="preview-paused-overlay" data-testid="codock-preview-paused">
-                <Pause size={18} />
+                <Pause size={18} aria-hidden="true" />
                 <span>일시정지됨</span>
-                <button type="button" className="btn btn-sm btn-primary" onClick={handleTogglePause}>
-                  <Play size={12} /> 재개
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={handleTogglePause}
+                  aria-label="프리뷰 재개"
+                >
+                  <Play size={12} aria-hidden="true" /> 재개
                 </button>
               </div>
             )}
