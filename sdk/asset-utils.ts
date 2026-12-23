@@ -115,6 +115,13 @@ export function validateAssetFile(opts: {
     };
   }
 
+  if (!Number.isFinite(opts.sizeBytes) || opts.sizeBytes < 0) {
+    return {
+      ok: false,
+      error: `올바르지 않은 파일 크기입니다: ${opts.name || '알 수 없는 파일'}.`,
+    };
+  }
+
   if (opts.sizeBytes > ASSET_MAX_FILE_BYTES) {
     return {
       ok: false,
@@ -122,7 +129,10 @@ export function validateAssetFile(opts: {
     };
   }
 
-  const existingTotal = (opts.existingAssets ?? []).reduce((sum, a) => sum + (a.sizeBytes || 0), 0);
+  const existingTotal = (opts.existingAssets ?? []).reduce((sum, a) => {
+    const reported = Number.isFinite(Number(a.sizeBytes)) ? Math.max(0, Number(a.sizeBytes)) : 0;
+    return sum + Math.max(reported, estimateDataUriBytes(a.dataUri || ''));
+  }, 0);
   const nextTotal = existingTotal + Math.max(0, opts.sizeBytes);
   const warning =
     nextTotal > ASSET_RECOMMENDED_TOTAL_BYTES
@@ -145,8 +155,10 @@ export function estimateDataUriBytes(dataUri: string): number {
 }
 
 export function getAssetUsageSummary(assets: CodockAsset[] = []): AssetUsageSummary {
-  const actualBytes = (a: CodockAsset) =>
-    Math.max(Number(a.sizeBytes) || 0, estimateDataUriBytes(a.dataUri || ''));
+  const actualBytes = (a: CodockAsset) => {
+    const reported = Number.isFinite(Number(a.sizeBytes)) ? Math.max(0, Number(a.sizeBytes)) : 0;
+    return Math.max(reported, estimateDataUriBytes(a.dataUri || ''));
+  };
   const totalBytes = assets.reduce((sum, a) => sum + actualBytes(a), 0);
   const oversizedAssets = assets.filter((a) => actualBytes(a) > ASSET_MAX_FILE_BYTES);
   const exceedsRecommendedTotal = totalBytes > ASSET_RECOMMENDED_TOTAL_BYTES;
@@ -180,14 +192,24 @@ export function makeAssetRef(assetId: string): string {
 
 export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] = []): string {
   if (!src) return '';
-  if (src.startsWith('data:')) return src;
-  if (src.startsWith('asset:')) {
-    const id = src.slice('asset:'.length);
-    const hit = assets.find((a) => a.id === id);
+  const trimmed = src.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:')) return trimmed;
+  if (trimmed.startsWith('asset:')) {
+    const id = trimmed.slice('asset:'.length);
+    const hit = assets.find((a) => a.id === id || a.name === id);
     if (hit) return hit.dataUri;
   }
-  const normalized = src.replace(/^\.?\//, '').replace(/^assets\//, '');
-  const byName = assets.find((a) => a.id === normalized || a.name === normalized);
+  const normalized = trimmed.replace(/^\.?\//, '').replace(/^assets\//, '');
+  let decoded = normalized;
+  try {
+    decoded = decodeURIComponent(normalized);
+  } catch {
+    // ignore malformed percent-encoding
+  }
+  const byName = assets.find(
+    (a) => a.id === normalized || a.name === normalized || a.id === decoded || a.name === decoded
+  );
   return byName ? byName.dataUri : src;
 }
 
@@ -254,10 +276,13 @@ export function synthesizeWavDataUri(
   notes: Array<{ freq: number; durationSec: number; gain?: number }>,
   sampleRate = 16000
 ): string {
-  const totalSamples = notes.reduce(
-    (sum, n) => sum + Math.max(1, Math.floor(n.durationSec * sampleRate)),
-    0
-  );
+  const safeSampleRate =
+    Number.isFinite(sampleRate) && sampleRate >= 8000 ? Math.round(sampleRate) : 16000;
+  const noteSampleCount = (durationSec: number) => {
+    const safeDur = Number.isFinite(durationSec) && durationSec > 0 ? Math.min(30, durationSec) : 0.01;
+    return Math.max(1, Math.floor(safeDur * safeSampleRate));
+  };
+  const totalSamples = notes.reduce((sum, n) => sum + noteSampleCount(n.durationSec), 0);
   const dataSize = totalSamples * 2;
   const buf = new ArrayBuffer(44 + dataSize);
   const view = new DataView(buf);
@@ -275,8 +300,8 @@ export function synthesizeWavDataUri(
   view.setUint32(16, 16, true); // PCM chunk size
   view.setUint16(20, 1, true); // PCM format
   view.setUint16(22, 1, true); // mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); // byte rate
+  view.setUint32(24, safeSampleRate, true);
+  view.setUint32(28, safeSampleRate * 2, true); // byte rate
   view.setUint16(32, 2, true); // block align
   view.setUint16(34, 16, true); // bits per sample
   writeStr(36, 'data');
@@ -284,16 +309,18 @@ export function synthesizeWavDataUri(
 
   let sampleOffset = 0;
   for (const note of notes) {
-    const count = Math.max(1, Math.floor(note.durationSec * sampleRate));
-    const amp = Math.max(0, Math.min(0.85, note.gain ?? 0.35));
+    const count = noteSampleCount(note.durationSec);
+    const rawGain = Number.isFinite(note.gain) ? (note.gain as number) : 0.35;
+    const amp = Math.max(0, Math.min(0.85, rawGain));
+    const freq = Number.isFinite(note.freq) && note.freq >= 0 ? note.freq : 0;
     for (let i = 0; i < count; i++) {
-      const t = i / sampleRate;
+      const t = i / safeSampleRate;
       const progress = i / count;
       // Smooth attack / release envelope to avoid clicks
       const attack = Math.min(1, progress * 18);
       const release = Math.min(1, (1 - progress) * 8);
       const env = attack * release;
-      const value = Math.sin(2 * Math.PI * note.freq * t) * amp * env;
+      const value = Math.sin(2 * Math.PI * freq * t) * amp * env;
       view.setInt16(44 + sampleOffset * 2, Math.round(value * 32767), true);
       sampleOffset += 1;
     }
