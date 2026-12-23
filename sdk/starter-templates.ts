@@ -205,7 +205,7 @@ export function createMealNotifierProject(): StarterProjectInput {
       version: '0.3.0.0',
       author: 'hiJiwho',
       description: 'NEIS 급식 API와 홈 위젯을 사용하는 Bo-dock 웹 모듈',
-      category: 'classroom',
+      category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
       defaultSpanY: 2,
@@ -1340,7 +1340,7 @@ export const CLASSROOM_EXTRA_PRESETS: StarterPresetDefinition[] = [
     iconKey: 'users',
     meta: {
       description: '학생 명단을 균등 랜덤 모둠으로 편성하고 홈 위젯에 표시하는 Bo-dock 웹 모듈',
-      category: 'classroom',
+      category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
       defaultSpanY: 2,
@@ -1360,7 +1360,7 @@ export const CLASSROOM_EXTRA_PRESETS: StarterPresetDefinition[] = [
     iconKey: 'clipboard-check',
     meta: {
       description: '오늘의 수업 준비물을 점검하고 완료율을 홈 위젯에 표시하는 Bo-dock 웹 모듈',
-      category: 'classroom',
+      category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
       defaultSpanY: 2,
@@ -1380,7 +1380,7 @@ export const CLASSROOM_EXTRA_PRESETS: StarterPresetDefinition[] = [
     iconKey: 'zap',
     meta: {
       description: '교실 퀴즈용 A/B팀 선착순 벌저와 점수판을 제공하는 Bo-dock 웹 모듈',
-      category: 'classroom',
+      category: 'education',
       widgetEnabled: true,
       defaultSpanX: 3,
       defaultSpanY: 2,
@@ -1400,7 +1400,7 @@ export const CLASSROOM_EXTRA_PRESETS: StarterPresetDefinition[] = [
     iconKey: 'clock',
     meta: {
       description: 'BodockSDK v2.0.0 시간표·학교 프로필 API로 오늘 수업을 안내하는 Bo-dock 웹 모듈',
-      category: 'classroom',
+      category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
       defaultSpanY: 2,

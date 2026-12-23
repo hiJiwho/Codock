@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { useModalA11y } from '../utils/useModalA11y';
 import { X } from 'lucide-react';
 import { canConvertProjectKind, type ConversionProjectKind } from '../../sdk/conversion-rules';
+import { normalizeBdmCategory } from '../../sdk/bdm-manifest';
 import type { CodockProjectMeta } from '../types/project';
 
 interface ProjectSettingsModalProps {
@@ -175,16 +176,20 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
           <select
             id="settings-module-category"
             className="field-select"
-            value={meta.category}
+            value={normalizeBdmCategory(meta.category) || 'education'}
             onChange={(e) => patch('category', e.target.value)}
           >
-            <option value="classroom">수업 / 교실 (classroom)</option>
-            <option value="tools">도구 (tools)</option>
-            <option value="developer">개발자 (developer)</option>
-            <option value="utility">유틸리티 (utility)</option>
-            <option value="media">미디어 (media)</option>
+            <option value="education">교육 / 수업 (education)</option>
             <option value="productivity">생산성 (productivity)</option>
-            <option value="widget">위젯 (widget)</option>
+            <option value="utility">유틸리티 (utility)</option>
+            <option value="tool">도구 (tool)</option>
+            <option value="game">게임 (game)</option>
+            <option value="media">미디어 (media)</option>
+            <option value="communication">소통 (communication)</option>
+            <option value="reference">참고 자료 (reference)</option>
+            <option value="lifestyle">생활 (lifestyle)</option>
+            <option value="developer">개발자 (developer)</option>
+            <option value="other">기타 (other)</option>
           </select>
         </div>
 

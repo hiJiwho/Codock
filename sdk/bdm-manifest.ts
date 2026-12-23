@@ -402,7 +402,7 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
     );
   }
   if (manifest.category !== undefined && manifest.category.trim()) {
-    const normCat = manifest.category.trim().toLowerCase();
+    const normCat = normalizeBdmCategory(manifest.category).toLowerCase();
     if (!BODOCK_VALID_CATEGORIES.includes(normCat)) {
       warnings.push(
         `category("${manifest.category}")는 표준 스토어 카테고리(${BODOCK_VALID_CATEGORIES.join(', ')}) 외의 값입니다.`
@@ -573,6 +573,17 @@ export function getWebExportIncompatibilityReasons(
   return getWebExportCompatibility(tsCode, extraPermissions).reasons;
 }
 
+export const LEGACY_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
+  classroom: 'education',
+};
+
+export function normalizeBdmCategory(category?: string): string {
+  const trimmed = (category ?? '').trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  return LEGACY_CATEGORY_ALIASES[lower] ?? trimmed;
+}
+
 export const DEFAULT_BDM_MODES: readonly BodockMode[] = ['classroom', 'teacher', 'student'];
 export const DEFAULT_MIN_KERNEL_VERSION = '0.8.0.0';
 
@@ -688,7 +699,7 @@ export function buildBdmManifest(
     tier,
     format,
     kind,
-    category: (project.meta.category ?? '').trim(),
+    category: normalizeBdmCategory(project.meta.category),
     description: (project.meta.description ?? '').trim(),
     author,
     developer: { name: author },

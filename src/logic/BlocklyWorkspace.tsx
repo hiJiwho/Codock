@@ -46,6 +46,8 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
   const [isWorkspaceEmpty, setIsWorkspaceEmpty] = useState(true);
   const [copiedCompId, setCopiedCompId] = useState<string | null>(null);
   const [xmlRecoveryNotice, setXmlRecoveryNotice] = useState<string | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
 
   useEffect(() => {
     setCodockCompIdOptions(compIds);
@@ -89,6 +91,12 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
 
     let disposed = false;
     workspaceRef.current = ws;
+
+    const updateHistoryState = () => {
+      if (disposed || workspaceRef.current !== ws) return;
+      setCanUndo(ws.getUndoStack().length > 0);
+      setCanRedo(ws.getRedoStack().length > 0);
+    };
 
     const updateEmptyState = () => {
       if (disposed || workspaceRef.current !== ws) return;
@@ -147,9 +155,11 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
     }
 
     updateEmptyState();
+    updateHistoryState();
 
     const listener = (ev: Blockly.Events.Abstract) => {
       if (disposed || isApplyingExternalXmlRef.current || workspaceRef.current !== ws) return;
+      updateHistoryState();
       try {
         autoConnect.handleEvent(ev as unknown as BlocklyEventLike);
       } catch {
@@ -243,9 +253,27 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
       .getAllBlocks(false)
       .filter((b) => !b.isShadow() && !b.isInsertionMarker()).length;
     setIsWorkspaceEmpty(realBlockCount === 0);
+    setCanUndo(ws.getUndoStack().length > 0);
+    setCanRedo(ws.getRedoStack().length > 0);
   }, [blocksXml]);
 
   const isBodock = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
+
+  const handleUndo = () => {
+    const ws = workspaceRef.current;
+    if (!ws || ws.getUndoStack().length === 0) return;
+    ws.undo(false);
+    setCanUndo(ws.getUndoStack().length > 0);
+    setCanRedo(ws.getRedoStack().length > 0);
+  };
+
+  const handleRedo = () => {
+    const ws = workspaceRef.current;
+    if (!ws || ws.getRedoStack().length === 0) return;
+    ws.undo(true);
+    setCanUndo(ws.getUndoStack().length > 0);
+    setCanRedo(ws.getRedoStack().length > 0);
+  };
 
   const handleCopyCompId = (compId: string) => {
     void navigator.clipboard?.writeText(compId).catch(() => {});
@@ -305,6 +333,31 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
               : '노트북 앱 모드 — Node.js 파일/쉘 API & NPM 모듈 추가 블록 활성화됨'}
           </span>
         </div>
+        <div className="codock-blockly-header-right">
+          <div className="codock-blockly-history" role="group" aria-label="블록 작업 이력">
+            <button
+              type="button"
+              data-testid="codock-blockly-undo-btn"
+              className="codock-blockly-history-btn"
+              onClick={handleUndo}
+              disabled={!canUndo}
+              aria-label="실행 취소"
+              title="실행 취소 (Ctrl+Z)"
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              data-testid="codock-blockly-redo-btn"
+              className="codock-blockly-history-btn"
+              onClick={handleRedo}
+              disabled={!canRedo}
+              aria-label="다시 실행"
+              title="다시 실행 (Ctrl+Shift+Z / Ctrl+Y)"
+            >
+              ↷
+            </button>
+          </div>
         {compIds.length > 0 && (
           <div className="codock-blockly-comp-list">
             <span className="codock-blockly-comp-label">UI ID (클릭 복사):</span>
@@ -326,6 +379,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
             })}
           </div>
         )}
+        </div>
       </div>
 
       <div role="note" className="codock-blockly-hint">

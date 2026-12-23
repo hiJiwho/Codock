@@ -155,7 +155,7 @@ describe('Backlog #16: Classroom Starter Presets Expansion (8~10 presets)', () =
       assert.ok(preset.desc.trim().length > 0, `${preset.id}: desc required`);
       assert.equal(preset.kind, 'bodock-web', `${preset.id}: classroom preset must target bodock-web`);
       assert.equal(preset.coding, 'typescript', `${preset.id}: coding preference must be typescript`);
-      assert.equal(preset.meta.category, 'classroom', `${preset.id}: category must be classroom`);
+      assert.equal(preset.meta.category, 'education', `${preset.id}: category must be education`);
       assert.equal(preset.meta.widgetEnabled, true, `${preset.id}: widgetEnabled should be true`);
       assert.ok(preset.meta.defaultSpanX >= 1 && preset.meta.defaultSpanX <= 6, `${preset.id}: valid defaultSpanX`);
       assert.ok(preset.meta.defaultSpanY >= 1 && preset.meta.defaultSpanY <= 6, `${preset.id}: valid defaultSpanY`);

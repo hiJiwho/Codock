@@ -833,7 +833,7 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
     icon: <UtensilsCrossed size={20} color="#0284C7" />,
     meta: {
       description: 'NEIS 급식 API와 홈 위젯을 사용하는 Bo-dock 웹 모듈',
-      category: 'classroom',
+      category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
       defaultSpanY: 2,
@@ -853,7 +853,7 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
     icon: <Timer size={20} color="#3B82F6" />,
     meta: {
       description: '수업 집중 타이머와 홈 위젯을 제공하는 Bo-dock 플러터 모듈',
-      category: 'classroom',
+      category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
       defaultSpanY: 2,
@@ -894,7 +894,7 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
     icon: <CalendarDays size={20} color="#F59E0B" />,
     meta: {
       description: 'NEIS 급식 식단과 법정 알레르기 19종을 자동 분석하는 Bo-dock 웹 모듈',
-      category: 'classroom',
+      category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
       defaultSpanY: 2,
@@ -914,7 +914,7 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
     icon: <BellRing size={20} color="#EC4899" />,
     meta: {
       description: '학급 공지 게시와 급식 이동 호출 알림을 제공하는 Bo-dock 웹 모듈',
-      category: 'classroom',
+      category: 'education',
       widgetEnabled: true,
       defaultSpanX: 3,
       defaultSpanY: 2,
