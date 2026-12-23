@@ -165,6 +165,7 @@ export function getFlutterBdmAvailability(options: {
   projectKind?: ConversionProjectKind;
   isElectronEnv: boolean;
   evcCompilerConfigured: boolean;
+  evcCompilerReason?: string;
 }): FlutterBdmAvailability {
   const kindCheck = canExportTarget(options.projectKind, 'flutter-bdm');
   if (!kindCheck.allowed) {
@@ -187,7 +188,7 @@ export function getFlutterBdmAvailability(options: {
       available: false,
       status: 'coming-soon-compiler',
       badgeLabel: '준비 중',
-      reason: FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
+      reason: options.evcCompilerReason?.trim() || FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
     };
   }
   return {

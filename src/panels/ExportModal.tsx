@@ -4,7 +4,6 @@ import JSZip from 'jszip';
 import {
   buildLiveFlutterDartPreview,
   buildLiveFlutterStandaloneDartPreview,
-  buildWebBundleFilesAsync,
 } from '../utils/liveTranspiler';
 import { Copy, Download, FolderOpen, GitPullRequest, Globe, Layers, Monitor, X } from 'lucide-react';
 import {
@@ -29,9 +28,8 @@ import {
   buildBrowserStorePrBundle,
   buildBrowserWebBdmPackage,
   buildStorePrCommand,
+  buildWebDeployBundleFiles,
 } from '../../sdk/web-bdm-browser';
-import { getAssetUsageSummary, inlineAssetDataUris } from '../../sdk/asset-utils';
-import { injectWebTitlebar } from '../../sdk/titlebar-spec';
 import { buildFlutterStandalonePubspecYaml, sanitizeDartPackageName } from '../../sdk/flutter-pubspec';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
 
@@ -207,6 +205,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [results, setResults] = useState<ExportResult[]>([]);
   const isElectronEnv = typeof window !== 'undefined' && Boolean(window.codockElectron);
   const [evcCompilerConfigured, setEvcCompilerConfigured] = useState<boolean>(false);
+  const [evcCompilerReason, setEvcCompilerReason] = useState<string | undefined>(undefined);
   const isMountedRef = useRef(true);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastActionRef = useRef<(() => Promise<void>) | null>(null);
@@ -245,10 +244,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     let active = true;
     void getCaps()
       .then((caps) => {
-        if (active) setEvcCompilerConfigured(Boolean(caps?.evcCompilerConfigured));
+        if (active) {
+          setEvcCompilerConfigured(Boolean(caps?.evcCompilerConfigured));
+          setEvcCompilerReason(caps?.evcCompilerReason);
+        }
       })
       .catch(() => {
-        if (active) setEvcCompilerConfigured(false);
+        if (active) {
+          setEvcCompilerConfigured(false);
+          setEvcCompilerReason(undefined);
+        }
       });
     return () => {
       active = false;
@@ -270,8 +275,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         projectKind,
         isElectronEnv,
         evcCompilerConfigured,
+        evcCompilerReason,
       }),
-    [evcCompilerConfigured, isElectronEnv, projectKind],
+    [evcCompilerConfigured, evcCompilerReason, isElectronEnv, projectKind],
   );
   const flutterBdmUnavailableReason = flutterBdmAvailability.reason;
   const flutterBdmComingSoon = Boolean(flutterBdmAvailability.badgeLabel);
@@ -473,7 +479,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return;
     }
     if (!evcCompilerConfigured) {
-      const msg = FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON;
+      const msg = evcCompilerReason || FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON;
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
       return;
@@ -648,28 +654,12 @@ jobs:
     const signal = beginExportSignal();
     setBusy(true);
     try {
-      const bundle = await buildWebBundleFilesAsync({
-        id: project.meta.id,
-        name: project.meta.name,
-        projectKind: project.meta.projectKind ?? 'bodock-web',
-        uiJson: project.uiJson,
-        tsCode: project.tsCode,
-        assets: project.assets,
-      });
+      const { files, warnings } = await buildWebDeployBundleFiles(project);
       const zip = new JSZip();
-      const rawDeployHtml = project.customHtml?.trim()
-        ? injectWebTitlebar(project.customHtml, project.meta.name, { isPreview: false })
-        : bundle.html;
-      zip.file('index.html', inlineAssetDataUris(rawDeployHtml, project.assets));
-      zip.file('app.js', bundle.js);
-      if (project.customCss?.trim()) {
-        zip.file('styles.css', inlineAssetDataUris(project.customCss, project.assets));
-      }
-      const assetSummary = getAssetUsageSummary(project.assets);
-      zip.file(
-        'wrangler.toml',
-        `name = ${JSON.stringify(project.meta.id)}\ncompatibility_date = "2026-01-01"\n\n[assets]\ndirectory = "."\nnot_found_handling = "single-page-application"\n`,
-      );
+      zip.file('index.html', files['index.html']);
+      zip.file('app.js', files['app.js']);
+      zip.file('styles.css', files['styles.css']);
+      zip.file('wrangler.toml', files['wrangler.toml']);
       const blob = await zip.generateAsync({ type: 'blob' });
       if (!isMountedRef.current || signal.aborted) return;
       downloadBlob(blob, `${project.meta.id}-web-deploy.zip`);
@@ -679,7 +669,7 @@ jobs:
           ok: true,
           target: 'web-deploy',
           message: msg,
-          warnings: assetSummary.warnings.length > 0 ? assetSummary.warnings : undefined,
+          warnings: warnings.length > 0 ? warnings : undefined,
         },
       ]);
       onNotify(msg);
