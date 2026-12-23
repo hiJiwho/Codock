@@ -63,7 +63,7 @@ describe('BUG 1: lastBlockGeneratedTsRef divergence & overwrite guard', () => {
   });
 
   it('prompts window.confirm before overwriting diverged TS code and preserves TS code on cancel', () => {
-    const syncIdx = APP_SRC.indexOf('onSyncFromBlocks={(blocksXml, tsCode) => {');
+    const syncIdx = APP_SRC.indexOf('const handleSyncFromBlocks = useCallback((blocksXml: string, tsCode: string) => {');
     assert.ok(syncIdx > -1, 'onSyncFromBlocks handler must exist');
     const syncSlice = APP_SRC.slice(syncIdx, syncIdx + 1100);
 
@@ -99,7 +99,7 @@ describe('BUG 2: Blockly undo/redo preserved across tab switches', () => {
       'BlocklyWorkspace wrapper must toggle CSS display between flex and none'
     );
     assert.ok(
-      APP_SRC.includes('<BlocklyWorkspace\n                key={projectSessionId}'),
+      /<BlocklyWorkspace\s+key=\{projectSessionId\}/.test(APP_SRC),
       'BlocklyWorkspace must keep key={projectSessionId}'
     );
   });

@@ -111,7 +111,7 @@ export function getIframeMountProps(state: PreviewRuntimeState): IframeMountProp
   }
   return {
     shouldMount: true,
-    key: `${doc.scenario}:${doc.docVersion}:${state.restartCount}`,
+    key: `${doc.scenario}:${state.restartCount}`,
     srcDoc: doc.html,
   };
 }

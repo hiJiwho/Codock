@@ -45,7 +45,7 @@ function isValidUiJsonObject(raw: string): boolean {
   }
 }
 
-export const CodeEditor: React.FC<CodeEditorProps> = ({
+export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   projectId,
   projectSessionId = 0,
   projectKind = 'electron-app',
@@ -526,4 +526,4 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       </div>
     </div>
   );
-};
+});
