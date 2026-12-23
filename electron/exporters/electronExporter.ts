@@ -1055,6 +1055,11 @@ async function extractZipFileToDir(
       if (entry.compressedSize === 0) {
         await fs.promises.writeFile(dest, Buffer.alloc(0));
       } else {
+        if (entry.compressionMethod !== 0 && entry.compressionMethod !== 8) {
+          throw createDownloadError(
+            `지원하지 않는 ZIP 압축 방식(${entry.compressionMethod}): ${entry.fileName}`
+          );
+        }
         const readStream = fs.createReadStream(zipFilePath, {
           start: dataStart,
           end: dataStart + entry.compressedSize - 1,
@@ -1062,14 +1067,8 @@ async function extractZipFileToDir(
         const writeStream = fs.createWriteStream(dest);
         if (entry.compressionMethod === 0) {
           await pipeline(readStream, writeStream);
-        } else if (entry.compressionMethod === 8) {
-          await pipeline(readStream, zlib.createInflateRaw(), writeStream);
         } else {
-          readStream.destroy();
-          writeStream.destroy();
-          throw createDownloadError(
-            `지원하지 않는 ZIP 압축 방식(${entry.compressionMethod}): ${entry.fileName}`
-          );
+          await pipeline(readStream, zlib.createInflateRaw(), writeStream);
         }
       }
 
