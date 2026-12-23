@@ -940,7 +940,14 @@ export const App: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (screen === 'studio') void handleSave();
+        if (screen === 'studio') {
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+          queueMicrotask(() => {
+            void handleSave();
+          });
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);

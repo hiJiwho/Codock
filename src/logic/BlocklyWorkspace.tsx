@@ -39,6 +39,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
   const autoConnectRef = useRef<ReturnType<typeof createClickAutoConnectController> | null>(null);
   const lastEmittedXmlRef = useRef<string | null>(null);
   const isApplyingExternalXmlRef = useRef<boolean>(false);
+  const pendingSyncRef = useRef<boolean>(false);
   const copyTimerRef = useRef<number | null>(null);
   const onSyncRef = useRef(onSyncFromBlocks);
   onSyncRef.current = onSyncFromBlocks;
@@ -157,11 +158,52 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
     updateEmptyState();
     updateHistoryState();
 
+    const buildWorkspaceSyncPayload = (): { xmlText: string; ts: string } | null => {
+      try {
+        const xmlDom = Blockly.Xml.workspaceToDom(ws);
+        const xmlText = Blockly.Xml.domToText(xmlDom);
+        const code = javascriptGenerator.workspaceToCode(ws);
+        if (code.trim()) {
+          const hasTopLevelAwait = /(?:^|\n)\s*(?:const\s+|let\s+|var\s+)?await\b/.test(code);
+          const wrappedCode = hasTopLevelAwait
+            ? `(async (): Promise<void> => {\n${code}})();\n`
+            : code;
+          return { xmlText, ts: `// Auto-generated from Codock Blocks (TypeScript)\n${wrappedCode}` };
+        }
+        return { xmlText, ts: '' };
+      } catch {
+        return null;
+      }
+    };
+
     const emitSync = (xmlText: string, ts: string) => {
       lastEmittedXmlRef.current = xmlText;
+      pendingSyncRef.current = true;
       queueMicrotask(() => {
+        pendingSyncRef.current = false;
         if (!disposed && workspaceRef.current === ws) onSyncRef.current(xmlText, ts);
       });
+    };
+
+    const flushWorkspaceSyncNow = () => {
+      if (disposed || isApplyingExternalXmlRef.current || workspaceRef.current !== ws) return;
+      try {
+        Blockly.WidgetDiv?.hide?.();
+      } catch {
+        // ignore widget close errors during unmount
+      }
+      try {
+        Blockly.DropDownDiv?.hideWithoutAnimation?.();
+      } catch {
+        // ignore dropdown close errors during unmount
+      }
+      const payload = buildWorkspaceSyncPayload();
+      if (!payload) return;
+      if (payload.xmlText !== lastEmittedXmlRef.current || pendingSyncRef.current) {
+        lastEmittedXmlRef.current = payload.xmlText;
+        pendingSyncRef.current = false;
+        onSyncRef.current(payload.xmlText, payload.ts);
+      }
     };
 
     const listener = (ev: Blockly.Events.Abstract) => {
@@ -200,7 +242,9 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
             ev.type === Blockly.Events.BLOCK_CHANGE
           ) {
             lastEmittedXmlRef.current = xmlText;
+            pendingSyncRef.current = true;
             queueMicrotask(() => {
+              pendingSyncRef.current = false;
               if (!disposed && workspaceRef.current === ws) onSyncRef.current(xmlText, '');
             });
           }
@@ -210,16 +254,48 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
       }
     };
 
+    const containerEl = containerRef.current;
+    let compositionSyncRaf: number | null = null;
+    const onContainerKeyDownCapture = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) {
+        e.stopPropagation();
+      }
+    };
+    const onContainerCompositionEnd = () => {
+      if (disposed || workspaceRef.current !== ws) return;
+      if (compositionSyncRaf !== null) {
+        window.cancelAnimationFrame(compositionSyncRaf);
+      }
+      compositionSyncRaf = window.requestAnimationFrame(() => {
+        compositionSyncRaf = null;
+        if (disposed || workspaceRef.current !== ws || isApplyingExternalXmlRef.current) return;
+        const payload = buildWorkspaceSyncPayload();
+        if (payload && payload.xmlText !== lastEmittedXmlRef.current) {
+          emitSync(payload.xmlText, payload.ts);
+        }
+      });
+    };
+    containerEl.addEventListener('keydown', onContainerKeyDownCapture, true);
+    containerEl.addEventListener('compositionend', onContainerCompositionEnd, true);
+
     ws.addChangeListener(listener);
     const resizeObs = new ResizeObserver(() => {
       if (!disposed && workspaceRef.current === ws) {
         Blockly.svgResize(ws);
       }
     });
-    resizeObs.observe(containerRef.current);
+    resizeObs.observe(containerEl);
 
     return () => {
+      if (compositionSyncRaf !== null) {
+        window.cancelAnimationFrame(compositionSyncRaf);
+        compositionSyncRaf = null;
+      }
+      flushWorkspaceSyncNow();
       disposed = true;
+      pendingSyncRef.current = false;
+      containerEl.removeEventListener('keydown', onContainerKeyDownCapture, true);
+      containerEl.removeEventListener('compositionend', onContainerCompositionEnd, true);
       resizeObs.disconnect();
       ws.removeChangeListener(listener);
       ws.dispose();
@@ -232,6 +308,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
   useEffect(() => {
     const ws = workspaceRef.current;
     if (!ws) return;
+    if (pendingSyncRef.current) return;
     if (blocksXml === lastEmittedXmlRef.current) return;
 
     lastEmittedXmlRef.current = blocksXml;
@@ -275,7 +352,13 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
 
   const handleUndo = () => {
     const ws = workspaceRef.current;
-    if (!ws || ws.getUndoStack().length === 0) return;
+    if (!ws) return;
+    if (Blockly.WidgetDiv?.isVisible?.()) {
+      Blockly.WidgetDiv.hide();
+      return;
+    }
+    (Blockly.Events as unknown as { fireNow?: () => void }).fireNow?.();
+    if (ws.getUndoStack().length === 0) return;
     ws.undo(false);
     setCanUndo(ws.getUndoStack().length > 0);
     setCanRedo(ws.getRedoStack().length > 0);
@@ -283,7 +366,13 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
 
   const handleRedo = () => {
     const ws = workspaceRef.current;
-    if (!ws || ws.getRedoStack().length === 0) return;
+    if (!ws) return;
+    if (Blockly.WidgetDiv?.isVisible?.()) {
+      Blockly.WidgetDiv.hide();
+      return;
+    }
+    (Blockly.Events as unknown as { fireNow?: () => void }).fireNow?.();
+    if (ws.getRedoStack().length === 0) return;
     ws.undo(true);
     setCanUndo(ws.getUndoStack().length > 0);
     setCanRedo(ws.getRedoStack().length > 0);
