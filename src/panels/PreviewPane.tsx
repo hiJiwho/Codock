@@ -46,7 +46,8 @@ interface PreviewPaneProps {
 }
 
 function formatLogTime(ts: number): string {
-  const d = new Date(ts);
+  const safeTs = Number.isFinite(ts) ? ts : Date.now();
+  const d = new Date(safeTs);
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   const ss = String(d.getSeconds()).padStart(2, '0');
@@ -77,6 +78,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const logListRef = useRef<HTMLDivElement | null>(null);
+  const autoScrollLogsRef = useRef(true);
   const nextLogIdRef = useRef(1);
   const activeBuildVersionRef = useRef(0);
 
@@ -294,7 +296,11 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   }, [appendLog]);
 
   useEffect(() => {
-    if (logListRef.current) {
+    autoScrollLogsRef.current = true;
+  }, [logFilter, project.meta.id]);
+
+  useEffect(() => {
+    if (logListRef.current && autoScrollLogsRef.current) {
       logListRef.current.scrollTop = logListRef.current.scrollHeight;
     }
   }, [logs, logFilter]);
@@ -519,6 +525,10 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
           aria-live="polite"
           aria-relevant="additions"
           aria-label="프리뷰 실행 로그"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            autoScrollLogsRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+          }}
         >
           {filteredLogs.length === 0 ? (
             <div className="preview-log-empty">
