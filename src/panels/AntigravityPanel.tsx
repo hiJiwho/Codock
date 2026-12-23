@@ -26,6 +26,15 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
   });
   const endRef = useRef<HTMLDivElement | null>(null);
   const sessionIdRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
+  const launchingRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -39,12 +48,14 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       if (!cancelled) setTools(detected);
     }).catch(() => {});
     const unsubscribe = cli.onOutput((ev) => {
+      if (cancelled) return;
       setLines((prev) => [...prev.slice(-300), ev]);
       if (
         ev.sessionId === sessionIdRef.current &&
         ((ev.stream === 'system' && ev.data.includes('[세션 종료:')) ||
           (ev.stream === 'stderr' && ev.data.includes('CLI를 찾을 수 없습니다')))
       ) {
+        sessionIdRef.current = null;
         setSessionId(null);
       }
     });
@@ -60,21 +71,34 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
   }, [lines]);
 
   const launch = async (command: string, args: string[] = []): Promise<boolean> => {
+    if (launchingRef.current) return false;
     const cli = window.codockElectron?.cli;
     if (!cli) {
       onNotify('임베드 Antigravity CLI는 Electron 데스크톱 앱에서 실행됩니다.');
       return false;
     }
+    launchingRef.current = true;
     try {
-      if (sessionId) {
-        await cli.kill(sessionId);
+      const prevSessionId = sessionIdRef.current;
+      if (prevSessionId) {
+        await cli.kill(prevSessionId);
       }
+      if (!isMountedRef.current) return false;
       const res = await cli.start(command, args, workspaceDir);
+      if (!isMountedRef.current) {
+        void cli.kill(res.sessionId).catch(() => {});
+        return false;
+      }
+      sessionIdRef.current = res.sessionId;
       setSessionId(res.sessionId);
       return true;
     } catch (err) {
-      onNotify(`CLI 실행 오류: ${err instanceof Error ? err.message : String(err)}`);
+      if (isMountedRef.current) {
+        onNotify(`CLI 실행 오류: ${err instanceof Error ? err.message : String(err)}`);
+      }
       return false;
+    } finally {
+      launchingRef.current = false;
     }
   };
 
@@ -85,33 +109,40 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       return;
     }
     const started = await launch('antigravity', [text]);
-    if (started) setPromptText('');
+    if (started && isMountedRef.current) setPromptText('');
   };
 
   const stopSession = async () => {
-    if (!sessionId || !window.codockElectron?.cli) return;
+    const activeSessionId = sessionIdRef.current;
+    if (!activeSessionId || !window.codockElectron?.cli) return;
     try {
-      await window.codockElectron.cli.kill(sessionId);
+      await window.codockElectron.cli.kill(activeSessionId);
     } catch {
       // ignore kill errors
     } finally {
-      setSessionId(null);
+      if (sessionIdRef.current === activeSessionId) {
+        sessionIdRef.current = null;
+        if (isMountedRef.current) setSessionId(null);
+      }
     }
   };
 
   const sendLine = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!stdinInput.trim() || !sessionId || !window.codockElectron?.cli) return;
+    const activeSessionId = sessionIdRef.current;
+    if (!stdinInput.trim() || !activeSessionId || !window.codockElectron?.cli) return;
     const text = stdinInput;
     setStdinInput('');
     setLines((prev) => [
       ...prev.slice(-300),
-      { sessionId, stream: 'system', data: `> ${text}\n`, timestamp: Date.now() },
+      { sessionId: activeSessionId, stream: 'system', data: `> ${text}\n`, timestamp: Date.now() },
     ]);
     try {
-      await window.codockElectron.cli.sendInput(sessionId, text);
+      await window.codockElectron.cli.sendInput(activeSessionId, text);
     } catch (err) {
-      onNotify(`CLI 입력 전송 오류: ${err instanceof Error ? err.message : String(err)}`);
+      if (isMountedRef.current) {
+        onNotify(`CLI 입력 전송 오류: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   };
 
