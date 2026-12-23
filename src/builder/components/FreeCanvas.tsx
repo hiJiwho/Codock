@@ -191,6 +191,14 @@ export const FreeItem: React.FC<{
   const [editingText, setEditingText] = useState(false);
   const [draftText, setDraftText] = useState(text);
   const startRef = useRef({ mx: 0, my: 0, x: 0, y: 0, w: 0, h: 0 });
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!editingText) setDraftText(text);
@@ -250,6 +258,7 @@ export const FreeItem: React.FC<{
       return;
     }
     e.stopPropagation();
+    activeDragCleanupRef.current?.();
     setDragging(true);
     startRef.current = { mx: e.clientX, my: e.clientY, x, y, w: width, h: height };
 
@@ -288,20 +297,27 @@ export const FreeItem: React.FC<{
       });
     };
 
-    const onUp = () => {
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', cleanup);
+      window.removeEventListener('blur', cleanup);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
       setDragging(false);
       canvasCtx?.setGuides({ x: null, y: null });
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
     };
 
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('mouseup', cleanup);
+    window.addEventListener('blur', cleanup);
   };
 
   const startResize = (e: React.MouseEvent, dir: 'se' | 'e' | 's') => {
     e.stopPropagation();
     e.preventDefault();
+    activeDragCleanupRef.current?.();
     startRef.current = { mx: e.clientX, my: e.clientY, x, y, w: width, h: height };
 
     const onMove = (ev: MouseEvent) => {
@@ -315,13 +331,19 @@ export const FreeItem: React.FC<{
       });
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('mouseup', cleanup);
+      window.removeEventListener('blur', cleanup);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
     };
 
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('mouseup', cleanup);
+    window.addEventListener('blur', cleanup);
   };
 
   const resolvedBg =
