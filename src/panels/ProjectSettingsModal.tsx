@@ -11,7 +11,8 @@ interface ProjectSettingsModalProps {
   onClose: () => void;
 }
 
-const SEMVER4_RE = /^\d+\.\d+\.\d+\.\d+$/;
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:\.\d+)?$/;
+const MODULE_ID_RE = /^[a-z0-9][a-z0-9._-]*$/;
 const clampSpan = (v: number) => Math.max(1, Math.min(6, Math.round(v) || 1));
 
 const PROJECT_KIND_OPTIONS: Array<{ value: ConversionProjectKind; label: string }> = [
@@ -47,7 +48,9 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useModalA11y(dialogRef, onClose);
 
-  const versionValid = SEMVER4_RE.test((meta.version || '').trim());
+  const trimmedId = (meta.id || '').trim();
+  const idValid = MODULE_ID_RE.test(trimmedId) && !trimmedId.includes('..');
+  const versionValid = SEMVER_RE.test((meta.version || '').trim());
   const spanX = clampSpan(meta.defaultSpanX);
   const spanY = clampSpan(meta.defaultSpanY);
   const currentProjectKind: ConversionProjectKind = meta.projectKind ?? 'bodock-web';
@@ -83,26 +86,39 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
 
         <div className="settings-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           <div className="field-group">
-            <label htmlFor="settings-module-id" className="field-label">모듈 ID (소문자/숫자/하이픈)</label>
+            <label htmlFor="settings-module-id" className="field-label">
+              모듈 ID (소문자/숫자/하이픈){' '}
+              {!idValid && (
+                <span id="settings-module-id-hint" style={{ color: '#B45309', fontWeight: 600 }}>
+                  · 영문 소문자·숫자로 시작 (.. 불가)
+                </span>
+              )}
+            </label>
             <input
               id="settings-module-id"
               className="field-input"
+              aria-invalid={!idValid}
+              aria-describedby={!idValid ? 'settings-module-id-hint' : undefined}
               value={meta.id}
               onChange={(e) => patch('id', e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, '-'))}
               placeholder="my-bodock-module"
+              style={!idValid ? { borderColor: '#B45309' } : undefined}
             />
           </div>
           <div className="field-group">
             <label htmlFor="settings-module-version" className="field-label">
-              버전 (Bo-dock 4자리 SemVer){' '}
+              버전 (SemVer 3~4자리){' '}
               {!versionValid && (
-                <span style={{ color: '#B45309', fontWeight: 600 }}>· 예: 0.1.0.0</span>
+                <span id="settings-module-version-hint" style={{ color: '#B45309', fontWeight: 600 }}>
+                  · 예: 0.1.0 또는 0.1.0.0
+                </span>
               )}
             </label>
             <input
               id="settings-module-version"
               className="field-input"
               aria-invalid={!versionValid}
+              aria-describedby={!versionValid ? 'settings-module-version-hint' : undefined}
               value={meta.version}
               onChange={(e) => patch('version', e.target.value)}
               placeholder="0.1.0.0"
@@ -136,6 +152,8 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
           <select
             id="settings-project-kind"
             className="field-select"
+            aria-invalid={Boolean(conversionError)}
+            aria-describedby={conversionError ? 'settings-project-kind-error' : undefined}
             value={currentProjectKind}
             onChange={(e) => handleProjectKindChange(e.target.value as ConversionProjectKind)}
           >
@@ -153,7 +171,11 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
             웹 ↔ Electron 전환 가능 · 웹 → Flutter 전환 차단 (Flutter는 새 프로젝트로 생성)
           </div>
           {conversionError && (
-            <div role="alert" style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4, fontWeight: 600 }}>
+            <div
+              id="settings-project-kind-error"
+              role="alert"
+              style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4, fontWeight: 600 }}
+            >
               ✕ {conversionError}
             </div>
           )}
@@ -195,8 +217,9 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
 
         <div className="export-option-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <label className="checkbox-pill" style={{ width: 'fit-content' }}>
+            <label htmlFor="settings-widget-enabled" className="checkbox-pill" style={{ width: 'fit-content' }}>
               <input
+                id="settings-widget-enabled"
                 type="checkbox"
                 checked={meta.widgetEnabled}
                 onChange={(e) => patch('widgetEnabled', e.target.checked)}
@@ -237,6 +260,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
             </div>
             <div
               className="widget-span-preview"
+              aria-hidden="true"
               title={`대시보드 위젯 크기 미리보기 (${spanX}×${spanY})`}
               style={{ opacity: meta.widgetEnabled ? 1 : 0.35 }}
             >
