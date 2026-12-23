@@ -364,8 +364,11 @@ export async function getDriveFileMeta(
   });
   if (resp.status === 401) throw new Error('GOOGLE_AUTH_EXPIRED');
   if (resp.status === 404) return null;
-  if (!resp.ok) throw new Error(`Drive 메타 조회 실패 (${resp.status})`);
-  return (await resp.json()) as DriveProjectFile;
+  if (!resp.ok) {
+    const detail = await resp.text().catch(() => '');
+    throw new Error(formatDriveHttpError('메타 조회', resp.status, detail));
+  }
+  return parseDriveJsonSafe<DriveProjectFile>(resp, 'Google Drive 파일 메타 정보를 해석할 수 없습니다.');
 }
 
 export async function saveDriveProject(
@@ -388,9 +391,16 @@ export async function saveDriveProject(
     if (match) {
       targetFileId = match.id;
       remoteMeta = match;
+      if (!options?.forceOverwrite && !options?.expectedModifiedTime) {
+        throw new DriveConflictError(match.id, match.modifiedTime || '');
+      }
     }
   } else if (options?.expectedModifiedTime && !options?.forceOverwrite) {
     remoteMeta = await getDriveFileMeta(accessToken, targetFileId);
+    if (remoteMeta === null) {
+      // Remote file was deleted externally; create a fresh file directly instead of sending a doomed PATCH.
+      targetFileId = undefined;
+    }
   }
   if (
     targetFileId &&
@@ -402,7 +412,7 @@ export async function saveDriveProject(
     throw new DriveConflictError(targetFileId, remoteMeta.modifiedTime);
   }
 
-  const boundary = `codock_drive_${Date.now()}`;
+  const boundary = `codock_drive_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   const metadata = targetFileId
     ? { name: fileName, mimeType: 'application/json' }
     : { name: fileName, parents: ['appDataFolder'], mimeType: 'application/json' };
