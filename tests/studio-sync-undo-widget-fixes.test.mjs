@@ -22,8 +22,9 @@ describe('BUG 1: lastBlockGeneratedTsRef divergence & overwrite guard', () => {
       'must not gate tsDivergedFromBlocks with !== null'
     );
     assert.ok(
-      APP_SRC.includes("project.tsCode.trim() !== (lastBlockGeneratedTsRef.current ?? '').trim()"),
-      'tsDivergedFromBlocks must compare project.tsCode.trim() against (lastBlockGeneratedTsRef.current ?? "").trim()'
+      APP_SRC.includes('const tsDivergedFromBlocks = isTsCodeDiverged(') &&
+        APP_SRC.includes('lastBlockGeneratedTsRef.current'),
+      'tsDivergedFromBlocks must use isTsCodeDiverged(project.tsCode, lastBlockGeneratedTsRef.current)'
     );
   });
 
