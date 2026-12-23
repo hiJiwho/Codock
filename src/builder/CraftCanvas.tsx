@@ -1716,7 +1716,7 @@ const KeyboardShortcutsBridge: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || e.keyCode === 229) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -1907,6 +1907,11 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
   const activeSurface = showWidgetTab ? surface : 'main';
   const activeJson = activeSurface === 'widget' ? (widgetUiJson || STARTER_WIDGET_UI_JSON) : uiJson;
   const lastEmittedRef = useRef<string>(activeJson);
+  const prevSurfaceRef = useRef<'main' | 'widget'>(activeSurface);
+  if (prevSurfaceRef.current !== activeSurface) {
+    prevSurfaceRef.current = activeSurface;
+    lastEmittedRef.current = activeJson;
+  }
 
   const frameMaxWidth: number | string =
     activeSurface === 'widget'
@@ -1970,8 +1975,8 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
           const serialized = query.serialize();
           if (serialized !== lastEmittedRef.current) {
             lastEmittedRef.current = serialized;
-            if (activeSurface === 'widget' && onChangeWidgetUiJson) {
-              onChangeWidgetUiJson(serialized);
+            if (activeSurface === 'widget') {
+              onChangeWidgetUiJson?.(serialized);
             } else {
               onChangeUiJson(serialized);
             }
