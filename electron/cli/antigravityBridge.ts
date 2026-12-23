@@ -167,15 +167,22 @@ export class AntigravityCliBridge {
 
     this.sessions.set(sessionId, child);
 
+    child.stdin?.on('error', () => {
+      // Prevent unhandled EPIPE error events if child exits before stdin flush
+    });
+
     child.stdout?.on('data', (chunk: Buffer) => {
+      if (this.sessions.get(sessionId) !== child) return;
       this.emit(sessionId, 'stdout', cleanAnsi(chunk.toString('utf8')));
     });
 
     child.stderr?.on('data', (chunk: Buffer) => {
+      if (this.sessions.get(sessionId) !== child) return;
       this.emit(sessionId, 'stderr', cleanAnsi(chunk.toString('utf8')));
     });
 
     child.on('error', (err: NodeJS.ErrnoException) => {
+      if (this.sessions.get(sessionId) !== child) return;
       if (err.code === 'ENOENT') {
         this.emit(
           sessionId,
@@ -186,15 +193,20 @@ export class AntigravityCliBridge {
         this.emit(sessionId, 'stderr', `실행 오류: ${err.message}\n`);
       }
       this.sessions.delete(sessionId);
+      child.stdout?.removeAllListeners('data');
+      child.stderr?.removeAllListeners('data');
     });
 
     child.on('exit', (code, signal) => {
+      if (this.sessions.get(sessionId) !== child) return;
+      this.sessions.delete(sessionId);
+      child.stdout?.removeAllListeners('data');
+      child.stderr?.removeAllListeners('data');
       this.emit(
         sessionId,
         'system',
         `\n[세션 종료: code=${code ?? 'null'}, signal=${signal ?? 'none'}]\n`
       );
-      this.sessions.delete(sessionId);
     });
 
     return { sessionId };
@@ -221,6 +233,9 @@ export class AntigravityCliBridge {
   kill(sessionId: string): void {
     const child = this.sessions.get(sessionId);
     if (child) {
+      this.sessions.delete(sessionId);
+      child.stdout?.removeAllListeners('data');
+      child.stderr?.removeAllListeners('data');
       try {
         child.stdin?.end();
       } catch {
@@ -231,13 +246,15 @@ export class AntigravityCliBridge {
       } catch {
         // ignore
       }
-      this.sessions.delete(sessionId);
       this.emit(sessionId, 'system', '[사용자가 세션을 종료했습니다]\n');
     }
   }
 
   killAll(): void {
     for (const [id, child] of this.sessions.entries()) {
+      this.sessions.delete(id);
+      child.stdout?.removeAllListeners('data');
+      child.stderr?.removeAllListeners('data');
       try {
         child.stdin?.end();
       } catch {
