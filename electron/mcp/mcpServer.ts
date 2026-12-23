@@ -65,7 +65,7 @@ const RECOVERY_SNAPSHOT_FILE = '.codock.recovery.json';
 function writeFileAtomicSync(targetPath: string, content: string): void {
   const dir = path.dirname(targetPath);
   const base = path.basename(targetPath);
-  const tmpPath = path.join(dir, `.${base}.${process.pid}.${Date.now()}.tmp`);
+  const tmpPath = path.join(dir, `.${base}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   try {
     fs.writeFileSync(tmpPath, content, 'utf8');
     fs.renameSync(tmpPath, targetPath);
@@ -85,6 +85,7 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
   const defaults = createDefaultProject(workspaceDir);
 
   if (fs.existsSync(filePath)) {
+    let primaryCorrupt = false;
     try {
       const raw = fs.readFileSync(filePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<StoredCodockProject>;
@@ -95,8 +96,13 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
           workspaceDir,
         };
       }
+      primaryCorrupt = true;
     } catch {
-      // Corrupt primary file — quarantine before falling back to backup/default.
+      primaryCorrupt = true;
+    }
+
+    if (primaryCorrupt) {
+      // Corrupt primary file (JSON parse error or structural corruption) — quarantine before fallback.
       try {
         const quarantinePath = path.join(workspaceDir, `codock.project.json.corrupt.${Date.now()}`);
         fs.copyFileSync(filePath, quarantinePath);
@@ -137,9 +143,14 @@ export function saveProjectToDir(workspaceDir: string, project: StoredCodockProj
   );
   if (fs.existsSync(filePath)) {
     try {
-      fs.copyFileSync(filePath, backupPath);
+      const prevRaw = fs.readFileSync(filePath, 'utf8');
+      const prevParsed = JSON.parse(prevRaw) as Partial<StoredCodockProject>;
+      const prevCheck = migrateAndSanitizeProject(prevParsed, createDefaultProject(workspaceDir));
+      if (!prevCheck.wasCorrupt) {
+        fs.copyFileSync(filePath, backupPath);
+      }
     } catch {
-      // Best-effort backup copy
+      // Do not overwrite a potentially valid .bak with a corrupt primary file
     }
   }
   writeFileAtomicSync(filePath, payload);
