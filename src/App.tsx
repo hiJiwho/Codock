@@ -238,9 +238,26 @@ export const App: React.FC = () => {
     return missing;
   }, [project.meta]);
 
+  const toastTimerRef = useRef<number | null>(null);
+
   const notify = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
   }, []);
 
   const refreshDriveFiles = useCallback(
@@ -593,6 +610,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (screen !== 'studio') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       // Split-view docked preview shortcuts: F5 = restart, Shift+F5 = stop
       if (mode === 'split' && e.key === 'F5' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -1694,20 +1712,23 @@ export const App: React.FC = () => {
           role="tablist"
           aria-label="에디터 작업 모드"
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             const order: EditorMode[] = ['visual', 'blocks', 'code', 'split'];
             const idx = order.indexOf(mode);
+            let nextIdx = -1;
             if (e.key === 'ArrowRight') {
-              e.preventDefault();
-              setMode(order[(idx + 1) % order.length]);
+              nextIdx = (idx + 1) % order.length;
             } else if (e.key === 'ArrowLeft') {
-              e.preventDefault();
-              setMode(order[(idx - 1 + order.length) % order.length]);
+              nextIdx = (idx - 1 + order.length) % order.length;
             } else if (e.key === 'Home') {
-              e.preventDefault();
-              setMode(order[0]);
+              nextIdx = 0;
             } else if (e.key === 'End') {
+              nextIdx = order.length - 1;
+            }
+            if (nextIdx !== -1) {
               e.preventDefault();
-              setMode(order[order.length - 1]);
+              setMode(order[nextIdx]);
+              e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIdx]?.focus();
             }
           }}
         >
@@ -2145,11 +2166,36 @@ export const App: React.FC = () => {
 
         {aiDockOpen && (
           <aside className="ai-dock">
-            <div className="ai-dock-tabs" role="tablist" aria-label="AI 연동 도구 탭">
+            <div
+              className="ai-dock-tabs"
+              role="tablist"
+              aria-label="AI 연동 도구 탭"
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                const order: Array<'mcp' | 'antigravity'> = ['mcp', 'antigravity'];
+                const idx = order.indexOf(aiTab);
+                let nextIdx = -1;
+                if (e.key === 'ArrowRight') {
+                  nextIdx = (idx + 1) % order.length;
+                } else if (e.key === 'ArrowLeft') {
+                  nextIdx = (idx - 1 + order.length) % order.length;
+                } else if (e.key === 'Home') {
+                  nextIdx = 0;
+                } else if (e.key === 'End') {
+                  nextIdx = order.length - 1;
+                }
+                if (nextIdx !== -1) {
+                  e.preventDefault();
+                  setAiTab(order[nextIdx]);
+                  e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIdx]?.focus();
+                }
+              }}
+            >
               <button
                 type="button"
                 role="tab"
                 aria-selected={aiTab === 'mcp'}
+                tabIndex={aiTab === 'mcp' ? 0 : -1}
                 className={`ai-dock-tab ${aiTab === 'mcp' ? 'active' : ''}`}
                 onClick={() => setAiTab('mcp')}
                 aria-label="MCP + 클라우드플레어 탭"
@@ -2160,6 +2206,7 @@ export const App: React.FC = () => {
                 type="button"
                 role="tab"
                 aria-selected={aiTab === 'antigravity'}
+                tabIndex={aiTab === 'antigravity' ? 0 : -1}
                 className={`ai-dock-tab ${aiTab === 'antigravity' ? 'active' : ''}`}
                 onClick={() => setAiTab('antigravity')}
                 aria-label="Antigravity CLI 탭"
