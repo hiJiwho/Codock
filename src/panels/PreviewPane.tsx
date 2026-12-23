@@ -102,6 +102,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   );
 
   const handleRestart = useCallback(() => {
+    stoppedRef.current = false;
     setLogs([
       {
         id: nextLogIdRef.current++,
@@ -116,7 +117,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   }, [scenario]);
 
   const handleTogglePause = useCallback(() => {
-    if (stopped) return;
+    if (stopped || !shouldMount) return;
     const next = !paused;
     setPreviewState((prev) => setPreviewPaused(prev, next));
     try {
@@ -134,9 +135,10 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
       source: 'control',
       msg: next ? '프리뷰 일시정지됨 (입력·이벤트 대기)' : '프리뷰 재개됨',
     });
-  }, [appendLog, paused, stopped]);
+  }, [appendLog, paused, shouldMount, stopped]);
 
   const handleStop = useCallback(() => {
+    stoppedRef.current = true;
     activeBuildVersionRef.current += 1;
     setPreviewState((prev) => requestStop(prev));
     appendLog({
@@ -150,6 +152,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
 
   const handleScenarioChange = useCallback(
     (nextScenario: PreviewScenarioId) => {
+      stoppedRef.current = false;
       setPreviewState((prev) => requestScenarioSwitch(prev, nextScenario));
       const meta = getPreviewScenarioById(nextScenario);
       appendLog({
@@ -237,6 +240,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
     scenario,
     stopped,
     restartCount,
+    appendLog,
   ]);
 
   useEffect(() => {
