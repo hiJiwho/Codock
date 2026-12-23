@@ -10,10 +10,12 @@ const {
   TS_DIVERGENCE_CONFIRM_MESSAGE,
   createTsDivergenceGuard,
   isTsCodeDiverged,
+  normalizeLineEndings,
 } = require('../dist-electron/src/logic/tsDivergenceGuard.js');
 
 const ROOT = process.cwd();
 const APP_SRC = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+const CODE_EDITOR_SRC = fs.readFileSync(path.join(ROOT, 'src/editor/CodeEditor.tsx'), 'utf8');
 
 /**
  * Mirrors App.tsx's BlocklyWorkspace onSyncFromBlocks handler so tests exercise
@@ -212,8 +214,9 @@ describe('PR #49: TS divergence single-confirm / burst-debounce guard', () => {
 
   it('wires createTsDivergenceGuard in src/App.tsx while preserving Korean confirm text and resets', () => {
     assert.ok(
-      APP_SRC.includes("import { createTsDivergenceGuard } from './logic/tsDivergenceGuard';"),
-      'App.tsx must import createTsDivergenceGuard'
+      APP_SRC.includes("from './logic/tsDivergenceGuard';") &&
+        APP_SRC.includes('createTsDivergenceGuard'),
+      'App.tsx must import createTsDivergenceGuard from tsDivergenceGuard'
     );
     assert.ok(
       APP_SRC.includes('tsDivergenceGuardRef = useRef(createTsDivergenceGuard())'),
@@ -235,6 +238,94 @@ describe('PR #49: TS divergence single-confirm / burst-debounce guard', () => {
     assert.ok(
       APP_SRC.includes('tsDivergenceGuardRef.current.reset();'),
       'App.tsx must reset the divergence guard on project/TS changes'
+    );
+  });
+});
+
+describe('PR #50: no repeat confirm after visiting 3. TS 코드 tab without editing', () => {
+  it('normalizes CRLF/CR/LF when checking TS divergence', () => {
+    assert.equal(normalizeLineEndings('a\r\nb\rc\nd'), 'a\nb\nc\nd');
+    assert.equal(normalizeLineEndings(null), '');
+    assert.equal(
+      isTsCodeDiverged(
+        '// Auto-generated from Codock Blocks (TypeScript)\r\ncodock.toast("hi");\r\n',
+        '// Auto-generated from Codock Blocks (TypeScript)\ncodock.toast("hi");\n'
+      ),
+      false,
+      'CRLF vs LF only difference must NOT be treated as diverged'
+    );
+    assert.equal(
+      isTsCodeDiverged(
+        '// Auto-generated from Codock Blocks (TypeScript)\ncodock.toast("edited");\n',
+        '// Auto-generated from Codock Blocks (TypeScript)\ncodock.toast("hi");\n'
+      ),
+      true,
+      'real content edit must still be treated as diverged'
+    );
+  });
+
+  it('syncs quietly on next block add after OK -> visit TS tab (CRLF/no-op onChange) -> return to blocks', () => {
+    let clock = 1_000;
+    const harness = createSyncHarness({
+      initialTs: '// Starter template TS\ncodock.toast("starter");\n',
+      now: () => clock,
+      confirmImpl: () => {
+        clock += 200;
+        return true;
+      },
+    });
+
+    // Step 1: Add first block -> confirms once, user clicks OK
+    const gen1 = '// Auto-generated from Codock Blocks (TypeScript)\ncodock.toast("step1");\n';
+    harness.onSyncFromBlocks('<xml step="1"/>', gen1);
+    assert.equal(harness.getConfirmCalls(), 1);
+    assert.equal(harness.getProject().tsCode, gen1);
+    assert.equal(harness.getLastBlockGeneratedTs(), gen1);
+
+    // Step 2: Simulate visiting '3. TS 코드' tab where Monaco emits CRLF-normalized value with no user edit
+    const monacoCrlfValue = gen1.replace(/\n/g, '\r\n');
+    const isNoOp =
+      normalizeLineEndings(monacoCrlfValue) ===
+      normalizeLineEndings(harness.getProject().tsCode);
+    assert.equal(isNoOp, true, 'CRLF-only onChange from Monaco must be recognized as no-op');
+
+    // Step 3: Even if a project already holds CRLF while lastBlockGeneratedTs has LF,
+    // returning to '2. 블록 코딩' and adding another block must NOT re-prompt.
+    assert.equal(
+      isTsCodeDiverged(monacoCrlfValue, harness.getLastBlockGeneratedTs()),
+      false
+    );
+    clock += DEFAULT_TS_DIVERGENCE_BURST_WINDOW_MS + 1_000;
+    const gen2 =
+      '// Auto-generated from Codock Blocks (TypeScript)\ncodock.toast("step1");\ncodock.toast("step2");\n';
+    harness.onSyncFromBlocks('<xml step="2"/>', gen2);
+    assert.equal(
+      harness.getConfirmCalls(),
+      1,
+      'must NOT show confirm again after visiting TS tab without editing'
+    );
+    assert.equal(harness.getProject().tsCode, gen2);
+    assert.equal(harness.getLastBlockGeneratedTs(), gen2);
+  });
+
+  it('wires isTsCodeDiverged and EOL-normalized onChangeTs guards in App.tsx and CodeEditor.tsx', () => {
+    assert.ok(
+      APP_SRC.includes('const isDiverged = isTsCodeDiverged(currentTs, lastBlockGeneratedTsRef.current);'),
+      'App.tsx onSyncFromBlocks must use isTsCodeDiverged'
+    );
+    const guardMatches = APP_SRC.match(
+      /normalizeLineEndings\(tsCode\)\s*===\s*normalizeLineEndings\(latestProjectRef\.current\.tsCode\)/g
+    );
+    assert.equal(
+      guardMatches?.length,
+      2,
+      'App.tsx must guard both code and split onChangeTs handlers against no-op/EOL-only updates'
+    );
+    assert.ok(
+      CODE_EDITOR_SRC.includes(
+        'if (normalizeLineEndings(next) === normalizeLineEndings(tsCode)) return;'
+      ),
+      'CodeEditor.tsx handleChange must ignore no-op/EOL-only TypeScript onChange events'
     );
   });
 });

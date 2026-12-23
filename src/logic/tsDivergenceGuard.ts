@@ -49,11 +49,18 @@ export interface TsDivergenceGuard {
   reset(): void;
 }
 
+export function normalizeLineEndings(code: string | null | undefined): string {
+  return (code ?? '').replace(/\r\n?/g, '\n');
+}
+
 export function isTsCodeDiverged(
   currentTs: string,
   lastBlockGeneratedTs: string | null | undefined
 ): boolean {
-  return currentTs.trim() !== (lastBlockGeneratedTs ?? '').trim();
+  return (
+    normalizeLineEndings(currentTs).trim() !==
+    normalizeLineEndings(lastBlockGeneratedTs).trim()
+  );
 }
 
 export function createTsDivergenceGuard(

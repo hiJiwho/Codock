@@ -8,6 +8,7 @@ import {
   DEFAULT_CODOCK_PREVIEW_CSS,
 } from '../utils/liveTranspiler';
 import { CODOCK_MONACO_DTS } from './codockMonacoTypes';
+import { normalizeLineEndings } from '../logic/tsDivergenceGuard';
 import type { CodeLanguage, ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
 
@@ -190,8 +191,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const handleChange = (val: string | undefined) => {
     const next = val ?? '';
-    if (lang === 'typescript') onChangeTs(next);
-    else if (lang === 'dart') onChangeDart(next);
+    if (lang === 'typescript') {
+      if (normalizeLineEndings(next) === normalizeLineEndings(tsCode)) return;
+      onChangeTs(next);
+    } else if (lang === 'dart') onChangeDart(next);
     else if (lang === 'html') onChangeHtml?.(next);
     else if (lang === 'css') onChangeCss?.(next);
     else {
