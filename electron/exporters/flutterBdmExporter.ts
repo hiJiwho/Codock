@@ -28,6 +28,77 @@ import {
   writeBufferAtomic,
 } from './exportSafety';
 
+export type EvcCompilerStatusKind = 'ready' | 'unset' | 'not-found' | 'not-file';
+
+export interface EvcCompilerStatus {
+  configured: boolean;
+  status: EvcCompilerStatusKind;
+  path?: string;
+  reason?: string;
+}
+
+export interface EvcCompilerFsDeps {
+  existsSync?: (targetPath: string) => boolean;
+  statSync?: (targetPath: string) => { isFile(): boolean };
+}
+
+/**
+ * Validates `CODOCK_EVC_COMPILER` environment value by verifying that the configured path
+ * exists on disk and points to a regular file (not a directory or missing path).
+ */
+export function resolveEvcCompilerStatus(
+  envValue: string | undefined | null,
+  deps?: EvcCompilerFsDeps
+): EvcCompilerStatus {
+  const trimmed = typeof envValue === 'string' ? envValue.trim() : '';
+  if (!trimmed) {
+    return {
+      configured: false,
+      status: 'unset',
+      reason: FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
+    };
+  }
+
+  const existsFn = deps?.existsSync ?? fs.existsSync;
+  const statFn = deps?.statSync ?? fs.statSync;
+
+  let exists = false;
+  try {
+    exists = Boolean(existsFn(trimmed));
+  } catch {
+    exists = false;
+  }
+  if (!exists) {
+    return {
+      configured: false,
+      status: 'not-found',
+      path: trimmed,
+      reason: `CODOCK_EVC_COMPILER 경로를 찾을 수 없습니다: ${trimmed} — ${FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON}`,
+    };
+  }
+
+  let isFile = false;
+  try {
+    isFile = Boolean(statFn(trimmed)?.isFile());
+  } catch {
+    isFile = false;
+  }
+  if (!isFile) {
+    return {
+      configured: false,
+      status: 'not-file',
+      path: trimmed,
+      reason: `CODOCK_EVC_COMPILER 경로가 실행 파일이 아닙니다(디렉터리 또는 특수 파일): ${trimmed} — ${FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON}`,
+    };
+  }
+
+  return {
+    configured: true,
+    status: 'ready',
+    path: trimmed,
+  };
+}
+
 /**
  * Exports a Bo-dock `*.flutter.BDM` (tier: "second") package containing:
  * - manifest.json (schemaVersion: 3, kind: "flutter")
@@ -102,15 +173,16 @@ export async function exportFlutterBdm(
       };
     }
 
-    const compilerBin = process.env.CODOCK_EVC_COMPILER?.trim();
-    if (!compilerBin) {
+    const compilerStatus = resolveEvcCompilerStatus(process.env.CODOCK_EVC_COMPILER);
+    if (!compilerStatus.configured || !compilerStatus.path) {
       return {
         ok: false,
         target: 'flutter-bdm',
         errorCode: 'COMPILER_NOT_CONFIGURED',
-        message: FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
+        message: compilerStatus.reason ?? FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
       };
     }
+    const compilerBin = compilerStatus.path;
 
     checkExportAbort(opts?.signal);
 

@@ -265,8 +265,10 @@ describe('Codock Studio Electron & UI Titlebar Verification', () => {
     assert.ok(electronExpSrc.includes('injectWebTitlebar('));
     assert.ok(!electronExpSrc.includes('.minimize()'));
 
+    const webBdmBrowserSrc = fs.readFileSync(new URL('../sdk/web-bdm-browser.ts', import.meta.url), 'utf8');
     assert.ok(webBdmExpSrc.includes('buildWebBdmIndexHtml('));
     assert.ok(flutterBdmExpSrc.includes('buildFlutterDartSource('));
-    assert.ok(exportModalSrc.includes('injectWebTitlebar('));
+    assert.ok(exportModalSrc.includes('buildWebDeployBundleFiles('));
+    assert.ok(webBdmBrowserSrc.includes('injectWebTitlebar('));
   });
 });

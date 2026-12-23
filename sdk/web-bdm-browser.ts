@@ -16,10 +16,12 @@ import { canExportTarget } from './conversion-rules';
 import {
   buildWebBdmIndexHtml,
   buildWebBdmWidgetHtml,
+  escapeHtml,
   findDuplicateCompIds,
   isValidCraftUiJson,
 } from './ir-core';
 import { getAssetUsageSummary, inlineAssetDataUris, type CodockAsset } from './asset-utils';
+import { injectWebTitlebar } from './titlebar-spec';
 import { buildWebBundleFilesAsync } from './ts-transpiler-browser';
 
 export const MAX_BROWSER_BUNDLE_BYTES = 50 * 1024 * 1024; // 50 MB
@@ -387,5 +389,71 @@ export async function buildBrowserStorePrBundle(
     filename: `${pkg.manifest.id}-store-pr.zip`,
     reviewPolicy: storeCheck.reviewPolicy,
     warnings: pkg.warnings,
+  };
+}
+
+export interface WebDeployBundleFiles {
+  'index.html': string;
+  'app.js': string;
+  'styles.css': string;
+  'wrangler.toml': string;
+}
+
+export interface WebDeployBundleResult {
+  files: WebDeployBundleFiles;
+  warnings: string[];
+}
+
+/**
+ * Builds the separated HTML/JS/CSS web deployment bundle files (`index.html`, `app.js`,
+ * `styles.css`, `wrangler.toml`). Always emits `styles.css` (falling back to `bundle.css`
+ * = CODOCK_BASE_CSS when `customCss` is empty) and wraps fragment `customHtml` in a full
+ * HTML document linking `./styles.css` and `./app.js` before injecting the titlebar and
+ * inlining `asset:` data URIs.
+ */
+export async function buildWebDeployBundleFiles(
+  project: WebBdmPackageProjectInput
+): Promise<WebDeployBundleResult> {
+  const bundle = await buildWebBundleFilesAsync({
+    id: project.meta.id,
+    name: project.meta.name,
+    projectKind: project.meta.projectKind ?? 'bodock-web',
+    uiJson: project.uiJson,
+    tsCode: project.tsCode,
+    assets: project.assets,
+  });
+
+  const rawCustomHtml = project.customHtml?.trim();
+  const rawDeployHtml = rawCustomHtml
+    ? injectWebTitlebar(
+        /^\s*(?:<!doctype\s+html|<html\b)/i.test(rawCustomHtml)
+          ? rawCustomHtml
+          : `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtml(project.meta.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${rawCustomHtml}<script src="./app.js"></script></body></html>`,
+        project.meta.name,
+        { isPreview: false }
+      )
+    : bundle.html;
+
+  const finalHtml = inlineAssetDataUris(rawDeployHtml, project.assets);
+  const finalCss = inlineAssetDataUris(
+    project.customCss?.trim() ? project.customCss : bundle.css,
+    project.assets
+  );
+  const wranglerToml =
+    `name = ${JSON.stringify(project.meta.id)}\n` +
+    `compatibility_date = "2026-01-01"\n\n` +
+    `[assets]\n` +
+    `directory = "."\n` +
+    `not_found_handling = "single-page-application"\n`;
+
+  const assetSummary = getAssetUsageSummary(project.assets);
+  return {
+    files: {
+      'index.html': finalHtml,
+      'app.js': bundle.js,
+      'styles.css': finalCss,
+      'wrangler.toml': wranglerToml,
+    },
+    warnings: assetSummary.warnings,
   };
 }

@@ -1061,6 +1061,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [name, setName] = useState('새 학급 앱');
   const isElectronEnv = typeof window !== 'undefined' && Boolean(window.codockElectron);
   const [evcCompilerConfigured, setEvcCompilerConfigured] = useState<boolean>(false);
+  const [evcCompilerReason, setEvcCompilerReason] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     const getCaps = window.codockElectron?.export?.getCapabilities;
@@ -1068,10 +1069,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     let active = true;
     void getCaps()
       .then((caps) => {
-        if (active) setEvcCompilerConfigured(Boolean(caps?.evcCompilerConfigured));
+        if (active) {
+          setEvcCompilerConfigured(Boolean(caps?.evcCompilerConfigured));
+          setEvcCompilerReason(caps?.evcCompilerReason);
+        }
       })
       .catch(() => {
-        if (active) setEvcCompilerConfigured(false);
+        if (active) {
+          setEvcCompilerConfigured(false);
+          setEvcCompilerReason(undefined);
+        }
       });
     return () => {
       active = false;
@@ -1084,8 +1091,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         projectKind: 'bodock-flutter',
         isElectronEnv,
         evcCompilerConfigured,
+        evcCompilerReason,
       }),
-    [evcCompilerConfigured, isElectronEnv],
+    [evcCompilerConfigured, evcCompilerReason, isElectronEnv],
   );
 
   const safeId =

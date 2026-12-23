@@ -143,7 +143,7 @@ export interface CodockElectronAPI {
     openPath(targetPath: string): Promise<void>;
   };
   export: {
-    getCapabilities?(): Promise<{ evcCompilerConfigured: boolean }>;
+    getCapabilities?(): Promise<{ evcCompilerConfigured: boolean; evcCompilerReason?: string }>;
     webBdm(project: CodockProject, outDir?: string, opts?: { storePrFolder?: boolean }): Promise<ExportResult>;
     flutterBdm(project: CodockProject, outDir?: string): Promise<ExportResult>;
     electronApp(

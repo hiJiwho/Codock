@@ -176,7 +176,8 @@ describe('3) CDX-6: .flutter.BDM compiler unconfigured guard & web mode guidance
     const mainSrc = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
     const preloadSrc = fs.readFileSync(path.join(ROOT, 'electron/preload.ts'), 'utf8');
     assert.match(mainSrc, /ipcMain\.handle\('export:getCapabilities'/);
-    assert.match(mainSrc, /evcCompilerConfigured:\s*Boolean\(process\.env\.CODOCK_EVC_COMPILER\?\.trim\(\)\)/);
+    assert.match(mainSrc, /resolveEvcCompilerStatus\(process\.env\.CODOCK_EVC_COMPILER\)/);
+    assert.match(mainSrc, /evcCompilerConfigured:\s*evcStatus\.configured/);
     assert.match(preloadSrc, /getCapabilities:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('export:getCapabilities'\)/);
   });
 
