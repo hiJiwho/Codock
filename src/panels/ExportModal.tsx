@@ -210,6 +210,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const isMountedRef = useRef(true);
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeRequestIdRef = useRef<string | null>(null);
+  const activeTargetRef = useRef<ExportResult['target']>('web-bdm');
   const lastActionRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
@@ -233,12 +234,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
   };
 
-  const beginExportSignal = (): AbortSignal => {
+  const beginExportSignal = (target: ExportResult['target'] = 'web-bdm'): AbortSignal => {
     abortControllerRef.current?.abort();
     cancelActiveElectronRequest();
     const controller = new AbortController();
     abortControllerRef.current = controller;
     activeRequestIdRef.current = createExportRequestId();
+    activeTargetRef.current = target;
     return controller.signal;
   };
 
@@ -255,7 +257,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     if (isMountedRef.current) {
       setBusy(false);
       const msg = '내보내기가 사용자에 의해 취소되었습니다.';
-      setResults([{ ok: false, target: 'web-bdm', canceled: true, errorCode: 'EXPORT_ABORTED', message: msg }]);
+      setResults([{ ok: false, target: activeTargetRef.current, canceled: true, errorCode: 'EXPORT_ABORTED', message: msg }]);
       onNotify(msg);
     }
   };
@@ -407,7 +409,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return;
     }
     lastActionRef.current = runStorePrFolder;
-    const signal = beginExportSignal();
+    const signal = beginExportSignal('web-bdm');
     const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
@@ -462,7 +464,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return;
     }
     lastActionRef.current = runWebBdm;
-    const signal = beginExportSignal();
+    const signal = beginExportSignal('web-bdm');
     const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
@@ -523,7 +525,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return;
     }
     lastActionRef.current = runFlutterBdm;
-    const signal = beginExportSignal();
+    const signal = beginExportSignal('flutter-bdm');
     const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
@@ -597,7 +599,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return;
     }
     lastActionRef.current = runFlutterStandaloneApp;
-    const signal = beginExportSignal();
+    const signal = beginExportSignal('flutter-app');
     setBusy(true);
     try {
       const dart = buildLiveFlutterStandaloneDartPreview(
@@ -695,7 +697,7 @@ jobs:
       return;
     }
     lastActionRef.current = runWebDeployBundle;
-    const signal = beginExportSignal();
+    const signal = beginExportSignal('web-deploy');
     setBusy(true);
     try {
       const { files, warnings } = await buildWebDeployBundleFiles(project);
@@ -742,7 +744,7 @@ jobs:
     const useAutoDownload = override?.autoDownload ?? autoDownloadRuntime;
     if (targetPlatforms.length === 0) return;
     lastActionRef.current = () => runElectronExport(override);
-    const signal = beginExportSignal();
+    const signal = beginExportSignal('electron');
     const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
