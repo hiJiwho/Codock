@@ -26,6 +26,28 @@ function useResolvedAssetUrl(raw?: string): string {
   return raw ? resolveAssetSrc(raw, assets) : '';
 }
 
+export function toSafeCssBgUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  const escaped = url
+    .replace(/[\r\n]/g, '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+  return escaped ? `url("${escaped}")` : undefined;
+}
+
+export function parseSelectOptionItems(options: unknown): string[] {
+  return String(options ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function clampProgressPercent(value: unknown): number {
+  const numericValue = Number(value);
+  if (!Number.isFinite(numericValue)) return 0;
+  return Math.max(0, Math.min(100, numericValue));
+}
+
 function useCraftNode() {
   return useNode((node) => ({
     selected: node.events.selected,
@@ -82,7 +104,7 @@ export const PageContainer: React.FC<{
       }}
       style={{
         background,
-        backgroundImage: resolvedBgImage ? `url("${resolvedBgImage}")` : undefined,
+        backgroundImage: toSafeCssBgUrl(resolvedBgImage),
         backgroundSize: resolvedBgImage ? 'cover' : undefined,
         backgroundPosition: resolvedBgImage ? 'center' : undefined,
         padding: `${padding}px`,
@@ -160,7 +182,7 @@ export const CardBox: React.FC<{
       }}
       style={{
         background,
-        backgroundImage: resolvedBgImage ? `url("${resolvedBgImage}")` : undefined,
+        backgroundImage: toSafeCssBgUrl(resolvedBgImage),
         backgroundSize: resolvedBgImage ? 'cover' : undefined,
         backgroundPosition: resolvedBgImage ? 'center' : undefined,
         border: `${borderWidth}px solid ${borderColor}`,
@@ -399,6 +421,7 @@ export const CodockText: React.FC<{
         color,
         textAlign: align as 'left' | 'center' | 'right',
         lineHeight: 1.55,
+        whiteSpace: 'pre-line',
         margin: margin ? `${margin}px 0` : undefined,
       }}
     >
@@ -491,7 +514,7 @@ export const CodockButton: React.FC<{
         margin: margin ? `${margin}px 0` : undefined,
         borderRadius: `${radius}px`,
         background: bg,
-        backgroundImage: resolvedBgImage ? `url("${resolvedBgImage}")` : undefined,
+        backgroundImage: toSafeCssBgUrl(resolvedBgImage),
         backgroundSize: resolvedBgImage ? 'cover' : undefined,
         backgroundPosition: resolvedBgImage ? 'center' : undefined,
         border: resolvedBorder,
@@ -685,6 +708,7 @@ export const CodockInput: React.FC<{
   borderColor?: string;
   margin?: number;
 }> & { craft?: unknown } = ({
+  compId,
   placeholder = '여기에 입력...',
   inputType = 'text',
   defaultValue = '',
@@ -708,6 +732,7 @@ export const CodockInput: React.FC<{
       readOnly
       value={defaultValue}
       placeholder={placeholder}
+      aria-label={placeholder || compId || '입력창'}
       className={nodeClass(selected, hovered)}
       style={{
         background: '#0F172A',
@@ -737,6 +762,7 @@ export const CodockTextarea: React.FC<{
   borderColor?: string;
   margin?: number;
 }> & { craft?: unknown } = ({
+  compId,
   placeholder = '긴 내용을 입력하세요...',
   rows = 3,
   defaultValue = '',
@@ -760,6 +786,7 @@ export const CodockTextarea: React.FC<{
       rows={rows}
       value={defaultValue}
       placeholder={placeholder}
+      aria-label={placeholder || compId || '메모장'}
       className={nodeClass(selected, hovered)}
       style={{
         background: '#0F172A',
@@ -826,6 +853,7 @@ export const CodockSelect: React.FC<{
   borderColor?: string;
   margin?: number;
 }> & { craft?: unknown } = ({
+  compId,
   options = '1교시,2교시,3교시,4교시',
   radius = 8,
   borderWidth = 1,
@@ -838,12 +866,13 @@ export const CodockSelect: React.FC<{
     hovered,
   } = useCraftNode();
 
-  const items = options.split(',').map((s) => s.trim()).filter(Boolean);
+  const items = parseSelectOptionItems(options);
   return (
     <select
       ref={(ref) => {
         if (ref) connect(drag(ref));
       }}
+      aria-label={compId || '드롭다운'}
       className={nodeClass(selected, hovered)}
       style={{
         background: '#0F172A',
@@ -855,8 +884,10 @@ export const CodockSelect: React.FC<{
         width: '100%',
       }}
     >
-      {items.map((o) => (
-        <option key={o}>{o}</option>
+      {items.map((o, idx) => (
+        <option key={`${idx}-${o}`} value={o}>
+          {o}
+        </option>
       ))}
     </select>
   );
@@ -935,7 +966,7 @@ export const CodockProgress: React.FC<{
     hovered,
   } = useCraftNode();
 
-  const pct = Math.max(0, Math.min(100, value));
+  const pct = clampProgressPercent(value);
   return (
     <div
       ref={(ref) => {
@@ -954,7 +985,14 @@ export const CodockProgress: React.FC<{
         <span>{label}</span>
         <span style={{ color: '#22D3EE' }}>{pct}%</span>
       </div>
-      <div style={{ height: '10px', background: '#1E293B', borderRadius: '999px', overflow: 'hidden' }}>
+      <div
+        role="progressbar"
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={label}
+        style={{ height: '10px', background: '#1E293B', borderRadius: '999px', overflow: 'hidden' }}
+      >
         <div style={{ width: `${pct}%`, height: '100%', background: color, borderRadius: '999px' }} />
       </div>
     </div>
