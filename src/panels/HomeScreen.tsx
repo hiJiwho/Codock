@@ -1042,6 +1042,26 @@ const BRANCH_CARDS: BranchCardSpec[] = [
   },
 ];
 
+export function sanitizeHomeProjectId(rawName: string): string {
+  const base =
+    rawName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'codock-app';
+  if (/^(sys|mod)(-|$)/.test(base)) {
+    return `app-${base}`;
+  }
+  return base;
+}
+
+function formatSafeKoDateTime(value: number | string | null | undefined): string | null {
+  if (value === null || value === undefined || value === '') return null;
+  const d = new Date(value);
+  if (!Number.isFinite(d.getTime())) return null;
+  return d.toLocaleString('ko-KR');
+}
+
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onCreateProject,
   onSelectTemplate,
@@ -1096,12 +1116,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     [evcCompilerConfigured, evcCompilerReason, isElectronEnv],
   );
 
-  const safeId =
-    name
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'codock-app';
+  const safeId = useMemo(() => sanitizeHomeProjectId(name), [name]);
+
+  const electronOnlyTemplateIds = useMemo(
+    () =>
+      new Set(
+        STARTER_TEMPLATES.filter(
+          (tpl) => tpl.kind === 'electron-app' || isElectronOnlyCode(tpl.tsCode),
+        ).map((tpl) => tpl.id),
+      ),
+    [],
+  );
 
   const handleBranchPick = (card: BranchCardSpec) => {
     if (card.id === 'flutter-bdm' && !flutterBdmAvailability.available) {
@@ -1263,13 +1288,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </span>
                 <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
                   {localDraft.kindLabel}
-                  {localDraft.savedAt
-                    ? ` · ${
-                        Date.now() - localDraft.savedAt < 60_000
-                          ? '방금 자동 저장됨'
-                          : `${new Date(localDraft.savedAt).toLocaleString('ko-KR')} 저장됨`
-                      }`
-                    : ' · 이 브라우저에 자동 저장됨'}
+                  {(() => {
+                    const formatted = formatSafeKoDateTime(localDraft.savedAt);
+                    if (!formatted || typeof localDraft.savedAt !== 'number' || !Number.isFinite(localDraft.savedAt)) {
+                      return ' · 이 브라우저에 자동 저장됨';
+                    }
+                    return Date.now() - localDraft.savedAt < 60_000
+                      ? ' · 방금 자동 저장됨'
+                      : ` · ${formatted} 저장됨`;
+                  })()}
                 </span>
               </div>
               <div style={{ fontSize: 17, fontWeight: 900, color: '#0F172A' }}>
@@ -1393,6 +1420,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   disabled={isFlutterBdmDisabled}
                   aria-disabled={isFlutterBdmDisabled}
                   aria-label={isFlutterBdmDisabled ? `${card.title} (준비 중)` : `${card.title} 시작하기`}
+                  aria-describedby={disabledReason ? `codock-home-branch-${card.id}-notice` : undefined}
                   title={disabledReason}
                   onClick={() => handleBranchPick(card)}
                   style={{
@@ -1473,6 +1501,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
                   {disabledReason && (
                     <div
+                      id={`codock-home-branch-${card.id}-notice`}
                       data-testid="codock-home-branch-flutter-bdm-notice"
                       style={{
                         fontSize: 11.5,
@@ -1549,7 +1578,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       ☁️ {file.name.replace(/\.codock\.json$/i, '')}
                     </div>
                     <div style={{ fontSize: 11, color: '#64748B' }}>
-                      {file.modifiedTime ? new Date(file.modifiedTime).toLocaleString('ko-KR') : file.name}
+                      {formatSafeKoDateTime(file.modifiedTime) ?? file.name}
                     </div>
                   </button>
                 ))}
@@ -1565,7 +1594,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
           <div className="home-card-grid-3" style={{ gap: 12 }}>
             {STARTER_TEMPLATES.map((tpl) => {
-              const isElectronOnly = tpl.kind === 'electron-app' || isElectronOnlyCode(tpl.tsCode);
+              const isElectronOnly = electronOnlyTemplateIds.has(tpl.id);
               const showWebOnlyWarning = isElectronOnly && !isElectronEnv;
               return (
                 <button
