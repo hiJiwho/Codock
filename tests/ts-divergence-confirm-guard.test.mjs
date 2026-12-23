@@ -453,4 +453,49 @@ describe('PR #54: no false confirm on consecutive onSyncFromBlocks calls before 
       'both code and split onChangeTs handlers must synchronously update latestProjectRef.current.tsCode'
     );
   });
+
+  it('skips confirm when generated TS already matches current TS after project load (no-op sync)', () => {
+    let confirmCalls = 0;
+    const initialTs = '// Auto-generated\r\ncodock.toast("same");\r\n';
+    const ctrl = createBlockTsSyncController(initialTs);
+
+    // Right after load, lastBlockGeneratedTs is empty so isDiverged() is true,
+    // but syncing identical TS (with LF vs CRLF) must NOT prompt window.confirm.
+    assert.equal(ctrl.isDiverged(), true);
+    const res = ctrl.syncFromBlocks('// Auto-generated\ncodock.toast("same");\n', () => {
+      confirmCalls += 1;
+      return false;
+    });
+    assert.equal(res.applyTs, true);
+    assert.equal(confirmCalls, 0);
+    assert.equal(ctrl.isDiverged(), false);
+  });
+
+  it('syncs latestProjectRef and resets tsDivergenceGuard on MCP mutation, handleJumpToCode, and no-op block sync in App.tsx', () => {
+    const mcpStart = APP_SRC.indexOf('api.onProjectMutated((updated) => {');
+    assert.ok(mcpStart > 0);
+    const mcpSlice = APP_SRC.slice(mcpStart, mcpStart + 350);
+    assert.ok(
+      mcpSlice.includes('tsDivergenceGuardRef.current.reset();') &&
+        mcpSlice.includes('latestProjectRef.current = updated;'),
+      'onProjectMutated must reset tsDivergenceGuardRef and synchronously update latestProjectRef.current'
+    );
+
+    const jumpStart = APP_SRC.indexOf('const handleJumpToCode = useCallback(');
+    assert.ok(jumpStart > 0);
+    const jumpSlice = APP_SRC.slice(jumpStart, jumpStart + 1200);
+    assert.ok(
+      jumpSlice.includes('tsDivergenceGuardRef.current.reset();') &&
+        jumpSlice.includes('latestProjectRef.current = { ...latestProjectRef.current, tsCode: curTs + snippet };'),
+      'handleJumpToCode must reset tsDivergenceGuardRef and synchronously update latestProjectRef.current'
+    );
+
+    const syncStart = APP_SRC.indexOf('onSyncFromBlocks={(blocksXml, tsCode) => {');
+    assert.ok(syncStart > 0);
+    const syncSlice = APP_SRC.slice(syncStart, syncStart + 500);
+    assert.ok(
+      syncSlice.includes('isTsCodeDiverged(currentTs, tsCode)'),
+      'onSyncFromBlocks must skip confirm when generated tsCode already matches currentTs'
+    );
+  });
 });
