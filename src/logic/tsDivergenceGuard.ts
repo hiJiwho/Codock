@@ -114,3 +114,62 @@ export function createTsDivergenceGuard(
     },
   };
 }
+
+export interface BlockTsSyncController {
+  syncFromBlocks(tsCode: string, confirmFn: () => boolean): { applyTs: boolean };
+  markManualTsEdit(tsCode: string): boolean;
+  resetProject(tsCode: string): void;
+  isDiverged(): boolean;
+  getState(): { lastAcceptedTs: string; lastBlockGeneratedTs: string };
+}
+
+/**
+ * Synchronous state tracker for Blockly -> TypeScript sync that never relies on
+ * stale React state refs between consecutive Blockly events fired before re-render.
+ */
+export function createBlockTsSyncController(
+  initialTs: string,
+  options: TsDivergenceGuardOptions = {}
+): BlockTsSyncController {
+  const guard = createTsDivergenceGuard(options);
+  let lastAcceptedTs = initialTs;
+  let lastBlockGeneratedTs = '';
+
+  return {
+    syncFromBlocks(tsCode: string, confirmFn: () => boolean): { applyTs: boolean } {
+      const diverged = isTsCodeDiverged(lastAcceptedTs, lastBlockGeneratedTs);
+      if (diverged) {
+        const confirmed = guard.confirmOverwrite(true, confirmFn);
+        if (!confirmed) {
+          return { applyTs: false };
+        }
+      }
+      lastBlockGeneratedTs = tsCode;
+      lastAcceptedTs = tsCode;
+      return { applyTs: true };
+    },
+
+    markManualTsEdit(tsCode: string): boolean {
+      if (normalizeLineEndings(tsCode) === normalizeLineEndings(lastAcceptedTs)) {
+        return false;
+      }
+      lastAcceptedTs = tsCode;
+      guard.reset();
+      return true;
+    },
+
+    resetProject(tsCode: string): void {
+      lastAcceptedTs = tsCode;
+      lastBlockGeneratedTs = '';
+      guard.reset();
+    },
+
+    isDiverged(): boolean {
+      return isTsCodeDiverged(lastAcceptedTs, lastBlockGeneratedTs);
+    },
+
+    getState(): { lastAcceptedTs: string; lastBlockGeneratedTs: string } {
+      return { lastAcceptedTs, lastBlockGeneratedTs };
+    },
+  };
+}

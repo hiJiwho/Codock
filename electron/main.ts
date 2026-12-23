@@ -16,6 +16,7 @@ import { AntigravityCliBridge } from './cli/antigravityBridge';
 import { exportWebBdm } from './exporters/webBdmExporter';
 import { exportFlutterBdm, resolveEvcCompilerStatus } from './exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from './exporters/electronExporter';
+import { ExportCancelRegistry } from './exporters/exportCancelRegistry';
 import { buildWebBundleFiles, inlineAssetDataUris } from './exporters/irTranspiler';
 import { injectWebTitlebar } from '../sdk/titlebar-spec';
 import { initAutoUpdaterScaffold } from './updater';
@@ -24,6 +25,7 @@ let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
 const mcpServer = new CodockMcpServer();
 const cliBridge = new AntigravityCliBridge();
+const exportCancelRegistry = new ExportCancelRegistry();
 
 function getDefaultWorkspaceDir(): string {
   const dir = path.join(os.homedir(), 'CodockProjects', 'default-workspace');
@@ -371,13 +373,38 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle('export:webBdm', async (_, project: StoredCodockProject, outDir?: string, opts?: { storePrFolder?: boolean }) => {
-    return exportWebBdm(project, outDir || getDefaultOutDir(project), opts);
-  });
+  ipcMain.handle(
+    'export:webBdm',
+    async (
+      _,
+      project: StoredCodockProject,
+      outDir?: string,
+      opts?: { storePrFolder?: boolean },
+      requestId?: string
+    ) => {
+      const { signal, cleanup } = exportCancelRegistry.register(requestId);
+      try {
+        return await exportWebBdm(project, outDir || getDefaultOutDir(project), {
+          ...(opts || {}),
+          signal,
+        });
+      } finally {
+        cleanup();
+      }
+    }
+  );
 
-  ipcMain.handle('export:flutterBdm', async (_, project: StoredCodockProject, outDir?: string) => {
-    return exportFlutterBdm(project, outDir || getDefaultOutDir(project));
-  });
+  ipcMain.handle(
+    'export:flutterBdm',
+    async (_, project: StoredCodockProject, outDir?: string, requestId?: string) => {
+      const { signal, cleanup } = exportCancelRegistry.register(requestId);
+      try {
+        return await exportFlutterBdm(project, outDir || getDefaultOutDir(project), { signal });
+      } finally {
+        cleanup();
+      }
+    }
+  );
 
   ipcMain.handle(
     'export:electronApp',
@@ -386,16 +413,27 @@ function registerIpcHandlers(): void {
       project: StoredCodockProject,
       platforms: ElectronTargetPlatform[],
       autoDownloadRuntime = false,
-      outDir?: string
+      outDir?: string,
+      requestId?: string
     ) => {
-      return exportElectronApp(
-        project,
-        platforms,
-        outDir || getDefaultOutDir(project),
-        autoDownloadRuntime
-      );
+      const { signal, cleanup } = exportCancelRegistry.register(requestId);
+      try {
+        return await exportElectronApp(
+          project,
+          platforms,
+          outDir || getDefaultOutDir(project),
+          autoDownloadRuntime,
+          { signal }
+        );
+      } finally {
+        cleanup();
+      }
     }
   );
+
+  ipcMain.handle('export:cancel', async (_, requestId: string) => {
+    return exportCancelRegistry.cancel(requestId);
+  });
 
   // MCP + Cloudflare Tunnel
   ipcMain.handle(

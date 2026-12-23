@@ -32,7 +32,7 @@ import {
 } from '../../sdk/web-bdm-browser';
 import { buildFlutterStandalonePubspecYaml, sanitizeDartPackageName } from '../../sdk/flutter-pubspec';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
-import { getElectronRuntimeFallbackAction } from './exportResultHelpers';
+import { createExportRequestId, getElectronRuntimeFallbackAction } from './exportResultHelpers';
 
 interface ExportModalProps {
   project: CodockProject;
@@ -209,6 +209,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [evcCompilerReason, setEvcCompilerReason] = useState<string | undefined>(undefined);
   const isMountedRef = useRef(true);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const activeRequestIdRef = useRef<string | null>(null);
   const lastActionRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
@@ -216,19 +217,41 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return () => {
       isMountedRef.current = false;
       abortControllerRef.current?.abort();
+      const pendingId = activeRequestIdRef.current;
+      activeRequestIdRef.current = null;
+      if (pendingId && window.codockElectron?.export?.cancel) {
+        void window.codockElectron.export.cancel(pendingId).catch(() => {});
+      }
     };
   }, []);
 
+  const cancelActiveElectronRequest = () => {
+    const pendingId = activeRequestIdRef.current;
+    activeRequestIdRef.current = null;
+    if (pendingId && window.codockElectron?.export?.cancel) {
+      void window.codockElectron.export.cancel(pendingId).catch(() => {});
+    }
+  };
+
   const beginExportSignal = (): AbortSignal => {
     abortControllerRef.current?.abort();
+    cancelActiveElectronRequest();
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    activeRequestIdRef.current = createExportRequestId();
     return controller.signal;
+  };
+
+  const clearActiveRequestId = (requestId: string | null) => {
+    if (requestId && activeRequestIdRef.current === requestId) {
+      activeRequestIdRef.current = null;
+    }
   };
 
   const cancelCurrentExport = () => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
+    cancelActiveElectronRequest();
     if (isMountedRef.current) {
       setBusy(false);
       const msg = '내보내기가 사용자에 의해 취소되었습니다.';
@@ -385,10 +408,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
     lastActionRef.current = runStorePrFolder;
     const signal = beginExportSignal();
+    const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
       if (window.codockElectron) {
-        const res = await window.codockElectron.export.webBdm(project, undefined, { storePrFolder: true });
+        const res = await window.codockElectron.export.webBdm(
+          project,
+          undefined,
+          { storePrFolder: true },
+          requestId ?? undefined
+        );
         if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
         onNotify(res.message);
@@ -413,6 +442,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
     } finally {
+      clearActiveRequestId(requestId);
       if (isMountedRef.current) setBusy(false);
     }
   };
@@ -433,10 +463,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
     lastActionRef.current = runWebBdm;
     const signal = beginExportSignal();
+    const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
       if (window.codockElectron) {
-        const res = await window.codockElectron.export.webBdm(project);
+        const res = await window.codockElectron.export.webBdm(
+          project,
+          undefined,
+          undefined,
+          requestId ?? undefined
+        );
         if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
         onNotify(res.message);
@@ -461,6 +497,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
     } finally {
+      clearActiveRequestId(requestId);
       if (isMountedRef.current) setBusy(false);
     }
   };
@@ -487,10 +524,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
     lastActionRef.current = runFlutterBdm;
     const signal = beginExportSignal();
+    const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
       if (window.codockElectron) {
-        const res = await window.codockElectron.export.flutterBdm(project);
+        const res = await window.codockElectron.export.flutterBdm(
+          project,
+          undefined,
+          requestId ?? undefined
+        );
         if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
         onNotify(res.message);
@@ -541,6 +583,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
     } finally {
+      clearActiveRequestId(requestId);
       if (isMountedRef.current) setBusy(false);
     }
   };
@@ -700,13 +743,16 @@ jobs:
     if (targetPlatforms.length === 0) return;
     lastActionRef.current = () => runElectronExport(override);
     const signal = beginExportSignal();
+    const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
       if (window.codockElectron) {
         const resList = await window.codockElectron.export.electronApp(
           project,
           targetPlatforms,
-          useAutoDownload
+          useAutoDownload,
+          undefined,
+          requestId ?? undefined
         );
         if (!isMountedRef.current || signal.aborted) return;
         setResults(resList);
@@ -727,6 +773,7 @@ jobs:
       setResults([{ ok: false, target: 'electron', message: msg }]);
       onNotify(msg);
     } finally {
+      clearActiveRequestId(requestId);
       if (isMountedRef.current) setBusy(false);
     }
   };

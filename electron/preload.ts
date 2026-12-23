@@ -32,16 +32,30 @@ contextBridge.exposeInMainWorld('codockElectron', {
   },
   export: {
     getCapabilities: () => ipcRenderer.invoke('export:getCapabilities'),
-    webBdm: (project: unknown, outDir?: string, opts?: { storePrFolder?: boolean }) =>
-      ipcRenderer.invoke('export:webBdm', project, outDir, opts),
-    flutterBdm: (project: unknown, outDir?: string) =>
-      ipcRenderer.invoke('export:flutterBdm', project, outDir),
+    webBdm: (
+      project: unknown,
+      outDir?: string,
+      opts?: { storePrFolder?: boolean },
+      requestId?: string
+    ) => ipcRenderer.invoke('export:webBdm', project, outDir, opts, requestId),
+    flutterBdm: (project: unknown, outDir?: string, requestId?: string) =>
+      ipcRenderer.invoke('export:flutterBdm', project, outDir, requestId),
     electronApp: (
       project: unknown,
       platforms: string[],
       autoDownloadRuntime = false,
-      outDir?: string
-    ) => ipcRenderer.invoke('export:electronApp', project, platforms, autoDownloadRuntime, outDir),
+      outDir?: string,
+      requestId?: string
+    ) =>
+      ipcRenderer.invoke(
+        'export:electronApp',
+        project,
+        platforms,
+        autoDownloadRuntime,
+        outDir,
+        requestId
+      ),
+    cancel: (requestId: string) => ipcRenderer.invoke('export:cancel', requestId),
   },
   mcp: {
     start: (workspaceDir: string, withTunnel: boolean, currentProject?: unknown) =>

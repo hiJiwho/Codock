@@ -36,3 +36,11 @@ export function getElectronRuntimeFallbackAction(
     platform: extractElectronPlatformFromMessage(result.message),
   };
 }
+
+let exportRequestSeq = 0;
+
+export function createExportRequestId(prefix = 'export'): string {
+  exportRequestSeq += 1;
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}-${Date.now()}-${exportRequestSeq}-${rand}`;
+}

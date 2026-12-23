@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 const {
   DEFAULT_TS_DIVERGENCE_BURST_WINDOW_MS,
   TS_DIVERGENCE_CONFIRM_MESSAGE,
+  createBlockTsSyncController,
   createTsDivergenceGuard,
   isTsCodeDiverged,
   normalizeLineEndings,
@@ -326,6 +327,130 @@ describe('PR #50: no repeat confirm after visiting 3. TS 코드 tab without edit
         'if (normalizeLineEndings(next) === normalizeLineEndings(tsCode)) return;'
       ),
       'CodeEditor.tsx handleChange must ignore no-op/EOL-only TypeScript onChange events'
+    );
+  });
+});
+
+describe('PR #54: no false confirm on consecutive onSyncFromBlocks calls before React re-render', () => {
+  it('does NOT re-prompt when adding a second block emits consecutive CREATE/MOVE events before React re-renders (Hv Yb repro)', () => {
+    let clock = 10_000;
+    let confirmCalls = 0;
+    const ctrl = createBlockTsSyncController(
+      '// Starter template TS\ncodock.toast("starter");\n',
+      { now: () => clock }
+    );
+
+    // 1) First block add -> diverged from starter template -> prompts ONCE -> user clicks OK
+    const gen1 = '// Auto-generated\ncodock.toast("block1");\n';
+    const r1 = ctrl.syncFromBlocks(gen1, () => {
+      confirmCalls += 1;
+      clock += 300;
+      return true;
+    });
+    assert.equal(r1.applyTs, true);
+    assert.equal(confirmCalls, 1);
+
+    // 2) Wait well past the burst window (user adds a second block e.g. "not" block later)
+    clock += DEFAULT_TS_DIVERGENCE_BURST_WINDOW_MS + 2_000;
+
+    // 3) Second block emits Event 1 (BLOCK_CREATE) and Event 2 (BLOCK_MOVE/CHANGE)
+    //    synchronously BEFORE React re-renders:
+    const gen2Create = '// Auto-generated\ncodock.toast("block1");\n!false;\n';
+    const gen2Move = '// Auto-generated\ncodock.toast("block1");\n!(true);\n';
+    const r2a = ctrl.syncFromBlocks(gen2Create, () => {
+      confirmCalls += 1;
+      return true;
+    });
+    const r2b = ctrl.syncFromBlocks(gen2Move, () => {
+      confirmCalls += 1;
+      return true;
+    });
+
+    assert.equal(r2a.applyTs, true);
+    assert.equal(r2b.applyTs, true);
+    assert.equal(
+      confirmCalls,
+      1,
+      'consecutive onSyncFromBlocks calls before React re-render must NOT trigger a false confirm'
+    );
+    assert.equal(ctrl.getState().lastAcceptedTs, gen2Move);
+    assert.equal(ctrl.getState().lastBlockGeneratedTs, gen2Move);
+    assert.equal(ctrl.isDiverged(), false);
+  });
+
+  it('tracks manual TS edits, preserves TS on cancel, and resets cleanly on confirm or project load', () => {
+    let clock = 20_000;
+    let confirmCalls = 0;
+    const ctrl = createBlockTsSyncController('// initial\n', { now: () => clock });
+
+    // Confirm initial block overwrite
+    assert.equal(
+      ctrl.syncFromBlocks('// block-1\n', () => {
+        confirmCalls += 1;
+        return true;
+      }).applyTs,
+      true
+    );
+    assert.equal(confirmCalls, 1);
+
+    // No-op CRLF edit does not mark dirty
+    assert.equal(ctrl.markManualTsEdit('// block-1\r\n'), false);
+    assert.equal(ctrl.isDiverged(), false);
+
+    // Real manual edit marks diverged
+    assert.equal(ctrl.markManualTsEdit('// manual user edit\n'), true);
+    assert.equal(ctrl.isDiverged(), true);
+
+    // Block edit -> Cancel preserves manual TS and keeps diverged state
+    const cancelRes = ctrl.syncFromBlocks('// block-2\n', () => {
+      confirmCalls += 1;
+      return false;
+    });
+    assert.equal(cancelRes.applyTs, false);
+    assert.equal(confirmCalls, 2);
+    assert.equal(ctrl.getState().lastAcceptedTs, '// manual user edit\n');
+    assert.equal(ctrl.isDiverged(), true);
+
+    // After burst window, user confirms -> overwrites cleanly and follow-up event does not re-prompt
+    clock += DEFAULT_TS_DIVERGENCE_BURST_WINDOW_MS + 1_000;
+    assert.equal(
+      ctrl.syncFromBlocks('// block-3a\n', () => {
+        confirmCalls += 1;
+        return true;
+      }).applyTs,
+      true
+    );
+    assert.equal(
+      ctrl.syncFromBlocks('// block-3b\n', () => {
+        confirmCalls += 1;
+        return true;
+      }).applyTs,
+      true
+    );
+    assert.equal(confirmCalls, 3);
+    assert.equal(ctrl.isDiverged(), false);
+
+    // Project load resets tracking
+    ctrl.resetProject('// loaded template\n');
+    assert.equal(ctrl.isDiverged(), true);
+  });
+
+  it('synchronously updates latestProjectRef.current in App.tsx onSyncFromBlocks and onChangeTs', () => {
+    const syncStart = APP_SRC.indexOf('onSyncFromBlocks={(blocksXml, tsCode) => {');
+    assert.ok(syncStart > 0);
+    const syncSlice = APP_SRC.slice(syncStart, syncStart + 1200);
+    assert.ok(
+      syncSlice.includes('lastBlockGeneratedTsRef.current = tsCode;') &&
+        syncSlice.includes('latestProjectRef.current = { ...latestProjectRef.current, blocksXml, tsCode };'),
+      'onSyncFromBlocks must synchronously update latestProjectRef.current.tsCode when committing generated TS'
+    );
+    const manualRefUpdates = APP_SRC.match(
+      /latestProjectRef\.current\s*=\s*\{\s*\.\.\.latestProjectRef\.current,\s*tsCode\s*\};/g
+    );
+    assert.equal(
+      manualRefUpdates?.length,
+      2,
+      'both code and split onChangeTs handlers must synchronously update latestProjectRef.current.tsCode'
     );
   });
 });
