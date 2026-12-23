@@ -86,6 +86,7 @@ export function commitCompiledPreview(
   if (!payload.html) return state;
   return {
     ...state,
+    paused: false,
     committed: {
       scenario: payload.scenario,
       docVersion: payload.docVersion,
