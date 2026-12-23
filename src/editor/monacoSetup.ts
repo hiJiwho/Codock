@@ -25,7 +25,7 @@ import {
   type ExternalTsTranspiler,
 } from '../../sdk/ts-transpiler-browser';
 
-const MONACO_TRANSPILE_SCRATCH_URI = 'codock://internal/__codock_transpile__.ts';
+const MONACO_TRANSPILE_SCRATCH_PREFIX = 'codock://internal/__codock_transpile_';
 const MONACO_TRANSPILE_TIMEOUT_MS = 2500;
 
 let monacoConfigured = false;
@@ -34,12 +34,12 @@ let monacoTsWorkerTranspilerRegistered = false;
 export interface MonacoTsWorkerLike {
   Uri: { parse: (value: string) => { toString: () => string } };
   editor: {
-    getModel: (uri: unknown) => { setValue: (v: string) => void } | null;
+    getModel: (uri: unknown) => { setValue: (v: string) => void; dispose?: () => void } | null;
     createModel: (
       value: string,
       language: string,
       uri: unknown
-    ) => { setValue: (v: string) => void };
+    ) => { setValue: (v: string) => void; dispose?: () => void };
   };
   languages?: {
     typescript?: {
@@ -63,6 +63,7 @@ export function createMonacoTsWorkerTranspiler(
   timeoutMs = MONACO_TRANSPILE_TIMEOUT_MS
 ): ExternalTsTranspiler {
   let queue: Promise<void> = Promise.resolve();
+  let requestSeq = 0;
 
   return (tsCode: string): Promise<string | null> => {
     const run = async (): Promise<string | null> => {
@@ -70,32 +71,57 @@ export function createMonacoTsWorkerTranspiler(
       if (typeof getWorkerFactory !== 'function') return null;
 
       let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const uri = monacoApi.Uri.parse(MONACO_TRANSPILE_SCRATCH_URI);
-        let model = monacoApi.editor.getModel(uri);
-        if (!model) {
-          model = monacoApi.editor.createModel(tsCode, 'typescript', uri);
-        } else {
-          model.setValue(tsCode);
+      let model: { setValue: (v: string) => void; dispose?: () => void } | null = null;
+      let disposed = false;
+      const disposeModel = () => {
+        if (disposed || !model) return;
+        disposed = true;
+        try {
+          model.dispose?.();
+        } catch {
+          // ignore disposal errors
         }
+      };
 
+      try {
+        const uri = monacoApi.Uri.parse(`${MONACO_TRANSPILE_SCRATCH_PREFIX}${++requestSeq}__.ts`);
+        const existing = monacoApi.editor.getModel(uri);
+        if (existing) {
+          existing.dispose?.();
+        }
+        model = monacoApi.editor.createModel(tsCode, 'typescript', uri);
+
+        let emitSettled = false;
         const emitPromise = (async () => {
           const workerFactory = await getWorkerFactory();
           const client = await workerFactory(uri);
           return client.getEmitOutput(uri.toString());
-        })();
+        })().finally(() => {
+          emitSettled = true;
+          disposeModel();
+        });
 
         const timeoutPromise = new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), timeoutMs);
         });
 
         const output = await Promise.race([emitPromise, timeoutPromise]);
-        if (!output || output.emitSkipped || !Array.isArray(output.outputFiles)) {
+        if (!output) {
+          // Timed out while emitPromise may still be reading the isolated model:
+          // leave disposal to emitPromise.finally() and suppress unhandled rejections.
+          void emitPromise.catch(() => {});
+          return null;
+        }
+        if (emitSettled) {
+          disposeModel();
+        }
+        if (output.emitSkipped || !Array.isArray(output.outputFiles)) {
           return null;
         }
         const jsFile = output.outputFiles.find((f) => f.name.endsWith('.js'));
         return typeof jsFile?.text === 'string' ? jsFile.text : null;
       } catch {
+        disposeModel();
         return null;
       } finally {
         if (timer !== undefined) clearTimeout(timer);
