@@ -184,6 +184,8 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
           <Sparkles size={12} color="#22D3EE" />
         </div>
         <textarea
+          id="antigravity-prompt-input"
+          name="antigravityPrompt"
           aria-label="Antigravity 프롬프트"
           className="field-input"
           rows={2}
@@ -213,6 +215,8 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
 
       <form className="terminal-input-row" onSubmit={sendLine}>
         <input
+          id="antigravity-terminal-stdin"
+          name="terminalStdin"
           type="text"
           aria-label="터미널 명령 입력"
           className="field-input"

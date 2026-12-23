@@ -728,6 +728,7 @@ export const CodockInput: React.FC<{
       ref={(ref) => {
         if (ref) connect(drag(ref));
       }}
+      name={compId || 'codock_input'}
       type={inputType}
       readOnly
       value={defaultValue}
@@ -782,6 +783,7 @@ export const CodockTextarea: React.FC<{
       ref={(ref) => {
         if (ref) connect(drag(ref));
       }}
+      name={compId || 'codock_textarea'}
       readOnly
       rows={rows}
       value={defaultValue}
@@ -834,7 +836,7 @@ export const CodockSwitch: React.FC<{
         margin: margin ? `${margin}px 0` : undefined,
       }}
     >
-      <input type="checkbox" readOnly checked={checked} style={{ width: 16, height: 16, accentColor: '#0D99FF' }} />
+      <input name={label || 'codock_switch'} type="checkbox" readOnly checked={checked} style={{ width: 16, height: 16, accentColor: '#0D99FF' }} />
       <span>{label}</span>
     </label>
   );
@@ -872,6 +874,7 @@ export const CodockSelect: React.FC<{
       ref={(ref) => {
         if (ref) connect(drag(ref));
       }}
+      name={compId || 'codock_select'}
       aria-label={compId || '드롭다운'}
       className={nodeClass(selected, hovered)}
       style={{

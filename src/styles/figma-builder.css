@@ -85,25 +85,29 @@
 }
 
 .fb-toolbar {
-  height: 40px;
   min-height: 40px;
-  padding: 0 12px;
+  height: auto;
+  padding: 4px 10px;
   background: var(--fb-bg-panel);
   border-bottom: 1px solid var(--fb-border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   flex-shrink: 0;
   user-select: none;
-  overflow-x: auto;
+  overflow-x: hidden;
 }
 
 .fb-toolbar-group {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
 }
 
 .fb-toolbar-divider {
@@ -116,9 +120,11 @@
 
 .fb-segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: 2px;
+  max-width: 100%;
   background: var(--fb-bg-surface);
   border: 1px solid var(--fb-border);
   border-radius: var(--fb-radius-md);

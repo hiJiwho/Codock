@@ -267,6 +267,8 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
         }}
       >
         <input
+          id="asset-studio-file-upload"
+          name="assetFileUpload"
           ref={fileInputRef}
           type="file"
           multiple

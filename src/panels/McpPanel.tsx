@@ -146,6 +146,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
 
         <label className="checkbox-pill" style={{ width: 'fit-content' }}>
           <input
+            id="mcp-with-tunnel"
+            name="withTunnel"
             type="checkbox"
             checked={withTunnel}
             disabled={status.running}

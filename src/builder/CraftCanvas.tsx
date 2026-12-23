@@ -818,6 +818,8 @@ const PaletteAndLayers: React.FC<{
             <div className="fb-search-box">
               <Search size={13} style={{ color: '#6B7280', flexShrink: 0 }} />
               <input
+                id="fb-component-search"
+                name="componentSearch"
                 type="text"
                 className="fb-search-input"
                 placeholder="컴포넌트 검색..."
@@ -1138,6 +1140,7 @@ const NumInput: React.FC<{
   <label className="fb-num-box" title={title}>
     <span className="fb-num-prefix">{prefix}</span>
     <input
+      name={`fb-num-${prefix}`}
       type="number"
       className="fb-num-input"
       value={Number.isFinite(value) ? value : 0}
@@ -1163,12 +1166,14 @@ const ColorField: React.FC<{
       <span className="fb-field-label">{label}</span>
       <div className="fb-color-control">
         <input
+          name={`fb-color-swatch-${label}`}
           type="color"
           className="fb-color-swatch"
           value={safeHex}
           onChange={(e) => onChange(e.target.value)}
         />
         <input
+          name={`fb-color-hex-${label}`}
           type="text"
           className="fb-color-hex"
           value={value}
@@ -1346,6 +1351,8 @@ const Inspector: React.FC<{
             </div>
             <div className="fb-row">
               <input
+                id="fb-inspector-comp-id"
+                name="compId"
                 type="text"
                 className="fb-input"
                 style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' }}
@@ -1491,6 +1498,8 @@ const Inspector: React.FC<{
                 <div className="fb-field">
                   <span className="fb-field-label">세로 정렬</span>
                   <select
+                    id="fb-inspector-align"
+                    name="align"
                     className="fb-select"
                     value={String(props.align || 'center')}
                     onChange={(e) => updateProp('align', e.target.value)}
@@ -1583,6 +1592,8 @@ const Inspector: React.FC<{
               <div className="fb-field">
                 <span className="fb-field-label">굵기</span>
                 <select
+                  id="fb-inspector-font-weight"
+                  name="fontWeight"
                   className="fb-select"
                   value={String(
                     props.fontWeight ??
@@ -1675,6 +1686,8 @@ const Inspector: React.FC<{
             </div>
             <div className="fb-field">
               <select
+                id="fb-inspector-asset-picker"
+                name="assetPicker"
                 className="fb-select"
                 value={String(showImageSrcAssetPicker ? (props.src ?? '') : (props.backgroundImage ?? ''))}
                 onChange={(e) =>
@@ -1706,6 +1719,7 @@ const Inspector: React.FC<{
                   <label key={key} className="fb-toggle-row">
                     <span>{label}</span>
                     <input
+                      name={`fb-prop-${key}`}
                       type="checkbox"
                       checked={val}
                       onChange={(e) => updateProp(key, e.target.checked)}
@@ -1719,6 +1733,7 @@ const Inspector: React.FC<{
                   <div key={key} className="fb-field">
                     <span className="fb-field-label">{label}</span>
                     <select
+                      name={`fb-prop-${key}`}
                       className="fb-select"
                       value={String(val)}
                       onChange={(e) => updateProp(key, e.target.value)}
@@ -1736,6 +1751,7 @@ const Inspector: React.FC<{
                   <div key={key} className="fb-field">
                     <span className="fb-field-label">{label}</span>
                     <select
+                      name={`fb-prop-${key}`}
                       className="fb-select"
                       value={String(val)}
                       onChange={(e) => updateProp(key, e.target.value)}
@@ -1754,6 +1770,7 @@ const Inspector: React.FC<{
                   <div key={key} className="fb-field">
                     <span className="fb-field-label">{label}</span>
                     <select
+                      name={`fb-prop-${key}`}
                       className="fb-select"
                       value={String(val)}
                       onChange={(e) => updateProp(key, e.target.value)}
@@ -1786,6 +1803,7 @@ const Inspector: React.FC<{
                 <div key={key} className="fb-field">
                   <span className="fb-field-label">{label}</span>
                   <input
+                    name={`fb-prop-${key}`}
                     type="text"
                     className="fb-input"
                     value={String(val ?? '')}

@@ -424,6 +424,7 @@ export const FreeItem: React.FC<{
     >
       {editingText ? (
         <input
+          name={`free-inline-edit-${compId}`}
           type="text"
           aria-label={`${compId} 텍스트 편집`}
           autoFocus

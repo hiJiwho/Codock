@@ -488,6 +488,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
       <div className="code-editor-stage" style={{ flex: 1, minHeight: 0, display: 'flex' }}>
         {useFallback ? (
           <textarea
+            id="codock-code-editor-fallback"
+            name="codeEditorFallback"
             aria-label="코드 에디터 (오프라인 경량 모드)"
             value={value}
             onChange={(e) => handleChange(e.target.value)}
