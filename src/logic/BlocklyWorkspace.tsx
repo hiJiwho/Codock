@@ -27,7 +27,7 @@ interface BlocklyWorkspaceProps {
 
 export const BLOCKLY_LOCAL_MEDIA_PATH = './blockly/media/';
 
-export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
+export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   projectKind,
   blocksXml,
   compIds = [],
@@ -562,4 +562,4 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = ({
       </div>
     </div>
   );
-};
+});

@@ -935,6 +935,65 @@ export const App: React.FC = () => {
     [project.uiJson]
   );
 
+  const [hasMountedBlocks, setHasMountedBlocks] = useState(false);
+  useEffect(() => {
+    if (mode === 'blocks' && !hasMountedBlocks) {
+      setHasMountedBlocks(true);
+    }
+  }, [mode, hasMountedBlocks]);
+
+  const handleChangeAssets = useCallback((assets: CodockProject['assets']) => {
+    setProject((p) => ({ ...p, assets }));
+  }, []);
+  const handleChangeUiJson = useCallback((uiJson: string) => {
+    setProject((p) => ({ ...p, uiJson }));
+  }, []);
+  const handleChangeWidgetUiJson = useCallback((widgetUiJson: string) => {
+    setProject((p) => ({ ...p, widgetUiJson }));
+  }, []);
+  const handleLeftTabRequestHandled = useCallback(() => {
+    setRequestedCraftLeftTab(null);
+  }, []);
+  const handleChangeDart = useCallback((dartCode: string) => {
+    setProject((p) => ({ ...p, dartCode }));
+  }, []);
+  const handleChangeHtml = useCallback((customHtml: string) => {
+    setProject((p) => ({ ...p, customHtml }));
+  }, []);
+  const handleChangeCss = useCallback((customCss: string) => {
+    setProject((p) => ({ ...p, customCss }));
+  }, []);
+  const handleChangeTs = useCallback((tsCode: string) => {
+    if (
+      normalizeLineEndings(tsCode) ===
+      normalizeLineEndings(latestProjectRef.current.tsCode)
+    ) {
+      return;
+    }
+    tsDivergenceGuardRef.current.reset();
+    latestProjectRef.current = { ...latestProjectRef.current, tsCode };
+    setProject((p) => ({ ...p, tsCode }));
+  }, []);
+  const handleSyncFromBlocks = useCallback((blocksXml: string, tsCode: string) => {
+    const currentTs = latestProjectRef.current.tsCode;
+    const isDiverged = isTsCodeDiverged(currentTs, lastBlockGeneratedTsRef.current);
+    if (isDiverged && isTsCodeDiverged(currentTs, tsCode)) {
+      const confirmed = tsDivergenceGuardRef.current.confirmOverwrite(true, () =>
+        window.confirm(
+          'TS 코드 탭에 직접 수정하거나 템플릿에서 불러온 코드가 있습니다.\n블록 기준으로 TS 코드를 덮어쓰시겠습니까?\n(취소를 누르면 블록만 저장되고 기존 TS 코드는 유지됩니다.)'
+        )
+      );
+      if (!confirmed) {
+        latestProjectRef.current = { ...latestProjectRef.current, blocksXml };
+        setProject((p) => ({ ...p, blocksXml }));
+        return;
+      }
+    }
+    lastBlockGeneratedTsRef.current = tsCode;
+    latestProjectRef.current = { ...latestProjectRef.current, blocksXml, tsCode };
+    setProject((p) => ({ ...p, blocksXml, tsCode }));
+  }, []);
+
   // Ctrl+S / Cmd+S keyboard shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1923,12 +1982,12 @@ export const App: React.FC = () => {
                 widgetUiJson={project.widgetUiJson}
                 projectKind={project.meta.projectKind || 'electron-app'}
                 assets={project.assets || []}
-                onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
+                onChangeAssets={handleChangeAssets}
                 onNotify={notify}
                 requestedLeftTab={requestedCraftLeftTab}
-                onLeftTabRequestHandled={() => setRequestedCraftLeftTab(null)}
-                onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
-                onChangeWidgetUiJson={(widgetUiJson) => setProject((p) => ({ ...p, widgetUiJson }))}
+                onLeftTabRequestHandled={handleLeftTabRequestHandled}
+                onChangeUiJson={handleChangeUiJson}
+                onChangeWidgetUiJson={handleChangeWidgetUiJson}
                 onJumpToCode={handleJumpToCode}
               />
             )}
@@ -1945,32 +2004,16 @@ export const App: React.FC = () => {
               }}
               aria-hidden={mode !== 'blocks'}
             >
-              <BlocklyWorkspace
-                key={projectSessionId}
-                projectKind={project.meta.projectKind || 'electron-app'}
-                blocksXml={project.blocksXml}
-                compIds={compIds}
-                tsDivergedFromBlocks={tsDivergedFromBlocks}
-                onSyncFromBlocks={(blocksXml, tsCode) => {
-                  const currentTs = latestProjectRef.current.tsCode;
-                  const isDiverged = isTsCodeDiverged(currentTs, lastBlockGeneratedTsRef.current);
-                  if (isDiverged && isTsCodeDiverged(currentTs, tsCode)) {
-                    const confirmed = tsDivergenceGuardRef.current.confirmOverwrite(true, () =>
-                      window.confirm(
-                        'TS 코드 탭에 직접 수정하거나 템플릿에서 불러온 코드가 있습니다.\n블록 기준으로 TS 코드를 덮어쓰시겠습니까?\n(취소를 누르면 블록만 저장되고 기존 TS 코드는 유지됩니다.)'
-                      )
-                    );
-                    if (!confirmed) {
-                      latestProjectRef.current = { ...latestProjectRef.current, blocksXml };
-                      setProject((p) => ({ ...p, blocksXml }));
-                      return;
-                    }
-                  }
-                  lastBlockGeneratedTsRef.current = tsCode;
-                  latestProjectRef.current = { ...latestProjectRef.current, blocksXml, tsCode };
-                  setProject((p) => ({ ...p, blocksXml, tsCode }));
-                }}
-              />
+              {hasMountedBlocks && (
+                <BlocklyWorkspace
+                  key={projectSessionId}
+                  projectKind={project.meta.projectKind || 'electron-app'}
+                  blocksXml={project.blocksXml}
+                  compIds={compIds}
+                  tsDivergedFromBlocks={tsDivergedFromBlocks}
+                  onSyncFromBlocks={handleSyncFromBlocks}
+                />
+              )}
             </div>
 
             {mode === 'code' && (
@@ -1985,21 +2028,11 @@ export const App: React.FC = () => {
                 customHtml={project.customHtml}
                 customCss={project.customCss}
                 compIds={compIds}
-                onChangeTs={(tsCode) => {
-                  if (
-                    normalizeLineEndings(tsCode) ===
-                    normalizeLineEndings(latestProjectRef.current.tsCode)
-                  ) {
-                    return;
-                  }
-                  tsDivergenceGuardRef.current.reset();
-                  latestProjectRef.current = { ...latestProjectRef.current, tsCode };
-                  setProject((p) => ({ ...p, tsCode }));
-                }}
-                onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
-                onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
-                onChangeHtml={(customHtml) => setProject((p) => ({ ...p, customHtml }))}
-                onChangeCss={(customCss) => setProject((p) => ({ ...p, customCss }))}
+                onChangeTs={handleChangeTs}
+                onChangeDart={handleChangeDart}
+                onChangeUiJson={handleChangeUiJson}
+                onChangeHtml={handleChangeHtml}
+                onChangeCss={handleChangeCss}
               />
             )}
 
@@ -2013,10 +2046,10 @@ export const App: React.FC = () => {
                     widgetUiJson={project.widgetUiJson}
                     projectKind={project.meta.projectKind || 'electron-app'}
                     assets={project.assets || []}
-                    onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
+                    onChangeAssets={handleChangeAssets}
                     onNotify={notify}
-                    onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
-                    onChangeWidgetUiJson={(widgetUiJson) => setProject((p) => ({ ...p, widgetUiJson }))}
+                    onChangeUiJson={handleChangeUiJson}
+                    onChangeWidgetUiJson={handleChangeWidgetUiJson}
                     onJumpToCode={handleJumpToCode}
                   />
                 </div>
@@ -2032,21 +2065,11 @@ export const App: React.FC = () => {
                     customHtml={project.customHtml}
                     customCss={project.customCss}
                     compIds={compIds}
-                    onChangeTs={(tsCode) => {
-                      if (
-                        normalizeLineEndings(tsCode) ===
-                        normalizeLineEndings(latestProjectRef.current.tsCode)
-                      ) {
-                        return;
-                      }
-                      tsDivergenceGuardRef.current.reset();
-                      latestProjectRef.current = { ...latestProjectRef.current, tsCode };
-                      setProject((p) => ({ ...p, tsCode }));
-                    }}
-                    onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
-                    onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
-                    onChangeHtml={(customHtml) => setProject((p) => ({ ...p, customHtml }))}
-                    onChangeCss={(customCss) => setProject((p) => ({ ...p, customCss }))}
+                    onChangeTs={handleChangeTs}
+                    onChangeDart={handleChangeDart}
+                    onChangeUiJson={handleChangeUiJson}
+                    onChangeHtml={handleChangeHtml}
+                    onChangeCss={handleChangeCss}
                   />
                 </div>
                 <div className="split-pane split-pane--preview" style={{ borderRight: 'none' }}>

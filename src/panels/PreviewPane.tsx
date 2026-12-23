@@ -67,7 +67,9 @@ const LOG_KIND_LABELS: Record<PreviewLogKind, string> = {
   system: '시스템',
 };
 
-export const PreviewPane: React.FC<PreviewPaneProps> = ({
+export const PREVIEW_BUILD_DEBOUNCE_MS = 400;
+
+export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   project,
   docked = false,
   restartSignal = 0,
@@ -183,50 +185,62 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
     }
   }, [stopSignal, handleStop]);
 
+  const lastImmediateBuildKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (stopped) return;
     let active = true;
     const docVersion = ++activeBuildVersionRef.current;
     const targetScenario = scenario;
-    void (async () => {
-      try {
-        let doc = await buildLivePreviewHtml(
-          project.meta.id,
-          project.meta.name,
-          project.uiJson,
-          project.tsCode,
-          project.meta.projectKind,
-          {
-            assets: project.assets,
-            previewScenario: targetScenario,
-            customHtml: project.customHtml,
-            customCss: project.customCss,
+    const immediateKey = `${project.meta.id}:${targetScenario}:${restartCount}`;
+    const isImmediate = lastImmediateBuildKeyRef.current !== immediateKey;
+    lastImmediateBuildKeyRef.current = immediateKey;
+    const delayMs = isImmediate ? 0 : PREVIEW_BUILD_DEBOUNCE_MS;
+
+    const timerId = window.setTimeout(() => {
+      if (!active || activeBuildVersionRef.current !== docVersion) return;
+      void (async () => {
+        try {
+          let doc = await buildLivePreviewHtml(
+            project.meta.id,
+            project.meta.name,
+            project.uiJson,
+            project.tsCode,
+            project.meta.projectKind,
+            {
+              assets: project.assets,
+              previewScenario: targetScenario,
+              customHtml: project.customHtml,
+              customCss: project.customCss,
+            }
+          );
+          if (!active || activeBuildVersionRef.current !== docVersion) return;
+          if (project.customHtml?.trim() && !doc.includes('data-codock-titlebar=')) {
+            doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
           }
-        );
-        if (!active || activeBuildVersionRef.current !== docVersion) return;
-        if (project.customHtml?.trim() && !doc.includes('data-codock-titlebar=')) {
-          doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
+          setPreviewState((prev) =>
+            commitCompiledPreview(
+              prev,
+              { scenario: targetScenario, docVersion, html: doc },
+              activeBuildVersionRef.current
+            )
+          );
+        } catch (err) {
+          if (!active || activeBuildVersionRef.current !== docVersion) return;
+          appendLog({
+            timestamp: Date.now(),
+            kind: 'error',
+            level: 'error',
+            source: 'preview',
+            msg: '프리뷰 트랜스파일 오류: ' + (err instanceof Error ? err.message : String(err)),
+          });
         }
-        setPreviewState((prev) =>
-          commitCompiledPreview(
-            prev,
-            { scenario: targetScenario, docVersion, html: doc },
-            activeBuildVersionRef.current
-          )
-        );
-      } catch (err) {
-        if (!active || activeBuildVersionRef.current !== docVersion) return;
-        appendLog({
-          timestamp: Date.now(),
-          kind: 'error',
-          level: 'error',
-          source: 'preview',
-          msg: '프리뷰 트랜스파일 오류: ' + (err instanceof Error ? err.message : String(err)),
-        });
-      }
-    })();
+      })();
+    }, delayMs);
+
     return () => {
       active = false;
+      window.clearTimeout(timerId);
     };
   }, [
     project.meta.id,
@@ -508,4 +522,4 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
       </section>
     </div>
   );
-};
+});

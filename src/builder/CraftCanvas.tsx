@@ -1882,7 +1882,7 @@ const StageAssetDropWrapper: React.FC<{
 /* ==========================================================================
    Main CraftCanvas Component
    ========================================================================== */
-export const CraftCanvas: React.FC<CraftCanvasProps> = ({
+export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
   uiJson,
   widgetUiJson,
   projectKind = 'electron-app',
@@ -2033,4 +2033,4 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = ({
       </Editor>
     </CodockAssetsContext.Provider>
   );
-};
+});
