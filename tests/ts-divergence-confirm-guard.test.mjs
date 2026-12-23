@@ -498,4 +498,71 @@ describe('PR #54: no false confirm on consecutive onSyncFromBlocks calls before 
       'onSyncFromBlocks must skip confirm when generated tsCode already matches currentTs'
     );
   });
+
+  it('normalizes CRLF/LF in tsDivergedFromBlocks badge via isTsCodeDiverged in App.tsx', () => {
+    assert.ok(
+      APP_SRC.includes('const tsDivergedFromBlocks = isTsCodeDiverged(') &&
+        !APP_SRC.includes("project.tsCode.trim() !== (lastBlockGeneratedTsRef.current ?? '').trim()"),
+      'tsDivergedFromBlocks badge must reuse isTsCodeDiverged instead of raw trim comparison'
+    );
+    assert.equal(
+      isTsCodeDiverged('codock.toast("hi");\r\n', 'codock.toast("hi");\n'),
+      false,
+      'CRLF vs LF must not report divergence'
+    );
+  });
+
+  it('synchronously resets tsDivergenceGuardRef and updates latestProjectRef across all 7 load/restore paths', () => {
+    const checkSlice = (label, marker, len, expected) => {
+      const idx = APP_SRC.indexOf(marker);
+      assert.ok(idx > -1, `${label} marker not found`);
+      const slice = APP_SRC.slice(idx, idx + len);
+      for (const snippet of expected) {
+        assert.ok(slice.includes(snippet), `${label} missing: ${snippet}`);
+      }
+    };
+
+    checkSlice('handleOpenDriveProject', 'const handleOpenDriveProject = useCallback(', 700, [
+      "lastBlockGeneratedTsRef.current = '';",
+      'tsDivergenceGuardRef.current.reset();',
+      'latestProjectRef.current = sanitized.project;',
+    ]);
+
+    checkSlice('draft restore', 'const readRes = safeReadLocalDraft(window.localStorage, INITIAL_PROJECT);', 500, [
+      "lastBlockGeneratedTsRef.current = '';",
+      'tsDivergenceGuardRef.current.reset();',
+      'latestProjectRef.current = readRes.project;',
+      'setProjectSessionId((n) => n + 1);',
+    ]);
+
+    checkSlice('clearLocalDraft', 'const clearLocalDraft = useCallback(() => {', 650, [
+      "lastBlockGeneratedTsRef.current = '';",
+      'tsDivergenceGuardRef.current.reset();',
+      'latestProjectRef.current = nextProject;',
+    ]);
+
+    checkSlice('applyCreateProject', 'const applyCreateProject = (opts: CreateProjectOptions) => {', 950, [
+      "lastBlockGeneratedTsRef.current = '';",
+      'tsDivergenceGuardRef.current.reset();',
+      'latestProjectRef.current = nextProject;',
+    ]);
+
+    checkSlice('applySelectTemplate', 'const applySelectTemplate = (template: StarterTemplate) => {', 1800, [
+      "lastBlockGeneratedTsRef.current = '';",
+      'tsDivergenceGuardRef.current.reset();',
+      'latestProjectRef.current = nextProject;',
+    ]);
+
+    checkSlice('handleOpenFolder', 'const handleOpenFolder = async () => {', 700, [
+      "lastBlockGeneratedTsRef.current = '';",
+      'tsDivergenceGuardRef.current.reset();',
+      'latestProjectRef.current = loaded;',
+    ]);
+
+    checkSlice('tab conflict reload', 'const sanitized = migrateAndSanitizeProject(parsed, INITIAL_PROJECT);', 500, [
+      "lastBlockGeneratedTsRef.current = '';",
+      'tsDivergenceGuardRef.current.reset();',
+      'latestProjectRef.current = sanitized.project;',
+    ]);
+  });
 });

@@ -216,8 +216,9 @@ export const App: React.FC = () => {
   const lastWrittenDraftHashRef = useRef<string | null>(null);
   const latestProjectRef = useRef<CodockProject>(project);
   latestProjectRef.current = project;
-  const tsDivergedFromBlocks = Boolean(
-    project.tsCode.trim() !== (lastBlockGeneratedTsRef.current ?? '').trim()
+  const tsDivergedFromBlocks = isTsCodeDiverged(
+    project.tsCode,
+    lastBlockGeneratedTsRef.current
   );
 
   const missingMetaFields = useMemo(() => {
@@ -332,9 +333,11 @@ export const App: React.FC = () => {
       try {
         const loaded = await loadDriveProject(googleAuth.accessToken, file.id);
         const sanitized = migrateAndSanitizeProject(loaded, INITIAL_PROJECT);
+        lastBlockGeneratedTsRef.current = '';
+        tsDivergenceGuardRef.current.reset();
+        latestProjectRef.current = sanitized.project;
         setProject(sanitized.project);
         setProjectSessionId((n) => n + 1);
-        lastBlockGeneratedTsRef.current = '';
         lastDriveModifiedTimeRef.current = file.modifiedTime;
         setActiveDriveFileId(file.id);
         setMode('visual');
@@ -430,7 +433,10 @@ export const App: React.FC = () => {
       const readRes = safeReadLocalDraft(window.localStorage, INITIAL_PROJECT);
       if (readRes.project) {
         lastBlockGeneratedTsRef.current = '';
+        tsDivergenceGuardRef.current.reset();
+        latestProjectRef.current = readRes.project;
         setProject(readRes.project);
+        setProjectSessionId((n) => n + 1);
         setHasLocalDraft(true);
         const savedAtRaw = readRes.savedAt ?? localStorage.getItem('codock_draft_saved_at');
         const parsedSavedAt = savedAtRaw ? Number(savedAtRaw) || Date.parse(savedAtRaw) : NaN;
@@ -648,7 +654,10 @@ export const App: React.FC = () => {
     setAutoSaveStatus('idle');
     setProjectSessionId((n) => n + 1);
     lastBlockGeneratedTsRef.current = '';
-    setProject((prev) => ({ ...INITIAL_PROJECT, workspaceDir: prev.workspaceDir }));
+    tsDivergenceGuardRef.current.reset();
+    const nextProject = { ...INITIAL_PROJECT, workspaceDir: latestProjectRef.current.workspaceDir };
+    latestProjectRef.current = nextProject;
+    setProject(nextProject);
   }, []);
 
   const handleResumeDraft = useCallback(() => {
@@ -683,11 +692,14 @@ export const App: React.FC = () => {
       widgetEnabled: opts.packagingMode === 'bdm',
     };
     setActiveDriveFileId(undefined);
-    setProject((prev) => ({
+    tsDivergenceGuardRef.current.reset();
+    const nextProject = {
       ...INITIAL_PROJECT,
-      workspaceDir: prev.workspaceDir,
+      workspaceDir: latestProjectRef.current.workspaceDir,
       meta: nextMeta,
-    }));
+    };
+    latestProjectRef.current = nextProject;
+    setProject(nextProject);
     setMode('visual');
     setScreen('studio');
     notify(
@@ -721,9 +733,10 @@ export const App: React.FC = () => {
     setShowExport(false);
     setShowSettings(false);
     setShowPalette(false);
-    setProject((prev) => ({
+    tsDivergenceGuardRef.current.reset();
+    const nextProject: CodockProject = {
       ...INITIAL_PROJECT,
-      workspaceDir: prev.workspaceDir,
+      workspaceDir: latestProjectRef.current.workspaceDir,
       meta: {
         ...INITIAL_PROJECT.meta,
         ...template.meta,
@@ -743,7 +756,9 @@ export const App: React.FC = () => {
       tsCode: template.tsCode ?? '',
       dartCode: template.dartCode ?? '',
       npmDependencies: template.npmDependencies ?? {},
-    }));
+    };
+    latestProjectRef.current = nextProject;
+    setProject(nextProject);
     setMode('visual');
     setScreen('studio');
     notify(`'${template.name}' 템플릿으로 프로젝트를 시작했습니다.`);
@@ -770,9 +785,11 @@ export const App: React.FC = () => {
     if (!dir) return;
     const loaded = await ws.loadProject(dir);
     if (loaded) {
+      lastBlockGeneratedTsRef.current = '';
+      tsDivergenceGuardRef.current.reset();
+      latestProjectRef.current = loaded;
       setProject(loaded);
       setProjectSessionId((n) => n + 1);
-      lastBlockGeneratedTsRef.current = '';
       setScreen('studio');
       setMode('visual');
       notify(`워크스페이스 열림: ${dir}`);
@@ -2351,6 +2368,8 @@ export const App: React.FC = () => {
                   try {
                     const parsed = JSON.parse(tabConflictRaw);
                     const sanitized = migrateAndSanitizeProject(parsed, INITIAL_PROJECT);
+                    tsDivergenceGuardRef.current.reset();
+                    latestProjectRef.current = sanitized.project;
                     setProject(sanitized.project);
                     setProjectSessionId((n) => n + 1);
                     lastBlockGeneratedTsRef.current = '';
