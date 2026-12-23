@@ -4,7 +4,7 @@ import path from 'path';
 
 export const MAX_EXPORT_BUNDLE_BYTES = 50 * 1024 * 1024; // 50 MB
 
-const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 
 export function sanitizeExportFilename(raw: string, fallback = 'codock-app'): string {
   const cleaned = String(raw ?? '')
