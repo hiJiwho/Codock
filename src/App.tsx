@@ -208,6 +208,10 @@ export const App: React.FC = () => {
   const shortcutHelpRef = useRef<HTMLDivElement>(null);
   const driveConflictRef = useRef<HTMLDivElement>(null);
   const lastBlockGeneratedTsRef = useRef<string>('');
+  const [hasMountedCode, setHasMountedCode] = useState(mode === 'code');
+  useEffect(() => {
+    if (mode === 'code') setHasMountedCode(true);
+  }, [mode]);
   const tsDivergenceGuardRef = useRef(createTsDivergenceGuard());
   useEffect(() => {
     tsDivergenceGuardRef.current.reset();
@@ -1965,34 +1969,48 @@ export const App: React.FC = () => {
               />
             </div>
 
-            {mode === 'code' && (
-              <CodeEditor
-                projectId={project.meta.id}
-                projectSessionId={projectSessionId}
-                projectKind={project.meta.projectKind || 'electron-app'}
-                projectName={project.meta.name}
-                tsCode={project.tsCode}
-                dartCode={project.dartCode}
-                uiJson={project.uiJson}
-                customHtml={project.customHtml}
-                customCss={project.customCss}
-                compIds={compIds}
-                onChangeTs={(tsCode) => {
-                  if (
-                    normalizeLineEndings(tsCode) ===
-                    normalizeLineEndings(latestProjectRef.current.tsCode)
-                  ) {
-                    return;
-                  }
-                  tsDivergenceGuardRef.current.reset();
-                  latestProjectRef.current = { ...latestProjectRef.current, tsCode };
-                  setProject((p) => ({ ...p, tsCode }));
+            {hasMountedCode && (
+              <div
+                className="workspace-code-host"
+                style={{
+                  display: mode === 'code' ? 'flex' : 'none',
+                  flex: 1,
+                  minWidth: 0,
+                  minHeight: 0,
+                  width: '100%',
+                  height: '100%',
                 }}
-                onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
-                onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
-                onChangeHtml={(customHtml) => setProject((p) => ({ ...p, customHtml }))}
-                onChangeCss={(customCss) => setProject((p) => ({ ...p, customCss }))}
-              />
+                aria-hidden={mode !== 'code'}
+              >
+                <CodeEditor
+                  isActive={mode === 'code'}
+                  projectId={project.meta.id}
+                  projectSessionId={projectSessionId}
+                  projectKind={project.meta.projectKind || 'electron-app'}
+                  projectName={project.meta.name}
+                  tsCode={project.tsCode}
+                  dartCode={project.dartCode}
+                  uiJson={project.uiJson}
+                  customHtml={project.customHtml}
+                  customCss={project.customCss}
+                  compIds={compIds}
+                  onChangeTs={(tsCode) => {
+                    if (
+                      normalizeLineEndings(tsCode) ===
+                      normalizeLineEndings(latestProjectRef.current.tsCode)
+                    ) {
+                      return;
+                    }
+                    tsDivergenceGuardRef.current.reset();
+                    latestProjectRef.current = { ...latestProjectRef.current, tsCode };
+                    setProject((p) => ({ ...p, tsCode }));
+                  }}
+                  onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
+                  onChangeUiJson={(uiJson) => setProject((p) => ({ ...p, uiJson }))}
+                  onChangeHtml={(customHtml) => setProject((p) => ({ ...p, customHtml }))}
+                  onChangeCss={(customCss) => setProject((p) => ({ ...p, customCss }))}
+                />
+              </div>
             )}
 
             {mode === 'split' && (
