@@ -71,9 +71,13 @@ function isAppUrl(url: string): boolean {
   return url.startsWith('file://');
 }
 
+function canSendToWindow(win: BrowserWindow | null): win is BrowserWindow {
+  return Boolean(win && !win.isDestroyed() && !win.webContents.isDestroyed());
+}
+
 function attachMaximizedStateSync(win: BrowserWindow): void {
   const sendState = () => {
-    if (!win.isDestroyed()) {
+    if (canSendToWindow(win)) {
       win.webContents.send('window-controls:maximized-changed', win.isMaximized());
     }
   };
@@ -156,7 +160,8 @@ function escapeHtmlTitle(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
+function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: string } {
+  try {
   const previewDir = path.join(os.tmpdir(), 'codock-live-preview', sanitizeProjectId(project.meta.id));
   fs.mkdirSync(previewDir, { recursive: true });
 
@@ -231,24 +236,29 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean } {
     console.error('[Codock] Failed to load preview index.html:', err);
   });
   return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[Codock] Failed to open preview popup:', err);
+    return { ok: false, error: msg };
+  }
 }
 
 function registerIpcHandlers(): void {
   mcpServer.setCallbacks({
     onLog: (msg) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
+      if (canSendToWindow(mainWindow)) {
         mainWindow.webContents.send('mcp:log', msg);
       }
     },
     onProjectMutated: (project) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
+      if (canSendToWindow(mainWindow)) {
         mainWindow.webContents.send('mcp:projectMutated', project);
       }
     },
   });
 
   cliBridge.setOutputHandler((ev) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
+    if (canSendToWindow(mainWindow)) {
       mainWindow.webContents.send('cli:output', ev);
     }
   });
@@ -493,11 +503,20 @@ app.on('before-quit', (event) => {
   if (isQuitting) return;
   isQuitting = true;
   event.preventDefault();
+  exportCancelRegistry.cancelAll();
   cliBridge.killAll();
+  let shutdownTimer: ReturnType<typeof setTimeout> | null = null;
   void Promise.race([
     mcpServer.stop().catch(() => undefined),
-    new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+    new Promise<void>((resolve) => {
+      shutdownTimer = setTimeout(resolve, 3000);
+      shutdownTimer.unref?.();
+    }),
   ]).finally(() => {
+    if (shutdownTimer !== null) {
+      clearTimeout(shutdownTimer);
+      shutdownTimer = null;
+    }
     app.quit();
   });
 });
