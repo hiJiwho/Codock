@@ -799,7 +799,7 @@ const PaletteAndLayers: React.FC<{
                     <button
                       type="button"
                       className="fb-layer-del"
-                      title="레이어 삭제"
+                      title={`${layer.name} 레이어 삭제`}
                       aria-label="레이어 삭제"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -864,6 +864,7 @@ const PaletteAndLayers: React.FC<{
                           className="fb-asset-card"
                           onClick={() => quickAdd(def)}
                           onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
                               quickAdd(def);
