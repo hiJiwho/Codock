@@ -28,7 +28,7 @@ describe('QA-06: Local Monaco bundling & strict Electron CSP guard', () => {
     const setupSrc = read('src/editor/monacoSetup.ts');
 
     assert.match(setupSrc, /import\s+\{\s*loader\s*\}\s+from\s+['"]@monaco-editor\/react['"]/);
-    assert.match(setupSrc, /import\s+\*\s+as\s+monaco\s+from\s+['"]monaco-editor['"]/);
+    assert.match(setupSrc, /import\s+\*\s+as\s+monaco\s+from\s+['"]monaco-editor(?:\/editor\/editor\.api|\/esm\/vs\/editor\/editor\.api)?['"]/);
     assert.match(setupSrc, /loader\.config\(\{\s*monaco\s*\}\)/);
     assert.match(setupSrc, /MonacoEnvironment\s*=/);
     assert.match(setupSrc, /getWorker\s*\(/);

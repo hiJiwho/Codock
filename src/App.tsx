@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Blocks,
@@ -26,16 +26,16 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { CraftCanvas } from './builder/CraftCanvas';
+const CraftCanvas = lazy(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas })));
 import { STARTER_UI_JSON } from './builder/components';
-import { BlocklyWorkspace } from './logic/BlocklyWorkspace';
+const BlocklyWorkspace = lazy(() => import('./logic/BlocklyWorkspace').then((m) => ({ default: m.BlocklyWorkspace })));
 import {
   createTsDivergenceGuard,
   isTsCodeDiverged,
   normalizeLineEndings,
 } from './logic/tsDivergenceGuard';
-import { CodeEditor } from './editor/CodeEditor';
-import { ExportModal } from './panels/ExportModal';
+const CodeEditor = lazy(() => import('./editor/CodeEditor').then((m) => ({ default: m.CodeEditor })));
+const ExportModal = lazy(() => import('./panels/ExportModal').then((m) => ({ default: m.ExportModal })));
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
 import {
@@ -1908,6 +1908,7 @@ export const App: React.FC = () => {
 
         <main className="studio-main">
           <div className="workspace-pane">
+            <Suspense fallback={<div style={{ padding: 24, color: "#64748B", fontSize: 13 }}>작업 공간을 불러오는 중...</div>}>
             {mode === 'visual' && (
               <CraftCanvas
                 key={projectSessionId}
@@ -2052,6 +2053,7 @@ export const App: React.FC = () => {
                 </div>
               </div>
             )}
+            </Suspense>
           </div>
         </main>
 
@@ -2139,13 +2141,15 @@ export const App: React.FC = () => {
       )}
 
       {showExport && (
-        <ExportModal
-          project={project}
-          onClose={() => setShowExport(false)}
-          onNotify={notify}
-          isSignedIn={Boolean(googleAuth)}
-          onRequireLogin={() => void handleGoogleLogin()}
-        />
+        <Suspense fallback={null}>
+          <ExportModal
+            project={project}
+            onClose={() => setShowExport(false)}
+            onNotify={notify}
+            isSignedIn={Boolean(googleAuth)}
+            onRequireLogin={() => void handleGoogleLogin()}
+          />
+        </Suspense>
       )}
 
       {showPalette && (

@@ -18,6 +18,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('vite/preload-helper') || id.includes('commonjsHelpers')) return 'vendor-react';
           if (!id.includes('node_modules')) return undefined;
           if (/node_modules[\\/]typescript[\\/]/.test(id)) return undefined;
           if (/node_modules[\\/]monaco-editor[\\/]/.test(id)) return 'vendor-monaco';
