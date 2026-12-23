@@ -1929,11 +1929,13 @@ export const App: React.FC = () => {
                       )
                     );
                     if (!confirmed) {
+                      latestProjectRef.current = { ...latestProjectRef.current, blocksXml };
                       setProject((p) => ({ ...p, blocksXml }));
                       return;
                     }
                   }
                   lastBlockGeneratedTsRef.current = tsCode;
+                  latestProjectRef.current = { ...latestProjectRef.current, blocksXml, tsCode };
                   setProject((p) => ({ ...p, blocksXml, tsCode }));
                 }}
               />
@@ -1959,6 +1961,7 @@ export const App: React.FC = () => {
                     return;
                   }
                   tsDivergenceGuardRef.current.reset();
+                  latestProjectRef.current = { ...latestProjectRef.current, tsCode };
                   setProject((p) => ({ ...p, tsCode }));
                 }}
                 onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}
@@ -2005,6 +2008,7 @@ export const App: React.FC = () => {
                         return;
                       }
                       tsDivergenceGuardRef.current.reset();
+                      latestProjectRef.current = { ...latestProjectRef.current, tsCode };
                       setProject((p) => ({ ...p, tsCode }));
                     }}
                     onChangeDart={(dartCode) => setProject((p) => ({ ...p, dartCode }))}

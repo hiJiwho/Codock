@@ -64,7 +64,7 @@ describe('BUG 1: lastBlockGeneratedTsRef divergence & overwrite guard', () => {
   it('prompts window.confirm before overwriting diverged TS code and preserves TS code on cancel', () => {
     const syncIdx = APP_SRC.indexOf('onSyncFromBlocks={(blocksXml, tsCode) => {');
     assert.ok(syncIdx > -1, 'onSyncFromBlocks handler must exist');
-    const syncSlice = APP_SRC.slice(syncIdx, syncIdx + 900);
+    const syncSlice = APP_SRC.slice(syncIdx, syncIdx + 1100);
 
     assert.ok(
       syncSlice.includes('window.confirm('),
