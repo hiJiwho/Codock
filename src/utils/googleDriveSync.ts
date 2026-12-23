@@ -87,16 +87,23 @@ export function clearGoogleAuth(): void {
   }
 }
 
+const OAUTH_USERINFO_TIMEOUT_MS = 8_000;
+
 async function fetchGoogleUserEmail(accessToken: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), OAUTH_USERINFO_TIMEOUT_MS);
   try {
     const resp = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: controller.signal,
     });
     if (!resp.ok) return '';
     const data = (await resp.json()) as { email?: string };
     return typeof data.email === 'string' ? data.email : '';
   } catch {
     return '';
+  } finally {
+    globalThis.clearTimeout(timer);
   }
 }
 
@@ -132,7 +139,11 @@ export async function consumeOAuthRedirectCallback(): Promise<GoogleAuthSession 
   }
   const cleanSearch = searchParams.toString();
   const cleanUrl = `${url.origin}${url.pathname}${cleanSearch ? `?${cleanSearch}` : ''}`;
-  window.history.replaceState({}, document.title, cleanUrl);
+  try {
+    window.history.replaceState({}, document.title, cleanUrl);
+  } catch {
+    // Ignore SecurityError in restricted/sandboxed WebViews
+  }
 
   if (!email) {
     email = await fetchGoogleUserEmail(accessToken);
@@ -190,6 +201,7 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
     };
 
     const onMessage = async (event: MessageEvent) => {
+      if (settled) return;
       if (!isAllowedOAuthOrigin(event.origin)) return;
       const data = event.data as Record<string, unknown> | null;
       if (!data || data.type !== 'bodock-oauth-result') return;
