@@ -56,6 +56,8 @@ export class CloudflareTunnelManager {
   private proc: ChildProcess | null = null;
   private url: string | null = null;
   private error: string | null = null;
+  private startSeq = 0;
+  private cancelPendingStart: (() => void) | null = null;
 
   getState(): TunnelState {
     const { bundled } = resolveCloudflaredBinary();
@@ -69,6 +71,7 @@ export class CloudflareTunnelManager {
 
   async start(localPort: number, onLog?: (msg: string) => void): Promise<TunnelState> {
     this.stop();
+    const seq = ++this.startSeq;
     this.error = null;
     this.url = null;
 
@@ -88,9 +91,13 @@ export class CloudflareTunnelManager {
             clearTimeout(timer);
             timer = null;
           }
+          if (this.cancelPendingStart === finish) {
+            this.cancelPendingStart = null;
+          }
           resolve(this.getState());
         }
       };
+      this.cancelPendingStart = finish;
 
       let child: ChildProcess;
       try {
@@ -110,6 +117,7 @@ export class CloudflareTunnelManager {
       let rollingOutput = '';
 
       const handleChunk = (buf: Buffer, isStderr: boolean) => {
+        if (seq !== this.startSeq || this.proc !== child) return;
         const text = buf.toString('utf8');
         rollingOutput = (rollingOutput + text).slice(-2048);
         if (isStderr) {
@@ -133,6 +141,10 @@ export class CloudflareTunnelManager {
       child.stderr?.on('data', (buf: Buffer) => handleChunk(buf, true));
 
       child.on('error', (err: NodeJS.ErrnoException) => {
+        if (seq !== this.startSeq) {
+          finish();
+          return;
+        }
         if (this.proc !== child && settled) return;
         if (err.code === 'ENOENT') {
           this.error =
@@ -149,6 +161,10 @@ export class CloudflareTunnelManager {
       });
 
       child.on('exit', (code, signal) => {
+        if (seq !== this.startSeq) {
+          finish();
+          return;
+        }
         if (!settled && !this.url) {
           const detail = lastStderrLine ? ` (${lastStderrLine})` : '';
           this.error = `cloudflared가 URL 생성 전 종료되었습니다 (exit ${code ?? signal ?? 'unknown'})${detail}`;
@@ -162,7 +178,7 @@ export class CloudflareTunnelManager {
       });
 
       timer = setTimeout(() => {
-        if (!settled) {
+        if (!settled && seq === this.startSeq) {
           this.error = 'cloudflared URL 응답 대기 시간(15초) 초과 — 로컬 MCP URL을 사용하세요.';
           onLog?.(`[Tunnel] ${this.error}`);
           if (this.proc === child) {
@@ -177,10 +193,12 @@ export class CloudflareTunnelManager {
           finish();
         }
       }, 15000);
+      timer.unref?.();
     });
   }
 
   stop(onLog?: (msg: string) => void): void {
+    this.startSeq += 1;
     if (this.proc) {
       try {
         this.proc.kill('SIGTERM');
@@ -191,5 +209,8 @@ export class CloudflareTunnelManager {
       this.url = null;
       onLog?.('[Tunnel] Cloudflare 터널을 종료했습니다.');
     }
+    const cancel = this.cancelPendingStart;
+    this.cancelPendingStart = null;
+    cancel?.();
   }
 }
