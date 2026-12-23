@@ -137,7 +137,9 @@ export function createBlockTsSyncController(
 
   return {
     syncFromBlocks(tsCode: string, confirmFn: () => boolean): { applyTs: boolean } {
-      const diverged = isTsCodeDiverged(lastAcceptedTs, lastBlockGeneratedTs);
+      const diverged =
+        isTsCodeDiverged(lastAcceptedTs, lastBlockGeneratedTs) &&
+        isTsCodeDiverged(lastAcceptedTs, tsCode);
       if (diverged) {
         const confirmed = guard.confirmOverwrite(true, confirmFn);
         if (!confirmed) {

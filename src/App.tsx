@@ -561,6 +561,8 @@ export const App: React.FC = () => {
     if (!api) return;
     return api.onProjectMutated((updated) => {
       lastBlockGeneratedTsRef.current = '';
+      tsDivergenceGuardRef.current.reset();
+      latestProjectRef.current = updated;
       setProject(updated);
       notify('외부 MCP AI가 프로젝트를 업데이트했습니다.');
     });
@@ -883,14 +885,19 @@ export const App: React.FC = () => {
       const escapedId = JSON.stringify(compId);
       const singleMarker = `codock.ui.${fnName}('${compId}'`;
       const doubleMarker = `codock.ui.${fnName}(${escapedId}`;
-      setProject((p) => {
-        if (p.tsCode.includes(singleMarker) || p.tsCode.includes(doubleMarker)) return p;
+      const curTs = latestProjectRef.current.tsCode;
+      if (!curTs.includes(singleMarker) && !curTs.includes(doubleMarker)) {
         const snippet =
           eventType === 'click'
             ? `\ncodock.ui.onClick(${escapedId}, async (): Promise<void> => {\n  codock.toast(${JSON.stringify(`${compId} 클릭됨!`)}, 'info');\n});\n`
             : `\ncodock.ui.onChange(${escapedId}, async (val: string): Promise<void> => {\n  console.log(${JSON.stringify(`${compId} 변경:`)}, val);\n});\n`;
-        return { ...p, tsCode: p.tsCode + snippet };
-      });
+        tsDivergenceGuardRef.current.reset();
+        latestProjectRef.current = { ...latestProjectRef.current, tsCode: curTs + snippet };
+        setProject((p) => {
+          if (p.tsCode.includes(singleMarker) || p.tsCode.includes(doubleMarker)) return p;
+          return { ...p, tsCode: p.tsCode + snippet };
+        });
+      }
       setMode('split');
       notify(`'${compId}'의 ${eventType === 'click' ? '클릭' : '변경'} 이벤트 핸들러로 이동했습니다.`);
     },
@@ -1922,7 +1929,7 @@ export const App: React.FC = () => {
                 onSyncFromBlocks={(blocksXml, tsCode) => {
                   const currentTs = latestProjectRef.current.tsCode;
                   const isDiverged = isTsCodeDiverged(currentTs, lastBlockGeneratedTsRef.current);
-                  if (isDiverged) {
+                  if (isDiverged && isTsCodeDiverged(currentTs, tsCode)) {
                     const confirmed = tsDivergenceGuardRef.current.confirmOverwrite(true, () =>
                       window.confirm(
                         'TS 코드 탭에 직접 수정하거나 템플릿에서 불러온 코드가 있습니다.\n블록 기준으로 TS 코드를 덮어쓰시겠습니까?\n(취소를 누르면 블록만 저장되고 기존 TS 코드는 유지됩니다.)'
