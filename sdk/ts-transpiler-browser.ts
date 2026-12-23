@@ -13,13 +13,43 @@ import {
 
 export type ExternalTsTranspiler = (tsCode: string) => Promise<string | null>;
 
+export const MAX_TRANSPILE_CACHE_ENTRIES = 16;
+
 let tsModulePromise: Promise<typeof import('typescript')> | null = null;
 let externalTsTranspiler: ExternalTsTranspiler | null = null;
+const transpileCache = new Map<string, string>();
+
+function readCachedTranspile(tsCode: string): string | undefined {
+  const hit = transpileCache.get(tsCode);
+  if (hit !== undefined) {
+    // Refresh recency for LRU eviction
+    transpileCache.delete(tsCode);
+    transpileCache.set(tsCode, hit);
+  }
+  return hit;
+}
+
+function writeCachedTranspile(tsCode: string, jsCode: string): void {
+  if (transpileCache.has(tsCode)) {
+    transpileCache.delete(tsCode);
+  } else if (transpileCache.size >= MAX_TRANSPILE_CACHE_ENTRIES) {
+    const oldestKey = transpileCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      transpileCache.delete(oldestKey);
+    }
+  }
+  transpileCache.set(tsCode, jsCode);
+}
+
+export function clearTranspileCache(): void {
+  transpileCache.clear();
+}
 
 export function registerExternalTsTranspiler(
   transpiler: ExternalTsTranspiler | null
 ): void {
   externalTsTranspiler = transpiler;
+  transpileCache.clear();
 }
 
 export function getExternalTsTranspiler(): ExternalTsTranspiler | null {
@@ -28,10 +58,14 @@ export function getExternalTsTranspiler(): ExternalTsTranspiler | null {
 
 export async function transpileCodockTsAsync(tsCode: string): Promise<string> {
   if (!tsCode || !tsCode.trim()) return '';
+  const cached = readCachedTranspile(tsCode);
+  if (cached !== undefined) return cached;
+
   if (externalTsTranspiler) {
     try {
       const delegated = await externalTsTranspiler(tsCode);
       if (typeof delegated === 'string') {
+        writeCachedTranspile(tsCode, delegated);
         return delegated;
       }
     } catch {
@@ -54,6 +88,7 @@ export async function transpileCodockTsAsync(tsCode: string): Promise<string> {
       removeComments: false,
     },
   });
+  writeCachedTranspile(tsCode, out.outputText);
   return out.outputText;
 }
 
