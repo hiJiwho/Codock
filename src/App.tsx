@@ -47,6 +47,13 @@ import {
   clearLocalDraftStorage,
 } from '../sdk/project-resilience';
 import { useModalA11y } from './utils/useModalA11y';
+import {
+  formatModShortcut,
+  getCommandPaletteShortcutLabel,
+  getCommandPaletteShortcutTooltip,
+  isCommandPaletteShortcut,
+  isMacPlatform,
+} from './utils/shortcutLabels';
 import { writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
 import {
   HomeScreen,
@@ -162,6 +169,7 @@ type DriveSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
 export const App: React.FC = () => {
   const [screen, setScreen] = useState<'home' | 'studio'>('home');
+  const isMac = useMemo(() => isMacPlatform(), []);
   const [project, setProject] = useState<CodockProject>(INITIAL_PROJECT);
   const [projectSessionId, setProjectSessionId] = useState(1);
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
@@ -637,14 +645,17 @@ export const App: React.FC = () => {
         setShowShortcutHelp((v) => !v);
         return;
       }
+      if (isCommandPaletteShortcut(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPaletteQuery('');
+        setShowPalette((v) => !v);
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
-      if (key === 'k') {
-        e.preventDefault();
-        setPaletteQuery('');
-        setShowPalette((v) => !v);
-      } else if (key === ',') {
+      if (key === ',') {
         e.preventDefault();
         setShowSettings(true);
       } else if (key === 'r' && !isEditable) {
@@ -671,8 +682,8 @@ export const App: React.FC = () => {
         setShowExport(true);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [screen, mode, notify]);
 
   const clearLocalDraft = useCallback(() => {
@@ -1186,12 +1197,12 @@ export const App: React.FC = () => {
               setPaletteQuery('');
               setShowPalette(true);
             }}
-            title="커맨드 팔레트 열기 (⌘K / Ctrl+K)"
-            aria-label="커맨드 팔레트 열기 (⌘K / Ctrl+K)"
+            title={`커맨드 팔레트 열기 (${getCommandPaletteShortcutTooltip(isMac)})`}
+            aria-label={`커맨드 팔레트 열기 (${getCommandPaletteShortcutTooltip(isMac)})`}
           >
             <Command size={11} />
             <span>빠른 실행</span>
-            <kbd>⌘K</kbd>
+            <kbd>{getCommandPaletteShortcutLabel(isMac)}</kbd>
           </button>
         )}
         {showWindowControls && (
@@ -1973,7 +1984,7 @@ export const App: React.FC = () => {
                 setPaletteQuery('');
                 setShowPalette(true);
               }}
-              title="커맨드 팔레트 (⌘K)"
+              title={`커맨드 팔레트 (${getCommandPaletteShortcutTooltip(isMac)})`}
               aria-label="커맨드 팔레트 (⌘K)"
             >
               <Command size={18} />
@@ -2272,6 +2283,8 @@ export const App: React.FC = () => {
             <div className="ide-palette-input-row">
               <Search size={15} color="#64748B" aria-hidden="true" />
               <input
+                id="ide-palette-search"
+                name="paletteSearch"
                 autoFocus
                 aria-label="명령 검색"
                 className="ide-palette-input"
@@ -2365,10 +2378,10 @@ export const App: React.FC = () => {
               setPaletteQuery('');
               setShowPalette(true);
             }}
-            title="커맨드 팔레트 열기 (⌘K)"
-            aria-label="커맨드 팔레트 열기 (⌘K)"
+            title={`커맨드 팔레트 열기 (${getCommandPaletteShortcutTooltip(isMac)})`}
+            aria-label={`커맨드 팔레트 열기 (${getCommandPaletteShortcutTooltip(isMac)})`}
           >
-            <Command size={11} /> K 커맨드 팔레트
+            <Command size={11} /> {getCommandPaletteShortcutLabel(isMac)} 커맨드 팔레트
           </button>
         </div>
       </footer>
@@ -2586,11 +2599,11 @@ export const App: React.FC = () => {
                 </button>
               </div>
               <div style={{ display: 'grid', gap: 6, fontSize: 12.5 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>UI / 블록 / TS / 분할 전환</span><kbd className="ide-kbd">⌘1~4</kbd></div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>커맨드 팔레트 열기</span><kbd className="ide-kbd">⌘K</kbd></div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>프로젝트 설정 열기</span><kbd className="ide-kbd">⌘,</kbd></div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>내보내기 모달 열기</span><kbd className="ide-kbd">⌘E</kbd></div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>AI 도크 토글</span><kbd className="ide-kbd">⌘B</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>UI / 블록 / TS / 분할 전환</span><kbd className="ide-kbd">{formatModShortcut('1~4', isMac)}</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>커맨드 팔레트 열기</span><kbd className="ide-kbd">{getCommandPaletteShortcutTooltip(isMac)}</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>프로젝트 설정 열기</span><kbd className="ide-kbd">{formatModShortcut(',', isMac)}</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>내보내기 모달 열기</span><kbd className="ide-kbd">{formatModShortcut('E', isMac)}</kbd></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>AI 도크 토글</span><kbd className="ide-kbd">{formatModShortcut('B', isMac)}</kbd></div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>프리뷰 재시작 / 정지</span><kbd className="ide-kbd">F5 / Shift+F5</kbd></div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>실행 취소 / 다시 실행</span><kbd className="ide-kbd">⌘Z / ⌘⇧Z · Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y</kbd></div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>단축키 도움말 열기</span><kbd className="ide-kbd">?</kbd></div>
