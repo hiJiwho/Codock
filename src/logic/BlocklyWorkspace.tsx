@@ -176,12 +176,23 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       }
     };
 
+    let queuedSyncPayload: { xmlText: string; ts: string } | null = null;
+    let syncMicrotaskScheduled = false;
+
     const emitSync = (xmlText: string, ts: string) => {
       lastEmittedXmlRef.current = xmlText;
       pendingSyncRef.current = true;
+      queuedSyncPayload = { xmlText, ts };
+      if (syncMicrotaskScheduled) return;
+      syncMicrotaskScheduled = true;
       queueMicrotask(() => {
+        syncMicrotaskScheduled = false;
+        const nextPayload = queuedSyncPayload;
+        queuedSyncPayload = null;
         pendingSyncRef.current = false;
-        if (!disposed && workspaceRef.current === ws) onSyncRef.current(xmlText, ts);
+        if (nextPayload && !disposed && workspaceRef.current === ws) {
+          onSyncRef.current(nextPayload.xmlText, nextPayload.ts);
+        }
       });
     };
 
@@ -200,6 +211,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       const payload = buildWorkspaceSyncPayload();
       if (!payload) return;
       if (payload.xmlText !== lastEmittedXmlRef.current || pendingSyncRef.current) {
+        queuedSyncPayload = null;
         lastEmittedXmlRef.current = payload.xmlText;
         pendingSyncRef.current = false;
         onSyncRef.current(payload.xmlText, payload.ts);
@@ -243,10 +255,19 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
           ) {
             lastEmittedXmlRef.current = xmlText;
             pendingSyncRef.current = true;
-            queueMicrotask(() => {
-              pendingSyncRef.current = false;
-              if (!disposed && workspaceRef.current === ws) onSyncRef.current(xmlText, '');
-            });
+            queuedSyncPayload = { xmlText, ts: '' };
+            if (!syncMicrotaskScheduled) {
+              syncMicrotaskScheduled = true;
+              queueMicrotask(() => {
+                syncMicrotaskScheduled = false;
+                const nextPayload = queuedSyncPayload;
+                queuedSyncPayload = null;
+                pendingSyncRef.current = false;
+                if (nextPayload && !disposed && workspaceRef.current === ws) {
+                  onSyncRef.current(nextPayload.xmlText, nextPayload.ts);
+                }
+              });
+            }
           }
         }
       } catch {
@@ -279,20 +300,30 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     containerEl.addEventListener('compositionend', onContainerCompositionEnd, true);
 
     ws.addChangeListener(listener);
+    let resizeRaf: number | null = null;
     const resizeObs = new ResizeObserver(() => {
-      if (!disposed && workspaceRef.current === ws) {
-        Blockly.svgResize(ws);
-      }
+      if (disposed || workspaceRef.current !== ws || resizeRaf !== null) return;
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = null;
+        if (!disposed && workspaceRef.current === ws) {
+          Blockly.svgResize(ws);
+        }
+      });
     });
     resizeObs.observe(containerEl);
 
     return () => {
+      if (resizeRaf !== null) {
+        window.cancelAnimationFrame(resizeRaf);
+        resizeRaf = null;
+      }
       if (compositionSyncRaf !== null) {
         window.cancelAnimationFrame(compositionSyncRaf);
         compositionSyncRaf = null;
       }
       flushWorkspaceSyncNow();
       disposed = true;
+      queuedSyncPayload = null;
       pendingSyncRef.current = false;
       containerEl.removeEventListener('keydown', onContainerKeyDownCapture, true);
       containerEl.removeEventListener('compositionend', onContainerCompositionEnd, true);
