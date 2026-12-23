@@ -49,6 +49,11 @@ import {
 import { useModalA11y } from './utils/useModalA11y';
 import { writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
 import {
+  SAVE_BUTTON_FEEDBACK_MS,
+  formatLocalSaveToastMessage,
+  shouldEmitSaveToast,
+} from './utils/saveFeedback';
+import {
   HomeScreen,
   type CreateProjectOptions,
   type StarterTemplate,
@@ -187,6 +192,9 @@ export const App: React.FC = () => {
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
   const [paletteQuery, setPaletteQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
+  const lastSaveToastAtRef = useRef<number>(0);
+  const saveFeedbackTimerRef = useRef<number | null>(null);
 
   // Real Google Drive OAuth & appDataFolder sync state
   const [googleAuth, setGoogleAuth] = useState<GoogleAuthSession | null>(() => loadGoogleAuth());
@@ -251,11 +259,40 @@ export const App: React.FC = () => {
     }, 3200);
   }, []);
 
+  const triggerSaveFeedback = useCallback(
+    (msg: string) => {
+      setJustSaved(true);
+      if (saveFeedbackTimerRef.current !== null) {
+        window.clearTimeout(saveFeedbackTimerRef.current);
+      }
+      saveFeedbackTimerRef.current = window.setTimeout(() => {
+        saveFeedbackTimerRef.current = null;
+        setJustSaved(false);
+      }, SAVE_BUTTON_FEEDBACK_MS);
+
+      const now = Date.now();
+      if (shouldEmitSaveToast(lastSaveToastAtRef.current, now)) {
+        lastSaveToastAtRef.current = now;
+        notify(msg);
+      }
+    },
+    [notify],
+  );
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (saveFeedbackTimerRef.current !== null) {
+        window.clearTimeout(saveFeedbackTimerRef.current);
+        saveFeedbackTimerRef.current = null;
       }
     };
   }, []);
@@ -851,12 +888,16 @@ export const App: React.FC = () => {
       setAutoSaveStatus('saved');
       if (googleAuth?.accessToken) {
         await handleSyncToDrive(project);
+        setJustSaved(true);
+        if (saveFeedbackTimerRef.current !== null) {
+          window.clearTimeout(saveFeedbackTimerRef.current);
+        }
+        saveFeedbackTimerRef.current = window.setTimeout(() => {
+          saveFeedbackTimerRef.current = null;
+          setJustSaved(false);
+        }, SAVE_BUTTON_FEEDBACK_MS);
       } else {
-        notify(
-          writeRes.retriedAfterCleanup
-            ? '임시 백업을 정리한 뒤 브라우저 로컬 스토리지에 저장했습니다.'
-            : '브라우저 로컬 스토리지에 저장했습니다.',
-        );
+        triggerSaveFeedback(formatLocalSaveToastMessage(writeRes.retriedAfterCleanup));
       }
       return;
     }
@@ -881,8 +922,16 @@ export const App: React.FC = () => {
       }
       if (googleAuth?.accessToken) {
         await handleSyncToDrive({ ...project, workspaceDir: res?.dir || dir });
+        setJustSaved(true);
+        if (saveFeedbackTimerRef.current !== null) {
+          window.clearTimeout(saveFeedbackTimerRef.current);
+        }
+        saveFeedbackTimerRef.current = window.setTimeout(() => {
+          saveFeedbackTimerRef.current = null;
+          setJustSaved(false);
+        }, SAVE_BUTTON_FEEDBACK_MS);
       } else {
-        notify(`저장 완료: ${res?.path || dir}`);
+        triggerSaveFeedback(`저장 완료: ${res?.path || dir}`);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -890,7 +939,7 @@ export const App: React.FC = () => {
       setAutoSaveError(`저장 실패: ${msg}`);
       notify(`저장 실패: ${msg}`);
     }
-  }, [googleAuth, handleSyncToDrive, notify, project]);
+  }, [googleAuth, handleSyncToDrive, notify, project, triggerSaveFeedback]);
 
   // Run in a NEW POPUP WINDOW (Native Electron BrowserWindow or browser popup)
   const handleRunPopup = async () => {
@@ -1540,7 +1589,7 @@ export const App: React.FC = () => {
             </div>
           </div>
         )}
-        {toast && <div className="toast-bar">{toast}</div>}
+        {toast && <div className="toast-bar" role="status" aria-live="polite">{toast}</div>}
       </div>
     );
   }
@@ -1618,7 +1667,7 @@ export const App: React.FC = () => {
             </div>
           </div>
         </div>
-        {toast && <div className="toast-bar">{toast}</div>}
+        {toast && <div className="toast-bar" role="status" aria-live="polite">{toast}</div>}
       </div>
     );
   }
@@ -1653,7 +1702,7 @@ export const App: React.FC = () => {
         {onboardingOverlay}
         {draftOverwriteModal}
         {draftMigrationBanner}
-        {toast && <div className="toast-bar">{toast}</div>}
+        {toast && <div className="toast-bar" role="status" aria-live="polite">{toast}</div>}
       </div>
     );
   }
@@ -1677,6 +1726,8 @@ export const App: React.FC = () => {
             <span className="brand-badge">CODOCK</span>
           </div>
           <input
+            id="codock-project-name"
+            name="projectName"
             type="text"
             className="project-name-input"
             value={project.meta.name}
@@ -1887,11 +1938,12 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="btn btn-sm"
+            data-saved={justSaved ? 'true' : 'false'}
             onClick={() => void handleSave()}
-            title="저장 (Ctrl+S)"
+            title={justSaved ? '저장됨 (Ctrl+S)' : '저장 (Ctrl+S)'}
             aria-label="저장 (Ctrl+S)"
           >
-            <Save size={14} />
+            {justSaved ? <CheckCircle2 size={14} color="#16a34a" /> : <Save size={14} />}
           </button>
           <button
             type="button"
@@ -2600,7 +2652,7 @@ export const App: React.FC = () => {
         )}
         {onboardingOverlay}
         {draftMigrationBanner}
-        {toast && <div className="toast-bar">{toast}</div>}
+        {toast && <div className="toast-bar" role="status" aria-live="polite">{toast}</div>}
       </div>
     </div>
   );
