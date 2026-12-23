@@ -84,7 +84,7 @@ export function setCodockCompIdOptions(
   const next: Array<[string, string]> = [];
   const seen = new Set<string>();
   for (const e of entries) {
-    const id = e.compId.trim();
+    const id = typeof e?.compId === 'string' ? e.compId.trim() : '';
     if (!id || seen.has(id)) continue;
     seen.add(id);
     const display = e.label && e.label !== id ? `${id} (${e.label})` : id;
@@ -645,8 +645,11 @@ export function registerCodockBlocks(): void {
     `codock.ui.onClick(${JSON.stringify(b.getFieldValue('COMP_ID') || 'btn_1')}, async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}});\n`;
   javascriptGenerator.forBlock['codock_on_change'] = (b, g) =>
     `codock.ui.onChange(${JSON.stringify(b.getFieldValue('COMP_ID') || 'input_1')}, async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}});\n`;
-  javascriptGenerator.forBlock['codock_interval'] = (b, g) =>
-    `setInterval(async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}}, ${Number(b.getFieldValue('MS') || 1000)});\n`;
+  javascriptGenerator.forBlock['codock_interval'] = (b, g) => {
+    const rawMs = Number(b.getFieldValue('MS'));
+    const ms = Number.isFinite(rawMs) ? Math.max(100, Math.round(rawMs)) : 1000;
+    return `setInterval(async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}}, ${ms});\n`;
+  };
 
   javascriptGenerator.forBlock['codock_set_text'] = (b, g) =>
     `codock.ui.setText(${JSON.stringify(b.getFieldValue('COMP_ID') || 'txt_1')}, String(${g.valueToCode(b, 'VALUE', Order.NONE) || "''"}));\n`;
@@ -701,8 +704,12 @@ export function registerCodockBlocks(): void {
     `codock.now(${JSON.stringify(b.getFieldValue('FMT') || 'datetime')})`,
     Order.FUNCTION_CALL,
   ];
-  javascriptGenerator.forBlock['codock_delay'] = (b) =>
-    `await codock.delay(${Number(b.getFieldValue('MS') || 1000)});\n`;
+  javascriptGenerator.forBlock['codock_delay'] = (b) => {
+    const rawVal = b.getFieldValue('MS');
+    const rawMs = rawVal === '' || rawVal === null || rawVal === undefined ? Number.NaN : Number(rawVal);
+    const ms = Number.isFinite(rawMs) ? Math.max(0, Math.round(rawMs)) : 1000;
+    return `await codock.delay(${ms});\n`;
+  };
   javascriptGenerator.forBlock['codock_console_log'] = (b, g) =>
     `console.log(${g.valueToCode(b, 'MSG', Order.NONE) || "''"});\n`;
 
@@ -738,7 +745,8 @@ export function registerCodockBlocks(): void {
     Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_bodock_meal_offset'] = (block) => {
-    const offset = Number(block.getFieldValue('OFFSET') || '0');
+    const rawOffset = Number(block.getFieldValue('OFFSET') ?? '0');
+    const offset = Number.isFinite(rawOffset) ? Math.trunc(rawOffset) : 0;
     return [`(await codock.neis.getMeal({ offsetDays: ${offset} }))`, Order.ATOMIC];
   };
   javascriptGenerator.forBlock['codock_bodock_schedule'] = () => [
