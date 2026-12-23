@@ -2628,8 +2628,10 @@ textarea:focus-visible,
 /* === Track CB: Responsive (320~1024px), Virtual Keyboard, Preview Viewport & A11y Polish === */
 .preview-viewport-bar {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
 }
 
 .preview-iframe-wrap {

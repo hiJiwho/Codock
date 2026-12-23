@@ -1032,6 +1032,7 @@ jobs:
             {ALL_PLATFORMS.map((p) => (
               <label key={p.id} className="checkbox-pill">
                 <input
+                  name={`export-platform-${p.id}`}
                   type="checkbox"
                   disabled={!electronCheck.allowed}
                   checked={selectedPlatforms.includes(p.id)}
@@ -1044,6 +1045,8 @@ jobs:
 
           <label className="checkbox-pill" style={{ width: 'fit-content' }}>
             <input
+              id="export-auto-download-runtime"
+              name="autoDownloadRuntime"
               type="checkbox"
               disabled={!electronCheck.allowed}
               checked={autoDownloadRuntime}
