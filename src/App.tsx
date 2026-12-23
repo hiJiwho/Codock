@@ -29,7 +29,11 @@ import {
 import { CraftCanvas } from './builder/CraftCanvas';
 import { STARTER_UI_JSON } from './builder/components';
 import { BlocklyWorkspace } from './logic/BlocklyWorkspace';
-import { createTsDivergenceGuard } from './logic/tsDivergenceGuard';
+import {
+  createTsDivergenceGuard,
+  isTsCodeDiverged,
+  normalizeLineEndings,
+} from './logic/tsDivergenceGuard';
 import { CodeEditor } from './editor/CodeEditor';
 import { ExportModal } from './panels/ExportModal';
 import { McpPanel } from './panels/McpPanel';
@@ -1917,8 +1921,7 @@ export const App: React.FC = () => {
                 tsDivergedFromBlocks={tsDivergedFromBlocks}
                 onSyncFromBlocks={(blocksXml, tsCode) => {
                   const currentTs = latestProjectRef.current.tsCode;
-                  const isDiverged =
-                    currentTs.trim() !== (lastBlockGeneratedTsRef.current ?? '').trim();
+                  const isDiverged = isTsCodeDiverged(currentTs, lastBlockGeneratedTsRef.current);
                   if (isDiverged) {
                     const confirmed = tsDivergenceGuardRef.current.confirmOverwrite(true, () =>
                       window.confirm(
@@ -1949,6 +1952,12 @@ export const App: React.FC = () => {
                 customCss={project.customCss}
                 compIds={compIds}
                 onChangeTs={(tsCode) => {
+                  if (
+                    normalizeLineEndings(tsCode) ===
+                    normalizeLineEndings(latestProjectRef.current.tsCode)
+                  ) {
+                    return;
+                  }
                   tsDivergenceGuardRef.current.reset();
                   setProject((p) => ({ ...p, tsCode }));
                 }}
@@ -1989,6 +1998,12 @@ export const App: React.FC = () => {
                     customCss={project.customCss}
                     compIds={compIds}
                     onChangeTs={(tsCode) => {
+                      if (
+                        normalizeLineEndings(tsCode) ===
+                        normalizeLineEndings(latestProjectRef.current.tsCode)
+                      ) {
+                        return;
+                      }
                       tsDivergenceGuardRef.current.reset();
                       setProject((p) => ({ ...p, tsCode }));
                     }}
