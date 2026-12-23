@@ -1,4 +1,6 @@
 import {
+  CODOCK_PROJECT_SCHEMA_VERSION,
+  DRAFT_SAVED_AT_KEY,
   DRAFT_STORAGE_KEY,
   safeWriteLocalDraft,
   type SafeWriteDraftResult,
@@ -32,7 +34,8 @@ export function hashSerializedJson(raw: string): string {
 /**
  * Writes the local browser draft while throttling backup-slot writes to at most
  * once per `AUTOSAVE_BACKUP_INTERVAL_MS` (unless `forceBackup` is true).
- * Reuses the serialized JSON string to compute the project hash without re-stringifying.
+ * Matches `safeWriteLocalDraft` payload (`schemaVersion: 2`) and `codock_draft_saved_at`
+ * updates on the fast path while reusing the serialized JSON string for hash calculation.
  */
 export function writeLocalDraftThrottled(
   storage: StorageLike,
@@ -42,11 +45,19 @@ export function writeLocalDraftThrottled(
 ): ThrottledDraftWriteResult {
   const now = options?.now ?? Date.now();
   let serialized: string;
+  let payload: string;
   try {
     serialized = JSON.stringify(project);
     if (typeof serialized !== 'string') {
       return safeWriteLocalDraft(storage, project);
     }
+    payload =
+      project.schemaVersion === CODOCK_PROJECT_SCHEMA_VERSION
+        ? serialized
+        : JSON.stringify({
+            ...project,
+            schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION,
+          });
   } catch {
     return safeWriteLocalDraft(storage, project);
   }
@@ -65,11 +76,13 @@ export function writeLocalDraftThrottled(
     return { ...res, hash, backedUp: res.ok };
   }
 
+  const savedAt = new Date(now).toISOString();
   try {
-    storage.setItem(DRAFT_STORAGE_KEY, serialized);
+    storage.setItem(DRAFT_STORAGE_KEY, payload);
+    storage.setItem(DRAFT_SAVED_AT_KEY, savedAt);
     return {
       ok: true,
-      savedAt: new Date(now).toISOString(),
+      savedAt,
       hash,
       backedUp: false,
     };
