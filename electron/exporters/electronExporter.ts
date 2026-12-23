@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
+import zlib from 'zlib';
+import { pipeline } from 'stream/promises';
 import JSZip from 'jszip';
 import { buildWebBundleFiles } from './irTranspiler';
 import { escapeHtml } from '../../sdk/ir-core';
@@ -21,11 +23,186 @@ import {
 export type ElectronTargetPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
 
 const DEFAULT_ELECTRON_VERSION = '35.2.0';
-const RUNTIME_DOWNLOAD_TIMEOUT_MS = 60_000;
+export const DEFAULT_RUNTIME_STALL_TIMEOUT_MS = 30_000;
+export const DEFAULT_RUNTIME_OVERALL_TIMEOUT_MS = 10 * 60_000;
+export const DEFAULT_RUNTIME_MAX_RETRIES = 3;
+export const DEFAULT_RUNTIME_RETRY_BASE_DELAY_MS = 500;
+export const DEFAULT_FS_RETRY_ATTEMPTS = 5;
+export const DEFAULT_FS_RETRY_DELAY_MS = 150;
+
+const RETRYABLE_FS_ERROR_CODES: ReadonlySet<string> = new Set([
+  'EBUSY',
+  'EPERM',
+  'ENOTEMPTY',
+  'EACCES',
+]);
 
 export interface ElectronRuntimeValidationResult {
   valid: boolean;
   reason?: string;
+}
+
+export interface ElectronRuntimeDownloadOptions {
+  /** Optional custom fetch implementation (defaults to Electron net.fetch when available, else global fetch). */
+  fetchFn?: typeof fetch;
+  /** Stall/inactivity timeout in ms (covers headers + resets on every body chunk). Default: 30_000. */
+  stallTimeoutMs?: number;
+  /** Overall ceiling timeout in ms covering download retries + extraction. Default: 600_000. */
+  overallTimeoutMs?: number;
+  /** Retry count after initial failure for transient errors (network, 5xx, 429, timeout, partial). Default: 3. */
+  maxRetries?: number;
+  /** Base delay in ms for exponential backoff between retries. Default: 500. */
+  retryBaseDelayMs?: number;
+  /** Retry attempts for Windows EBUSY/EPERM/ENOTEMPTY fs operations. Default: 5. */
+  fsRetryAttempts?: number;
+  /** Delay in ms between fs retries. Default: 150. */
+  fsRetryDelayMs?: number;
+}
+
+export interface ElectronExportOptions extends ExportCommonOptions {
+  runtimeDownload?: ElectronRuntimeDownloadOptions;
+}
+
+export interface FsRetryOptions {
+  attempts?: number;
+  delayMs?: number;
+  signal?: AbortSignal;
+  retryableCodes?: ReadonlySet<string>;
+}
+
+interface DownloadError extends Error {
+  code?: string;
+  retryable?: boolean;
+}
+
+function createDownloadError(
+  message: string,
+  options?: { code?: string; retryable?: boolean; cause?: unknown }
+): DownloadError {
+  const err = new Error(message) as DownloadError;
+  err.code = options?.code ?? 'RUNTIME_DOWNLOAD_FAILED';
+  err.retryable = options?.retryable ?? false;
+  if (options?.cause !== undefined) {
+    (err as Error & { cause?: unknown }).cause = options.cause;
+  }
+  return err;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    checkExportAbort(signal);
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      try {
+        checkExportAbort(signal);
+      } catch (err) {
+        reject(err);
+      }
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      try {
+        checkExportAbort(signal);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function retryFsOperation<T>(
+  operation: () => Promise<T>,
+  opts?: FsRetryOptions
+): Promise<T> {
+  const maxAttempts = Math.max(1, opts?.attempts ?? DEFAULT_FS_RETRY_ATTEMPTS);
+  const delayMs = Math.max(0, opts?.delayMs ?? DEFAULT_FS_RETRY_DELAY_MS);
+  const retryableCodes = opts?.retryableCodes ?? RETRYABLE_FS_ERROR_CODES;
+
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    checkExportAbort(opts?.signal);
+    try {
+      return await operation();
+    } catch (err) {
+      lastErr = err;
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (!code || !retryableCodes.has(code) || attempt >= maxAttempts) {
+        throw err;
+      }
+      await sleepWithAbort(delayMs, opts?.signal);
+    }
+  }
+  throw lastErr;
+}
+
+export async function removePathWithRetry(
+  targetPath: string,
+  opts?: FsRetryOptions
+): Promise<void> {
+  await retryFsOperation(
+    () => fs.promises.rm(targetPath, { recursive: true, force: true }),
+    opts
+  );
+}
+
+export async function renamePathWithRetry(
+  srcPath: string,
+  destPath: string,
+  opts?: FsRetryOptions
+): Promise<void> {
+  await retryFsOperation(
+    () => fs.promises.rename(srcPath, destPath),
+    opts
+  );
+}
+
+async function cleanupStaleStagingEntries(
+  parentDir: string,
+  platform: string,
+  excludeNames: ReadonlySet<string>,
+  fsOpts?: FsRetryOptions
+): Promise<void> {
+  try {
+    const entries = await fs.promises.readdir(parentDir);
+    const stagingPrefix = `${platform}.staging-`;
+    const downloadPrefix = `${platform}.download-`;
+    for (const name of entries) {
+      if (excludeNames.has(name)) continue;
+      if (name.startsWith(stagingPrefix) || name.startsWith(downloadPrefix)) {
+        await removePathWithRetry(path.join(parentDir, name), fsOpts).catch(() => {
+          // best-effort stale staging cleanup
+        });
+      }
+    }
+  } catch {
+    // parentDir may not exist yet
+  }
+}
+
+export function resolveRuntimeFetch(override?: typeof fetch): typeof fetch {
+  if (override) {
+    return override;
+  }
+  if (process.versions?.electron) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const electronMod = require('electron') as { net?: { fetch?: typeof fetch } };
+      if (electronMod?.net && typeof electronMod.net.fetch === 'function') {
+        return electronMod.net.fetch.bind(electronMod.net);
+      }
+    } catch {
+      // Fall back to global fetch outside Electron main process
+    }
+  }
+  return globalThis.fetch.bind(globalThis);
 }
 
 function getRuntimeCacheDir(): string {
@@ -219,80 +396,799 @@ contextBridge.exposeInMainWorld('codockDesktop', {
 `;
 }
 
-async function ensureCachedRuntime(
-  platform: ElectronTargetPlatform,
-  signal?: AbortSignal
-): Promise<string> {
-  const cachePlatformDir = path.resolve(getRuntimeCacheDir(), platform);
-  if (validateElectronRuntimeDir(cachePlatformDir, platform).valid) {
-    return cachePlatformDir;
-  }
-  if (fs.existsSync(cachePlatformDir)) {
-    fs.rmSync(cachePlatformDir, { recursive: true, force: true });
-  }
+function parseContentLength(headers: Headers | undefined): number | null {
+  const raw = headers?.get('content-length');
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
 
-  checkExportAbort(signal);
-  const downloadUrl = `https://github.com/electron/electron/releases/download/v${DEFAULT_ELECTRON_VERSION}/electron-v${DEFAULT_ELECTRON_VERSION}-${platform}.zip`;
-  const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => controller.abort(), RUNTIME_DOWNLOAD_TIMEOUT_MS);
+function parseContentRange(headers: Headers | undefined): {
+  start: number;
+  end: number;
+  total: number | null;
+} | null {
+  const raw = headers?.get('content-range');
+  if (!raw) return null;
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(raw.trim());
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = match[3] === '*' ? null : Number(match[3]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null;
+  return { start, end, total: total !== null && Number.isSafeInteger(total) ? total : null };
+}
 
-  let resp: Response;
-  try {
-    resp = await fetch(downloadUrl, { signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
-  }
-
-  if (!resp.ok) {
-    throw new Error(`Electron 런타임 다운로드 실패 (${resp.status}): ${downloadUrl}`);
-  }
-  const arrayBuf = await resp.arrayBuffer();
-  checkExportAbort(signal);
-  const zip = await JSZip.loadAsync(Buffer.from(arrayBuf));
-
-  const stagingDir = `${cachePlatformDir}.staging-${process.pid}-${Date.now()}`;
-  try {
-    fs.mkdirSync(stagingDir, { recursive: true });
-    for (const [relPath, entry] of Object.entries(zip.files)) {
-      checkExportAbort(signal);
-      const dest = path.resolve(stagingDir, relPath);
-      if (!dest.startsWith(stagingDir + path.sep) && dest !== stagingDir) {
-        continue;
+function createAbortRacePromise(signal: AbortSignal): {
+  promise: Promise<never>;
+  cleanup: () => void;
+} {
+  let listener: (() => void) | undefined;
+  const promise = new Promise<never>((_, reject) => {
+    const fail = () => {
+      const err = new Error('요청이 중단되었습니다.') as NodeJS.ErrnoException;
+      err.name = 'AbortError';
+      err.code = 'ABORT_ERR';
+      reject(err);
+    };
+    if (signal.aborted) {
+      fail();
+      return;
+    }
+    listener = fail;
+    signal.addEventListener('abort', fail, { once: true });
+  });
+  return {
+    promise,
+    cleanup: () => {
+      if (listener) {
+        signal.removeEventListener('abort', listener);
       }
-      if (entry.dir) {
-        fs.mkdirSync(dest, { recursive: true });
-      } else {
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        const content = await entry.async('nodebuffer');
-        fs.writeFileSync(dest, content);
-        if (process.platform !== 'win32' && entry.unixPermissions) {
-          try {
-            fs.chmodSync(dest, Number(entry.unixPermissions) & 0o777);
-          } catch {
-            // ignore chmod error
+    },
+  };
+}
+
+async function writeChunkToStream(stream: fs.WriteStream, chunk: Uint8Array): Promise<void> {
+  if (stream.write(chunk)) {
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const onDrain = () => {
+      stream.off('error', onError);
+      resolve();
+    };
+    const onError = (err: Error) => {
+      stream.off('drain', onDrain);
+      reject(err);
+    };
+    stream.once('drain', onDrain);
+    stream.once('error', onError);
+  });
+}
+
+async function closeWriteStream(stream: fs.WriteStream): Promise<void> {
+  if (stream.closed || stream.destroyed) {
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const onFinish = () => {
+      stream.off('error', onError);
+      resolve();
+    };
+    const onError = (err: Error) => {
+      stream.off('finish', onFinish);
+      reject(err);
+    };
+    stream.once('finish', onFinish);
+    stream.once('error', onError);
+    stream.end();
+  });
+}
+
+async function destroyWriteStream(stream: fs.WriteStream | null): Promise<void> {
+  if (!stream || stream.closed) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    const done = () => resolve();
+    stream.once('close', done);
+    stream.once('error', done);
+    stream.destroy();
+  });
+}
+
+async function getFileSizeOrZero(filePath: string): Promise<number> {
+  try {
+    const st = await fs.promises.stat(filePath);
+    return st.isFile() ? st.size : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function downloadRuntimeArchiveToFile(
+  downloadUrl: string,
+  tempZipPath: string,
+  options: {
+    fetchFn: typeof fetch;
+    stallTimeoutMs: number;
+    overallDeadline: number;
+    overallTimeoutMs: number;
+    maxRetries: number;
+    retryBaseDelayMs: number;
+    signal?: AbortSignal;
+    fsRetryOpts: FsRetryOptions;
+  }
+): Promise<number> {
+  const {
+    fetchFn,
+    stallTimeoutMs,
+    overallDeadline,
+    overallTimeoutMs,
+    maxRetries,
+    retryBaseDelayMs,
+    signal,
+    fsRetryOpts,
+  } = options;
+
+  await fs.promises.mkdir(path.dirname(tempZipPath), { recursive: true });
+
+  let partialBytes = 0;
+  let supportsRange = false;
+  let knownTotalBytes: number | null = null;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    checkExportAbort(signal);
+    const remainingOverallMs = overallDeadline - Date.now();
+    if (remainingOverallMs <= 0) {
+      throw createDownloadError(
+        `Electron 런타임 다운로드 전체 제한 시간(${overallTimeoutMs}ms)을 초과했습니다.`,
+        { code: 'RUNTIME_DOWNLOAD_FAILED', retryable: false }
+      );
+    }
+
+    const attemptController = new AbortController();
+    let abortReason: 'caller' | 'stall' | 'overall' | null = null;
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    let overallTimer: ReturnType<typeof setTimeout> | undefined;
+    let writeStream: fs.WriteStream | null = null;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+
+    const onCallerAbort = () => {
+      abortReason = 'caller';
+      attemptController.abort();
+    };
+    signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+    const triggerOverallTimeout = () => {
+      if (!abortReason) {
+        abortReason = 'overall';
+        attemptController.abort();
+      }
+    };
+    overallTimer = setTimeout(triggerOverallTimeout, remainingOverallMs);
+
+    const resetStallTimer = () => {
+      if (stallTimer !== undefined) {
+        clearTimeout(stallTimer);
+      }
+      const rem = overallDeadline - Date.now();
+      if (rem <= 0) {
+        triggerOverallTimeout();
+        return;
+      }
+      stallTimer = setTimeout(() => {
+        if (!abortReason) {
+          abortReason = 'stall';
+          attemptController.abort();
+        }
+      }, Math.min(stallTimeoutMs, rem));
+    };
+
+    try {
+      resetStallTimer();
+      const requestHeaders: Record<string, string> = {};
+      if (partialBytes > 0 && supportsRange) {
+        requestHeaders.Range = `bytes=${partialBytes}-`;
+      }
+
+      const fetchRace = createAbortRacePromise(attemptController.signal);
+      let resp: Response;
+      try {
+        resp = await Promise.race([
+          fetchFn(downloadUrl, {
+            signal: attemptController.signal,
+            ...(Object.keys(requestHeaders).length > 0 ? { headers: requestHeaders } : {}),
+          }),
+          fetchRace.promise,
+        ]);
+      } finally {
+        fetchRace.cleanup();
+      }
+
+      // Reset stall timer once headers arrive; keep timers active through full body read!
+      resetStallTimer();
+
+      if (resp.status === 416) {
+        await resp.body?.cancel?.().catch(() => {});
+        partialBytes = 0;
+        knownTotalBytes = null;
+        await removePathWithRetry(tempZipPath, fsRetryOpts).catch(() => {});
+        throw createDownloadError(
+          `Electron 런타임 이어받기 범위 오류(HTTP 416) — 처음부터 다시 시도합니다.`,
+          { retryable: true }
+        );
+      }
+
+      if (!resp.ok) {
+        await resp.body?.cancel?.().catch(() => {});
+        const retryableStatus =
+          resp.status === 408 ||
+          resp.status === 429 ||
+          (resp.status >= 500 && resp.status <= 599);
+        throw createDownloadError(
+          `Electron 런타임 다운로드 실패 (HTTP ${resp.status}): ${downloadUrl}`,
+          { retryable: retryableStatus }
+        );
+      }
+
+      const acceptRangesHeader = (resp.headers?.get('accept-ranges') || '').toLowerCase();
+      if (acceptRangesHeader.includes('bytes') || resp.status === 206) {
+        supportsRange = true;
+      }
+
+      const expectedChunkBytes = parseContentLength(resp.headers);
+      let isResuming = false;
+
+      if (resp.status === 206 && partialBytes > 0) {
+        const rangeInfo = parseContentRange(resp.headers);
+        if (rangeInfo) {
+          if (rangeInfo.start !== partialBytes) {
+            await resp.body?.cancel?.().catch(() => {});
+            partialBytes = 0;
+            knownTotalBytes = null;
+            await removePathWithRetry(tempZipPath, fsRetryOpts).catch(() => {});
+            throw createDownloadError(
+              `Electron 런타임 이어받기 오프셋 불일치(서버 ${rangeInfo.start}B / 로컬 ${partialBytes}B)`,
+              { retryable: true }
+            );
           }
+          if (rangeInfo.total !== null) {
+            knownTotalBytes = rangeInfo.total;
+          }
+        }
+        isResuming = true;
+      } else {
+        partialBytes = 0;
+        knownTotalBytes = expectedChunkBytes;
+      }
+
+      writeStream = fs.createWriteStream(tempZipPath, { flags: isResuming ? 'a' : 'w' });
+      let receivedThisAttempt = 0;
+
+      if (resp.body && typeof resp.body.getReader === 'function') {
+        reader = resp.body.getReader();
+        const bodyRace = createAbortRacePromise(attemptController.signal);
+        try {
+          while (true) {
+            const readResult = await Promise.race([reader.read(), bodyRace.promise]);
+            if (readResult.done) {
+              break;
+            }
+            const chunk = readResult.value;
+            if (chunk && chunk.byteLength > 0) {
+              resetStallTimer();
+              await writeChunkToStream(writeStream, chunk);
+              receivedThisAttempt += chunk.byteLength;
+            }
+          }
+        } finally {
+          bodyRace.cleanup();
+        }
+      } else {
+        const bufRace = createAbortRacePromise(attemptController.signal);
+        let arrayBuf: ArrayBuffer;
+        try {
+          arrayBuf = await Promise.race([resp.arrayBuffer(), bufRace.promise]);
+        } finally {
+          bufRace.cleanup();
+        }
+        resetStallTimer();
+        const buf = Buffer.from(arrayBuf);
+        if (buf.byteLength > 0) {
+          await writeChunkToStream(writeStream, buf);
+          receivedThisAttempt = buf.byteLength;
+        }
+      }
+
+      await closeWriteStream(writeStream);
+      writeStream = null;
+
+      if (expectedChunkBytes !== null && receivedThisAttempt !== expectedChunkBytes) {
+        throw createDownloadError(
+          `Electron 런타임 다운로드가 불완전합니다 (수신 ${receivedThisAttempt}B / Content-Length ${expectedChunkBytes}B).`,
+          { retryable: true }
+        );
+      }
+
+      const totalDownloaded = partialBytes + receivedThisAttempt;
+      if (knownTotalBytes !== null && totalDownloaded !== knownTotalBytes) {
+        throw createDownloadError(
+          `Electron 런타임 전체 크기가 일치하지 않습니다 (수신 ${totalDownloaded}B / 예상 ${knownTotalBytes}B).`,
+          { retryable: true }
+        );
+      }
+
+      if (totalDownloaded <= 0) {
+        throw createDownloadError('다운로드한 Electron 런타임 응답 본문이 비어 있습니다.', {
+          retryable: true,
+        });
+      }
+
+      partialBytes = totalDownloaded;
+      return totalDownloaded;
+    } catch (err) {
+      if (reader) {
+        await reader.cancel().catch(() => {});
+        reader = null;
+      }
+      if (writeStream) {
+        if (supportsRange && abortReason !== 'caller' && !signal?.aborted) {
+          await closeWriteStream(writeStream).catch(() => destroyWriteStream(writeStream));
+        } else {
+          await destroyWriteStream(writeStream);
+        }
+        writeStream = null;
+      }
+
+      if (abortReason === 'caller' || signal?.aborted || (err as NodeJS.ErrnoException)?.code === 'EXPORT_ABORTED') {
+        checkExportAbort(signal);
+        const abortErr = new Error('내보내기가 사용자에 의해 취소되었습니다.') as NodeJS.ErrnoException;
+        abortErr.name = 'AbortError';
+        abortErr.code = 'EXPORT_ABORTED';
+        throw abortErr;
+      }
+
+      let normalizedErr: DownloadError;
+      if (abortReason === 'overall') {
+        normalizedErr = createDownloadError(
+          `Electron 런타임 다운로드 전체 제한 시간(${overallTimeoutMs}ms)을 초과했습니다(aborted).`,
+          { retryable: false, cause: err }
+        );
+      } else if (abortReason === 'stall') {
+        normalizedErr = createDownloadError(
+          `Electron 런타임 다운로드가 ${stallTimeoutMs}ms 동안 진행되지 않아 중단되었습니다(aborted/timeout).`,
+          { retryable: true, cause: err }
+        );
+      } else if (err instanceof Error && 'retryable' in err) {
+        normalizedErr = err as DownloadError;
+      } else {
+        // Network / stream errors are transient and retryable
+        normalizedErr = createDownloadError(
+          err instanceof Error ? err.message : String(err),
+          { retryable: true, cause: err }
+        );
+      }
+
+      lastError = normalizedErr;
+
+      // Refresh on-disk partial bytes for potential Range resume on next attempt
+      if (supportsRange) {
+        partialBytes = await getFileSizeOrZero(tempZipPath);
+        if (knownTotalBytes !== null && partialBytes >= knownTotalBytes) {
+          partialBytes = 0;
+          await removePathWithRetry(tempZipPath, fsRetryOpts).catch(() => {});
+        }
+      } else {
+        partialBytes = 0;
+        await removePathWithRetry(tempZipPath, fsRetryOpts).catch(() => {});
+      }
+
+      const canRetry =
+        Boolean(normalizedErr.retryable) &&
+        attempt < maxRetries &&
+        Date.now() < overallDeadline;
+
+      if (!canRetry) {
+        throw normalizedErr;
+      }
+
+      const backoffMs = Math.min(
+        retryBaseDelayMs * Math.pow(2, attempt),
+        Math.max(0, overallDeadline - Date.now())
+      );
+      await sleepWithAbort(backoffMs, signal);
+    } finally {
+      if (stallTimer !== undefined) {
+        clearTimeout(stallTimer);
+      }
+      if (overallTimer !== undefined) {
+        clearTimeout(overallTimer);
+      }
+      signal?.removeEventListener('abort', onCallerAbort);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : createDownloadError('Electron 런타임 다운로드에 실패했습니다.');
+}
+
+interface ZipCentralEntry {
+  fileName: string;
+  compressionMethod: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  externalAttr: number;
+  localHeaderOffset: number;
+}
+
+function parseZip64Extra(
+  extra: Buffer,
+  needUncompressed: boolean,
+  needCompressed: boolean,
+  needOffset: boolean
+): { uncompressedSize?: number; compressedSize?: number; localHeaderOffset?: number } {
+  let pos = 0;
+  while (pos + 4 <= extra.length) {
+    const headerId = extra.readUInt16LE(pos);
+    const dataSize = extra.readUInt16LE(pos + 2);
+    pos += 4;
+    if (headerId === 0x0001 && pos + dataSize <= extra.length) {
+      let cur = pos;
+      const out: { uncompressedSize?: number; compressedSize?: number; localHeaderOffset?: number } = {};
+      if (needUncompressed && cur + 8 <= pos + dataSize) {
+        out.uncompressedSize = Number(extra.readBigUInt64LE(cur));
+        cur += 8;
+      }
+      if (needCompressed && cur + 8 <= pos + dataSize) {
+        out.compressedSize = Number(extra.readBigUInt64LE(cur));
+        cur += 8;
+      }
+      if (needOffset && cur + 8 <= pos + dataSize) {
+        out.localHeaderOffset = Number(extra.readBigUInt64LE(cur));
+      }
+      return out;
+    }
+    pos += dataSize;
+  }
+  return {};
+}
+
+async function readZipCentralDirectory(
+  fh: fs.promises.FileHandle,
+  fileSize: number
+): Promise<ZipCentralEntry[]> {
+  if (fileSize < 22) {
+    throw createDownloadError('유효하지 않은 ZIP 아카이브입니다(파일 크기가 너무 작습니다).');
+  }
+
+  const tailSize = Math.min(fileSize, 65_557);
+  const tailOffset = fileSize - tailSize;
+  const tailBuf = Buffer.alloc(tailSize);
+  await fh.read(tailBuf, 0, tailSize, tailOffset);
+
+  let eocdIdx = -1;
+  for (let i = tailSize - 22; i >= 0; i -= 1) {
+    if (tailBuf.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = tailBuf.readUInt16LE(i + 20);
+      if (i + 22 + commentLen === tailSize) {
+        eocdIdx = i;
+        break;
+      }
+    }
+  }
+  if (eocdIdx === -1) {
+    throw createDownloadError('유효하지 않은 ZIP 아카이브입니다(EOCD 시그니처를 찾을 수 없습니다).');
+  }
+
+  let cdSize = tailBuf.readUInt32LE(eocdIdx + 12);
+  let cdOffset = tailBuf.readUInt32LE(eocdIdx + 16);
+
+  if (cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+    const eocdAbsPos = tailOffset + eocdIdx;
+    if (eocdAbsPos >= 20) {
+      const locBuf = Buffer.alloc(20);
+      await fh.read(locBuf, 0, 20, eocdAbsPos - 20);
+      if (locBuf.readUInt32LE(0) === 0x07064b50) {
+        const zip64EocdOffset = Number(locBuf.readBigUInt64LE(8));
+        const z64Buf = Buffer.alloc(56);
+        await fh.read(z64Buf, 0, 56, zip64EocdOffset);
+        if (z64Buf.readUInt32LE(0) === 0x06064b50) {
+          cdSize = Number(z64Buf.readBigUInt64LE(40));
+          cdOffset = Number(z64Buf.readBigUInt64LE(48));
         }
       }
     }
+  }
+
+  if (cdOffset < 0 || cdSize < 0 || cdOffset + cdSize > fileSize) {
+    throw createDownloadError('손상된 ZIP 아카이브입니다(Central Directory 범위 초과).');
+  }
+
+  const cdBuf = Buffer.alloc(cdSize);
+  await fh.read(cdBuf, 0, cdSize, cdOffset);
+
+  const entries: ZipCentralEntry[] = [];
+  let pos = 0;
+  while (pos + 46 <= cdBuf.length) {
+    if (cdBuf.readUInt32LE(pos) !== 0x02014b50) {
+      throw createDownloadError('손상된 ZIP 아카이브입니다(Central Directory 엔트리 시그니처 불일치).');
+    }
+    const compressionMethod = cdBuf.readUInt16LE(pos + 10);
+    let compressedSize = cdBuf.readUInt32LE(pos + 20);
+    let uncompressedSize = cdBuf.readUInt32LE(pos + 24);
+    const fileNameLen = cdBuf.readUInt16LE(pos + 28);
+    const extraLen = cdBuf.readUInt16LE(pos + 30);
+    const commentLen = cdBuf.readUInt16LE(pos + 32);
+    const externalAttr = cdBuf.readUInt32LE(pos + 38);
+    let localHeaderOffset = cdBuf.readUInt32LE(pos + 42);
+
+    const nameStart = pos + 46;
+    const extraStart = nameStart + fileNameLen;
+    const nextPos = extraStart + extraLen + commentLen;
+    if (nextPos > cdBuf.length) {
+      throw createDownloadError('손상된 ZIP 아카이브입니다(Central Directory 엔트리가 잘렸습니다).');
+    }
+
+    const fileName = cdBuf.subarray(nameStart, extraStart).toString('utf8');
+    if (
+      uncompressedSize === 0xffffffff ||
+      compressedSize === 0xffffffff ||
+      localHeaderOffset === 0xffffffff
+    ) {
+      const z64 = parseZip64Extra(
+        cdBuf.subarray(extraStart, extraStart + extraLen),
+        uncompressedSize === 0xffffffff,
+        compressedSize === 0xffffffff,
+        localHeaderOffset === 0xffffffff
+      );
+      if (z64.uncompressedSize !== undefined) uncompressedSize = z64.uncompressedSize;
+      if (z64.compressedSize !== undefined) compressedSize = z64.compressedSize;
+      if (z64.localHeaderOffset !== undefined) localHeaderOffset = z64.localHeaderOffset;
+    }
+
+    entries.push({
+      fileName,
+      compressionMethod,
+      compressedSize,
+      uncompressedSize,
+      externalAttr,
+      localHeaderOffset,
+    });
+    pos = nextPos;
+  }
+
+  return entries;
+}
+
+async function extractZipFileToDir(
+  zipFilePath: string,
+  stagingDir: string,
+  options: { signal?: AbortSignal; overallDeadline: number; overallTimeoutMs: number }
+): Promise<void> {
+  const { signal, overallDeadline, overallTimeoutMs } = options;
+  await fs.promises.mkdir(stagingDir, { recursive: true });
+  const fh = await fs.promises.open(zipFilePath, 'r');
+
+  try {
+    const stat = await fh.stat();
+    const entries = await readZipCentralDirectory(fh, stat.size);
+    const lfhBuf = Buffer.alloc(30);
+
+    for (const entry of entries) {
+      checkExportAbort(signal);
+      if (Date.now() > overallDeadline) {
+        throw createDownloadError(
+          `Electron 런타임 압축 해제 중 전체 제한 시간(${overallTimeoutMs}ms)을 초과했습니다.`,
+          { retryable: false }
+        );
+      }
+
+      const normalizedRel = entry.fileName.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!normalizedRel) {
+        continue;
+      }
+      const dest = path.resolve(stagingDir, normalizedRel);
+      if (!dest.startsWith(stagingDir + path.sep) && dest !== stagingDir) {
+        continue;
+      }
+
+      const unixFileType = (entry.externalAttr >>> 16) & 0o170000;
+      const isDirectory =
+        normalizedRel.endsWith('/') ||
+        unixFileType === 0o040000 ||
+        ((entry.externalAttr & 0x10) !== 0 && entry.compressedSize === 0 && entry.uncompressedSize === 0);
+
+      if (isDirectory) {
+        await fs.promises.mkdir(dest, { recursive: true });
+        continue;
+      }
+
+      await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+
+      const { bytesRead } = await fh.read(lfhBuf, 0, 30, entry.localHeaderOffset);
+      if (bytesRead < 30 || lfhBuf.readUInt32LE(0) !== 0x04034b50) {
+        throw createDownloadError(
+          `손상된 ZIP 로컬 헤더입니다(${entry.fileName}).`
+        );
+      }
+      const lfhNameLen = lfhBuf.readUInt16LE(26);
+      const lfhExtraLen = lfhBuf.readUInt16LE(28);
+      const dataStart = entry.localHeaderOffset + 30 + lfhNameLen + lfhExtraLen;
+      if (dataStart + entry.compressedSize > stat.size) {
+        throw createDownloadError(
+          `손상된 ZIP 엔트리 범위입니다(${entry.fileName}).`
+        );
+      }
+
+      const isSymlink = process.platform !== 'win32' && unixFileType === 0o120000;
+      if (isSymlink) {
+        const rawBuf = Buffer.alloc(entry.compressedSize);
+        if (entry.compressedSize > 0) {
+          await fh.read(rawBuf, 0, entry.compressedSize, dataStart);
+        }
+        const targetBuf =
+          entry.compressionMethod === 0
+            ? rawBuf
+            : entry.compressionMethod === 8
+              ? zlib.inflateRawSync(rawBuf)
+              : null;
+        if (!targetBuf) {
+          throw createDownloadError(
+            `지원하지 않는 ZIP 압축 방식(${entry.compressionMethod}): ${entry.fileName}`
+          );
+        }
+        const linkTarget = targetBuf.toString('utf8');
+        try {
+          await fs.promises.unlink(dest);
+        } catch {
+          // ignore if not exists
+        }
+        await fs.promises.symlink(linkTarget, dest);
+        continue;
+      }
+
+      if (entry.compressedSize === 0) {
+        await fs.promises.writeFile(dest, Buffer.alloc(0));
+      } else {
+        const readStream = fs.createReadStream(zipFilePath, {
+          start: dataStart,
+          end: dataStart + entry.compressedSize - 1,
+        });
+        const writeStream = fs.createWriteStream(dest);
+        if (entry.compressionMethod === 0) {
+          await pipeline(readStream, writeStream);
+        } else if (entry.compressionMethod === 8) {
+          await pipeline(readStream, zlib.createInflateRaw(), writeStream);
+        } else {
+          readStream.destroy();
+          writeStream.destroy();
+          throw createDownloadError(
+            `지원하지 않는 ZIP 압축 방식(${entry.compressionMethod}): ${entry.fileName}`
+          );
+        }
+      }
+
+      const unixPerms = (entry.externalAttr >>> 16) & 0o777;
+      if (process.platform !== 'win32' && unixPerms !== 0) {
+        try {
+          await fs.promises.chmod(dest, unixPerms);
+        } catch {
+          // ignore chmod error
+        }
+      }
+    }
+  } finally {
+    await fh.close();
+  }
+}
+
+async function ensureCachedRuntime(
+  platform: ElectronTargetPlatform,
+  signal?: AbortSignal,
+  downloadOpts?: ElectronRuntimeDownloadOptions
+): Promise<string> {
+  const cacheParentDir = path.resolve(getRuntimeCacheDir());
+  const cachePlatformDir = path.resolve(cacheParentDir, platform);
+  const fsRetryOpts: FsRetryOptions = {
+    attempts: downloadOpts?.fsRetryAttempts ?? DEFAULT_FS_RETRY_ATTEMPTS,
+    delayMs: downloadOpts?.fsRetryDelayMs ?? DEFAULT_FS_RETRY_DELAY_MS,
+    signal,
+  };
+
+  if (validateElectronRuntimeDir(cachePlatformDir, platform).valid) {
+    return cachePlatformDir;
+  }
+
+  if (fs.existsSync(cachePlatformDir)) {
+    await removePathWithRetry(cachePlatformDir, fsRetryOpts);
+  }
+
+  checkExportAbort(signal);
+
+  const uniqueToken = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const stagingName = `${platform}.staging-${uniqueToken}`;
+  const tempZipName = `${platform}.download-${uniqueToken}.zip`;
+  const stagingDir = path.join(cacheParentDir, stagingName);
+  const tempZipPath = path.join(cacheParentDir, tempZipName);
+
+  await cleanupStaleStagingEntries(
+    cacheParentDir,
+    platform,
+    new Set([stagingName, tempZipName]),
+    fsRetryOpts
+  );
+
+  const stallTimeoutMs = Math.max(1, downloadOpts?.stallTimeoutMs ?? DEFAULT_RUNTIME_STALL_TIMEOUT_MS);
+  const overallTimeoutMs = Math.max(
+    stallTimeoutMs,
+    downloadOpts?.overallTimeoutMs ?? DEFAULT_RUNTIME_OVERALL_TIMEOUT_MS
+  );
+  const maxRetries = Math.max(0, downloadOpts?.maxRetries ?? DEFAULT_RUNTIME_MAX_RETRIES);
+  const retryBaseDelayMs = Math.max(0, downloadOpts?.retryBaseDelayMs ?? DEFAULT_RUNTIME_RETRY_BASE_DELAY_MS);
+  const overallDeadline = Date.now() + overallTimeoutMs;
+  const fetchFn = resolveRuntimeFetch(downloadOpts?.fetchFn);
+
+  const downloadUrl = `https://github.com/electron/electron/releases/download/v${DEFAULT_ELECTRON_VERSION}/electron-v${DEFAULT_ELECTRON_VERSION}-${platform}.zip`;
+
+  try {
+    await downloadRuntimeArchiveToFile(downloadUrl, tempZipPath, {
+      fetchFn,
+      stallTimeoutMs,
+      overallDeadline,
+      overallTimeoutMs,
+      maxRetries,
+      retryBaseDelayMs,
+      signal,
+      fsRetryOpts,
+    });
+
+    checkExportAbort(signal);
+
+    await extractZipFileToDir(tempZipPath, stagingDir, {
+      signal,
+      overallDeadline,
+      overallTimeoutMs,
+    });
+
     const stagingCheck = validateElectronRuntimeDir(stagingDir, platform);
     if (!stagingCheck.valid) {
-      throw new Error(
-        `다운로드한 Electron ${platform} 런타임 검증 실패: ${stagingCheck.reason ?? '손상되었거나 불완전한 아카이브입니다.'}`
+      throw createDownloadError(
+        `다운로드한 Electron ${platform} 런타임 검증 실패: ${stagingCheck.reason ?? '손상되었거나 불완전한 아카이브입니다.'}`,
+        { retryable: false }
       );
     }
-    fs.rmSync(cachePlatformDir, { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(cachePlatformDir), { recursive: true });
-    fs.renameSync(stagingDir, cachePlatformDir);
+
+    await removePathWithRetry(cachePlatformDir, fsRetryOpts);
+    await fs.promises.mkdir(path.dirname(cachePlatformDir), { recursive: true });
+    await renamePathWithRetry(stagingDir, cachePlatformDir, fsRetryOpts);
   } catch (err) {
-    try {
-      fs.rmSync(stagingDir, { recursive: true, force: true });
-    } catch {
+    await removePathWithRetry(stagingDir, {
+      attempts: fsRetryOpts.attempts,
+      delayMs: fsRetryOpts.delayMs,
+    }).catch(() => {
       // ignore cleanup error
+    });
+    if (fs.existsSync(cachePlatformDir) && !validateElectronRuntimeDir(cachePlatformDir, platform).valid) {
+      await removePathWithRetry(cachePlatformDir, {
+        attempts: fsRetryOpts.attempts,
+        delayMs: fsRetryOpts.delayMs,
+      }).catch(() => {
+        // ignore cleanup error
+      });
     }
     throw err;
+  } finally {
+    await removePathWithRetry(tempZipPath, {
+      attempts: fsRetryOpts.attempts,
+      delayMs: fsRetryOpts.delayMs,
+    }).catch(() => {
+      // ignore temp zip cleanup error
+    });
   }
 
   return cachePlatformDir;
@@ -323,7 +1219,7 @@ export async function exportElectronApp(
   platforms: ElectronTargetPlatform[],
   outDir: string,
   autoDownloadRuntime = false,
-  opts?: ExportCommonOptions
+  opts?: ElectronExportOptions
 ): Promise<ExporterResult[]> {
   try {
     checkExportAbort(opts?.signal);
@@ -385,6 +1281,11 @@ export async function exportElectronApp(
 
     fs.mkdirSync(outDir, { recursive: true });
     const results: ExporterResult[] = [];
+    const fsRetryOpts: FsRetryOptions = {
+      attempts: opts?.runtimeDownload?.fsRetryAttempts ?? DEFAULT_FS_RETRY_ATTEMPTS,
+      delayMs: opts?.runtimeDownload?.fsRetryDelayMs ?? DEFAULT_FS_RETRY_DELAY_MS,
+      signal: opts?.signal,
+    };
 
     for (const platform of platforms) {
       try {
@@ -401,23 +1302,43 @@ export async function exportElectronApp(
 
         if (cacheWasInvalid) {
           try {
-            fs.rmSync(cachePlatformDir, { recursive: true, force: true });
-          } catch {
-            // ignore cleanup error and proceed to download/fallback
+            await removePathWithRetry(cachePlatformDir, fsRetryOpts);
+          } catch (rmErr) {
+            if (autoDownloadRuntime) {
+              results.push({
+                ok: false,
+                target: 'electron',
+                errorCode: 'RUNTIME_DOWNLOAD_FAILED',
+                message: `[${platform}] 손상된 Electron 런타임 캐시 삭제 실패: ${rmErr instanceof Error ? rmErr.message : String(rmErr)}`,
+                warnings: warnings.length > 0 ? warnings : undefined,
+              });
+              continue;
+            }
+            // When autoDownloadRuntime is false, continue to bundle ZIP output
           }
         }
 
         if (!hasCachedRuntime && autoDownloadRuntime) {
           try {
-            cachePlatformDir = await ensureCachedRuntime(platform, opts?.signal);
+            cachePlatformDir = await ensureCachedRuntime(
+              platform,
+              opts?.signal,
+              opts?.runtimeDownload
+            );
             hasCachedRuntime = true;
           } catch (err) {
             if ((err as NodeJS.ErrnoException)?.code === 'EXPORT_ABORTED') {
               throw err;
             }
-            warnings.push(
-              `런타임 자동 다운로드 실패(${err instanceof Error ? err.message : String(err)}) — 번들 ZIP으로 대체 출력합니다.`
-            );
+            const reason = err instanceof Error ? err.message : String(err);
+            results.push({
+              ok: false,
+              target: 'electron',
+              errorCode: 'RUNTIME_DOWNLOAD_FAILED',
+              message: `[${platform}] Electron 런타임 자동 다운로드 실패: ${reason}`,
+              warnings: warnings.length > 0 ? warnings : undefined,
+            });
+            continue;
           }
         }
 
@@ -431,28 +1352,31 @@ export async function exportElectronApp(
           }
           const stagingDir = `${targetDir}.staging-${process.pid}-${Date.now()}`;
           try {
-            fs.cpSync(cachePlatformDir, stagingDir, { recursive: true });
+            await fs.promises.cp(cachePlatformDir, stagingDir, { recursive: true });
             const appResDir =
               platform.startsWith('darwin-')
                 ? path.join(stagingDir, 'Electron.app', 'Contents', 'Resources', 'app')
                 : path.join(stagingDir, 'resources', 'app');
 
-            fs.mkdirSync(appResDir, { recursive: true });
-            fs.writeFileSync(path.join(appResDir, 'package.json'), appPkgJson);
-            fs.writeFileSync(path.join(appResDir, 'main.js'), mainJs);
-            fs.writeFileSync(path.join(appResDir, 'preload.js'), preloadJs);
-            fs.writeFileSync(path.join(appResDir, 'index.html'), finalHtml);
-            fs.writeFileSync(path.join(appResDir, 'styles.css'), finalCss);
-            fs.writeFileSync(path.join(appResDir, 'app.js'), js);
+            await fs.promises.mkdir(appResDir, { recursive: true });
+            await Promise.all([
+              fs.promises.writeFile(path.join(appResDir, 'package.json'), appPkgJson),
+              fs.promises.writeFile(path.join(appResDir, 'main.js'), mainJs),
+              fs.promises.writeFile(path.join(appResDir, 'preload.js'), preloadJs),
+              fs.promises.writeFile(path.join(appResDir, 'index.html'), finalHtml),
+              fs.promises.writeFile(path.join(appResDir, 'styles.css'), finalCss),
+              fs.promises.writeFile(path.join(appResDir, 'app.js'), js),
+            ]);
             checkExportAbort(opts?.signal);
-            fs.rmSync(targetDir, { recursive: true, force: true });
-            fs.renameSync(stagingDir, targetDir);
+            await removePathWithRetry(targetDir, fsRetryOpts);
+            await renamePathWithRetry(stagingDir, targetDir, fsRetryOpts);
           } catch (err) {
-            try {
-              fs.rmSync(stagingDir, { recursive: true, force: true });
-            } catch {
+            await removePathWithRetry(stagingDir, {
+              attempts: fsRetryOpts.attempts,
+              delayMs: fsRetryOpts.delayMs,
+            }).catch(() => {
               // ignore cleanup error
-            }
+            });
             throw err;
           }
 
