@@ -214,7 +214,11 @@ export async function exportFlutterBdm(
         message: `BDM 컴파일 실패 (module.evc): ${err instanceof Error ? err.message : String(err)}`,
       };
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors (e.g. Windows EBUSY/EPERM after timeout) so compile/abort errors are preserved.
+      }
     }
 
     checkExportAbort(opts?.signal);
