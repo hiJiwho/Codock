@@ -244,9 +244,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return controller.signal;
   };
 
-  const clearActiveRequestId = (requestId: string | null) => {
+  const finishExportRun = (requestId: string | null, signal: AbortSignal) => {
+    const isLatest =
+      (!requestId || activeRequestIdRef.current === requestId) &&
+      (!abortControllerRef.current || abortControllerRef.current.signal === signal);
     if (requestId && activeRequestIdRef.current === requestId) {
       activeRequestIdRef.current = null;
+    }
+    if (abortControllerRef.current?.signal === signal) {
+      abortControllerRef.current = null;
+    }
+    if (isMountedRef.current && isLatest) {
+      setBusy(false);
     }
   };
 
@@ -347,6 +356,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       ta.select();
       try {
         return document.execCommand('copy');
+      } catch {
+        return false;
       } finally {
         document.body.removeChild(ta);
       }
@@ -425,7 +436,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         onNotify(res.message);
       } else {
         const bundle = await buildBrowserStorePrBundle(project, { signal });
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || signal.aborted) return;
         if (!bundle.ok) {
           setResults([{ ok: false, target: 'web-bdm', canceled: bundle.canceled, errorCode: bundle.errorCode, message: bundle.message }]);
           onNotify(bundle.message);
@@ -439,13 +450,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         onNotify(msg);
       }
     } catch (e) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || signal.aborted) return;
       const msg = `Store PR 번들 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
     } finally {
-      clearActiveRequestId(requestId);
-      if (isMountedRef.current) setBusy(false);
+      finishExportRun(requestId, signal);
     }
   };
 
@@ -480,7 +490,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         onNotify(res.message);
       } else {
         const pkg = await buildBrowserWebBdmPackage(project, { signal });
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || signal.aborted) return;
         if (!pkg.ok) {
           setResults([{ ok: false, target: 'web-bdm', canceled: pkg.canceled, errorCode: pkg.errorCode, message: pkg.message }]);
           onNotify(pkg.message);
@@ -494,13 +504,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         onNotify(msg);
       }
     } catch (e) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || signal.aborted) return;
       const msg = `.web.BDM 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
     } finally {
-      clearActiveRequestId(requestId);
-      if (isMountedRef.current) setBusy(false);
+      finishExportRun(requestId, signal);
     }
   };
 
@@ -580,13 +589,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         setResults([{ ok: true, target: 'flutter-bdm', message: `${manifest.id}.flutter.BDM 다운로드 완료` }]);
       }
     } catch (e) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || signal.aborted) return;
       const msg = `.flutter.BDM 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
     } finally {
-      clearActiveRequestId(requestId);
-      if (isMountedRef.current) setBusy(false);
+      finishExportRun(requestId, signal);
     }
   };
 
@@ -600,6 +608,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
     lastActionRef.current = runFlutterStandaloneApp;
     const signal = beginExportSignal('flutter-app');
+    const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
       const dart = buildLiveFlutterStandaloneDartPreview(
@@ -673,12 +682,12 @@ jobs:
       setResults([{ ok: true, target: 'flutter-app', message: msg }]);
       onNotify(msg);
     } catch (e) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || signal.aborted) return;
       const msg = `Flutter 독립 앱 패키지 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'flutter-app', message: msg }]);
       onNotify(msg);
     } finally {
-      if (isMountedRef.current) setBusy(false);
+      finishExportRun(requestId, signal);
     }
   };
 
@@ -698,9 +707,11 @@ jobs:
     }
     lastActionRef.current = runWebDeployBundle;
     const signal = beginExportSignal('web-deploy');
+    const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
       const { files, warnings } = await buildWebDeployBundleFiles(project);
+      if (!isMountedRef.current || signal.aborted) return;
       const zip = new JSZip();
       zip.file('index.html', files['index.html']);
       zip.file('app.js', files['app.js']);
@@ -720,12 +731,12 @@ jobs:
       ]);
       onNotify(msg);
     } catch (e) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || signal.aborted) return;
       const msg = `웹 배포 번들 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'web-deploy', message: msg }]);
       onNotify(msg);
     } finally {
-      if (isMountedRef.current) setBusy(false);
+      finishExportRun(requestId, signal);
     }
   };
 
@@ -770,13 +781,12 @@ jobs:
         onNotify(msg);
       }
     } catch (e) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || signal.aborted) return;
       const msg = `Electron 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'electron', message: msg }]);
       onNotify(msg);
     } finally {
-      clearActiveRequestId(requestId);
-      if (isMountedRef.current) setBusy(false);
+      finishExportRun(requestId, signal);
     }
   };
 
