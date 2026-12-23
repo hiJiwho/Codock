@@ -221,7 +221,10 @@ export async function exportWebBdm(
         err.code = 'UNSAFE_PATH';
         throw err;
       }
-      const stagingDir = `${storePrDir}.staging-${process.pid}-${Date.now()}`;
+      const uniqueSuffix = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      const stagingDir = `${storePrDir}.staging-${uniqueSuffix}`;
+      const backupDir = `${storePrDir}.bak-${uniqueSuffix}`;
+      let movedExistingToBackup = false;
       try {
         fs.mkdirSync(stagingDir, { recursive: true });
         for (const [name, entry] of Object.entries(zip.files)) {
@@ -237,10 +240,27 @@ export async function exportWebBdm(
           fs.writeFileSync(target, await entry.async('nodebuffer'));
         }
         checkExportAbort(opts?.signal);
-        fs.rmSync(storePrDir, { recursive: true, force: true });
         fs.mkdirSync(path.dirname(storePrDir), { recursive: true });
+        if (fs.existsSync(storePrDir)) {
+          fs.renameSync(storePrDir, backupDir);
+          movedExistingToBackup = true;
+        }
         fs.renameSync(stagingDir, storePrDir);
+        if (movedExistingToBackup) {
+          try {
+            fs.rmSync(backupDir, { recursive: true, force: true });
+          } catch {
+            // ignore backup cleanup error
+          }
+        }
       } catch (err) {
+        if (movedExistingToBackup && !fs.existsSync(storePrDir) && fs.existsSync(backupDir)) {
+          try {
+            fs.renameSync(backupDir, storePrDir);
+          } catch {
+            // ignore rollback error
+          }
+        }
         try {
           fs.rmSync(stagingDir, { recursive: true, force: true });
         } catch {
