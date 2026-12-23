@@ -209,6 +209,10 @@ export const App: React.FC = () => {
   const shortcutHelpRef = useRef<HTMLDivElement>(null);
   const driveConflictRef = useRef<HTMLDivElement>(null);
   const lastBlockGeneratedTsRef = useRef<string>('');
+  const [hasMountedCode, setHasMountedCode] = useState(mode === 'code');
+  useEffect(() => {
+    if (mode === 'code') setHasMountedCode(true);
+  }, [mode]);
   const tsDivergenceGuardRef = useRef(createTsDivergenceGuard());
   useEffect(() => {
     tsDivergenceGuardRef.current.reset();
@@ -2027,24 +2031,38 @@ export const App: React.FC = () => {
               )}
             </div>
 
-            {mode === 'code' && (
-              <CodeEditor
-                projectId={project.meta.id}
-                projectSessionId={projectSessionId}
-                projectKind={project.meta.projectKind || 'electron-app'}
-                projectName={project.meta.name}
-                tsCode={project.tsCode}
-                dartCode={project.dartCode}
-                uiJson={project.uiJson}
-                customHtml={project.customHtml}
-                customCss={project.customCss}
-                compIds={compIds}
-                onChangeTs={handleChangeTs}
-                onChangeDart={handleChangeDart}
-                onChangeUiJson={handleChangeUiJson}
-                onChangeHtml={handleChangeHtml}
-                onChangeCss={handleChangeCss}
-              />
+            {hasMountedCode && (
+              <div
+                className="workspace-code-host"
+                style={{
+                  display: mode === 'code' ? 'flex' : 'none',
+                  flex: 1,
+                  minWidth: 0,
+                  minHeight: 0,
+                  width: '100%',
+                  height: '100%',
+                }}
+                aria-hidden={mode !== 'code'}
+              >
+                <CodeEditor
+                  isActive={mode === 'code'}
+                  projectId={project.meta.id}
+                  projectSessionId={projectSessionId}
+                  projectKind={project.meta.projectKind || 'electron-app'}
+                  projectName={project.meta.name}
+                  tsCode={project.tsCode}
+                  dartCode={project.dartCode}
+                  uiJson={project.uiJson}
+                  customHtml={project.customHtml}
+                  customCss={project.customCss}
+                  compIds={compIds}
+                  onChangeTs={handleChangeTs}
+                  onChangeDart={handleChangeDart}
+                  onChangeUiJson={handleChangeUiJson}
+                  onChangeHtml={handleChangeHtml}
+                  onChangeCss={handleChangeCss}
+                />
+              </div>
             )}
 
             {mode === 'split' && (

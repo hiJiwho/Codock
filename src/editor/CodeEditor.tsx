@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './monacoSetup';
-import Editor, { loader, type Monaco } from '@monaco-editor/react';
+import { registerMonacoTsWorkerTranspiler } from './monacoSetup';
+import Editor, { loader, type Monaco, type OnMount } from '@monaco-editor/react';
 import { AlertCircle, RefreshCw, RotateCcw, X } from 'lucide-react';
 import {
   buildLiveFlutterDartPreview,
@@ -19,6 +20,7 @@ let codockExtraLibRegistered = false;
 let monacoPreviouslyLoaded = false;
 
 interface CodeEditorProps {
+  isActive?: boolean;
   projectId?: string;
   projectSessionId?: number;
   projectKind?: ProjectKind;
@@ -46,6 +48,7 @@ function isValidUiJsonObject(raw: string): boolean {
 }
 
 export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
+  isActive = true,
   projectId,
   projectSessionId = 0,
   projectKind = 'electron-app',
@@ -74,6 +77,34 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   const [monacoRetryKey, setMonacoRetryKey] = useState(0);
   const [uiJsonDraft, setUiJsonDraft] = useState<string>(uiJson);
   const [uiJsonError, setUiJsonError] = useState<string | null>(null);
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
+
+  // Relayout Monaco immediately when its host container becomes visible again
+  useEffect(() => {
+    if (!isActive || useFallback) return;
+    const rafId = window.requestAnimationFrame(() => {
+      editorRef.current?.layout();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isActive, useFallback]);
+
+  // Dispose stale Monaco models from previous project sessions when switching projects
+  useEffect(() => {
+    const monacoInstance = monacoRef.current;
+    if (!monacoInstance?.editor?.getModels) return;
+    const currentPrefix = `codock://s${projectSessionId}/`;
+    for (const model of monacoInstance.editor.getModels()) {
+      const uriStr = model.uri?.toString?.() ?? '';
+      if (uriStr.startsWith('codock://s') && !uriStr.startsWith(currentPrefix)) {
+        try {
+          model.dispose();
+        } catch {
+          // ignore disposal errors
+        }
+      }
+    }
+  }, [projectSessionId]);
 
   // Sync local ui.json draft when uiJson changes externally (e.g. visual builder edit or project switch)
   useEffect(() => {
@@ -480,6 +511,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
           <Editor
             key={monacoRetryKey}
             path={modelPath}
+            keepCurrentModel
             height="100%"
             theme="light"
             language={monacoLanguage}
@@ -497,7 +529,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
                 // Ignore if TypeScript worker failed to initialize offline
               }
             }}
-            onMount={() => {
+            onMount={(editor, monaco) => {
+              editorRef.current = editor;
+              monacoRef.current = monaco;
+              registerMonacoTsWorkerTranspiler(monaco);
               monacoPreviouslyLoaded = true;
               setMonacoMounted(true);
               setIsRetrying(false);
