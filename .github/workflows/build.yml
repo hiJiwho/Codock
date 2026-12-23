@@ -18,6 +18,11 @@ on:
         required: false
         type: string
         default: ''
+      deploy_hosting:
+        description: 'Deploy Codock web bundle to Firebase Hosting (codock-edit-753210 & codock-by-jiwho)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -36,6 +41,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: 'npm'
 
       - name: Install dependencies
         env:
@@ -83,6 +89,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: 'npm'
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
@@ -163,6 +170,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: 'npm'
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
@@ -292,3 +300,34 @@ jobs:
           fi
           ls -lh "${files[@]}"
           gh release upload "$RELEASE_TAG" "${files[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
+
+  deploy-hosting:
+    name: Deploy Codock Web (Firebase Hosting)
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_hosting
+    needs: typecheck-and-bdm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm install --no-audit --no-fund
+
+      - name: Build web bundle
+        run: npm run build:web
+
+      - name: Deploy Codock Hosting targets
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          if [ -z "$FIREBASE_TOKEN" ]; then
+            echo "FIREBASE_TOKEN secret is required for deploy_hosting=true." >&2
+            exit 1
+          fi
+          npx --yes firebase-tools deploy --only hosting:codock-edit-753210,hosting:codock-by-jiwho --non-interactive --token "$FIREBASE_TOKEN"
