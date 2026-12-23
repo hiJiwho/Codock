@@ -180,6 +180,9 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
       'icon',
       'accentColor',
       'projectKind',
+      'runtimeEngine',
+      'distributionMode',
+      'codingPreference',
       'permissionScope',
       'packagingMode',
       'widgetEntry',
@@ -199,7 +202,7 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
         repairedFields.push(`meta.${k}`);
       }
     }
-    const numKeys = ['widgetDefaultSpanX', 'widgetDefaultSpanY'];
+    const numKeys = ['defaultSpanX', 'defaultSpanY', 'widgetDefaultSpanX', 'widgetDefaultSpanY'];
     for (const k of numKeys) {
       if (typeof rawMeta[k] === 'number' && Number.isFinite(rawMeta[k]) && rawMeta[k] >= 1 && rawMeta[k] <= 6) {
         sanitizedMeta[k] = Math.round(rawMeta[k]);
