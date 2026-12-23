@@ -144,14 +144,21 @@ export interface CodockElectronAPI {
   };
   export: {
     getCapabilities?(): Promise<{ evcCompilerConfigured: boolean; evcCompilerReason?: string }>;
-    webBdm(project: CodockProject, outDir?: string, opts?: { storePrFolder?: boolean }): Promise<ExportResult>;
-    flutterBdm(project: CodockProject, outDir?: string): Promise<ExportResult>;
+    webBdm(
+      project: CodockProject,
+      outDir?: string,
+      opts?: { storePrFolder?: boolean },
+      requestId?: string
+    ): Promise<ExportResult>;
+    flutterBdm(project: CodockProject, outDir?: string, requestId?: string): Promise<ExportResult>;
     electronApp(
       project: CodockProject,
       platforms: ElectronPlatform[],
       autoDownloadRuntime?: boolean,
-      outDir?: string
+      outDir?: string,
+      requestId?: string
     ): Promise<ExportResult[]>;
+    cancel?(requestId: string): Promise<boolean>;
   };
   mcp: {
     start(workspaceDir: string, withTunnel: boolean, currentProject?: CodockProject): Promise<McpStatus>;
