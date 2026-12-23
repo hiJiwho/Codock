@@ -102,6 +102,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
   };
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   useModalA11y(dialogRef, handleSkip);
 
   const renderIcon = (id: OnboardingStepSpec['id']) => {
@@ -182,18 +183,21 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
           className="onboarding-tablist"
           style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            let nextIndex = -1;
             if (e.key === 'ArrowRight') {
-              e.preventDefault();
-              goToStep((stepIndex + 1) % ONBOARDING_STEPS.length);
+              nextIndex = (stepIndex + 1) % ONBOARDING_STEPS.length;
             } else if (e.key === 'ArrowLeft') {
-              e.preventDefault();
-              goToStep((stepIndex - 1 + ONBOARDING_STEPS.length) % ONBOARDING_STEPS.length);
+              nextIndex = (stepIndex - 1 + ONBOARDING_STEPS.length) % ONBOARDING_STEPS.length;
             } else if (e.key === 'Home') {
-              e.preventDefault();
-              goToStep(0);
+              nextIndex = 0;
             } else if (e.key === 'End') {
+              nextIndex = ONBOARDING_STEPS.length - 1;
+            }
+            if (nextIndex >= 0) {
               e.preventDefault();
-              goToStep(ONBOARDING_STEPS.length - 1);
+              goToStep(nextIndex);
+              tabRefs.current[nextIndex]?.focus();
             }
           }}
         >
@@ -203,9 +207,15 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
             return (
               <button
                 key={step.id}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                id={`onboarding-step-tab-${step.id}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls="onboarding-step-tabpanel"
+                tabIndex={active ? 0 : -1}
                 data-testid={`codock-onboarding-step-tab-${idx + 1}`}
                 onClick={() => goToStep(idx)}
                 style={{
@@ -254,7 +264,9 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
 
         {/* Active Step Card */}
         <div
+          id="onboarding-step-tabpanel"
           role="tabpanel"
+          aria-labelledby={`onboarding-step-tab-${current.id}`}
           aria-label={`온보딩 ${current.stepNumber}단계`}
           data-testid={`codock-onboarding-step-${current.stepNumber}`}
           style={{
