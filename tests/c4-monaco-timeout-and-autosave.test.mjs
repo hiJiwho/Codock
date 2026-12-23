@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const ROOT = process.cwd();
 
-const { computeProjectHash, DRAFT_STORAGE_KEY } = require('../dist-electron/sdk/project-resilience.js');
+const { CODOCK_PROJECT_SCHEMA_VERSION, computeProjectHash, DRAFT_SAVED_AT_KEY, DRAFT_STORAGE_KEY } = require('../dist-electron/sdk/project-resilience.js');
 const {
   AUTOSAVE_BACKUP_INTERVAL_MS,
   hashSerializedJson,
@@ -57,7 +57,7 @@ describe('C-4: Monaco fallback timeout >= 15s & throttled single-stringify autos
     assert.equal(r1.hash, computeProjectHash(sampleProject));
     assert.equal(r1.hash, hashSerializedJson(JSON.stringify(sampleProject)));
 
-    // 2nd write within interval: only writes primary slot (1 setItem, 0 getItem)
+    // 2nd write within interval: writes primary slot + savedAt timestamp (2 setItems, 0 getItems) with schemaVersion: 2
     getCount = 0;
     setCount = 0;
     const updated = { ...sampleProject, tsCode: 'console.log(2);' };
@@ -65,8 +65,12 @@ describe('C-4: Monaco fallback timeout >= 15s & throttled single-stringify autos
     assert.equal(r2.ok, true);
     assert.equal(r2.backedUp, false);
     assert.equal(getCount, 0, 'throttled autosave must not read prevRaw from localStorage');
-    assert.equal(setCount, 1, 'throttled autosave must only write primary draft slot once');
-    assert.equal(store.get(DRAFT_STORAGE_KEY), JSON.stringify(updated));
+    assert.equal(setCount, 2, 'throttled autosave must write primary draft slot and savedAt timestamp');
+    assert.equal(
+      store.get(DRAFT_STORAGE_KEY),
+      JSON.stringify({ ...updated, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION })
+    );
+    assert.equal(store.get(DRAFT_SAVED_AT_KEY), new Date(2000).toISOString());
     assert.equal(r2.hash, computeProjectHash(updated));
 
     // 3rd write after interval elapses: performs backup again
