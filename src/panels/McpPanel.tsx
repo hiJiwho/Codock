@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Cloud, Copy, Play, Square } from 'lucide-react';
 import type { CodockProject, McpStatus } from '../types/project';
 
@@ -26,6 +26,15 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const [logs, setLogs] = useState<string[]>([
     '[MCP] 대기 중 — 내장된 cloudflared로 클릭 한 번에 외부 AI(Gemini/Claude/Cursor)를 연결할 수 있습니다.',
   ]);
+  const isMountedRef = useRef(true);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const api = window.codockElectron?.mcp;
@@ -35,6 +44,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       if (!cancelled) setStatus(s);
     }).catch(() => {});
     const unsubscribe = api.onLog((msg) => {
+      if (cancelled) return;
       setLogs((prev) => [...prev.slice(-80), msg]);
     });
     return () => {
@@ -44,36 +54,48 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   }, []);
 
   const toggleServer = async () => {
+    if (busyRef.current) return;
     const api = window.codockElectron?.mcp;
     if (!api) {
       onNotify('MCP 서버와 Cloudflare 터널은 Electron 데스크톱 앱에서 실행됩니다.');
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     try {
       if (status.running) {
         const next = await api.stop();
+        if (!isMountedRef.current) return;
         setStatus(next);
       } else {
         const next = await api.start(workspaceDir, withTunnel, project);
+        if (!isMountedRef.current) return;
         setStatus(next);
         onNotify(next.tunnelUrl ? 'MCP + Cloudflare 터널 연결 완료' : '로컬 MCP 서버 시작 완료');
       }
     } catch (err) {
+      if (!isMountedRef.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       setStatus((prev) => ({ ...prev, lastError: msg }));
       onNotify(`MCP 서버 오류: ${msg}`);
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (isMountedRef.current) {
+        setBusy(false);
+      }
     }
   };
 
   const copyText = async (text: string, label: string) => {
+    if (!navigator.clipboard?.writeText) {
+      onNotify(`${label} 복사에 실패했습니다.`);
+      return;
+    }
     try {
       await navigator.clipboard.writeText(text);
-      onNotify(`${label} 복사됨`);
+      if (isMountedRef.current) onNotify(`${label} 복사됨`);
     } catch {
-      onNotify(`${label} 복사에 실패했습니다.`);
+      if (isMountedRef.current) onNotify(`${label} 복사에 실패했습니다.`);
     }
   };
 
