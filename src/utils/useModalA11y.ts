@@ -38,6 +38,8 @@ export function useModalA11y(
 
   useEffect(() => {
     if (!active) return;
+    const existingIdx = activeModalStack.indexOf(dialogRef);
+    if (existingIdx >= 0) activeModalStack.splice(existingIdx, 1);
     activeModalStack.push(dialogRef);
     const prevFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -54,6 +56,7 @@ export function useModalA11y(
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (activeModalStack[activeModalStack.length - 1] !== dialogRef) return;
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -84,10 +87,11 @@ export function useModalA11y(
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => {
+      const wasTopModal = activeModalStack[activeModalStack.length - 1] === dialogRef;
       const idx = activeModalStack.lastIndexOf(dialogRef);
       if (idx >= 0) activeModalStack.splice(idx, 1);
       window.removeEventListener('keydown', handleKeyDown, true);
-      if (prevFocus && prevFocus.isConnected) {
+      if (wasTopModal && prevFocus && prevFocus.isConnected) {
         try {
           prevFocus.focus();
         } catch {
