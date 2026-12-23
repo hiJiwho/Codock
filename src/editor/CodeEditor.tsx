@@ -79,6 +79,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   const [uiJsonError, setUiJsonError] = useState<string | null>(null);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
+  const tabRefs = useRef<Partial<Record<CodeLanguage, HTMLButtonElement | null>>>({});
 
   // Relayout Monaco immediately when its host container becomes visible again
   useEffect(() => {
@@ -184,24 +185,26 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
     }
   };
 
+  const isCustomDart = dartCode.trim().length > 0;
+  const isCustomHtml = customHtml.trim().length > 0;
+  const isCustomCss = customCss.trim().length > 0;
+
   const autoDart = useMemo(() => {
+    if (!isActive || lang !== 'dart' || isCustomDart) return '';
     try {
       return buildLiveFlutterDartPreview(projectName, uiJson);
     } catch {
       return '// UI 트리 파싱 오류로 Dart 미리보기를 생성할 수 없습니다.';
     }
-  }, [projectName, uiJson]);
+  }, [isActive, lang, isCustomDart, projectName, uiJson]);
   const autoHtml = useMemo(() => {
+    if (!isActive || lang !== 'html' || isCustomHtml) return '';
     try {
       return buildLiveHtmlBodyFromUiJson(uiJson);
     } catch {
       return '<!-- UI 트리 파싱 오류로 HTML 미리보기를 생성할 수 없습니다. -->';
     }
-  }, [uiJson]);
-
-  const isCustomDart = dartCode.trim().length > 0;
-  const isCustomHtml = customHtml.trim().length > 0;
-  const isCustomCss = customCss.trim().length > 0;
+  }, [isActive, lang, isCustomHtml, uiJson]);
 
   const value =
     lang === 'typescript'
@@ -278,20 +281,23 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   ];
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const idx = availableLangs.indexOf(lang);
     if (idx < 0) return;
+    let nextLang: CodeLanguage | null = null;
     if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      setLang(availableLangs[(idx + 1) % availableLangs.length]);
+      nextLang = availableLangs[(idx + 1) % availableLangs.length];
     } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      setLang(availableLangs[(idx - 1 + availableLangs.length) % availableLangs.length]);
+      nextLang = availableLangs[(idx - 1 + availableLangs.length) % availableLangs.length];
     } else if (e.key === 'Home') {
-      e.preventDefault();
-      setLang(availableLangs[0]);
+      nextLang = availableLangs[0];
     } else if (e.key === 'End') {
+      nextLang = availableLangs[availableLangs.length - 1];
+    }
+    if (nextLang) {
       e.preventDefault();
-      setLang(availableLangs[availableLangs.length - 1]);
+      setLang(nextLang);
+      tabRefs.current[nextLang]?.focus();
     }
   };
 
@@ -307,6 +313,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
           {!isFlutter && (
             <button
               type="button"
+              ref={(el) => { tabRefs.current.typescript = el; }}
               role="tab"
               aria-selected={lang === 'typescript'}
               tabIndex={lang === 'typescript' ? 0 : -1}
@@ -319,6 +326,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
           {isFlutter && (
             <button
               type="button"
+              ref={(el) => { tabRefs.current.dart = el; }}
               role="tab"
               aria-selected={lang === 'dart'}
               tabIndex={lang === 'dart' ? 0 : -1}
@@ -332,6 +340,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
             <>
               <button
                 type="button"
+                ref={(el) => { tabRefs.current.html = el; }}
                 role="tab"
                 aria-selected={lang === 'html'}
                 tabIndex={lang === 'html' ? 0 : -1}
@@ -343,6 +352,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
               </button>
               <button
                 type="button"
+                ref={(el) => { tabRefs.current.css = el; }}
                 role="tab"
                 aria-selected={lang === 'css'}
                 tabIndex={lang === 'css' ? 0 : -1}
@@ -356,6 +366,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
           )}
           <button
             type="button"
+            ref={(el) => { tabRefs.current.json = el; }}
             role="tab"
             aria-selected={lang === 'json'}
             tabIndex={lang === 'json' ? 0 : -1}
@@ -544,8 +555,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
             loading={
               <div style={{ padding: 20, color: '#64748B', fontSize: 12 }}>
                 {isRetrying
-                  ? '로컬 Monaco 에디터를 다시 불러오는 중... (오류 또는 5초 지연 시 경량 모드로 복귀합니다)'
-                  : '로컬 Monaco 에디터 초기화 중... (5초 이상 지연 시 자동으로 경량 모드로 전환됩니다)'}
+                  ? `로컬 Monaco 에디터를 다시 불러오는 중... (오류 또는 ${MONACO_LOAD_TIMEOUT_MS / 1000}초 지연 시 경량 모드로 복귀합니다)`
+                  : `로컬 Monaco 에디터 초기화 중... (${MONACO_LOAD_TIMEOUT_MS / 1000}초 이상 지연 시 자동으로 경량 모드로 전환됩니다)`}
               </div>
             }
             options={{
