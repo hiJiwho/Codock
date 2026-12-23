@@ -599,6 +599,30 @@ const PaletteAndLayers: React.FC<{
     actions.addNodeTree(tree, targetParent);
   };
 
+  const LEFT_PANEL_TABS = ['layers', 'palette', 'assets'] as const;
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const handleTabListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    const currentIndex = LEFT_PANEL_TABS.indexOf(tab);
+    let nextIndex = -1;
+    if (e.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % LEFT_PANEL_TABS.length;
+    } else if (e.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + LEFT_PANEL_TABS.length) % LEFT_PANEL_TABS.length;
+    } else if (e.key === 'Home') {
+      nextIndex = 0;
+    } else if (e.key === 'End') {
+      nextIndex = LEFT_PANEL_TABS.length - 1;
+    }
+    if (nextIndex >= 0) {
+      e.preventDefault();
+      const nextTab = LEFT_PANEL_TABS[nextIndex];
+      setTab(nextTab);
+      tabRefs.current[nextIndex]?.focus();
+    }
+  };
+
   const toggleCollapse = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -655,11 +679,22 @@ const PaletteAndLayers: React.FC<{
 
   return (
     <aside className="fb-left-panel">
-      <div className="fb-panel-tabs" role="tablist" aria-label="좌측 빌더 패널">
+      <div
+        className="fb-panel-tabs"
+        role="tablist"
+        aria-label="좌측 빌더 패널"
+        onKeyDown={handleTabListKeyDown}
+      >
         <button
+          ref={(el) => {
+            tabRefs.current[0] = el;
+          }}
+          id="fb-left-tab-layers"
           type="button"
           role="tab"
           aria-selected={tab === 'layers'}
+          aria-controls="fb-left-tabpanel"
+          tabIndex={tab === 'layers' ? 0 : -1}
           className={`fb-panel-tab ${tab === 'layers' ? 'active' : ''}`}
           onClick={() => setTab('layers')}
         >
@@ -668,9 +703,15 @@ const PaletteAndLayers: React.FC<{
           <span className="fb-tab-count">{totalNodeCount}</span>
         </button>
         <button
+          ref={(el) => {
+            tabRefs.current[1] = el;
+          }}
+          id="fb-left-tab-palette"
           type="button"
           role="tab"
           aria-selected={tab === 'palette'}
+          aria-controls="fb-left-tabpanel"
+          tabIndex={tab === 'palette' ? 0 : -1}
           className={`fb-panel-tab ${tab === 'palette' ? 'active' : ''}`}
           onClick={() => setTab('palette')}
         >
@@ -679,9 +720,15 @@ const PaletteAndLayers: React.FC<{
           <span className="fb-tab-count">{PALETTE_DEFS.length}</span>
         </button>
         <button
+          ref={(el) => {
+            tabRefs.current[2] = el;
+          }}
+          id="fb-left-tab-assets"
           type="button"
           role="tab"
           aria-selected={tab === 'assets'}
+          aria-controls="fb-left-tabpanel"
+          tabIndex={tab === 'assets' ? 0 : -1}
           className={`fb-panel-tab ${tab === 'assets' ? 'active' : ''}`}
           data-testid="codock-assets-tab"
           onClick={() => setTab('assets')}
@@ -692,7 +739,12 @@ const PaletteAndLayers: React.FC<{
         </button>
       </div>
 
-      <div className="fb-panel-scroll">
+      <div
+        id="fb-left-tabpanel"
+        className="fb-panel-scroll"
+        role="tabpanel"
+        aria-labelledby={`fb-left-tab-${tab}`}
+      >
         {tab === 'assets' ? (
           <AssetStudioPanel
             assets={assets}
@@ -709,16 +761,24 @@ const PaletteAndLayers: React.FC<{
               return (
                 <div
                   key={layer.id}
-                  role="button"
+                  role="treeitem"
                   tabIndex={0}
                   aria-selected={isSelected}
+                  aria-expanded={layer.hasChildren ? !isCollapsed : undefined}
                   className={`fb-layer-row ${isSelected ? 'selected' : ''}`}
                   style={{ paddingLeft: `${8 + layer.depth * 14}px` }}
                   onClick={() => actions.selectNode(layer.id)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       actions.selectNode(layer.id);
+                    } else if (e.key === 'ArrowRight' && layer.hasChildren && isCollapsed) {
+                      e.preventDefault();
+                      setCollapsedIds((prev) => ({ ...prev, [layer.id]: false }));
+                    } else if (e.key === 'ArrowLeft' && layer.hasChildren && !isCollapsed) {
+                      e.preventDefault();
+                      setCollapsedIds((prev) => ({ ...prev, [layer.id]: true }));
                     }
                   }}
                 >
@@ -863,30 +923,54 @@ const CanvasSelectionOverlay: React.FC<{
   const [box, setBox] = useState<OverlayBox | null>(null);
 
   useEffect(() => {
+    const isSameOverlayBox = (a: OverlayBox | null, b: OverlayBox | null): boolean => {
+      if (a === b) return true;
+      if (!a || !b) return false;
+      if (
+        a.top !== b.top ||
+        a.left !== b.left ||
+        a.width !== b.width ||
+        a.height !== b.height ||
+        a.label !== b.label
+      ) {
+        return false;
+      }
+      if (a.parentBox === b.parentBox) return true;
+      if (!a.parentBox || !b.parentBox) return false;
+      return (
+        a.parentBox.top === b.parentBox.top &&
+        a.parentBox.left === b.parentBox.left &&
+        a.parentBox.width === b.parentBox.width &&
+        a.parentBox.height === b.parentBox.height
+      );
+    };
+
+    const clearBox = () => setBox((prev) => (prev === null ? prev : null));
+
     const compute = () => {
       const container = frameRef.current;
       if (!container || !selectedId || !selectedNode) {
-        setBox(null);
+        clearBox();
         return;
       }
       // FreeItem renders its own interactive Figma drag/resize handles
       const isFreeItem =
         selectedNode.data.type === FreeItem || selectedNode.data.name === 'FreeItem';
       if (isFreeItem || selectedId === 'ROOT') {
-        setBox(null);
+        clearBox();
         return;
       }
 
       const dom = selectedNode.dom;
       if (!dom) {
-        setBox(null);
+        clearBox();
         return;
       }
 
       const cRect = container.getBoundingClientRect();
       const dRect = dom.getBoundingClientRect();
       if (dRect.width === 0 && dRect.height === 0) {
-        setBox(null);
+        clearBox();
         return;
       }
 
@@ -911,14 +995,24 @@ const CanvasSelectionOverlay: React.FC<{
       const displayName = selectedNode.data.displayName || selectedNode.data.name || selectedId;
       const label = compId ? `${displayName} · ${compId}` : displayName;
 
-      setBox({ top, left, width, height, label, parentBox });
+      const nextBox: OverlayBox = { top, left, width, height, label, parentBox };
+      setBox((prev) => (isSameOverlayBox(prev, nextBox) ? prev : nextBox));
     };
 
-    const raf = window.requestAnimationFrame(compute);
-    window.addEventListener('resize', compute);
+    let rafId = 0;
+    const scheduleCompute = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        compute();
+      });
+    };
+
+    scheduleCompute();
+    window.addEventListener('resize', scheduleCompute);
     return () => {
-      window.cancelAnimationFrame(raf);
-      window.removeEventListener('resize', compute);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', scheduleCompute);
     };
   }, [frameRef, selectedId, selectedNode, parentId, nodesVersion, zoom, showGuides]);
 
@@ -1185,8 +1279,9 @@ const Inspector: React.FC<{
   const typeName = selected.typeName;
   const isRoot = selected.id === 'ROOT';
 
+  const INSPECTOR_HISTORY_THROTTLE_MS = 400;
   const updateProp = (key: string, value: unknown) => {
-    actions.setProp(selected.id, (p: Record<string, unknown>) => {
+    actions.history.throttle(INSPECTOR_HISTORY_THROTTLE_MS).setProp(selected.id, (p: Record<string, unknown>) => {
       p[key] = value;
     });
   };
