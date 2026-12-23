@@ -62,6 +62,8 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const isMountedRef = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
 
   const [filter, setFilter] = useState<AssetFilter>('all');
   const [showPresets, setShowPresets] = useState<boolean>(assets.length === 0);
@@ -78,7 +80,13 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
   );
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
       if (audioRef.current) {
         audioRef.current.onended = null;
         audioRef.current.onerror = null;
@@ -112,13 +120,16 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
       audioRef.current = audio;
       setPlayingId(asset.id);
       audio.onended = () => {
+        if (!isMountedRef.current || audioRef.current !== audio) return;
         setPlayingId((cur) => (cur === asset.id ? null : cur));
       };
       audio.onerror = () => {
+        if (!isMountedRef.current || audioRef.current !== audio) return;
         setPlayingId((cur) => (cur === asset.id ? null : cur));
         onNotify?.(`효과음 재생 실패: ${asset.name}`);
       };
       void audio.play().catch(() => {
+        if (!isMountedRef.current || audioRef.current !== audio) return;
         setPlayingId((cur) => (cur === asset.id ? null : cur));
         onNotify?.('브라우저 자동 재생이 차단되었습니다. 다시 클릭해 주세요.');
       });
@@ -150,6 +161,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
       }
       try {
         const dataUri = await readFileAsDataUri(file);
+        if (!isMountedRef.current) return;
         const created: CodockAsset = {
           id: makeAssetId(check.kind === 'audio' ? 'sfx' : 'img'),
           name: file.name,
@@ -169,6 +181,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
       }
     }
 
+    if (!isMountedRef.current) return;
     if (addedCount > 0) {
       onChangeAssets(nextAssets);
       onNotify?.(`에셋 ${addedCount}개를 프로젝트에 추가했습니다 (data URI 인라인 저장).`);
@@ -200,7 +213,14 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
     const ref = `asset:${id}`;
     void navigator.clipboard?.writeText(ref).catch(() => undefined);
     setCopiedId(id);
-    window.setTimeout(() => setCopiedId((c) => (c === id ? null : c)), 1400);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      if (!isMountedRef.current) return;
+      setCopiedId((c) => (c === id ? null : c));
+    }, 1400);
     onNotify?.(`에셋 참조 복사됨: ${ref}`);
   };
 
