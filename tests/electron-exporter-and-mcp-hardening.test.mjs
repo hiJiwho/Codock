@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -10,6 +11,7 @@ const {
   exportElectronApp,
   isAllowedElectronPlatform,
   ALLOWED_ELECTRON_PLATFORMS,
+  buildStandaloneMainJs,
 } = require('../dist-electron/electron/exporters/electronExporter.js');
 const { CodockMcpServer } = require('../dist-electron/electron/mcp/mcpServer.js');
 
@@ -171,6 +173,41 @@ describe('CodockMcpServer strict tool argument validation', () => {
     } finally {
       await server.stop();
       fs.rmSync(wsDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Generated standalone Electron main.js security hardening', () => {
+  test('emits syntactically valid JS with sandbox, navigation containment, sender guard, and prototype-safe KV', () => {
+    const code = buildStandaloneMainJs('My "Safe" App');
+    assert.doesNotThrow(() => new vm.Script(code), 'generated main.js must be valid JavaScript');
+    assert.match(code, /sandbox:\s*true/);
+    assert.match(code, /contextIsolation:\s*true/);
+    assert.match(code, /nodeIntegration:\s*false/);
+    assert.match(code, /setWindowOpenHandler/);
+    assert.match(code, /action:\s*'deny'/);
+    assert.match(code, /will-navigate/);
+    assert.match(code, /isAppFileUrl/);
+    assert.match(code, /FORBIDDEN_KV_KEYS/);
+    assert.match(code, /Object\.create\(null\)/);
+    assert.match(code, /includes\('\\0'\)/);
+    assert.match(code, /isPathWithinDir/);
+
+    const handlers = [
+      'window-controls',
+      'codock:kvGet',
+      'codock:kvSet',
+      'codock:kvRemove',
+      'codock:toast',
+      'codock:nodeReadFile',
+      'codock:nodeWriteFile',
+      'codock:nodeExec',
+    ];
+    for (const channel of handlers) {
+      const idx = code.indexOf(`ipcMain.handle('${channel}'`);
+      assert.ok(idx >= 0, `missing ipcMain.handle('${channel}')`);
+      const snippet = code.slice(idx, idx + 220);
+      assert.match(snippet, /requireMainSender\(event\)/, `${channel} must verify requireMainSender(event)`);
     }
   });
 });

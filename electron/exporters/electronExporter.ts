@@ -329,14 +329,56 @@ export function validateElectronRuntimeDir(
   return { valid: true };
 }
 
-function buildStandaloneMainJs(appName: string): string {
-  return `const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+export function buildStandaloneMainJs(appName: string): string {
+  return `const { app, BrowserWindow, ipcMain, Menu, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { fileURLToPath } = require('url');
+
+const APP_DIR = path.resolve(__dirname);
+let mainWindow = null;
+
+function isPathWithinDir(targetPath, baseDir) {
+  const rel = path.relative(path.resolve(baseDir), path.resolve(targetPath));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function isAppFileUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl));
+    if (parsed.protocol !== 'file:') return false;
+    return isPathWithinDir(fileURLToPath(parsed), APP_DIR);
+  } catch {
+    return false;
+  }
+}
+
+function requireMainSender(event) {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+    throw new Error('Unauthorized IPC sender');
+  }
+}
+
+const FORBIDDEN_KV_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function normalizeKvKey(k) {
+  const key = String(k ?? '');
+  if (!key || FORBIDDEN_KV_KEYS.has(key)) throw new Error('Invalid KV key');
+  return key;
+}
 
 const kvPath = path.join(app.getPath('userData'), 'codock-kv.json');
 function readKv() {
-  try { return JSON.parse(fs.readFileSync(kvPath, 'utf8')); } catch { return {}; }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(kvPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return Object.create(null);
+    const out = Object.create(null);
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!FORBIDDEN_KV_KEYS.has(k)) out[k] = v;
+    }
+    return out;
+  } catch {
+    return Object.create(null);
+  }
 }
 function writeKv(obj) {
   fs.mkdirSync(path.dirname(kvPath), { recursive: true });
@@ -357,7 +399,20 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
+  });
+  mainWindow = win;
+  win.on('closed', () => { if (mainWindow === win) mainWindow = null; });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\\/\\//i.test(String(url))) void shell.openExternal(String(url));
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isAppFileUrl(url)) {
+      event.preventDefault();
+      if (/^https?:\\/\\//i.test(String(url))) void shell.openExternal(String(url));
+    }
   });
   const syncMaximized = () => { if (!win.isDestroyed()) win.webContents.send('window-controls:maximized-changed', win.isMaximized()); };
   win.on('maximize', syncMaximized);
@@ -368,6 +423,7 @@ function createWindow() {
 }
 
 ipcMain.handle('window-controls', (event, action) => {
+  requireMainSender(event);
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
   if (action === 'toggleMaximize') {
@@ -380,15 +436,52 @@ ipcMain.handle('window-controls', (event, action) => {
   return false;
 });
 
-ipcMain.handle('codock:kvGet', (_, k) => readKv()[k] ?? null);
-ipcMain.handle('codock:kvSet', (_, k, v) => { const d = readKv(); d[k] = String(v); writeKv(d); });
-ipcMain.handle('codock:kvRemove', (_, k) => { const d = readKv(); delete d[k]; writeKv(d); });
-ipcMain.handle('codock:toast', (_, msg, level) => { console.log('[App:' + level + ']', msg); });
-const ROOT = app.getPath('userData');
-function safePath(p) { const r = path.resolve(ROOT, String(p)); if (r !== ROOT && !r.startsWith(ROOT + path.sep)) throw new Error('path not allowed'); return r; }
-ipcMain.handle('codock:nodeReadFile', (_, p) => fs.readFileSync(safePath(p), 'utf8'));
-ipcMain.handle('codock:nodeWriteFile', (_, p, c) => { const f = safePath(p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, String(c), 'utf8'); });
-ipcMain.handle('codock:nodeExec', async () => ({ stdout: '', stderr: 'nodeExec is disabled for security', code: 126 }));
+ipcMain.handle('codock:kvGet', (event, k) => {
+  requireMainSender(event);
+  const key = normalizeKvKey(k);
+  const d = readKv();
+  return Object.prototype.hasOwnProperty.call(d, key) ? d[key] : null;
+});
+ipcMain.handle('codock:kvSet', (event, k, v) => {
+  requireMainSender(event);
+  const key = normalizeKvKey(k);
+  const d = readKv();
+  d[key] = String(v);
+  writeKv(d);
+});
+ipcMain.handle('codock:kvRemove', (event, k) => {
+  requireMainSender(event);
+  const key = normalizeKvKey(k);
+  const d = readKv();
+  delete d[key];
+  writeKv(d);
+});
+ipcMain.handle('codock:toast', (event, msg, level) => {
+  requireMainSender(event);
+  console.log('[App:' + level + ']', msg);
+});
+const ROOT = path.resolve(app.getPath('userData'));
+function safePath(p) {
+  const raw = String(p ?? '');
+  if (!raw || raw.includes('\\0')) throw new Error('path not allowed');
+  const r = path.resolve(ROOT, raw);
+  if (!isPathWithinDir(r, ROOT)) throw new Error('path not allowed');
+  return r;
+}
+ipcMain.handle('codock:nodeReadFile', (event, p) => {
+  requireMainSender(event);
+  return fs.readFileSync(safePath(p), 'utf8');
+});
+ipcMain.handle('codock:nodeWriteFile', (event, p, c) => {
+  requireMainSender(event);
+  const f = safePath(p);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, String(c), 'utf8');
+});
+ipcMain.handle('codock:nodeExec', async (event) => {
+  requireMainSender(event);
+  return { stdout: '', stderr: 'nodeExec is disabled for security', code: 126 };
+});
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
