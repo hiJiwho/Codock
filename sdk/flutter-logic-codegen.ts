@@ -1745,6 +1745,18 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
           }
         }
 
+        // codock.onStart(() => { ... }) or codock.ui.onStart(() => { ... })
+        if (
+          chain &&
+          (chain.join('.') === 'codock.onStart' || chain.join('.') === 'codock.ui.onStart')
+        ) {
+          const cb = extractCallbackBody(call.args[0]);
+          if (cb && cb.body.length > 0) {
+            startBlocks.push({ body: cb.body, isAsync: cb.isAsync });
+            continue;
+          }
+        }
+
         // setInterval(() => { ... }, ms)
         if (chain && chain.join('.') === 'setInterval') {
           const cb = extractCallbackBody(call.args[0]);

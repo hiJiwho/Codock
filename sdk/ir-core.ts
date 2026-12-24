@@ -1595,13 +1595,12 @@ export function renderNodeToDart(
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      const firstOpt = escapeDart(opts[0] || '옵션 1');
-      const itemsDart = opts
-        .map((o) => `DropdownMenuItem(value: '${escapeDart(o)}', child: Text('${escapeDart(o)}'))`)
-        .join(', ');
+      const safeOpts = opts.length > 0 ? opts : ['옵션 1'];
+      const firstOpt = escapeDart(safeOpts[0]);
+      const optsLiteral = safeOpts.map((o) => `'${escapeDart(o)}'`).join(', ');
       return wrapVisibilityDart(
         compId,
-        `DropdownButton<String>(dropdownColor: const Color(0xFF0F172A), style: const TextStyle(color: Colors.white), value: _inputValues['${compId}'] ?? '${firstOpt}', items: const [${itemsDart}], onChanged: (v) { if (v != null) _handleChange('${compId}', v); })`,
+        `ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F172A), foregroundColor: Colors.white), onPressed: () { final opts = <String>[${optsLiteral}]; final cur = _inputValues['${compId}'] ?? '${firstOpt}'; final idx = opts.indexOf(cur); final next = opts[(idx + 1) % opts.length]; _handleChange('${compId}', next); }, child: Text(_inputValues['${compId}'] ?? '${firstOpt}'))`,
         pad
       );
     }
