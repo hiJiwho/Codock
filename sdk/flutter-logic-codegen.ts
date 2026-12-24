@@ -1428,7 +1428,12 @@ class DartEmitter {
         return `(await ${this.emitExpr(expr.arg)})`;
       case 'MemberExpr': {
         const mChain = getMemberChain(expr);
-        if (mChain && mChain[0] === 'codock' && mChain[1] === 'env' && mChain.length === 3) {
+        if (
+          mChain &&
+          mChain[0] === 'codock' &&
+          (mChain[1] === 'env' || mChain[1] === 'runtime') &&
+          mChain.length === 3
+        ) {
           if (mChain[2] === 'isBdm') return '_codockIsHost()';
           if (mChain[2] === 'isStandalone') return '(!_codockIsHost())';
           if (mChain[2] === 'mode') return "(_codockIsHost() ? 'bdm' : 'standalone')";
@@ -1508,6 +1513,21 @@ class DartEmitter {
         if (fn === 'random') {
           this.flags.usesMath = true;
           return `_math.Random().nextDouble()`;
+        }
+      }
+
+      // Object.keys / Object.values / Object.entries
+      if (chain[0] === 'Object' && chain.length === 2) {
+        const fn = chain[1];
+        const target = args[0] ? this.emitExpr(args[0]) : 'const <String, dynamic>{}';
+        if (fn === 'keys') {
+          return `((${target} is Map) ? (${target} as Map).keys.toList() : <dynamic>[])`;
+        }
+        if (fn === 'values') {
+          return `((${target} is Map) ? (${target} as Map).values.toList() : <dynamic>[])`;
+        }
+        if (fn === 'entries') {
+          return `((${target} is Map) ? (${target} as Map).entries.map((e) => <dynamic>[e.key, e.value]).toList() : <dynamic>[])`;
         }
       }
 

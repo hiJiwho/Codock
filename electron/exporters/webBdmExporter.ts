@@ -229,8 +229,9 @@ export async function exportWebBdm(
     let storePrDir: string | undefined;
     if (opts?.storePrFolder) {
       const resolvedOut = path.resolve(outDir);
-      storePrDir = path.resolve(resolvedOut, 'store-pr', manifest.id);
-      if (!storePrDir.startsWith(resolvedOut + path.sep)) {
+      const storePrRoot = path.resolve(resolvedOut, 'store-pr');
+      storePrDir = path.resolve(storePrRoot, manifest.id);
+      if (!storePrDir.startsWith(storePrRoot + path.sep)) {
         const err = new Error(`안전하지 않은 출력 경로입니다: ${storePrDir}`) as NodeJS.ErrnoException;
         err.code = 'UNSAFE_PATH';
         throw err;
