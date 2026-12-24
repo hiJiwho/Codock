@@ -90,3 +90,146 @@ test('startGoogleOAuthLogin guards onMessage with early settled check against du
     'onMessage should bail out immediately if OAuth flow is already settled'
   );
 });
+
+test('consumeOAuthRedirectCallback parses expires_in and loadGoogleAuth auto-clears expired tokens', async () => {
+  const store = new Map();
+  const mockWindow = {
+    location: {
+      href: 'https://edit.codock.753210.xyz/?accessToken=%20tok_exp%20&email=user@example.com&expires_in=3600',
+      origin: 'https://edit.codock.753210.xyz',
+      pathname: '/',
+    },
+    history: {
+      replaceState() {},
+    },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  const mod = loadDriveSyncModule({
+    window: mockWindow,
+    document: { title: 'Codock' },
+    fetch: async () => {
+      throw new Error('unexpected fetch');
+    },
+  });
+
+  const session = await mod.consumeOAuthRedirectCallback();
+  assert.ok(session);
+  assert.equal(session.accessToken, 'tok_exp');
+  assert.equal(typeof session.expiresAt, 'number');
+  assert.equal(mod.isGoogleAuthExpired(session), false);
+
+  // Force expiration in storage and verify loadGoogleAuth clears it and returns null
+  store.set(
+    'codock_google_auth',
+    JSON.stringify({ accessToken: 'tok_old', email: 'user@example.com', savedAt: 1000, expiresAt: Date.now() - 5000 })
+  );
+  store.set('codock_google_access_token', 'tok_old');
+  assert.equal(mod.loadGoogleAuth(), null);
+  assert.equal(store.has('codock_google_auth'), false);
+  assert.equal(store.has('codock_google_access_token'), false);
+});
+
+test('isAllowedOAuthOrigin requires HTTPS for external 753210.xyz origins and rejects spoofed hosts', () => {
+  const mod = loadDriveSyncModule({
+    window: { location: { origin: 'https://edit.codock.753210.xyz' } },
+    document: { title: 'Codock' },
+    fetch: async () => {
+      throw new Error('unexpected fetch');
+    },
+  });
+  assert.equal(mod.isAllowedOAuthOrigin('https://login.bodock.753210.xyz'), true);
+  assert.equal(mod.isAllowedOAuthOrigin('https://edit.codock.753210.xyz'), true);
+  assert.equal(mod.isAllowedOAuthOrigin('http://login.bodock.753210.xyz'), false);
+  assert.equal(mod.isAllowedOAuthOrigin('https://evil-753210.xyz'), false);
+  assert.equal(mod.isAllowedOAuthOrigin('https://753210.xyz.evil.com'), false);
+});
+
+test('startGoogleOAuthLogin ignores postMessage from foreign event.source and parses expires_in from popup', async () => {
+  const store = new Map();
+  let messageHandler = null;
+  const popup = { closed: false, close() { this.closed = true; } };
+  const foreignWindow = {};
+  const mockWindow = {
+    location: { origin: 'https://edit.codock.753210.xyz', pathname: '/' },
+    open: () => popup,
+    addEventListener: (ev, fn) => {
+      if (ev === 'message') messageHandler = fn;
+    },
+    removeEventListener: (ev, fn) => {
+      if (ev === 'message' && messageHandler === fn) messageHandler = null;
+    },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  const mod = loadDriveSyncModule({
+    window: mockWindow,
+    document: { title: 'Codock' },
+    fetch: async () => {
+      throw new Error('unexpected fetch');
+    },
+  });
+
+  const promise = mod.startGoogleOAuthLogin();
+  assert.ok(messageHandler);
+
+  // Spoofed message from a different window must be ignored
+  await messageHandler({
+    origin: 'https://login.bodock.753210.xyz',
+    source: foreignWindow,
+    data: { type: 'bodock-oauth-result', accessToken: 'spoofed_token', email: 'evil@example.com' },
+  });
+  assert.equal(store.has('codock_google_auth'), false);
+
+  // Legitimate message from popup resolves with expiresAt
+  await messageHandler({
+    origin: 'https://login.bodock.753210.xyz',
+    source: popup,
+    data: { type: 'bodock-oauth-result', accessToken: 'real_token', email: 'ok@example.com', expires_in: 1800 },
+  });
+  const session = await promise;
+  assert.ok(session);
+  assert.equal(session.accessToken, 'real_token');
+  assert.equal(session.email, 'ok@example.com');
+  assert.equal(typeof session.expiresAt, 'number');
+});
+
+test('listDriveProjects rejects blank token immediately and clears stored auth on HTTP 401', async () => {
+  const store = new Map([
+    ['codock_google_auth', JSON.stringify({ accessToken: 'stale', email: 'a@b.com', savedAt: Date.now() })],
+    ['codock_google_access_token', 'stale'],
+  ]);
+  let fetchCount = 0;
+  const mockWindow = {
+    location: { origin: 'https://edit.codock.753210.xyz', pathname: '/' },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  const mod = loadDriveSyncModule({
+    window: mockWindow,
+    document: { title: 'Codock' },
+    fetch: async () => {
+      fetchCount += 1;
+      return { status: 401, ok: false, text: async () => 'Unauthorized' };
+    },
+  });
+
+  await assert.rejects(() => mod.listDriveProjects('   '), /GOOGLE_AUTH_EXPIRED/);
+  assert.equal(fetchCount, 0);
+
+  store.set('codock_google_access_token', 'stale');
+  await assert.rejects(() => mod.listDriveProjects('stale'), /GOOGLE_AUTH_EXPIRED/);
+  assert.equal(fetchCount, 1);
+  assert.equal(store.has('codock_google_access_token'), false);
+});

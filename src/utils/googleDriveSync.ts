@@ -4,6 +4,26 @@ export interface GoogleAuthSession {
   accessToken: string;
   email: string;
   savedAt: number;
+  expiresAt?: number;
+}
+
+const DEFAULT_EXPIRY_SKEW_MS = 60_000;
+
+export function parseOAuthExpiresInMs(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || raw === '') return undefined;
+  const seconds = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return Math.floor(seconds * 1000);
+}
+
+export function isGoogleAuthExpired(
+  session: Pick<GoogleAuthSession, 'expiresAt'> | null | undefined,
+  skewMs = DEFAULT_EXPIRY_SKEW_MS
+): boolean {
+  if (!session || typeof session.expiresAt !== 'number' || !Number.isFinite(session.expiresAt)) {
+    return false;
+  }
+  return Date.now() >= session.expiresAt - Math.max(0, skewMs);
 }
 
 export interface DriveProjectFile {
@@ -46,15 +66,24 @@ export function loadGoogleAuth(): GoogleAuthSession | null {
     const raw = window.localStorage.getItem(GOOGLE_AUTH_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<GoogleAuthSession>;
-      if (parsed.accessToken && typeof parsed.accessToken === 'string') {
-        return {
-          accessToken: parsed.accessToken,
+      const trimmedToken = typeof parsed.accessToken === 'string' ? parsed.accessToken.trim() : '';
+      if (trimmedToken) {
+        const session: GoogleAuthSession = {
+          accessToken: trimmedToken,
           email: typeof parsed.email === 'string' ? parsed.email : '',
-          savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+          savedAt: typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : Date.now(),
+          ...(typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt)
+            ? { expiresAt: parsed.expiresAt }
+            : {}),
         };
+        if (isGoogleAuthExpired(session, 0)) {
+          clearGoogleAuth();
+          return null;
+        }
+        return session;
       }
     }
-    const token = window.localStorage.getItem(GOOGLE_ACCESS_TOKEN_KEY);
+    const token = (window.localStorage.getItem(GOOGLE_ACCESS_TOKEN_KEY) || '').trim();
     const email = window.localStorage.getItem(GOOGLE_EMAIL_KEY) || '';
     if (token) {
       return { accessToken: token, email, savedAt: Date.now() };
@@ -119,22 +148,31 @@ export async function consumeOAuthRedirectCallback(): Promise<GoogleAuthSession 
   const searchParams = url.searchParams;
   const hashParams = new URLSearchParams(url.hash.startsWith('#') ? url.hash.slice(1) : url.hash);
 
-  const accessToken =
+  const accessToken = (
     searchParams.get('accessToken') ||
     searchParams.get('access_token') ||
     searchParams.get('token') ||
     hashParams.get('accessToken') ||
     hashParams.get('access_token') ||
-    '';
+    ''
+  ).trim();
 
   if (!accessToken) return null;
 
-  let email =
+  const expiresInMs = parseOAuthExpiresInMs(
+    searchParams.get('expires_in') ||
+      searchParams.get('expiresIn') ||
+      hashParams.get('expires_in') ||
+      hashParams.get('expiresIn')
+  );
+
+  let email = (
     searchParams.get('email') ||
     hashParams.get('email') ||
-    '';
+    ''
+  ).trim();
 
-  for (const key of ['accessToken', 'access_token', 'token', 'email', 'id_token', 'expires_in', 'scope', 'state', 'role']) {
+  for (const key of ['accessToken', 'access_token', 'token', 'email', 'id_token', 'expires_in', 'expiresIn', 'scope', 'state', 'role']) {
     searchParams.delete(key);
   }
   const cleanSearch = searchParams.toString();
@@ -149,19 +187,23 @@ export async function consumeOAuthRedirectCallback(): Promise<GoogleAuthSession 
     email = await fetchGoogleUserEmail(accessToken);
   }
 
+  const now = Date.now();
   const session: GoogleAuthSession = {
     accessToken,
     email: email || 'Google 계정',
-    savedAt: Date.now(),
+    savedAt: now,
+    ...(expiresInMs ? { expiresAt: now + expiresInMs } : {}),
   };
   saveGoogleAuth(session);
   return session;
 }
 
-function isAllowedOAuthOrigin(origin: string): boolean {
+export function isAllowedOAuthOrigin(origin: string): boolean {
   if (typeof window !== 'undefined' && origin === window.location.origin) return true;
   try {
-    const host = new URL(origin).hostname.toLowerCase();
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
     return host === 'login.bodock.753210.xyz' || host.endsWith('.753210.xyz');
   } catch {
     return false;
@@ -202,6 +244,7 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
 
     const onMessage = async (event: MessageEvent) => {
       if (settled) return;
+      if (event.source && event.source !== popup) return;
       if (!isAllowedOAuthOrigin(event.origin)) return;
       const data = event.data as Record<string, unknown> | null;
       if (!data || data.type !== 'bodock-oauth-result') return;
@@ -238,10 +281,13 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
         email = await fetchGoogleUserEmail(accessToken);
       }
 
+      const expiresInMs = parseOAuthExpiresInMs(data.expiresIn ?? data.expires_in);
+      const now = Date.now();
       const session: GoogleAuthSession = {
         accessToken,
         email: email || 'Google 계정',
-        savedAt: Date.now(),
+        savedAt: now,
+        ...(expiresInMs ? { expiresAt: now + expiresInMs } : {}),
       };
       saveGoogleAuth(session);
       resolve(session);
@@ -304,9 +350,24 @@ function formatDriveHttpError(action: string, status: number, detail: string): s
   return `Google Drive ${action} 실패 (${status})${detail ? `: ${detail}` : ''}`;
 }
 
+function assertNonEmptyAccessToken(accessToken: string): string {
+  const token = typeof accessToken === 'string' ? accessToken.trim() : '';
+  if (!token) {
+    clearGoogleAuth();
+    throw new Error('GOOGLE_AUTH_EXPIRED');
+  }
+  return token;
+}
+
+function throwExpiredGoogleAuth(): never {
+  clearGoogleAuth();
+  throw new Error('GOOGLE_AUTH_EXPIRED');
+}
+
 const MAX_DRIVE_LIST_PAGES = 50;
 
 export async function listDriveProjects(accessToken: string): Promise<DriveProjectFile[]> {
+  const token = assertNonEmptyAccessToken(accessToken);
   const byId = new Map<string, DriveProjectFile>();
   const seenTokens = new Set<string>();
   let pageToken: string | undefined;
@@ -317,11 +378,11 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
     const resp = await fetchDriveWithTimeout(url, {
       method: 'GET',
       headers: {
-        Authorization: `Bearer ${accessToken}`,
+        Authorization: `Bearer ${token}`,
       },
     });
     if (resp.status === 401) {
-      throw new Error('GOOGLE_AUTH_EXPIRED');
+      throwExpiredGoogleAuth();
     }
     if (!resp.ok) {
       const detail = await resp.text().catch(() => '');
@@ -350,15 +411,16 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
 }
 
 export async function loadDriveProject(accessToken: string, fileId: string): Promise<CodockProject> {
+  const token = assertNonEmptyAccessToken(accessToken);
   const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`;
   const resp = await fetchDriveWithTimeout(url, {
     method: 'GET',
     headers: {
-      Authorization: `Bearer ${accessToken}`,
+      Authorization: `Bearer ${token}`,
     },
   });
   if (resp.status === 401) {
-    throw new Error('GOOGLE_AUTH_EXPIRED');
+    throwExpiredGoogleAuth();
   }
   if (!resp.ok) {
     const detail = await resp.text().catch(() => '');
@@ -390,11 +452,12 @@ export async function getDriveFileMeta(
   accessToken: string,
   fileId: string
 ): Promise<DriveProjectFile | null> {
+  const token = assertNonEmptyAccessToken(accessToken);
   const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?fields=id,name,modifiedTime`;
   const resp = await fetchDriveWithTimeout(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
+    headers: { Authorization: `Bearer ${token}` },
   });
-  if (resp.status === 401) throw new Error('GOOGLE_AUTH_EXPIRED');
+  if (resp.status === 401) throwExpiredGoogleAuth();
   if (resp.status === 404) return null;
   if (!resp.ok) {
     const detail = await resp.text().catch(() => '');
@@ -409,6 +472,7 @@ export async function saveDriveProject(
   existingFileId?: string,
   options?: { expectedModifiedTime?: string; forceOverwrite?: boolean }
 ): Promise<DriveProjectFile> {
+  const token = assertNonEmptyAccessToken(accessToken);
   const safeId = (project.meta.id || 'codock-project')
     .trim()
     .toLowerCase()
@@ -469,7 +533,7 @@ export async function saveDriveProject(
   let resp = await fetchDriveWithTimeout(url, {
     method: targetFileId ? 'PATCH' : 'POST',
     headers: {
-      Authorization: `Bearer ${accessToken}`,
+      Authorization: `Bearer ${token}`,
       'Content-Type': `multipart/related; boundary=${boundary}`,
     },
     body,
@@ -495,7 +559,7 @@ export async function saveDriveProject(
       {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${token}`,
           'Content-Type': `multipart/related; boundary=${boundary}`,
         },
         body: createBody,
@@ -504,7 +568,7 @@ export async function saveDriveProject(
   }
 
   if (resp.status === 401) {
-    throw new Error('GOOGLE_AUTH_EXPIRED');
+    throwExpiredGoogleAuth();
   }
   if (!resp.ok) {
     const detail = await resp.text().catch(() => '');
