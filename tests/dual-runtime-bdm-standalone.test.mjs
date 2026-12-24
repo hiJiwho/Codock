@@ -11,7 +11,7 @@ const {
   buildDualBranchTemplateSnippet,
 } = require('../dist-electron/sdk/dual-runtime-guard.js');
 const { createCodockSDK } = require('../dist-electron/sdk/codock-sdk.js');
-const { buildBrowserWebBdmPackage } = require('../dist-electron/sdk/web-bdm-browser.js');
+const { buildBrowserWebBdmPackage, buildWebDeployBundleFiles } = require('../dist-electron/sdk/web-bdm-browser.js');
 const {
   buildWebBundleFiles,
   buildFlutterDartSource,
@@ -459,6 +459,22 @@ describe('Exporters, IPC, CLI, MCP & Starter/Block Dual-Runtime Enforcement', ()
       const eFailDefault = await exportElectronApp(unbranchedElectron, ['linux-x64'], tmpDir, false);
       assert.equal(eFailDefault[0].ok, false);
       assert.equal(eFailDefault[0].errorCode, 'DUAL_RUNTIME_REQUIRED');
+
+      // 5) Web Deploy bundle (default ON, explicit opt-out works, branched passes)
+      await assert.rejects(
+        () => buildWebDeployBundleFiles(unbranchedWeb),
+        (err) => err && err.errorCode === 'DUAL_RUNTIME_REQUIRED',
+        'buildWebDeployBundleFiles must enforce dual-runtime by default'
+      );
+      await assert.rejects(
+        () => buildWebDeployBundleFiles(unbranchedWeb, { enforceDualRuntime: true }),
+        (err) => err && err.errorCode === 'DUAL_RUNTIME_REQUIRED',
+        'buildWebDeployBundleFiles must reject unbranched host API when enforceDualRuntime=true'
+      );
+      const deployOptOut = await buildWebDeployBundleFiles(unbranchedWeb, { enforceDualRuntime: false });
+      assert.ok(deployOptOut.files['index.html'] && deployOptOut.files['app.js']);
+      const deployBranched = await buildWebDeployBundleFiles(branchedWeb);
+      assert.ok(deployBranched.files['index.html'] && deployBranched.files['app.js']);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -474,6 +490,7 @@ describe('Exporters, IPC, CLI, MCP & Starter/Block Dual-Runtime Enforcement', ()
     assert.ok(modalSrc.includes('{ storePrFolder: true, enforceDualRuntime }'));
     assert.ok(modalSrc.includes('{ signal, enforceDualRuntime }'));
     assert.ok(modalSrc.includes('{ enforceDualRuntime }'));
+    assert.ok(modalSrc.includes('buildWebDeployBundleFiles(project, { enforceDualRuntime })'));
 
     const mainSrc = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
     assert.ok(mainSrc.includes('enforceDualRuntime: opts?.enforceDualRuntime !== false'));
@@ -481,6 +498,8 @@ describe('Exporters, IPC, CLI, MCP & Starter/Block Dual-Runtime Enforcement', ()
     const cliSrc = fs.readFileSync(path.join(ROOT, 'sdk/codock-cli.mjs'), 'utf8');
     assert.ok(cliSrc.includes('--allow-unbranched-host-api'));
     assert.ok(cliSrc.includes('{ enforceDualRuntime }'));
+    assert.ok(cliSrc.includes("cmd === 'pack-web-deploy'"));
+    assert.ok(cliSrc.includes('buildWebDeployBundleFiles(project, { enforceDualRuntime })'));
 
     const mcpSrc = fs.readFileSync(path.join(ROOT, 'electron/mcp/mcpServer.ts'), 'utf8');
     assert.ok(mcpSrc.includes('enforceDualRuntime = args.enforceDualRuntime !== false'));

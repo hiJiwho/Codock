@@ -772,7 +772,7 @@ jobs:
     const requestId = activeRequestIdRef.current;
     setBusy(true);
     try {
-      const { files, warnings } = await buildWebDeployBundleFiles(project);
+      const { files, warnings } = await buildWebDeployBundleFiles(project, { enforceDualRuntime });
       if (!isMountedRef.current || signal.aborted) return;
       const zip = new JSZip();
       zip.file('index.html', files['index.html']);
@@ -794,8 +794,15 @@ jobs:
       onNotify(msg);
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
-      const msg = `웹 배포 번들 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
-      setResults([{ ok: false, target: 'web-deploy', message: msg }]);
+      const errorCode =
+        e && typeof e === 'object' && 'errorCode' in e && typeof (e as { errorCode?: unknown }).errorCode === 'string'
+          ? (e as { errorCode: string }).errorCode
+          : undefined;
+      const msg =
+        errorCode === 'DUAL_RUNTIME_REQUIRED' && e instanceof Error
+          ? e.message
+          : `웹 배포 번들 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
+      setResults([{ ok: false, target: 'web-deploy', errorCode, message: msg }]);
       onNotify(msg);
     } finally {
       finishExportRun(requestId, signal);

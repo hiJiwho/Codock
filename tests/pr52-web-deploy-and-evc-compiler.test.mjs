@@ -189,7 +189,7 @@ describe('PR #52 Task 1: Web deploy bundle (HTML/JS/CSS separation & customHtml 
 
   it('(e) ExportModal.tsx wires buildWebDeployBundleFiles and always writes styles.css to ZIP', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/panels/ExportModal.tsx'), 'utf8');
-    assert.match(src, /buildWebDeployBundleFiles\(project\)/);
+    assert.match(src, /buildWebDeployBundleFiles\(project, \{ enforceDualRuntime \}\)/);
     assert.match(src, /zip\.file\('styles\.css',\s*files\['styles\.css'\]\)/);
     assert.match(src, /zip\.file\('index\.html',\s*files\['index\.html'\]\)/);
     assert.match(src, /zip\.file\('app\.js',\s*files\['app\.js'\]\)/);

@@ -54,6 +54,7 @@ import {
   isCommandPaletteShortcut,
   isMacPlatform,
 } from './utils/shortcutLabels';
+import { syncPaletteScrollToActiveOption } from './utils/commandPaletteScroll';
 import { writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
 import {
   SAVE_BUTTON_FEEDBACK_MS,
@@ -200,6 +201,7 @@ export const App: React.FC = () => {
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
   const [paletteQuery, setPaletteQuery] = useState('');
   const [paletteActiveIndex, setPaletteActiveIndex] = useState(0);
+  const [paletteScrollSeq, setPaletteScrollSeq] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
   const lastSaveToastAtRef = useRef<number>(0);
@@ -223,6 +225,8 @@ export const App: React.FC = () => {
   const draftHydratedRef = useRef(false);
   const draftOverwriteRef = useRef<HTMLDivElement>(null);
   const paletteDialogRef = useRef<HTMLDivElement>(null);
+  const paletteListRef = useRef<HTMLDivElement>(null);
+  const paletteNavSourceRef = useRef<'keyboard' | 'pointer'>('keyboard');
   const shortcutHelpRef = useRef<HTMLDivElement>(null);
   const driveConflictRef = useRef<HTMLDivElement>(null);
   const lastBlockGeneratedTsRef = useRef<string>('');
@@ -1395,9 +1399,20 @@ export const App: React.FC = () => {
   useModalA11y(paletteDialogRef, () => setShowPalette(false), showPalette);
   useEffect(() => {
     if (showPalette) {
+      paletteNavSourceRef.current = 'keyboard';
       setPaletteActiveIndex(0);
+      if (paletteListRef.current) {
+        paletteListRef.current.scrollTop = 0;
+      }
     }
   }, [showPalette, paletteQuery]);
+  useEffect(() => {
+    if (!showPalette || paletteNavSourceRef.current !== 'keyboard') return;
+    const listEl = paletteListRef.current;
+    if (!listEl) return;
+    const activeEl = listEl.querySelector<HTMLElement>('[aria-selected="true"]');
+    syncPaletteScrollToActiveOption(listEl, activeEl);
+  }, [showPalette, paletteActiveIndex, paletteQuery, paletteScrollSeq]);
   useModalA11y(shortcutHelpRef, () => setShowShortcutHelp(false), showShortcutHelp);
   useModalA11y(driveConflictRef, () => setDriveConflict(null), Boolean(driveConflict));
 
@@ -2390,16 +2405,24 @@ export const App: React.FC = () => {
                     if (filteredPaletteCommands.length === 0) return;
                     if (e.key === 'ArrowDown') {
                       e.preventDefault();
+                      paletteNavSourceRef.current = 'keyboard';
                       setPaletteActiveIndex((idx) => (idx + 1) % filteredPaletteCommands.length);
+                      setPaletteScrollSeq((n) => n + 1);
                     } else if (e.key === 'ArrowUp') {
                       e.preventDefault();
+                      paletteNavSourceRef.current = 'keyboard';
                       setPaletteActiveIndex((idx) => (idx - 1 + filteredPaletteCommands.length) % filteredPaletteCommands.length);
+                      setPaletteScrollSeq((n) => n + 1);
                     } else if (e.key === 'Home') {
                       e.preventDefault();
+                      paletteNavSourceRef.current = 'keyboard';
                       setPaletteActiveIndex(0);
+                      setPaletteScrollSeq((n) => n + 1);
                     } else if (e.key === 'End') {
                       e.preventDefault();
+                      paletteNavSourceRef.current = 'keyboard';
                       setPaletteActiveIndex(filteredPaletteCommands.length - 1);
+                      setPaletteScrollSeq((n) => n + 1);
                     } else if (e.key === 'Enter') {
                       e.preventDefault();
                       const selected = filteredPaletteCommands[clampedActiveIdx];
@@ -2413,6 +2436,7 @@ export const App: React.FC = () => {
                 <kbd className="ide-kbd">ESC</kbd>
               </div>
               <div
+                ref={paletteListRef}
                 id="ide-palette-listbox"
                 role="listbox"
                 aria-label="명령 목록"
@@ -2431,7 +2455,10 @@ export const App: React.FC = () => {
                       role="option"
                       aria-selected={idx === clampedActiveIdx}
                       className={`ide-palette-item ${idx === clampedActiveIdx ? 'active' : ''}`}
-                      onMouseEnter={() => setPaletteActiveIndex(idx)}
+                      onMouseEnter={() => {
+                        paletteNavSourceRef.current = 'pointer';
+                        setPaletteActiveIndex(idx);
+                      }}
                       onClick={() => {
                         cmd.run();
                         setShowPalette(false);
