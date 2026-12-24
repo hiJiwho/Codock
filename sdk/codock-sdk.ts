@@ -1037,13 +1037,28 @@ export function createCodockSDK(): CodockRuntimeAPI {
             'ipc.call',
             JSON.stringify({ channel, payload: payload ?? {} }),
           );
-          const parsed = typeof raw === 'string' && raw ? JSON.parse(raw) : raw;
-          if (parsed && typeof parsed === 'object' && parsed.ok === false && parsed.code === 'E_HOST_API_UNAVAILABLE') {
-            showUnsupportedPopupImpl(channel);
+          if (raw === null || raw === undefined || raw === '') {
             return null as T;
           }
-          if (parsed && typeof parsed === 'object' && 'data' in parsed) {
-            return (parsed as { data: T }).data;
+          let parsed: unknown = raw;
+          if (typeof raw === 'string') {
+            try {
+              parsed = JSON.parse(raw);
+            } catch {
+              return raw as unknown as T;
+            }
+          }
+          if (parsed && typeof parsed === 'object') {
+            const obj = parsed as { ok?: unknown; code?: unknown; data?: T };
+            if (obj.ok === false) {
+              if (obj.code === 'E_HOST_API_UNAVAILABLE') {
+                showUnsupportedPopupImpl(channel);
+              }
+              return null as T;
+            }
+            if ('data' in obj) {
+              return obj.data as T;
+            }
           }
           return parsed as T;
         }

@@ -104,6 +104,16 @@ export interface BodockWidgetItem {
   refreshSec?: number;
 }
 
+export type BodockCompatRuntime = 'web' | 'flutter_eval' | 'sys';
+
+export interface BodockCompatManifest {
+  minKernelVersion?: string;
+  runtime?: BodockCompatRuntime;
+  evcFormat?: string;
+  bridgeProtocol?: string;
+  dualRuntime?: boolean;
+}
+
 export interface BodockDeveloper {
   name: string;
   github?: string;
@@ -136,6 +146,7 @@ export interface BodockModuleManifest {
   widget?: BodockWidgetManifest;
   widgets?: BodockWidgetItem[];
   minKernelVersion?: string;
+  compat?: BodockCompatManifest;
 }
 
 export interface BdmValidationIssue {
@@ -277,6 +288,34 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   }
   if (manifest.minKernelVersion !== undefined && !BDM_SEMVER_REGEX.test(manifest.minKernelVersion)) {
     errors.push('minKernelVersion은 유효한 SemVer 형식이어야 합니다.');
+  }
+  if (manifest.compat !== undefined) {
+    const c = manifest.compat;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) {
+      errors.push('compat는 객체여야 합니다.');
+    } else {
+      if (c.minKernelVersion !== undefined && (typeof c.minKernelVersion !== 'string' || !BDM_SEMVER_REGEX.test(c.minKernelVersion))) {
+        errors.push('compat.minKernelVersion은 유효한 SemVer 형식이어야 합니다.');
+      }
+      if (c.runtime !== undefined && !['web', 'flutter_eval', 'sys'].includes(c.runtime)) {
+        errors.push('compat.runtime은 web | flutter_eval | sys 중 하나여야 합니다.');
+      } else if (c.runtime !== undefined && manifest.kind !== undefined) {
+        const expectedRuntime: BodockCompatRuntime =
+          manifest.kind === 'flutter' ? 'flutter_eval' : manifest.kind === 'sys' ? 'sys' : 'web';
+        if (c.runtime !== expectedRuntime) {
+          errors.push(`compat.runtime("${c.runtime}")가 kind("${manifest.kind}")와 일치하지 않습니다. (기대값: "${expectedRuntime}")`);
+        }
+      }
+      if (c.evcFormat !== undefined && (typeof c.evcFormat !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(c.evcFormat.trim()))) {
+        errors.push('compat.evcFormat은 유효한 형식 식별자(예: dart_eval-0.7)여야 합니다.');
+      }
+      if (c.bridgeProtocol !== undefined && (typeof c.bridgeProtocol !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(c.bridgeProtocol.trim()))) {
+        errors.push('compat.bridgeProtocol은 유효한 프로토콜 식별자(예: bodock-ipc-v2)여야 합니다.');
+      }
+      if (c.dualRuntime !== undefined && typeof c.dualRuntime !== 'boolean') {
+        errors.push('compat.dualRuntime은 boolean 값이어야 합니다.');
+      }
+    }
   }
   if (
     manifest.tier === 'system' &&
@@ -735,7 +774,21 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
     perms.add('timetable');
   }
 
-  // Flag privileged / unsafe namespaces so validateForStorePr rejects them for Store PRs.
+  // Flag privileged / host-only namespaces so validateForStorePr rejects them for 3rd-party Store PRs.
+  if (
+    /\b(?:codock|BodockSDK)\.cloud\.\w+/.test(code) ||
+    /_bodockHostCall\s*\(\s*['"]cloud\./.test(code) ||
+    /['"]cloud-core(?:\.[\w-]+)?['"]/.test(code)
+  ) {
+    perms.add('cloud-core');
+  }
+  if (
+    /\b(?:codock|BodockSDK)\.(?:tbp|sysApi)\.\w+/.test(code) ||
+    /_bodockHostCall\s*\(\s*['"]tbp\./.test(code) ||
+    /['"]sys-tbp(?:\.[\w-]+)?['"]/.test(code)
+  ) {
+    perms.add('ipc');
+  }
   if (/\bcodock\.node\.\w+/.test(code)) {
     perms.add('fs');
   }
@@ -830,6 +883,8 @@ export function normalizeBdmCategory(category?: string): string {
 
 export const DEFAULT_BDM_MODES: readonly BodockMode[] = ['classroom', 'teacher', 'student'];
 export const DEFAULT_MIN_KERNEL_VERSION = '0.8.0.0';
+export const DEFAULT_EVC_FORMAT = 'dart_eval-0.7';
+export const DEFAULT_BRIDGE_PROTOCOL = 'bodock-ipc-v2';
 
 export interface BdmManifestProjectInput {
   meta: {
@@ -855,6 +910,7 @@ export interface BuildBdmManifestOptions {
   hasCustomWidget?: boolean;
   modes?: BodockMode[];
   minKernelVersion?: string;
+  compat?: Partial<BodockCompatManifest>;
 }
 
 const BDM_META_LABELS_KO: Record<string, string> = {
@@ -951,6 +1007,15 @@ export function buildBdmManifest(
     permissions,
     modes: options.modes ? [...options.modes] : [...DEFAULT_BDM_MODES],
     minKernelVersion: options.minKernelVersion ?? DEFAULT_MIN_KERNEL_VERSION,
+    compat: {
+      minKernelVersion: options.compat?.minKernelVersion ?? options.minKernelVersion ?? DEFAULT_MIN_KERNEL_VERSION,
+      runtime: options.compat?.runtime ?? (kind === 'flutter' ? 'flutter_eval' : 'web'),
+      ...(kind === 'flutter' || options.compat?.evcFormat
+        ? { evcFormat: options.compat?.evcFormat ?? DEFAULT_EVC_FORMAT }
+        : {}),
+      bridgeProtocol: options.compat?.bridgeProtocol ?? DEFAULT_BRIDGE_PROTOCOL,
+      dualRuntime: options.compat?.dualRuntime ?? true,
+    },
   };
 
   manifest.hasWidget = Boolean(project.meta.widgetEnabled);

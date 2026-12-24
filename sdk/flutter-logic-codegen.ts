@@ -2106,8 +2106,9 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `      'ipc.call',\n` +
         `      jsonEncode(<String, dynamic>{'channel': channel, 'payload': params}),\n` +
         `    );\n` +
+        `    if (raw == null || (raw is String && raw.isEmpty)) return null;\n` +
         `    dynamic decoded = raw;\n` +
-        `    if (raw is String && raw.isNotEmpty) {\n` +
+        `    if (raw is String) {\n` +
         `      try {\n` +
         `        decoded = jsonDecode(raw);\n` +
         `      } catch (_) {\n` +
