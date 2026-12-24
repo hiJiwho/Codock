@@ -45,4 +45,20 @@ describe('Codock Round 13 Deep Audit Regressions', () => {
     const src = fs.readFileSync(path.join(ROOT, 'electron', 'exporters', 'electronExporter.ts'), 'utf8');
     assert.match(src, /win\.loadFile\(path\.join\(__dirname, 'index\.html'\)\)\.catch\(/);
   });
+
+  it('PR #155 review: safeDartDouble/safeDartInt treat null and empty string props as fallback', () => {
+    const uiJson = JSON.stringify({
+      ROOT: { type: { resolvedName: 'PageContainer' }, isCanvas: true, props: { background: '#0A0D14', padding: '' }, nodes: ['t1', 'ta1', 'fc1'] },
+      t1: { type: { resolvedName: 'CodockText' }, props: { compId: 't1', text: 'NullFont', fontSize: null }, parent: 'ROOT', nodes: [] },
+      ta1: { type: { resolvedName: 'CodockTextarea' }, props: { compId: 'ta1', rows: null }, parent: 'ROOT', nodes: [] },
+      fc1: { type: { resolvedName: 'FreeCanvas' }, isCanvas: true, props: { height: '   ' }, parent: 'ROOT', nodes: ['fi1'] },
+      fi1: { type: { resolvedName: 'FreeItem' }, props: { compId: 'fi1', kind: 'button', width: null, height: '', text: 'W' }, parent: 'fc1', nodes: [] },
+    });
+    const dart = buildFlutterDartSource({ id: 'r13_null', name: 'R13 Null', uiJson, tsCode: '' });
+    assert.ok(dart.includes('EdgeInsets.all(24.0)'), 'empty padding should fall back to 24.0');
+    assert.ok(dart.includes('fontSize: 15.0'), 'null fontSize should fall back to 15.0');
+    assert.ok(dart.includes('maxLines: 3'), 'null rows should fall back to 3');
+    assert.ok(dart.includes('height: 360.0'), 'whitespace height should fall back to 360.0');
+    assert.ok(dart.includes('width: 180.0, height: 56.0'), 'null/empty FreeItem dimensions should fall back to 180.0/56.0');
+  });
 });

@@ -1535,12 +1535,18 @@ function hexToDartColor(hex: string, fallback = '0xFF0A0D14'): string {
 }
 
 function safeDartDouble(raw: unknown, fallback: number, min = 0, max = 10000): string {
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    return Number.isInteger(fallback) ? `${fallback}.0` : String(fallback);
+  }
   const n = Number(raw);
   const v = Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
   return Number.isInteger(v) ? `${v}.0` : String(v);
 }
 
 function safeDartInt(raw: unknown, fallback: number, min = 0, max = 100): number {
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    return fallback;
+  }
   const n = Number(raw);
   return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
 }
