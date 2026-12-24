@@ -436,6 +436,8 @@ export class CodockMcpServer {
     });
     this.server.requestTimeout = 30_000;
     this.server.headersTimeout = 15_000;
+    this.server.keepAliveTimeout = 5_000;
+    this.server.maxConnections = 64;
 
     try {
       await new Promise<void>((resolve, reject) => {
@@ -542,8 +544,14 @@ export class CodockMcpServer {
     const MAX_BODY_BYTES = 5 * 1024 * 1024;
     const contentLengthHeader = req.headers['content-length'];
     if (typeof contentLengthHeader === 'string') {
-      const declaredLength = Number(contentLengthHeader);
-      if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+      const trimmedLen = contentLengthHeader.trim();
+      const declaredLength = Number(trimmedLen);
+      if (!/^\d+$/.test(trimmedLen) || !Number.isFinite(declaredLength) || declaredLength < 0) {
+        res.writeHead(400, { 'Content-Type': 'application/json', Connection: 'close' });
+        res.end(JSON.stringify({ error: 'Invalid Content-Length header' }), () => req.destroy());
+        return;
+      }
+      if (declaredLength > MAX_BODY_BYTES) {
         res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
         res.end(JSON.stringify({ error: 'Payload too large' }), () => req.destroy());
         return;
@@ -595,7 +603,7 @@ export class CodockMcpServer {
       method?: string;
       params?: Record<string, unknown>;
     };
-    const id = rpc.id ?? null;
+    const id = typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isFinite(rpc.id)) ? rpc.id : null;
     const rpcParams =
       rpc.params && typeof rpc.params === 'object' && !Array.isArray(rpc.params)
         ? rpc.params
