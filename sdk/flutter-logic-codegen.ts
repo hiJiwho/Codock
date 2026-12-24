@@ -258,6 +258,7 @@ type Stmt =
   | { type: 'WhileStmt'; test: Expr; body: Stmt[] }
   | { type: 'DoWhileStmt'; body: Stmt[]; test: Expr }
   | { type: 'TryStmt'; tryBody: Stmt[]; catchParam: string | null; catchBody: Stmt[]; finallyBody: Stmt[] | null }
+  | { type: 'SwitchStmt'; discriminant: Expr; cases: Array<{ test: Expr | null; body: Stmt[] }> }
   | { type: 'ReturnStmt'; argument: Expr | null }
   | { type: 'BreakStmt' }
   | { type: 'ContinueStmt' }
@@ -461,6 +462,7 @@ class Parser {
       if (t.value === 'while') return this.parseWhileStmt();
       if (t.value === 'do') return this.parseDoWhileStmt();
       if (t.value === 'try') return this.parseTryStmt();
+      if (t.value === 'switch') return this.parseSwitchStmt();
       if (t.value === 'return') {
         this.next();
         let argument: Expr | null = null;
@@ -602,6 +604,41 @@ class Parser {
       finallyBody = this.parseBlock();
     }
     return { type: 'TryStmt', tryBody, catchParam, catchBody, finallyBody };
+  }
+
+  private parseSwitchStmt(): Stmt {
+    this.expect('ident', 'switch');
+    this.expect('punc', '(');
+    const discriminant = this.parseExpression();
+    this.expect('punc', ')');
+    this.expect('punc', '{');
+    const cases: Array<{ test: Expr | null; body: Stmt[] }> = [];
+    while (!this.is('punc', '}') && !this.is('eof')) {
+      let test: Expr | null = null;
+      if (this.match('ident', 'case')) {
+        test = this.parseExpression();
+        this.expect('punc', ':');
+      } else if (this.match('ident', 'default')) {
+        this.expect('punc', ':');
+      } else {
+        this.next();
+        continue;
+      }
+      const body: Stmt[] = [];
+      while (
+        !this.is('punc', '}') &&
+        !this.is('eof') &&
+        !this.is('ident', 'case') &&
+        !this.is('ident', 'default')
+      ) {
+        if (this.match('punc', ';')) continue;
+        const st = this.parseStatement();
+        if (st) body.push(st);
+      }
+      cases.push({ test, body });
+    }
+    this.expect('punc', '}');
+    return { type: 'SwitchStmt', discriminant, cases };
   }
 
   /* --- Expressions --- */
@@ -1078,6 +1115,14 @@ function containsAwaitInStmts(stmts: Stmt[] | null | undefined): boolean {
           return true;
         }
         break;
+      case 'SwitchStmt':
+        if (
+          containsAwaitInExpr(s.discriminant) ||
+          s.cases.some((c) => (c.test ? containsAwaitInExpr(c.test) : false) || containsAwaitInStmts(c.body))
+        ) {
+          return true;
+        }
+        break;
       case 'BlockStmt':
         if (containsAwaitInStmts(s.body)) return true;
         break;
@@ -1256,6 +1301,19 @@ class DartEmitter {
           out += ` finally {\n${finBody}\n${pad}}`;
         }
         return out;
+      }
+      case 'SwitchStmt': {
+        const disc = this.emitExpr(stmt.discriminant);
+        const lines: string[] = [`${pad}switch (${disc}) {`];
+        for (const c of stmt.cases) {
+          const label = c.test ? `case ${this.emitExpr(c.test)}:` : 'default:';
+          lines.push(`${pad}  ${label}`);
+          if (c.body.length > 0) {
+            lines.push(this.emitStmts(c.body, indent + 4));
+          }
+        }
+        lines.push(`${pad}}`);
+        return lines.join('\n');
       }
       case 'ReturnStmt':
         return stmt.argument
@@ -1592,6 +1650,13 @@ class DartEmitter {
       if (chain[0] === 'codock' && chain[1] === 'sysApi' && chain.length === 3) {
         this.flags.usesSysApi = true;
         const m = chain[2];
+        if (m === 'call' && args.length >= 2) {
+          this.flags.usesToText = true;
+          const sysModId = this.emitExpr(args[0]);
+          const action = this.emitExpr(args[1]);
+          const payload = args[2] ? this.emitExpr(args[2]) : 'const <String, dynamic>{}';
+          return `_bodockSysApiCall(_toText(${sysModId}) + '.' + _toText(${action}), ${payload})`;
+        }
         const params = args[0] ? this.emitExpr(args[0]) : 'const <String, dynamic>{}';
         return `_bodockSysApiCall('${escapeDartStr(m)}', ${params})`;
       }

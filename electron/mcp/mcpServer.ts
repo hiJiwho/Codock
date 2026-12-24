@@ -359,10 +359,9 @@ const MCP_TOOLS = [
 export function isAuthorizedBearer(authHeader: string, token: string): boolean {
   if (!token || !authHeader) return false;
   const expected = `Bearer ${token}`;
-  const actualBuf = Buffer.from(authHeader, 'utf8');
-  const expectedBuf = Buffer.from(expected, 'utf8');
-  if (actualBuf.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+  const actualHash = crypto.createHash('sha256').update(authHeader, 'utf8').digest();
+  const expectedHash = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(actualHash, expectedHash);
 }
 
 const LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
@@ -391,6 +390,8 @@ export class CodockMcpServer {
   private token: string | null = null;
   private workspaceDir: string | null = null;
   private lastError: string | null = null;
+  private activeRequests = 0;
+  private readonly maxConcurrentRequests = 32;
   private onLog?: (msg: string) => void;
   private onProjectMutated?: (project: StoredCodockProject) => void;
 
@@ -433,6 +434,8 @@ export class CodockMcpServer {
         }
       });
     });
+    this.server.requestTimeout = 30_000;
+    this.server.headersTimeout = 15_000;
 
     try {
       await new Promise<void>((resolve, reject) => {
@@ -476,6 +479,8 @@ export class CodockMcpServer {
   }
 
   private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
     const requestOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
     const allowedOrigin = resolveAllowedCorsOrigin(requestOrigin);
     if (allowedOrigin) {
@@ -505,7 +510,7 @@ export class CodockMcpServer {
 
     if (pathname === '/health' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, service: 'codock-mcp', version: '0.1.0' }));
+      res.end(JSON.stringify({ ok: true }));
       return;
     }
 
@@ -523,34 +528,51 @@ export class CodockMcpServer {
     }
 
     if (req.method !== 'POST') {
-      res.writeHead(405, { 'Content-Type': 'application/json' });
+      res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST, OPTIONS' });
       res.end(JSON.stringify({ error: 'Use POST for MCP JSON-RPC requests' }));
       return;
     }
 
-    const MAX_BODY_BYTES = 5 * 1024 * 1024;
-    const chunks: Buffer[] = [];
-    let totalBytes = 0;
-    try {
-      for await (const chunk of req) {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
-        totalBytes += buf.length;
-        if (totalBytes > MAX_BODY_BYTES) {
-          req.resume();
-          res.writeHead(413, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Payload too large' }));
-          return;
-        }
-        chunks.push(buf);
-      }
-    } catch {
-      if (!res.headersSent && !res.writableEnded) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Request stream aborted' }));
-      }
+    if (this.activeRequests >= this.maxConcurrentRequests) {
+      res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '1' });
+      res.end(JSON.stringify({ error: 'Too many concurrent requests' }));
       return;
     }
-    const rawBody = Buffer.concat(chunks, totalBytes).toString('utf8');
+
+    const MAX_BODY_BYTES = 5 * 1024 * 1024;
+    const contentLengthHeader = req.headers['content-length'];
+    if (typeof contentLengthHeader === 'string') {
+      const declaredLength = Number(contentLengthHeader);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+        res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+        res.end(JSON.stringify({ error: 'Payload too large' }), () => req.destroy());
+        return;
+      }
+    }
+
+    this.activeRequests += 1;
+    try {
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      try {
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+          totalBytes += buf.length;
+          if (totalBytes > MAX_BODY_BYTES) {
+            res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+            res.end(JSON.stringify({ error: 'Payload too large' }), () => req.destroy());
+            return;
+          }
+          chunks.push(buf);
+        }
+      } catch {
+        if (!res.headersSent && !res.writableEnded) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Request stream aborted' }));
+        }
+        return;
+      }
+      const rawBody = Buffer.concat(chunks, totalBytes).toString('utf8');
 
     let parsedRpc: unknown;
     try {
@@ -578,15 +600,18 @@ export class CodockMcpServer {
       rpc.params && typeof rpc.params === 'object' && !Array.isArray(rpc.params)
         ? rpc.params
         : {};
-    try {
-      const result = await this.dispatchRpc(typeof rpc.method === 'string' ? rpc.method : '', rpcParams);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.onLog?.(`[MCP] 오류 (${rpc.method}): ${msg}`);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: msg } }));
+      try {
+        const result = await this.dispatchRpc(typeof rpc.method === 'string' ? rpc.method : '', rpcParams);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.onLog?.(`[MCP] 오류 (${rpc.method}): ${msg}`);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: msg } }));
+      }
+    } finally {
+      this.activeRequests = Math.max(0, this.activeRequests - 1);
     }
   }
 

@@ -693,7 +693,11 @@ const codock = (() => {
       showOverlayToast(msg, level);
     },
     alert(msg) { window.alert(String(msg)); },
-    delay(ms) { return new Promise((r) => setTimeout(r, Number(ms) || 0)); },
+    delay(ms) {
+      const numericMs = Number(ms);
+      const safeMs = Number.isFinite(numericMs) ? Math.max(0, numericMs) : 0;
+      return new Promise((r) => setTimeout(r, safeMs));
+    },
     now(fmt = 'datetime') {
       const d = new Date();
       if (fmt === 'iso') return d.toISOString();
@@ -1050,6 +1054,18 @@ const codock = (() => {
           return parseHostIpcResponse(raw, 'TBP (' + String(action) + ')');
         }
         showUnsupportedPopupImpl('TBP (' + String(action) + ')');
+        return null;
+      },
+    },
+    sysApi: {
+      async call(sysModId, action, payload) {
+        const channel = String(sysModId) + '.' + String(action);
+        emitPreviewLog('sdk', 'info', 'sysApi.call', channel);
+        if (hasBodock && typeof window.bodockCall === 'function') {
+          const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel, payload: payload || {} }));
+          return parseHostIpcResponse(raw, 'sysApi (' + channel + ')');
+        }
+        showUnsupportedPopupImpl('sysApi (' + channel + ')');
         return null;
       },
     },

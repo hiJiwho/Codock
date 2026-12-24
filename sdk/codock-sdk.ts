@@ -597,12 +597,12 @@ export function createCodockSDK(): CodockRuntimeAPI {
       const safeMs = Number.isFinite(numericMs) ? Math.max(0, numericMs) : 0;
       return new Promise((resolve) => setTimeout(resolve, safeMs));
     },
-    now(format = 'time') {
+    now(format = 'datetime') {
       const d = new Date();
       if (format === 'iso') return d.toISOString();
       if (format === 'date') return d.toLocaleDateString('ko-KR');
-      if (format === 'datetime') return d.toLocaleString('ko-KR');
-      return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      if (format === 'time') return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      return d.toLocaleString('ko-KR');
     },
     kv: {
       async get<T = string>(key: string): Promise<T | null> {
