@@ -91,9 +91,14 @@ describe('Codock 5-Target Export & HTML/JS Separation', () => {
 
   it('3) Flutter 세컨드 BDM (.flutter.BDM): packages manifest.json, module.evc, lib/main.dart, ui_ir.json', async () => {
     const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'codock-test-fbdm-'));
-    const mockCompiler = path.join(tmpDir, 'mock-evc.sh');
-    writeFileSync(mockCompiler, '#!/bin/sh\necho "EVC-MOCK" > "$2"\n', 'utf8');
-    chmodSync(mockCompiler, 0o755);
+    const isWin = process.platform === 'win32';
+    const mockCompiler = path.join(tmpDir, isWin ? 'mock-evc.cmd' : 'mock-evc.sh');
+    if (isWin) {
+      writeFileSync(mockCompiler, '@echo off\r\necho EVC-MOCK> "%~2"\r\n', 'utf8');
+    } else {
+      writeFileSync(mockCompiler, '#!/bin/sh\necho "EVC-MOCK" > "$2"\n', 'utf8');
+      chmodSync(mockCompiler, 0o755);
+    }
     const prevCompiler = process.env.CODOCK_EVC_COMPILER;
     process.env.CODOCK_EVC_COMPILER = mockCompiler;
     try {

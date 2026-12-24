@@ -115,9 +115,11 @@ export class CloudflareTunnelManager {
 
       let child: ChildProcess;
       try {
+        const useShell = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin);
         child = spawn(bin, ['tunnel', '--no-autoupdate', '--url', targetUrl], {
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
+          shell: useShell,
         });
       } catch (err) {
         this.error = `cloudflared 실행 실패: ${err instanceof Error ? err.message : String(err)}`;

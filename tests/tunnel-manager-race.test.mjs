@@ -11,8 +11,13 @@ const { CloudflareTunnelManager } = require('../dist-electron/electron/mcp/tunne
 describe('CloudflareTunnelManager stop/start race & timer cleanup', () => {
   it('settles an in-flight start() immediately when stop() is called without waiting for the 15s timeout', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-cf-fake-'));
-    const fakeBin = path.join(tmpDir, 'fake-cloudflared.sh');
-    fs.writeFileSync(fakeBin, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+    const isWin = process.platform === 'win32';
+    const fakeBin = path.join(tmpDir, isWin ? 'fake-cloudflared.cmd' : 'fake-cloudflared.sh');
+    if (isWin) {
+      fs.writeFileSync(fakeBin, `@echo off\r\n"${process.execPath}" -e "setTimeout(() => {}, 30000)"\r\n`, 'utf8');
+    } else {
+      fs.writeFileSync(fakeBin, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+    }
     const prevBin = process.env.CLOUDFLARED_BIN;
     process.env.CLOUDFLARED_BIN = fakeBin;
 
@@ -33,18 +38,27 @@ describe('CloudflareTunnelManager stop/start race & timer cleanup', () => {
       mgr.stop();
       if (prevBin === undefined) delete process.env.CLOUDFLARED_BIN;
       else process.env.CLOUDFLARED_BIN = prevBin;
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
   it('ignores stale exit events from a superseded tunnel process when start() is called again', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-cf-race-'));
-    const fakeBin = path.join(tmpDir, 'fake-cloudflared.sh');
-    fs.writeFileSync(
-      fakeBin,
-      '#!/bin/sh\necho "https://fresh-unit-test.trycloudflare.com" >&2\nsleep 5\n',
-      { mode: 0o755 }
-    );
+    const isWin = process.platform === 'win32';
+    const fakeBin = path.join(tmpDir, isWin ? 'fake-cloudflared.cmd' : 'fake-cloudflared.sh');
+    if (isWin) {
+      fs.writeFileSync(
+        fakeBin,
+        `@echo off\r\n"${process.execPath}" -e "console.error('https://fresh-unit-test.trycloudflare.com'); setTimeout(() => {}, 5000)"\r\n`,
+        'utf8'
+      );
+    } else {
+      fs.writeFileSync(
+        fakeBin,
+        '#!/bin/sh\necho "https://fresh-unit-test.trycloudflare.com" >&2\nsleep 5\n',
+        { mode: 0o755 }
+      );
+    }
     const prevBin = process.env.CLOUDFLARED_BIN;
     process.env.CLOUDFLARED_BIN = fakeBin;
 
@@ -61,7 +75,7 @@ describe('CloudflareTunnelManager stop/start race & timer cleanup', () => {
       mgr.stop();
       if (prevBin === undefined) delete process.env.CLOUDFLARED_BIN;
       else process.env.CLOUDFLARED_BIN = prevBin;
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });

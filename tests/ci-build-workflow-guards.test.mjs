@@ -33,4 +33,25 @@ describe('CI build.yml npm cache & workflow_dispatch Hosting deploy guard', () =
       'deploy-hosting must require FIREBASE_TOKEN secret'
     );
   });
+
+  it('uploads codock-web-bdm, codock-web-deploy.zip, and Windows desktop artifacts and runs tests on Windows', () => {
+    assert.ok(
+      WORKFLOW_SRC.includes('name: codock-web-bdm') && WORKFLOW_SRC.includes('path: release/codock.web.BDM'),
+      'build.yml must upload codock-web-bdm artifact'
+    );
+    assert.ok(
+      WORKFLOW_SRC.includes('name: codock-web-deploy') && WORKFLOW_SRC.includes('path: release/codock-web-deploy.zip'),
+      'build.yml must package and upload codock-web-deploy.zip artifact'
+    );
+    assert.ok(
+      WORKFLOW_SRC.includes('name: codock-${{ matrix.os_label }}') &&
+        WORKFLOW_SRC.includes('release/*.exe') &&
+        WORKFLOW_SRC.includes('release/*.zip'),
+      'build.yml must upload Windows Electron installer/zip artifacts'
+    );
+    assert.ok(
+      WORKFLOW_SRC.includes("if: matrix.cf_target == 'win'") && WORKFLOW_SRC.includes('run: npm test'),
+      'build.yml must run npm test on Windows CI'
+    );
+  });
 });

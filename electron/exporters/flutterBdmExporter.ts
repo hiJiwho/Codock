@@ -206,7 +206,8 @@ export async function exportFlutterBdm(
       const outEvc = path.join(tmpDir, 'module.evc');
       fs.writeFileSync(srcFile, dartSource, 'utf8');
       checkExportAbort(opts?.signal);
-      execFileSync(compilerBin, [srcFile, outEvc], { stdio: 'pipe', timeout: 30_000 });
+      const useShell = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(compilerBin);
+      execFileSync(compilerBin, [srcFile, outEvc], { stdio: 'pipe', timeout: 30_000, shell: useShell });
       if (!fs.existsSync(outEvc)) {
         return {
           ok: false,
