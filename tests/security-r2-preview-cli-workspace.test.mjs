@@ -214,5 +214,9 @@ describe('CDK-R2-03: Workspace directory containment & cli:start cwd guard', () 
     assert.match(mainSrc, /function resolveSafeWorkspaceDir[\s\S]*?isPathWithinAllowedRoots\(resolved,\s*allowedWorkspaceRoots\)/);
     assert.match(mainSrc, /'workspace:pickFolder'[\s\S]*?allowedWorkspaceRoots\.add\(picked\)/);
     assert.match(mainSrc, /'cli:start'[\s\S]*?resolveSafeWorkspaceDir\(cwd\)/);
+    assert.match(mainSrc, /'shell:openPath'[\s\S]*?isPathWithinAllowedRoots\(resolvedTarget,/);
+    assert.match(mainSrc, /'export:webBdm'[\s\S]*?resolveSafeWorkspaceDir\(outDir\)/);
+    assert.match(mainSrc, /'export:flutterBdm'[\s\S]*?resolveSafeWorkspaceDir\(outDir\)/);
+    assert.match(mainSrc, /'export:electronApp'[\s\S]*?resolveSafeWorkspaceDir\(outDir\)/);
   });
 });

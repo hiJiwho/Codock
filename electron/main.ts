@@ -393,12 +393,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle('shell:openPath', async (event, targetPath: string) => {
     requireMainSender(event, 'shell:openPath');
     if (typeof targetPath !== 'string' || !targetPath.trim()) return;
+    const resolvedTarget = path.resolve(targetPath);
+    if (!isPathWithinAllowedRoots(resolvedTarget, [...allowedWorkspaceRoots, path.resolve(os.tmpdir())])) {
+      throw new Error(`허용된 경로 범위를 벗어난 열기 요청입니다: ${resolvedTarget}`);
+    }
     try {
-      const stat = fs.existsSync(targetPath) ? fs.statSync(targetPath) : null;
+      const stat = fs.existsSync(resolvedTarget) ? fs.statSync(resolvedTarget) : null;
       if (stat?.isFile()) {
-        shell.showItemInFolder(targetPath);
+        shell.showItemInFolder(resolvedTarget);
       } else if (stat?.isDirectory()) {
-        await shell.openPath(targetPath);
+        await shell.openPath(resolvedTarget);
       }
     } catch (err) {
       console.error('[Codock] shell:openPath failed:', err);
@@ -427,7 +431,8 @@ function registerIpcHandlers(): void {
       requireMainSender(event, 'export:webBdm');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
-        return await exportWebBdm(project, outDir || getDefaultOutDir(project), {
+        const safeOutDir = outDir ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project);
+        return await exportWebBdm(project, safeOutDir, {
           ...(opts || {}),
           enforceDualRuntime: opts?.enforceDualRuntime !== false,
           signal,
@@ -450,7 +455,8 @@ function registerIpcHandlers(): void {
       requireMainSender(event, 'export:flutterBdm');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
-        return await exportFlutterBdm(project, outDir || getDefaultOutDir(project), {
+        const safeOutDir = outDir ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project);
+        return await exportFlutterBdm(project, safeOutDir, {
           enforceDualRuntime: opts?.enforceDualRuntime !== false,
           signal,
         });
@@ -477,7 +483,7 @@ function registerIpcHandlers(): void {
         return await exportElectronApp(
           project,
           platforms,
-          outDir || getDefaultOutDir(project),
+          outDir ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project),
           autoDownloadRuntime,
           {
             enforceDualRuntime: opts?.enforceDualRuntime !== false,

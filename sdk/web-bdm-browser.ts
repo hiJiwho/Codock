@@ -452,6 +452,25 @@ export async function buildWebDeployBundleFiles(
   project: WebBdmPackageProjectInput,
   options?: WebDeployBundleOptions
 ): Promise<WebDeployBundleResult> {
+  const targetCheck = canExportTarget(project.meta.projectKind, 'web-deploy');
+  if (!targetCheck.allowed) {
+    const err = new Error(
+      targetCheck.reason ?? '현재 프로젝트 유형에서는 웹 배포 번들을 생성할 수 없습니다.'
+    ) as Error & { errorCode?: string };
+    err.errorCode = 'UNSUPPORTED_TARGET';
+    throw err;
+  }
+
+  const manifest = buildBdmManifest(project, { kind: 'web' });
+  const webCompat = getWebExportCompatibility(project.tsCode, manifest.permissions);
+  if (!webCompat.compatible) {
+    const err = new Error(
+      webCompat.reason ?? 'Electron 데스크톱 전용 기능으로 인해 웹 배포 번들을 생성할 수 없습니다.'
+    ) as Error & { errorCode?: string };
+    err.errorCode = 'WEB_INCOMPATIBLE';
+    throw err;
+  }
+
   if (options?.enforceDualRuntime !== false) {
     const dualReport = analyzeDualRuntimeCompliance(project.tsCode);
     if (!dualReport.compliant) {
