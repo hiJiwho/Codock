@@ -203,8 +203,7 @@ export function isAllowedOAuthOrigin(origin: string): boolean {
   try {
     const parsed = new URL(origin);
     if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    return host === 'login.bodock.753210.xyz' || host.endsWith('.753210.xyz');
+    return parsed.hostname.toLowerCase() === 'login.bodock.753210.xyz';
   } catch {
     return false;
   }
@@ -244,7 +243,7 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
 
     const onMessage = async (event: MessageEvent) => {
       if (settled) return;
-      if (event.source && event.source !== popup) return;
+      if (event.source !== popup) return;
       if (!isAllowedOAuthOrigin(event.origin)) return;
       const data = event.data as Record<string, unknown> | null;
       if (!data || data.type !== 'bodock-oauth-result') return;
