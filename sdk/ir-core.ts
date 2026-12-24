@@ -1527,11 +1527,45 @@ ${titlebarScript}
   return input.assets && input.assets.length > 0 ? inlineAssetDataUris(html, input.assets) : html;
 }
 
-function hexToDartColor(hex: string, fallback = '0xFF0A0D14'): string {
+const DEFAULT_DART_IMAGE_URL = 'https://placehold.co/600x260/111827/22D3EE?text=Codock+Image';
+
+function hexToDartColor(hex: unknown, fallback = '0xFF0A0D14'): string {
+  if (typeof hex !== 'string') return fallback;
   const clean = hex.trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    const r = clean[0] + clean[0];
+    const g = clean[1] + clean[1];
+    const b = clean[2] + clean[2];
+    return `0xFF${(r + g + b).toUpperCase()}`;
+  }
+  if (/^[0-9a-fA-F]{4}$/.test(clean)) {
+    const r = clean[0] + clean[0];
+    const g = clean[1] + clean[1];
+    const b = clean[2] + clean[2];
+    const a = clean[3] + clean[3];
+    return `0x${(a + r + g + b).toUpperCase()}`;
+  }
   if (/^[0-9a-fA-F]{6}$/.test(clean)) return `0xFF${clean.toUpperCase()}`;
   if (/^[0-9a-fA-F]{8}$/.test(clean)) return `0x${clean.toUpperCase()}`;
   return fallback;
+}
+
+function safeDartImageUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return DEFAULT_DART_IMAGE_URL;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return DEFAULT_DART_IMAGE_URL;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return DEFAULT_DART_IMAGE_URL;
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return DEFAULT_DART_IMAGE_URL;
+    }
+    return parsed.toString();
+  } catch {
+    return DEFAULT_DART_IMAGE_URL;
+  }
 }
 
 function safeDartDouble(raw: unknown, fallback: number, min = 0, max = 10000): string {
@@ -1635,10 +1669,12 @@ export function renderNodeToDart(
         pad
       );
     case 'CodockSelect': {
-      const opts = String(p.options ?? '옵션 1,옵션 2,옵션 3')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const rawOpts = Array.isArray(p.options)
+        ? p.options.map((v) => String(v ?? '').trim())
+        : String(p.options ?? '옵션 1,옵션 2,옵션 3')
+            .split(',')
+            .map((s) => s.trim());
+      const opts = Array.from(new Set(rawOpts.filter(Boolean)));
       const safeOpts = opts.length > 0 ? opts : ['옵션 1'];
       const firstOpt = escapeDart(safeOpts[0]);
       const optsLiteral = safeOpts.map((o) => `'${escapeDart(o)}'`).join(', ');
@@ -1667,7 +1703,7 @@ export function renderNodeToDart(
     case 'CodockImage':
       return wrapVisibilityDart(
         compId,
-        `ClipRRect(borderRadius: BorderRadius.circular(${safeDartDouble(p.radius, 10, 0, 999)}), child: Image.network('${escapeDart(String(p.src || 'https://placehold.co/600x260/111827/22D3EE?text=Codock+Image'))}', height: ${safeDartDouble(p.height, 180, 1, 4000)}, width: double.infinity, fit: BoxFit.cover))`,
+        `ClipRRect(borderRadius: BorderRadius.circular(${safeDartDouble(p.radius, 10, 0, 999)}), child: Image.network('${escapeDart(safeDartImageUrl(p.src))}', height: ${safeDartDouble(p.height, 180, 1, 4000)}, width: double.infinity, fit: BoxFit.cover))`,
         pad
       );
     case 'CodockStat':
