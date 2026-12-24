@@ -304,28 +304,48 @@ function formatDriveHttpError(action: string, status: number, detail: string): s
   return `Google Drive ${action} 실패 (${status})${detail ? `: ${detail}` : ''}`;
 }
 
+const MAX_DRIVE_LIST_PAGES = 50;
+
 export async function listDriveProjects(accessToken: string): Promise<DriveProjectFile[]> {
-  const url = `${DRIVE_FILES_API}?spaces=appDataFolder&q=trashed=false&fields=files(id,name,modifiedTime)`;
-  const resp = await fetchDriveWithTimeout(url, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
-  });
-  if (resp.status === 401) {
-    throw new Error('GOOGLE_AUTH_EXPIRED');
+  const byId = new Map<string, DriveProjectFile>();
+  const seenTokens = new Set<string>();
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < MAX_DRIVE_LIST_PAGES; page += 1) {
+    const baseUrl = `${DRIVE_FILES_API}?spaces=appDataFolder&q=trashed=false&pageSize=100&fields=nextPageToken,files(id,name,modifiedTime)`;
+    const url = pageToken ? `${baseUrl}&pageToken=${encodeURIComponent(pageToken)}` : baseUrl;
+    const resp = await fetchDriveWithTimeout(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    if (resp.status === 401) {
+      throw new Error('GOOGLE_AUTH_EXPIRED');
+    }
+    if (!resp.ok) {
+      const detail = await resp.text().catch(() => '');
+      throw new Error(formatDriveHttpError('목록 조회', resp.status, detail));
+    }
+    const data = await parseDriveJsonSafe<{ files?: DriveProjectFile[]; nextPageToken?: string }>(
+      resp,
+      'Google Drive 목록 응답을 해석할 수 없습니다.',
+    );
+    const files = Array.isArray(data.files) ? data.files : [];
+    for (const f of files) {
+      if (f && typeof f.id === 'string' && typeof f.name === 'string' && f.name.endsWith('.codock.json')) {
+        byId.set(f.id, f);
+      }
+    }
+    const nextToken = typeof data.nextPageToken === 'string' ? data.nextPageToken.trim() : '';
+    if (!nextToken || seenTokens.has(nextToken)) {
+      break;
+    }
+    seenTokens.add(nextToken);
+    pageToken = nextToken;
   }
-  if (!resp.ok) {
-    const detail = await resp.text().catch(() => '');
-    throw new Error(formatDriveHttpError('목록 조회', resp.status, detail));
-  }
-  const data = await parseDriveJsonSafe<{ files?: DriveProjectFile[] }>(
-    resp,
-    'Google Drive 목록 응답을 해석할 수 없습니다.',
-  );
-  const files = Array.isArray(data.files) ? data.files : [];
-  return files
-    .filter((f) => f.name.endsWith('.codock.json'))
+
+  return Array.from(byId.values())
     .sort((a, b) => (b.modifiedTime || '').localeCompare(a.modifiedTime || ''));
 }
 
