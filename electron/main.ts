@@ -24,6 +24,16 @@ import { isFileUrlWithinDir, isPathWithinAllowedRoots, validateCliArgs } from '.
 
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
+let activePreviewDir: string | null = null;
+
+function cleanupPreviewDir(dir: string | null): void {
+  if (!dir) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // ignore cleanup errors on exit or locked files
+  }
+}
 const mcpServer = new CodockMcpServer();
 const cliBridge = new AntigravityCliBridge();
 const exportCancelRegistry = new ExportCancelRegistry();
@@ -176,8 +186,11 @@ function escapeHtmlTitle(s: string): string {
 
 function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: string } {
   try {
-  const previewDir = path.join(os.tmpdir(), 'codock-live-preview', sanitizeProjectId(project.meta.id));
-  fs.mkdirSync(previewDir, { recursive: true });
+  const previewDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), `codock-preview-${sanitizeProjectId(project.meta.id)}-`)
+  );
+  const prevPreviewDir = activePreviewDir;
+  activePreviewDir = previewDir;
 
   const { html, css, js } = buildWebBundleFiles({
     id: project.meta.id,
@@ -233,7 +246,7 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
     });
     previewWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     previewWindow.webContents.on('will-navigate', (event, targetUrl) => {
-      if (!isFileUrlWithinDir(targetUrl, previewDir)) {
+      if (!activePreviewDir || !isFileUrlWithinDir(targetUrl, activePreviewDir)) {
         event.preventDefault();
       }
     });
@@ -241,6 +254,8 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
     previewWindow.maximize();
     previewWindow.on('closed', () => {
       previewWindow = null;
+      cleanupPreviewDir(activePreviewDir);
+      activePreviewDir = null;
     });
   } else {
     previewWindow.setTitle(`실행 중 — ${project.meta.name}`);
@@ -250,6 +265,9 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
   void previewWindow.loadFile(path.join(previewDir, 'index.html')).catch((err) => {
     console.error('[Codock] Failed to load preview index.html:', err);
   });
+  if (prevPreviewDir && prevPreviewDir !== previewDir) {
+    cleanupPreviewDir(prevPreviewDir);
+  }
   return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -563,6 +581,8 @@ app.whenReady().then(() => {
 let isQuitting = false;
 
 app.on('before-quit', (event) => {
+  cleanupPreviewDir(activePreviewDir);
+  activePreviewDir = null;
   if (isQuitting) return;
   isQuitting = true;
   event.preventDefault();

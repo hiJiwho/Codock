@@ -76,6 +76,7 @@ import {
 import { buildLivePreviewHtml } from './utils/liveTranspiler';
 import { inlineAssetDataUris } from '../sdk/asset-utils';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
+import { renderSandboxedPopupPreview } from './utils/sandboxedPopupPreview';
 import {
   DriveConflictError,
   clearGoogleAuth,
@@ -987,10 +988,7 @@ export const App: React.FC = () => {
           { assets: project.assets }
         );
     if (!popup.closed) {
-      popup.document.open();
-      popup.document.write(html);
-      popup.document.close();
-      popup.focus();
+      renderSandboxedPopupPreview(popup, project.meta.name, html);
     }
   };
 
