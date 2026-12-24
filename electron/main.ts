@@ -507,7 +507,7 @@ function registerIpcHandlers(): void {
       requireMainSender(event, 'export:webBdm');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
-        const safeOutDir = outDir ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project);
+        const safeOutDir = typeof outDir === 'string' && outDir.trim() ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project);
         return await exportWebBdm(project, safeOutDir, {
           ...(opts || {}),
           enforceDualRuntime: opts?.enforceDualRuntime !== false,
@@ -531,7 +531,7 @@ function registerIpcHandlers(): void {
       requireMainSender(event, 'export:flutterBdm');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
-        const safeOutDir = outDir ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project);
+        const safeOutDir = typeof outDir === 'string' && outDir.trim() ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project);
         return await exportFlutterBdm(project, safeOutDir, {
           enforceDualRuntime: opts?.enforceDualRuntime !== false,
           signal,
@@ -559,7 +559,7 @@ function registerIpcHandlers(): void {
         return await exportElectronApp(
           project,
           platforms,
-          outDir ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project),
+          typeof outDir === 'string' && outDir.trim() ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project),
           autoDownloadRuntime,
           {
             enforceDualRuntime: opts?.enforceDualRuntime !== false,
