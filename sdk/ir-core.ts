@@ -301,7 +301,34 @@ function buildRuntimeScript(
   return `
 // Codock Runtime Shim (Bo-dock WebView / Electron Standalone / Live Preview)
 const codock = (() => {
-  const hasBodock = typeof window !== 'undefined' && !!window.BodockSDK;
+  const rawBodock = typeof window !== 'undefined' ? window.BodockSDK : undefined;
+  const hasBodockBridge = Boolean(rawBodock);
+  const hostMode = !rawBodock ? 'standalone' : (rawBodock.hostMode === 'standalone' ? 'standalone' : 'full');
+  const hasBodock = hostMode === 'full';
+  const hostCapabilities = (() => {
+    const caps = rawBodock && rawBodock.capabilities;
+    if (!caps) return {};
+    if (Array.isArray(caps)) {
+      const out = {};
+      for (const item of caps) if (typeof item === 'string' && item.trim()) out[item.trim()] = true;
+      return out;
+    }
+    if (typeof caps === 'object') {
+      const out = {};
+      for (const k of Object.keys(caps)) out[k] = Boolean(caps[k]);
+      return out;
+    }
+    return {};
+  })();
+  const canHostFeature = (feature) => {
+    if (!rawBodock) return false;
+    if (typeof rawBodock.can === 'function') {
+      try { return Boolean(rawBodock.can(feature)); } catch (_) { return false; }
+    }
+    if (Array.isArray(rawBodock.capabilities)) return rawBodock.capabilities.includes(feature);
+    if (rawBodock.capabilities && typeof rawBodock.capabilities === 'object') return Boolean(rawBodock.capabilities[feature]);
+    return hasBodock;
+  };
   const hasDesktop = typeof window !== 'undefined' && !!window.codockDesktop;
   const IS_STANDALONE = ${JSON.stringify(isStandaloneApp)};
   const IS_PREVIEW = ${JSON.stringify(isPreview)};
@@ -570,12 +597,72 @@ const codock = (() => {
     };
   };
 
+  const showUnsupportedPopupImpl = (feature) => {
+    const label = feature && String(feature).trim() ? String(feature).trim() + ' 기능은 ' : '이 기능은 ';
+    const msg = label + 'Bo-dock BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.';
+    emitPreviewLog('toast', 'warn', 'unsupported', msg);
+    if (typeof document !== 'undefined' && document.body) {
+      const existing = document.getElementById('codock-unsupported-dialog');
+      if (existing) existing.remove();
+      const backdrop = document.createElement('div');
+      backdrop.id = 'codock-unsupported-dialog';
+      backdrop.setAttribute('role', 'alertdialog');
+      backdrop.setAttribute('aria-modal', 'true');
+      backdrop.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,0.55);display:flex;align-items:center;justify-content:center;padding:16px;';
+      const card = document.createElement('div');
+      card.style.cssText = 'max-width:380px;width:100%;background:#0F172A;color:#F8FAFC;border:1px solid #334155;border-radius:14px;padding:18px;box-shadow:0 16px 40px rgba(0,0,0,0.45);font-family:system-ui,-apple-system,sans-serif;';
+      const title = document.createElement('div');
+      title.textContent = '지원되지 않는 기능 (Standalone)';
+      title.style.cssText = 'font-size:15px;font-weight:700;margin-bottom:8px;color:#FBBF24;';
+      const body = document.createElement('div');
+      body.textContent = msg;
+      body.style.cssText = 'font-size:13px;line-height:1.5;color:#CBD5E1;margin-bottom:14px;';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '확인';
+      btn.style.cssText = 'width:100%;padding:9px 12px;border-radius:8px;border:none;background:#2563EB;color:#FFFFFF;font-weight:700;cursor:pointer;';
+      const close = () => backdrop.remove();
+      btn.onclick = close;
+      backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+      card.append(title, body, btn);
+      backdrop.appendChild(card);
+      document.body.appendChild(backdrop);
+      if (typeof btn.focus === 'function') btn.focus();
+      return;
+    }
+    showOverlayToast(msg, 'warn');
+  };
+
   return {
     version: '2.0.0',
     runtime: hasBodock ? 'bodock-web' : (hasDesktop ? 'electron' : 'preview'),
+    env: {
+      mode: hasBodock ? 'bdm' : 'standalone',
+      hostMode,
+      isBdm: hasBodock,
+      isStandalone: !hasBodock,
+      track: 'web',
+      capabilities: hostCapabilities,
+      can: canHostFeature,
+    },
+    showUnsupportedPopup: showUnsupportedPopupImpl,
+    async dual(handlers) {
+      if (!handlers || typeof handlers.bdm !== 'function') {
+        throw new Error('codock.dual({ bdm, standalone })에는 BDM 실행용 bdm 함수가 필요합니다.');
+      }
+      if (handlers.standalone !== 'unsupported' && typeof handlers.standalone !== 'function') {
+        throw new Error('codock.dual({ bdm, standalone })에는 Standalone 실행용 함수 또는 "unsupported"가 필요합니다.');
+      }
+      if (hasBodock) return await handlers.bdm();
+      if (handlers.standalone === 'unsupported') {
+        showUnsupportedPopupImpl(handlers.feature);
+        return null;
+      }
+      return await handlers.standalone();
+    },
     toast(msg, level = 'info') {
       emitPreviewLog('toast', level, 'toast', String(msg));
-      if (hasBodock && window.BodockSDK.toast) {
+      if (hasBodockBridge && window.BodockSDK.toast) {
         const t = window.BodockSDK.toast;
         if (typeof t === 'function') return t(msg, level);
         if (typeof t.show === 'function') return t.show(msg, level);
@@ -595,19 +682,19 @@ const codock = (() => {
     kv: {
       async get(k) {
         emitPreviewLog('sdk', 'info', 'kv.get', String(k));
-        if (hasBodock && window.BodockSDK.kv) return window.BodockSDK.kv.get(k);
+        if (hasBodockBridge && window.BodockSDK.kv) return window.BodockSDK.kv.get(k);
         if (hasDesktop && window.codockDesktop.kvGet) return window.codockDesktop.kvGet(k);
         return __safeStorage.getItem(KV_PREFIX + k);
       },
       async set(k, v) {
         emitPreviewLog('sdk', 'info', 'kv.set', String(k) + ' = ' + String(v).slice(0, 60));
-        if (hasBodock && window.BodockSDK.kv) return window.BodockSDK.kv.set(k, v);
+        if (hasBodockBridge && window.BodockSDK.kv) return window.BodockSDK.kv.set(k, v);
         if (hasDesktop && window.codockDesktop.kvSet) return window.codockDesktop.kvSet(k, v);
         __safeStorage.setItem(KV_PREFIX + k, String(v));
       },
       async remove(k) {
         emitPreviewLog('sdk', 'info', 'kv.remove', String(k));
-        if (hasBodock && window.BodockSDK.kv?.remove) return window.BodockSDK.kv.remove(k);
+        if (hasBodockBridge && window.BodockSDK.kv?.remove) return window.BodockSDK.kv.remove(k);
         if (hasDesktop && window.codockDesktop.kvRemove) return window.codockDesktop.kvRemove(k);
         __safeStorage.removeItem(KV_PREFIX + k);
       },
@@ -903,6 +990,67 @@ const codock = (() => {
         if (warnBodockOnly('widget.requestRefresh')) return;
         if (hasBodock && window.BodockSDK.widget?.requestRefresh) return window.BodockSDK.widget.requestRefresh();
         codock.toast('위젯 새로고침 요청됨', 'info');
+      },
+    },
+    cloud: {
+      async get(key) {
+        emitPreviewLog('sdk', 'info', 'cloud.get', String(key));
+        if (hasBodock && typeof window.bodockCall === 'function') {
+          const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'cloud-core.get', payload: { key } }));
+          if (!raw) return null;
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          if (parsed && parsed.ok === false) {
+            if (parsed.code === 'E_HOST_API_UNAVAILABLE') showUnsupportedPopupImpl('클라우드 저장소');
+            return null;
+          }
+          return parsed && typeof parsed === 'object' && 'data' in parsed ? parsed.data : parsed;
+        }
+        return __safeStorage.getItem(KV_PREFIX + 'cloud_' + key);
+      },
+      async set(key, value) {
+        emitPreviewLog('sdk', 'info', 'cloud.set', String(key));
+        if (hasBodock && typeof window.bodockCall === 'function') {
+          const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'cloud-core.set', payload: { key, value } }));
+          if (raw) {
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (parsed && parsed.ok === false && parsed.code === 'E_HOST_API_UNAVAILABLE') {
+              showUnsupportedPopupImpl('클라우드 저장소');
+            }
+          }
+          return;
+        }
+        __safeStorage.setItem(KV_PREFIX + 'cloud_' + key, JSON.stringify(value));
+      },
+      async remove(key) {
+        emitPreviewLog('sdk', 'info', 'cloud.remove', String(key));
+        if (hasBodock && typeof window.bodockCall === 'function') {
+          const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'cloud-core.remove', payload: { key } }));
+          if (raw) {
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (parsed && parsed.ok === false && parsed.code === 'E_HOST_API_UNAVAILABLE') {
+              showUnsupportedPopupImpl('클라우드 저장소');
+            }
+          }
+          return;
+        }
+        __safeStorage.removeItem(KV_PREFIX + 'cloud_' + key);
+      },
+    },
+    tbp: {
+      async call(action, payload) {
+        emitPreviewLog('sdk', 'info', 'tbp.call', String(action));
+        if (hasBodock && typeof window.bodockCall === 'function') {
+          const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'sys-tbp.' + String(action), payload: payload || {} }));
+          if (!raw) return null;
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          if (parsed && parsed.ok === false) {
+            if (parsed.code === 'E_HOST_API_UNAVAILABLE') showUnsupportedPopupImpl('TBP (' + String(action) + ')');
+            return null;
+          }
+          return parsed && typeof parsed === 'object' && 'data' in parsed ? parsed.data : parsed;
+        }
+        showUnsupportedPopupImpl('TBP (' + String(action) + ')');
+        return null;
       },
     },
   };
@@ -1568,12 +1716,27 @@ ${widgetBodyDart};
 
   const titleBarClass = buildFlutterTitlebarDartSource();
 
+  const dedupedExtraImports = extraImportsBlock
+    .split('\n')
+    .filter((line) => line.trim() !== "import 'dart:convert';")
+    .join('\n');
+
   return `// Auto-generated by Codock Studio for Bo-dock dart_eval (.flutter.BDM)
 // ignore_for_file: unused_element, unused_element_parameter, unused_field, dead_code
+import 'dart:convert';
 import 'package:flutter/material.dart';
-${extraImportsBlock}import 'package:bodock_root/bridge.dart';
+${dedupedExtraImports}import 'package:bodock_root/bridge.dart';
 
-const bool _kCodockEmbeddedHost = true;
+bool _codockIsHost() {
+  try {
+    final raw = bodockCallSync('bridge.hostMode', '{}');
+    final decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      return decoded['hostMode'] == 'full';
+    }
+  } catch (_) {}
+  return false;
+}
 
 Widget buildRoot() => const _CodockGeneratedApp();
 Widget buildWidget([Map<String, dynamic> params = const <String, dynamic>{}]) => const ${hasCustomWidget ? '_CodockGeneratedWidget' : '_CodockGeneratedApp'}();
@@ -1595,9 +1758,9 @@ ${stateBody}
       backgroundColor: const Color(0xFF0A0D14),
       body: Column(
         children: [
-          const _CodockTitleBar(
+          _CodockTitleBar(
             title: '${escapeDart(input.name)}',
-            embedded: _kCodockEmbeddedHost,
+            embedded: _codockIsHost(),
             initialMaximized: true,
           ),
           Expanded(
@@ -1619,12 +1782,6 @@ export function buildFlutterStandaloneDartSource(input: TranspileInput): string 
   source = source.replace(
     /^\/\/ Auto-generated by Codock Studio for Bo-dock dart_eval \(\.flutter\.BDM\)\s*$/m,
     '// Auto-generated by Codock Studio for Standalone Flutter App'
-  );
-
-  // Show _CodockTitleBar in standalone Flutter app (hidden when embedded in .flutter.BDM host)
-  source = source.replace(
-    /const\s+bool\s+_kCodockEmbeddedHost\s*=\s*true\s*;/,
-    'const bool _kCodockEmbeddedHost = false;'
   );
 
   // Remove package:bodock_root imports (including bridge.dart, whitespace/quote/semicolon variants)
@@ -1654,8 +1811,12 @@ export function buildFlutterStandaloneDartSource(input: TranspileInput): string 
     );
   if (usesBodockCallSync && !definesBodockCallSync) {
     additions.push(
-      `void bodockCallSync(String method, [Map<String, dynamic> params = const <String, dynamic>{}]) {\n` +
-        `  debugPrint('bodockCallSync $method $params');\n` +
+      `String bodockCallSync(String action, [String payloadJson = '{}']) {\n` +
+        `  if (action == 'bridge.hostMode') {\n` +
+        `    return '{"ok":true,"hostMode":"standalone"}';\n` +
+        `  }\n` +
+        `  debugPrint('bodockCallSync $action $payloadJson');\n` +
+        `  return '{"ok":true}';\n` +
         `}`
     );
   }
@@ -1668,9 +1829,9 @@ export function buildFlutterStandaloneDartSource(input: TranspileInput): string 
     );
   if (usesBodockCall && !definesBodockCall) {
     additions.push(
-      `Future<dynamic> bodockCall(String method, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
-        `  debugPrint('bodockCall $method $params');\n` +
-        `  return null;\n` +
+      `Future<String> bodockCall(String action, [String payloadJson = '{}']) async {\n` +
+        `  debugPrint('bodockCall $action $payloadJson');\n` +
+        `  return '{"ok":false,"code":"E_HOST_API_UNAVAILABLE"}';\n` +
         `}`
     );
   }

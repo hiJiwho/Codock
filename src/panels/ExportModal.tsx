@@ -31,6 +31,10 @@ import {
   buildWebDeployBundleFiles,
 } from '../../sdk/web-bdm-browser';
 import { buildFlutterStandalonePubspecYaml, sanitizeDartPackageName } from '../../sdk/flutter-pubspec';
+import {
+  analyzeDualRuntimeCompliance,
+  buildDualBranchTemplateSnippet,
+} from '../../sdk/dual-runtime-guard';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
 import { createExportRequestId, getElectronRuntimeFallbackAction } from './exportResultHelpers';
 
@@ -202,6 +206,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 }) => {
   const [selectedPlatforms, setSelectedPlatforms] = useState<ElectronPlatform[]>(['win32-x64']);
   const [autoDownloadRuntime, setAutoDownloadRuntime] = useState(true);
+  const [enforceDualRuntime, setEnforceDualRuntime] = useState(true);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<ExportResult[]>([]);
   const isElectronEnv = typeof window !== 'undefined' && Boolean(window.codockElectron);
@@ -314,9 +319,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }),
     [evcCompilerConfigured, evcCompilerReason, isElectronEnv, projectKind],
   );
-  const flutterBdmUnavailableReason = flutterBdmAvailability.reason;
+  const dualReport = useMemo(
+    () => analyzeDualRuntimeCompliance(project.tsCode),
+    [project.tsCode]
+  );
+  const dualRuntimeBlockedReason =
+    enforceDualRuntime && !dualReport.compliant ? dualReport.summaryKo : undefined;
+
+  const flutterBdmUnavailableReason = flutterBdmAvailability.reason || dualRuntimeBlockedReason;
   const flutterBdmComingSoon = Boolean(flutterBdmAvailability.badgeLabel);
-  const flutterBdmDisabled = busy || !flutterBdmAvailability.available;
+  const flutterBdmDisabled =
+    busy || !flutterBdmAvailability.available || Boolean(dualRuntimeBlockedReason);
 
   const storeValidation = useMemo(() => {
     const manifest = buildBdmManifest(project, {
@@ -332,10 +345,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     () => getWebExportCompatibility(project.tsCode, storeValidation.perms),
     [project.tsCode, storeValidation.perms]
   );
-  const webBdmBlockedReason = !webBdmCheck.allowed ? webBdmCheck.reason : webCompat.reason;
-  const webDeployBlockedReason = !webDeployCheck.allowed ? webDeployCheck.reason : webCompat.reason;
-  const isWebBdmDisabled = busy || !webBdmCheck.allowed || !webCompat.compatible;
-  const isWebDeployDisabled = busy || !webDeployCheck.allowed || !webCompat.compatible;
+  const webBdmBlockedReason = !webBdmCheck.allowed
+    ? webBdmCheck.reason
+    : !webCompat.compatible
+      ? webCompat.reason
+      : dualRuntimeBlockedReason;
+  const webDeployBlockedReason = !webDeployCheck.allowed
+    ? webDeployCheck.reason
+    : !webCompat.compatible
+      ? webCompat.reason
+      : dualRuntimeBlockedReason;
+  const isWebBdmDisabled =
+    busy || !webBdmCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason);
+  const isWebDeployDisabled =
+    busy || !webDeployCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason);
 
   const copyTextToClipboard = async (text: string): Promise<boolean> => {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -363,6 +386,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }
     }
     return false;
+  };
+
+  const copyDualBranchSnippet = async () => {
+    const firstApi = dualReport.hostApisUsed[0] ?? 'codock.school.getInfo';
+    const snippet = buildDualBranchTemplateSnippet(firstApi);
+    const copied = await copyTextToClipboard(snippet);
+    if (!isMountedRef.current) return;
+    onNotify(
+      copied
+        ? 'codock.dual({ bdm, standalone }) 2갈래 분기 템플릿을 클립보드에 복사했습니다.'
+        : '클립보드 복사에 실패했습니다. 코드 편집기에서 codock.dual({ bdm, standalone }) 패턴을 사용하세요.'
+    );
   };
 
   const copyStorePrCmd = async () => {
@@ -420,6 +455,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onNotify(msg);
       return;
     }
+    if (dualRuntimeBlockedReason) {
+      setResults([{ ok: false, target: 'web-bdm', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
+      onNotify(dualRuntimeBlockedReason);
+      return;
+    }
     lastActionRef.current = runStorePrFolder;
     const signal = beginExportSignal('web-bdm');
     const requestId = activeRequestIdRef.current;
@@ -429,14 +469,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const res = await window.codockElectron.export.webBdm(
           project,
           undefined,
-          { storePrFolder: true },
+          { storePrFolder: true, enforceDualRuntime },
           requestId ?? undefined
         );
         if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
         onNotify(res.message);
       } else {
-        const bundle = await buildBrowserStorePrBundle(project, { signal });
+        const bundle = await buildBrowserStorePrBundle(project, { signal, enforceDualRuntime });
         if (!isMountedRef.current || signal.aborted) return;
         if (!bundle.ok) {
           setResults([{ ok: false, target: 'web-bdm', canceled: bundle.canceled, errorCode: bundle.errorCode, message: bundle.message }]);
@@ -474,6 +514,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onNotify(msg);
       return;
     }
+    if (dualRuntimeBlockedReason) {
+      setResults([{ ok: false, target: 'web-bdm', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
+      onNotify(dualRuntimeBlockedReason);
+      return;
+    }
     lastActionRef.current = runWebBdm;
     const signal = beginExportSignal('web-bdm');
     const requestId = activeRequestIdRef.current;
@@ -483,14 +528,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const res = await window.codockElectron.export.webBdm(
           project,
           undefined,
-          undefined,
+          { enforceDualRuntime },
           requestId ?? undefined
         );
         if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
         onNotify(res.message);
       } else {
-        const pkg = await buildBrowserWebBdmPackage(project, { signal });
+        const pkg = await buildBrowserWebBdmPackage(project, { signal, enforceDualRuntime });
         if (!isMountedRef.current || signal.aborted) return;
         if (!pkg.ok) {
           setResults([{ ok: false, target: 'web-bdm', canceled: pkg.canceled, errorCode: pkg.errorCode, message: pkg.message }]);
@@ -534,6 +579,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onNotify(msg);
       return;
     }
+    if (dualRuntimeBlockedReason) {
+      setResults([{ ok: false, target: 'flutter-bdm', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
+      onNotify(dualRuntimeBlockedReason);
+      return;
+    }
     lastActionRef.current = runFlutterBdm;
     const signal = beginExportSignal('flutter-bdm');
     const requestId = activeRequestIdRef.current;
@@ -543,7 +593,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const res = await window.codockElectron.export.flutterBdm(
           project,
           undefined,
-          requestId ?? undefined
+          requestId ?? undefined,
+          { enforceDualRuntime }
         );
         if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
@@ -605,6 +656,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const msg = check.reason ?? '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.';
       setResults([{ ok: false, target: 'flutter-app', message: msg }]);
       onNotify(msg);
+      return;
+    }
+    if (dualRuntimeBlockedReason) {
+      setResults([{ ok: false, target: 'flutter-app', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
+      onNotify(dualRuntimeBlockedReason);
       return;
     }
     lastActionRef.current = runFlutterStandaloneApp;
@@ -706,6 +762,11 @@ jobs:
       onNotify(msg);
       return;
     }
+    if (dualRuntimeBlockedReason) {
+      setResults([{ ok: false, target: 'web-deploy', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
+      onNotify(dualRuntimeBlockedReason);
+      return;
+    }
     lastActionRef.current = runWebDeployBundle;
     const signal = beginExportSignal('web-deploy');
     const requestId = activeRequestIdRef.current;
@@ -752,6 +813,11 @@ jobs:
       onNotify(msg);
       return;
     }
+    if (dualRuntimeBlockedReason) {
+      setResults([{ ok: false, target: 'electron', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
+      onNotify(dualRuntimeBlockedReason);
+      return;
+    }
     const targetPlatforms = override?.platforms?.length ? override.platforms : selectedPlatforms;
     const useAutoDownload = override?.autoDownload ?? autoDownloadRuntime;
     if (targetPlatforms.length === 0) return;
@@ -766,7 +832,8 @@ jobs:
           targetPlatforms,
           useAutoDownload,
           undefined,
-          requestId ?? undefined
+          requestId ?? undefined,
+          { enforceDualRuntime }
         );
         if (!isMountedRef.current || signal.aborted) return;
         setResults(resList);
@@ -886,6 +953,76 @@ jobs:
             <div style={{ fontSize: 11.5, color: '#B45309', marginTop: 6 }}>
               {!flutterBdmCheck.allowed ? flutterBdmCheck.reason : webBdmCheck.reason}
             </div>
+          )}
+        </div>
+
+        <div
+          className="export-option-card"
+          data-testid="codock-export-dual-runtime-card"
+          style={{
+            background: dualReport.compliant ? 'rgba(236, 253, 245, 0.85)' : 'rgba(254, 242, 242, 0.9)',
+            borderColor: dualReport.compliant ? 'rgba(16, 185, 129, 0.4)' : 'rgba(239, 68, 68, 0.45)',
+            padding: '10px 12px',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: 12 }}>BDM / Standalone 공통 실행 &amp; 2갈래 분기</strong>
+              <span
+                data-testid="codock-export-dual-runtime-badge"
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 800,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  background: dualReport.compliant ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.16)',
+                  color: dualReport.compliant ? '#047857' : '#B91C1C',
+                  border: `1px solid ${dualReport.compliant ? 'rgba(16, 185, 129, 0.4)' : 'rgba(239, 68, 68, 0.45)'}`,
+                }}
+              >
+                {dualReport.mode === 'unified-common'
+                  ? '단일 공통 코드'
+                  : dualReport.mode === 'dual-branched'
+                    ? `2갈래 분기 준수 (${dualReport.dualBlockCount})`
+                    : `2갈래 분기 필요 (${dualReport.violations.length}건)`}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label htmlFor="export-enforce-dual-runtime" className="checkbox-pill" style={{ fontSize: 11 }}>
+                <input
+                  id="export-enforce-dual-runtime"
+                  name="enforceDualRuntime"
+                  type="checkbox"
+                  disabled={busy}
+                  checked={enforceDualRuntime}
+                  onChange={(e) => setEnforceDualRuntime(e.target.checked)}
+                />
+                <span>2갈래 분기 강제</span>
+              </label>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="codock-export-copy-dual-snippet-btn"
+                aria-label="codock.dual 2갈래 분기 템플릿 복사"
+                onClick={() => void copyDualBranchSnippet()}
+              >
+                <Copy size={12} /> 분기 템플릿 복사
+              </button>
+            </div>
+          </div>
+          <div style={{ fontSize: 11.5, color: dualReport.compliant ? '#065F46' : '#991B1B', marginTop: 6 }}>
+            {dualReport.summaryKo}
+          </div>
+          {!dualReport.compliant && (
+            <ul
+              role="alert"
+              data-testid="codock-export-dual-runtime-violations"
+              style={{ margin: '6px 0 0 16px', padding: 0, fontSize: 11, color: '#991B1B' }}
+            >
+              {dualReport.violations.slice(0, 4).map((v, idx) => (
+                <li key={`${v.kind}-${v.api}-${idx}`}>{v.message}</li>
+              ))}
+            </ul>
           )}
         </div>
 

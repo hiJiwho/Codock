@@ -10,6 +10,7 @@ import { escapeHtml } from '../../sdk/ir-core';
 import { inlineAssetDataUris } from '../../sdk/asset-utils';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
 import { checkEmptyProject } from '../../sdk/bdm-manifest';
+import { analyzeDualRuntimeCompliance } from '../../sdk/dual-runtime-guard';
 import type { ExportCommonOptions, ExporterProjectInput, ExporterResult } from './webBdmExporter';
 import {
   assertWithinBundleSizeLimit,
@@ -1233,6 +1234,20 @@ export async function exportElectronApp(
           message: emptyCheck.reason ?? '빈 프로젝트는 내보낼 수 없습니다.',
         },
       ];
+    }
+
+    if (opts?.enforceDualRuntime !== false) {
+      const dualReport = analyzeDualRuntimeCompliance(project.tsCode);
+      if (!dualReport.compliant) {
+        return [
+          {
+            ok: false,
+            target: 'electron',
+            errorCode: 'DUAL_RUNTIME_REQUIRED',
+            message: dualReport.summaryKo,
+          },
+        ];
+      }
     }
 
     const safeId = sanitizeExportFilename(project.meta.id || 'codock-app', 'codock-app');

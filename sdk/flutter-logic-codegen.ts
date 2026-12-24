@@ -1127,6 +1127,9 @@ interface EmitFlags {
   usesKv: boolean;
   usesNeis: boolean;
   usesSysApi: boolean;
+  usesHostCall: boolean;
+  usesDual: boolean;
+  usesUnsupportedPopup: boolean;
   usesNow: boolean;
   usesBodockSyncDirect: boolean;
 }
@@ -1150,6 +1153,9 @@ class DartEmitter {
     usesKv: false,
     usesNeis: false,
     usesSysApi: false,
+    usesHostCall: false,
+    usesDual: false,
+    usesUnsupportedPopup: false,
     usesNow: false,
     usesBodockSyncDirect: false,
   };
@@ -1363,6 +1369,14 @@ class DartEmitter {
       case 'AwaitExpr':
         return `(await ${this.emitExpr(expr.arg)})`;
       case 'MemberExpr': {
+        const mChain = getMemberChain(expr);
+        if (mChain && mChain[0] === 'codock' && mChain[1] === 'env' && mChain.length === 3) {
+          if (mChain[2] === 'isBdm') return '_codockIsHost()';
+          if (mChain[2] === 'isStandalone') return '(!_codockIsHost())';
+          if (mChain[2] === 'mode') return "(_codockIsHost() ? 'bdm' : 'standalone')";
+          if (mChain[2] === 'hostMode') return "(_codockIsHost() ? 'full' : 'standalone')";
+          if (mChain[2] === 'track') return "'flutter'";
+        }
         if (expr.computed && expr.indexExpr) {
           const obj = this.emitExpr(expr.object);
           const idx = this.emitExpr(expr.indexExpr);
@@ -1520,6 +1534,51 @@ class DartEmitter {
         const m = chain[2];
         const params = args[0] ? this.emitExpr(args[0]) : 'const <String, dynamic>{}';
         return `_bodockNeisCall('${escapeDartStr(m)}', ${params})`;
+      }
+
+      // codock.showUnsupportedPopup / codock.dual
+      if (joined === 'codock.showUnsupportedPopup') {
+        this.flags.usesUnsupportedPopup = true;
+        this.flags.usesToText = true;
+        const feature = args[0] ? `_toText(${this.emitExpr(args[0])})` : 'null';
+        return `_codockShowUnsupportedPopup(${feature})`;
+      }
+      if (joined === 'codock.dual') {
+        this.flags.usesDual = true;
+        this.flags.usesUnsupportedPopup = true;
+        this.flags.usesToText = true;
+        const objArg = args[0];
+        if (objArg && objArg.type === 'ObjectExpr') {
+          const bdmProp = objArg.properties.find((prop) => prop.key === 'bdm');
+          const standaloneProp = objArg.properties.find((prop) => prop.key === 'standalone');
+          const featureProp = objArg.properties.find((prop) => prop.key === 'feature');
+          const bdmExpr = bdmProp ? this.emitExpr(bdmProp.value) : '() async => null';
+          const isUnsupported =
+            standaloneProp &&
+            standaloneProp.value.type === 'Literal' &&
+            standaloneProp.value.value === 'unsupported';
+          const standaloneExpr = isUnsupported
+            ? 'null'
+            : standaloneProp
+              ? this.emitExpr(standaloneProp.value)
+              : 'null';
+          const featureExpr = featureProp ? `_toText(${this.emitExpr(featureProp.value)})` : 'null';
+          return `_codockDual(bdm: ${bdmExpr}, standalone: ${standaloneExpr}, feature: ${featureExpr})`;
+        }
+        return `_codockDual(bdm: () async => null, standalone: null, feature: null)`;
+      }
+
+      // codock.school.* / codock.timetable.* / codock.cloud.* / codock.tbp.*
+      if (
+        chain[0] === 'codock' &&
+        (chain[1] === 'school' || chain[1] === 'timetable' || chain[1] === 'cloud' || chain[1] === 'tbp') &&
+        chain.length === 3
+      ) {
+        this.flags.usesHostCall = true;
+        const ns = chain[1];
+        const m = chain[2];
+        const params = args[0] ? this.emitExpr(args[0]) : 'const <String, dynamic>{}';
+        return `_bodockHostCall('${escapeDartStr(ns)}.${escapeDartStr(m)}', ${params})`;
       }
 
       // codock.sysApi.*
@@ -2006,13 +2065,78 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `  }`
     );
   }
+  const needsIpcHelper =
+    emitter.flags.usesKv ||
+    emitter.flags.usesNeis ||
+    emitter.flags.usesSysApi ||
+    emitter.flags.usesHostCall;
+  const needsUnavailablePopup =
+    emitter.flags.usesUnsupportedPopup || emitter.flags.usesDual || needsIpcHelper;
+
+  if (needsUnavailablePopup) {
+    helpers.push(
+      `  void _showUnavailable([String? feature]) {\n` +
+        `    final label = (feature != null && feature.trim().isNotEmpty) ? '\${feature.trim()} 기능은 ' : '이 기능은 ';\n` +
+        `    final msg = '\${label}Bo-dock BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.';\n` +
+        `    if (!mounted) return;\n` +
+        `    showDialog<void>(\n` +
+        `      context: context,\n` +
+        `      builder: (ctx) => AlertDialog(\n` +
+        `        title: const Text('지원되지 않는 기능 (Standalone)'),\n` +
+        `        content: Text(msg),\n` +
+        `        actions: <Widget>[\n` +
+        `          TextButton(\n` +
+        `            onPressed: () => Navigator.of(ctx).pop(),\n` +
+        `            child: const Text('확인'),\n` +
+        `          ),\n` +
+        `        ],\n` +
+        `      ),\n` +
+        `    );\n` +
+        `  }`
+    );
+  }
+  if (needsIpcHelper) {
+    helpers.push(
+      `  Future<dynamic> _bodockIpcCall(\n` +
+        `    String channel, [\n` +
+        `    Map<String, dynamic> params = const <String, dynamic>{},\n` +
+        `    String? feature,\n` +
+        `  ]) async {\n` +
+        `    final raw = await bodockCall(\n` +
+        `      'ipc.call',\n` +
+        `      jsonEncode(<String, dynamic>{'channel': channel, 'payload': params}),\n` +
+        `    );\n` +
+        `    dynamic decoded = raw;\n` +
+        `    if (raw is String && raw.isNotEmpty) {\n` +
+        `      try {\n` +
+        `        decoded = jsonDecode(raw);\n` +
+        `      } catch (_) {\n` +
+        `        return raw;\n` +
+        `      }\n` +
+        `    }\n` +
+        `    if (decoded is Map) {\n` +
+        `      if (decoded['ok'] == false) {\n` +
+        `        final code = decoded['code']?.toString() ?? '';\n` +
+        `        if (code == 'E_HOST_API_UNAVAILABLE') {\n` +
+        `          _showUnavailable(feature ?? channel);\n` +
+        `        }\n` +
+        `        return null;\n` +
+        `      }\n` +
+        `      if (decoded.containsKey('data')) {\n` +
+        `        return decoded['data'];\n` +
+        `      }\n` +
+        `    }\n` +
+        `    return decoded;\n` +
+        `  }`
+    );
+  }
   if (emitter.flags.usesToast) {
     helpers.push(
       `  void _bodockToast(dynamic message, [dynamic level = 'info']) {\n` +
         `    final msg = _toText(message);\n` +
         `    final lvl = _toText(level);\n` +
-        `    if (_kCodockEmbeddedHost) {\n` +
-        `      bodockCallSync('toast.show', <String, dynamic>{'message': msg, 'level': lvl});\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      bodockCallSync('toast.show', jsonEncode(<String, dynamic>{'message': msg, 'level': lvl}));\n` +
         `    } else if (mounted) {\n` +
         `      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));\n` +
         `    }\n` +
@@ -2022,8 +2146,8 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   if (emitter.flags.usesBodockSyncDirect) {
     helpers.push(
       `  void _bodockSync(String method, Map<String, dynamic> params) {\n` +
-        `    if (_kCodockEmbeddedHost) {\n` +
-        `      bodockCallSync(method, params);\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      bodockCallSync(method, jsonEncode(params));\n` +
         `    } else {\n` +
         `      debugPrint('[Codock Standalone] \$method \$params');\n` +
         `    }\n` +
@@ -2035,24 +2159,24 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
       `  Future<void> _bodockKvSet(dynamic key, dynamic value) async {\n` +
         `    final k = _toText(key);\n` +
         `    final v = _toText(value);\n` +
-        `    if (_kCodockEmbeddedHost) {\n` +
-        `      await bodockCall('kv.set', <String, dynamic>{'key': k, 'value': v});\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      await _bodockIpcCall('kv.set', <String, dynamic>{'key': k, 'value': v}, 'kv');\n` +
         `    } else {\n` +
         `      _localKv[k] = v;\n` +
         `    }\n` +
         `  }\n\n` +
         `  Future<String?> _bodockKvGet(dynamic key) async {\n` +
         `    final k = _toText(key);\n` +
-        `    if (_kCodockEmbeddedHost) {\n` +
-        `      final res = await bodockCall('kv.get', <String, dynamic>{'key': k});\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      final res = await _bodockIpcCall('kv.get', <String, dynamic>{'key': k}, 'kv');\n` +
         `      return res == null ? null : _toText(res);\n` +
         `    }\n` +
         `    return _localKv[k];\n` +
         `  }\n\n` +
         `  Future<void> _bodockKvRemove(dynamic key) async {\n` +
         `    final k = _toText(key);\n` +
-        `    if (_kCodockEmbeddedHost) {\n` +
-        `      await bodockCall('kv.remove', <String, dynamic>{'key': k});\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      await _bodockIpcCall('kv.remove', <String, dynamic>{'key': k}, 'kv');\n` +
         `    } else {\n` +
         `      _localKv.remove(k);\n` +
         `    }\n` +
@@ -2062,26 +2186,60 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   if (emitter.flags.usesNeis) {
     helpers.push(
       `  Future<dynamic> _bodockNeisCall(String method, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
-        `    if (_kCodockEmbeddedHost) {\n` +
-        `      return await bodockCall('neis.\$method', params);\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      return await _bodockIpcCall('neis.\$method', params, 'NEIS (\$method)');\n` +
         `    }\n` +
-        `    if (method == 'getTodayMeals') {\n` +
-        `      return <dynamic>['친환경쌀밥', '미역국', '돈까스', '배추김치'];\n` +
-        `    }\n` +
-        `    if (method == 'getTimetable') {\n` +
-        `      return <dynamic>['1교시 국어', '2교시 수학', '3교시 영어', '4교시 정보'];\n` +
-        `    }\n` +
-        `    return <String, dynamic>{};\n` +
+        `    _showUnavailable('NEIS (\$method)');\n` +
+        `    return null;\n` +
         `  }`
     );
   }
   if (emitter.flags.usesSysApi) {
     helpers.push(
       `  Future<dynamic> _bodockSysApiCall(String method, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
-        `    if (_kCodockEmbeddedHost) {\n` +
-        `      return await bodockCall('sysApi.\$method', params);\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      return await _bodockIpcCall('sysApi.\$method', params, 'sysApi (\$method)');\n` +
         `    }\n` +
+        `    _showUnavailable('sysApi (\$method)');\n` +
         `    return null;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesHostCall) {
+    helpers.push(
+      `  Future<dynamic> _bodockHostCall(String method, [dynamic params]) async {\n` +
+        `    final channel = method.startsWith('cloud.')\n` +
+        `        ? 'cloud-core.\${method.substring(6)}'\n` +
+        `        : (method.startsWith('tbp.') ? 'sys-tbp.\${method.substring(4)}' : method);\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      final map = params is Map<String, dynamic> ? params : <String, dynamic>{'arg': params};\n` +
+        `      return await _bodockIpcCall(channel, map, method);\n` +
+        `    }\n` +
+        `    _showUnavailable(method);\n` +
+        `    return null;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesUnsupportedPopup) {
+    helpers.push(
+      `  void _codockShowUnsupportedPopup([String? feature]) => _showUnavailable(feature);`
+    );
+  }
+  if (emitter.flags.usesDual) {
+    helpers.push(
+      `  Future<dynamic> _codockDual({\n` +
+        `    required dynamic Function() bdm,\n` +
+        `    dynamic Function()? standalone,\n` +
+        `    String? feature,\n` +
+        `  }) async {\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      return await bdm();\n` +
+        `    }\n` +
+        `    if (standalone == null) {\n` +
+        `      _showUnavailable(feature);\n` +
+        `      return null;\n` +
+        `    }\n` +
+        `    return await standalone();\n` +
         `  }`
     );
   }
@@ -2098,6 +2256,13 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   }
 
   const extraImports: string[] = [];
+  if (
+    emitter.flags.usesToast ||
+    emitter.flags.usesBodockSyncDirect ||
+    needsIpcHelper
+  ) {
+    extraImports.push("import 'dart:convert';");
+  }
   if (emitter.flags.usesAsyncTimer) {
     extraImports.push("import 'dart:async';");
   }

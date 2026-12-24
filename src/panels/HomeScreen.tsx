@@ -514,7 +514,11 @@ const LOCAL_MEMO_TS = `// @codock-npm: dayjs@^1.11.0
 codock.ui.onClick('btn_read_file', async (): Promise<void> => {
   const filePath = codock.ui.getValue('input_filename').trim() || 'memo.txt';
   try {
-    const content = await codock.node.readFile(filePath);
+    const content = await codock.dual({
+      feature: '로컬 파일 읽기',
+      bdm: async () => (await codock.kv.get('memo_' + filePath)) ?? '',
+      standalone: () => codock.node.readFile(filePath),
+    });
     codock.ui.setValue('input_content', content);
     codock.ui.setText('txt_file_status', filePath + ' 불러오기 완료 (' + codock.now('time') + ')');
     codock.toast('파일을 불러왔습니다.', 'info');
@@ -528,7 +532,11 @@ codock.ui.onClick('btn_write_file', async (): Promise<void> => {
   const filePath = codock.ui.getValue('input_filename').trim() || 'memo.txt';
   const content = codock.ui.getValue('input_content');
   try {
-    await codock.node.writeFile(filePath, content);
+    await codock.dual({
+      feature: '로컬 파일 저장',
+      bdm: () => codock.kv.set('memo_' + filePath, content),
+      standalone: () => codock.node.writeFile(filePath, content),
+    });
     codock.ui.setText('txt_file_status', filePath + ' 저장 완료 (' + codock.now('time') + ')');
     codock.toast('로컬 파일에 저장했습니다!', 'success');
   } catch (err) {
@@ -662,7 +670,14 @@ async function loadMealsWithAllergy(): Promise<void> {
   codock.ui.setText('txt_mm_result', 'NEIS 급식 정보를 불러오는 중...');
   codock.ui.setText('widget_mm_result', '식단 불러오는 중...');
   try {
-    const today = await codock.neis.getMeal({ offsetDays: 0, ymd: formatYmd(0) });
+    const today = await codock.dual({
+      feature: 'NEIS 급식·알레르기 조회',
+      bdm: () => codock.neis.getMeal({ offsetDays: 0, ymd: formatYmd(0) }),
+      standalone: () => {
+        codock.showUnsupportedPopup('NEIS 급식·알레르기 조회');
+        return { date: formatYmd(0), schoolName: '독립 실행 모드', dishes: [], allergies: [] };
+      },
+    });
     const dishes = today?.dishes ?? [];
     if (dishes.length === 0) {
       codock.ui.setText('txt_mm_result', '오늘 등록된 급식 정보가 없습니다.');

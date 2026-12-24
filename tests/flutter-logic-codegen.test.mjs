@@ -202,14 +202,18 @@ codock.ui.onClick('btn_save', async (): Promise<void> => {
       tsCode: apiTs,
     });
 
+    assert.ok(bdmDart.includes("import 'dart:convert';"));
     assert.ok(bdmDart.includes("import 'package:bodock_root/bridge.dart';"));
-    assert.ok(bdmDart.includes('const bool _kCodockEmbeddedHost = true;'));
-    assert.ok(bdmDart.includes("bodockCallSync('toast.show'"));
-    assert.ok(bdmDart.includes("await bodockCall('kv.set'"));
-    assert.ok(bdmDart.includes("await bodockCall('kv.get'"));
-    assert.ok(bdmDart.includes("await bodockCall('kv.remove'"));
-    assert.ok(bdmDart.includes("bodockCall('neis.$method'"));
-    assert.ok(bdmDart.includes("bodockCall('sysApi.$method'"));
+    assert.ok(!bdmDart.includes('_kCodockEmbeddedHost'));
+    assert.ok(bdmDart.includes('bool _codockIsHost()'));
+    assert.ok(bdmDart.includes("bodockCallSync('toast.show', jsonEncode("));
+    assert.ok(bdmDart.includes("bodockCall(\n      'ipc.call',\n      jsonEncode("));
+    assert.ok(bdmDart.includes("_bodockIpcCall('kv.set'"));
+    assert.ok(bdmDart.includes("_bodockIpcCall('kv.get'"));
+    assert.ok(bdmDart.includes("_bodockIpcCall('kv.remove'"));
+    assert.ok(bdmDart.includes("_bodockIpcCall('neis.$method'"));
+    assert.ok(bdmDart.includes("_bodockIpcCall('sysApi.$method'"));
+    assert.ok(!bdmDart.includes("bodockCall('neis."), 'legacy bodockCall(neis.*) must not be emitted');
     assert.ok(bdmDart.includes("onChanged: (v) => _handleChange('input_1', v)"));
     assert.ok(bdmDart.includes("onChanged: (v) => _handleChange('sw_1', v.toString())"));
     assert.ok(bdmDart.includes("_stateText['badge_1'] ?? 'READY'"));
@@ -224,11 +228,12 @@ codock.ui.onClick('btn_save', async (): Promise<void> => {
     });
 
     assert.ok(!standaloneDart.includes('package:bodock_root'), 'standalone must have ZERO package:bodock_root import');
-    assert.ok(standaloneDart.includes('const bool _kCodockEmbeddedHost = false;'));
+    assert.ok(!standaloneDart.includes('_kCodockEmbeddedHost'));
+    assert.ok(standaloneDart.includes('{"ok":true,"hostMode":"standalone"}'));
     assert.ok(standaloneDart.includes('final Map<String, String> _localKv = {};'));
     assert.ok(standaloneDart.includes('ScaffoldMessenger.maybeOf(context)?.showSnackBar('));
-    assert.ok(standaloneDart.includes('void bodockCallSync('));
-    assert.ok(standaloneDart.includes('Future<dynamic> bodockCall('));
+    assert.ok(standaloneDart.includes('String bodockCallSync('));
+    assert.ok(standaloneDart.includes('Future<String> bodockCall('));
     assert.ok(standaloneDart.includes('void main()'));
   });
 

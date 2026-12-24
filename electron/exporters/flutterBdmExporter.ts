@@ -18,6 +18,7 @@ import {
   type ConversionProjectKind,
 } from '../../sdk/conversion-rules';
 import { findDuplicateCompIds, isValidCraftUiJson } from '../../sdk/ir-core';
+import { analyzeDualRuntimeCompliance } from '../../sdk/dual-runtime-guard';
 import { buildFlutterDartSource } from './irTranspiler';
 import type { ExportCommonOptions, ExporterProjectInput, ExporterResult } from './webBdmExporter';
 import {
@@ -147,6 +148,18 @@ export async function exportFlutterBdm(
         errorCode: 'EMPTY_PROJECT',
         message: emptyCheck.reason ?? '빈 프로젝트는 내보낼 수 없습니다.',
       };
+    }
+
+    if (opts?.enforceDualRuntime !== false) {
+      const dualReport = analyzeDualRuntimeCompliance(project.tsCode);
+      if (!dualReport.compliant) {
+        return {
+          ok: false,
+          target: 'flutter-bdm',
+          errorCode: 'DUAL_RUNTIME_REQUIRED',
+          message: dualReport.summaryKo,
+        };
+      }
     }
 
     const dartSource = buildFlutterDartSource({

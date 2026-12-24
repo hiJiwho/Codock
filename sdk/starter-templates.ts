@@ -178,8 +178,18 @@ export const MEAL_NOTIFIER_WIDGET_JSON = JSON.stringify({
 export const MEAL_NOTIFIER_TS = `// 오늘의 급식 알리미 (Bo-dock Web 모듈 + 홈 위젯)
 async function loadTodayMeal(): Promise<void> {
   try {
-    // 라이브 BodockSDK v2.0.0 시그니처: { offsetDays?: number, ymd?: string }
-    const meal = await codock.neis.getMeal({ offsetDays: 0 });
+    // 라이브 BodockSDK v2.0.0 시그니처: { offsetDays?: number, ymd?: string } (BDM / Standalone 2갈래 분기)
+    const meal = await codock.dual({
+      feature: 'NEIS 급식 조회',
+      bdm: () => codock.neis.getMeal({ offsetDays: 0 }),
+      standalone: () => {
+        codock.showUnsupportedPopup('NEIS 급식 조회');
+        return {
+          schoolName: codock.ui.getValue('input_school').trim() || '독립 실행 모드',
+          dishes: ['Bo-dock BDM 환경에서만 실시간 급식이 조회됩니다.'],
+        };
+      },
+    });
     const school = meal?.schoolName || codock.ui.getValue('input_school').trim() || '우리 학교';
     const summary = meal?.dishes?.join(', ') || '등록된 급식 정보가 없습니다.';
     codock.ui.setText('txt_meal_result', '[' + school + '] ' + summary);
@@ -1262,8 +1272,19 @@ export const CLASS_TIMETABLE_TS = `// 오늘의 시간표 · 다음 교시 (Bo-d
 async function loadTodayTimetable(): Promise<void> {
   try {
     const [profile, tt, theme] = await Promise.all([
-      codock.school.getProfile(),
-      codock.timetable.getToday(),
+      codock.dual({
+        feature: '학교 프로필',
+        bdm: () => codock.school.getProfile(),
+        standalone: () => ({ schoolName: '독립 실행 모드', grade: 1, classNo: 1 }),
+      }),
+      codock.dual({
+        feature: '오늘의 시간표',
+        bdm: () => codock.timetable.getToday(),
+        standalone: () => {
+          codock.showUnsupportedPopup('오늘의 시간표');
+          return { grade: 1, classNo: 1, weekday: 1, schoolName: '독립 실행 모드', isWeekend: false, periods: [] };
+        },
+      }),
       codock.theme.get(),
     ]);
 

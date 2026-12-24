@@ -20,6 +20,7 @@ import {
 } from './irTranspiler';
 import { getAssetUsageSummary, inlineAssetDataUris, type CodockAsset } from '../../sdk/asset-utils';
 import { canExportTarget } from '../../sdk/conversion-rules';
+import { analyzeDualRuntimeCompliance } from '../../sdk/dual-runtime-guard';
 import { findDuplicateCompIds, isValidCraftUiJson } from '../../sdk/ir-core';
 import {
   assertWithinBundleSizeLimit,
@@ -68,6 +69,7 @@ export interface ExportCommonOptions {
   avoidCollision?: boolean;
   rejectEmpty?: boolean;
   maxBundleBytes?: number;
+  enforceDualRuntime?: boolean;
 }
 
 export async function exportWebBdm(
@@ -107,6 +109,18 @@ export async function exportWebBdm(
         errorCode: 'EMPTY_PROJECT',
         message: emptyCheck.reason ?? '빈 프로젝트는 내보낼 수 없습니다.',
       };
+    }
+
+    if (opts?.enforceDualRuntime !== false) {
+      const dualReport = analyzeDualRuntimeCompliance(project.tsCode);
+      if (!dualReport.compliant) {
+        return {
+          ok: false,
+          target: 'web-bdm',
+          errorCode: 'DUAL_RUNTIME_REQUIRED',
+          message: dualReport.summaryKo,
+        };
+      }
     }
 
     const rawWidgetJson = project.widgetUiJson?.trim() ?? '';

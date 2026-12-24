@@ -13,6 +13,7 @@ import {
   validateForStorePr,
 } from './bdm-manifest';
 import { canExportTarget } from './conversion-rules';
+import { analyzeDualRuntimeCompliance } from './dual-runtime-guard';
 import {
   buildWebBdmIndexHtml,
   buildWebBdmWidgetHtml,
@@ -30,6 +31,7 @@ export interface BrowserExportOptions {
   signal?: AbortSignal;
   rejectEmpty?: boolean;
   maxBundleBytes?: number;
+  enforceDualRuntime?: boolean;
 }
 
 export interface WebBdmPackageProjectInput {
@@ -183,6 +185,17 @@ export async function buildBrowserWebBdmPackage(
         webCompat.reason ??
         'Electron 데스크톱 전용 기능 또는 금지 권한이 포함되어 웹(.web.BDM)으로 변환할 수 없습니다.',
     };
+  }
+
+  if (options?.enforceDualRuntime !== false) {
+    const dualReport = analyzeDualRuntimeCompliance(project.tsCode);
+    if (!dualReport.compliant) {
+      return {
+        ok: false,
+        errorCode: 'DUAL_RUNTIME_REQUIRED',
+        message: dualReport.summaryKo,
+      };
+    }
   }
 
   const storeCheck = validateForStorePr(manifest);

@@ -66,9 +66,29 @@ interface BodockWidgetSize {
   sizeClass: 'micro' | 'small' | 'medium' | 'large';
 }
 
+interface CodockDualHandlers<T = unknown> {
+  /** Bo-dock BDM 호스트 환경에서 실행할 함수 */
+  bdm: () => T | Promise<T>;
+  /** Standalone(독립 실행) 환경에서 실행할 대체/Node.js 함수 또는 'unsupported' 미지원 팝업 */
+  standalone: (() => T | Promise<T>) | 'unsupported';
+  /** 미지원 팝업에 표시할 기능 이름 */
+  feature?: string;
+}
+
 interface CodockRuntimeAPI {
   readonly version: '2.0.0';
   readonly runtime: 'bodock-web' | 'electron' | 'browser-mock';
+  readonly env: {
+    readonly mode: 'bdm' | 'standalone';
+    readonly hostMode: 'full' | 'standalone';
+    readonly isBdm: boolean;
+    readonly isStandalone: boolean;
+    readonly track: 'web' | 'flutter';
+    readonly capabilities: Record<string, boolean>;
+    can(feature: string): boolean;
+  };
+  showUnsupportedPopup(feature?: string): void;
+  dual<T = unknown>(handlers: CodockDualHandlers<T>): Promise<T | null>;
   toast(message: string, level?: 'info' | 'success' | 'warn' | 'error'): void;
   now(format?: 'time' | 'date' | 'datetime' | 'iso'): string;
   kv: {
@@ -131,6 +151,14 @@ interface CodockRuntimeAPI {
     onResize(listener: (size: BodockWidgetSize) => void): () => void;
     openApp(params?: Record<string, unknown>): Promise<void>;
     requestRefresh(): Promise<void>;
+  };
+  cloud: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set<T = unknown>(key: string, value: T): Promise<void>;
+    remove(key: string): Promise<void>;
+  };
+  tbp: {
+    call<T = unknown>(action: string, payload?: Record<string, unknown>): Promise<T>;
   };
   sysApi: {
     /** 외부 앱에서 Bo-dock sys-* 모듈 URL을 조회합니다. (예: 'neis', 'class-messaging', 'cloud-core', 'timetable', 'store') */
