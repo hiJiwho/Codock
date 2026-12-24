@@ -54,11 +54,26 @@ jobs:
       - name: Package codock.web.BDM
         run: npm run pack:bdm
 
+      - name: Package codock-web-deploy.zip
+        run: |
+          mkdir -p release
+          rm -f release/codock-web-deploy.zip
+          (cd dist && zip -rq ../release/codock-web-deploy.zip .)
+          ls -lh release/codock-web-deploy.zip
+
       - name: Upload codock.web.BDM artifact
         uses: actions/upload-artifact@v4
         with:
           name: codock-web-bdm
           path: release/codock.web.BDM
+          if-no-files-found: error
+
+      - name: Upload codock-web-deploy.zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: codock-web-deploy
+          path: release/codock-web-deploy.zip
+          if-no-files-found: error
 
   build-desktop:
     name: Desktop (${{ matrix.os_label }})
@@ -93,6 +108,10 @@ jobs:
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+
+      - name: Run unit tests (Windows)
+        if: matrix.cf_target == 'win'
+        run: npm test
 
       - name: Bundle cloudflared binary
         shell: bash
@@ -138,6 +157,7 @@ jobs:
         with:
           name: codock-${{ matrix.os_label }}
           path: ${{ matrix.artifact_glob }}
+          if-no-files-found: error
 
   build-macos:
     name: Desktop (${{ matrix.os_label }})

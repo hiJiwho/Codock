@@ -115,10 +115,23 @@ export class CloudflareTunnelManager {
 
       let child: ChildProcess;
       try {
-        child = spawn(bin, ['tunnel', '--no-autoupdate', '--url', targetUrl], {
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsHide: true,
-        });
+        if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin)) {
+          const quoteCmd = (v: string) => {
+            if (/[\r\n\0]/.test(v)) throw new Error('Invalid control character in Windows command argument');
+            return `"${v.replace(/"/g, '""')}"`;
+          };
+          const cmdLine = `"${quoteCmd(bin)} tunnel --no-autoupdate --url ${quoteCmd(targetUrl)}"`;
+          child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true,
+            windowsVerbatimArguments: true,
+          });
+        } else {
+          child = spawn(bin, ['tunnel', '--no-autoupdate', '--url', targetUrl], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true,
+          });
+        }
       } catch (err) {
         this.error = `cloudflared 실행 실패: ${err instanceof Error ? err.message : String(err)}`;
         onLog?.(`[Tunnel] ${this.error}`);

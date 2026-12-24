@@ -35,8 +35,13 @@ describe('flutterBdmExporter tmpDir cleanup safety', () => {
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-evc-out-test-'));
     const prevEnv = process.env.CODOCK_EVC_COMPILER;
     try {
-      const fakeCompiler = path.join(tmpDir, 'fake-compiler.mjs');
-      fs.writeFileSync(fakeCompiler, '#!/usr/bin/env node\nprocess.exit(2);\n', { mode: 0o755 });
+      const isWin = process.platform === 'win32';
+      const fakeCompiler = path.join(tmpDir, isWin ? 'fake-compiler.cmd' : 'fake-compiler.mjs');
+      if (isWin) {
+        fs.writeFileSync(fakeCompiler, '@echo off\r\nexit /b 2\r\n', 'utf8');
+      } else {
+        fs.writeFileSync(fakeCompiler, '#!/usr/bin/env node\nprocess.exit(2);\n', { mode: 0o755 });
+      }
       process.env.CODOCK_EVC_COMPILER = fakeCompiler;
 
       const res = await exportFlutterBdm(

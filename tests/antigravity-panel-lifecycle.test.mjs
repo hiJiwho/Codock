@@ -3,10 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const source = fs.readFileSync(
-  path.resolve('src/panels/AntigravityPanel.tsx'),
-  'utf8'
-);
+const source = fs
+  .readFileSync(path.resolve('src/panels/AntigravityPanel.tsx'), 'utf8')
+  .replace(/\r\n/g, '\n');
 
 test('AntigravityPanel prevents concurrent launch races and kills orphaned sessions after unmount', () => {
   assert.match(source, /const\s+isMountedRef\s*=\s*useRef\(true\)/);
