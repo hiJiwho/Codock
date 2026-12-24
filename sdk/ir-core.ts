@@ -82,9 +82,14 @@ export function findDuplicateCompIds(uiJson?: string): string[] {
   return Array.from(duplicates);
 }
 
+const LEGACY_TYPE_ALIASES: Record<string, string> = {
+  Button: 'CodockButton',
+  Text: 'CodockText',
+};
+
 function getTypeName(node: CraftSerializedNode): string {
-  if (typeof node.type === 'string') return node.type;
-  return node.type?.resolvedName || 'Container';
+  const raw = typeof node.type === 'string' ? node.type : node.type?.resolvedName || 'Container';
+  return LEGACY_TYPE_ALIASES[raw] ?? raw;
 }
 
 export function parseCraftTree(uiJson: string): CraftSerializedTree {

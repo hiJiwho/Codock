@@ -220,6 +220,9 @@ describe('Codock Round 8 Deep Audit Regressions', () => {
     assert.equal(manifest.schemaVersion, 3);
 
     const dartSrc = await zip.file('lib/main.dart').async('string');
+    assert.ok(dartSrc.includes('ElevatedButton('), 'smoke fixture must render ElevatedButton widget');
+    assert.ok(dartSrc.includes("_handleAction('copyBtn')"), 'smoke fixture must wire copyBtn action');
+    assert.ok(dartSrc.includes("_stateText['statusText']"), 'smoke fixture must render statusText widget');
     assert.ok(dartSrc.includes('_onStart()'), 'smoke fixture should include onStart logic');
     assert.ok(dartSrc.includes("'clipboard.write'"), 'smoke fixture should include clipboard.write bridge');
     assert.ok(dartSrc.includes('_bodockToast('), 'smoke fixture should include toast logic');
