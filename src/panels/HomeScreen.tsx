@@ -1209,11 +1209,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   type="button"
                   className="btn btn-sm"
                   disabled={driveBusy}
+                  aria-busy={driveBusy}
                   onClick={onRefreshDrive}
                   title="Google Drive 프로젝트 새로고침"
                   aria-label="Google Drive 프로젝트 새로고침"
                 >
-                  <RefreshCw size={13} /> {driveBusy ? '동기화 중...' : 'Drive 새로고침'}
+                  <RefreshCw size={13} aria-hidden="true" /> {driveBusy ? '동기화 중...' : 'Drive 새로고침'}
                 </button>
                 <button
                   type="button"
@@ -1354,6 +1355,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <label htmlFor="codock-project-name" className="panel-heading">✏️ 프로젝트 이름</label>
             <input
               id="codock-project-name"
+              name="projectName"
               type="text"
               className="field-input"
               style={{
@@ -1570,7 +1572,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     key={file.id}
                     type="button"
                     className="home-template-card"
-                    style={{ background: '#FFFFFF', borderColor: '#BAE6FD' }}
+                    disabled={driveBusy}
+                    aria-busy={driveBusy}
+                    style={{
+                      background: '#FFFFFF',
+                      borderColor: '#BAE6FD',
+                      opacity: driveBusy ? 0.65 : 1,
+                      cursor: driveBusy ? 'wait' : 'pointer',
+                    }}
                     onClick={() => onOpenDriveProject(file)}
                     aria-label={`Drive 프로젝트 열기: ${file.name.replace(/\.codock\.json$/i, '')}`}
                   >
@@ -1604,6 +1613,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className={`home-template-card${showWebOnlyWarning ? ' home-template-card--electron-only' : ''}`}
                   onClick={() => onSelectTemplate(tpl)}
                   aria-label={`템플릿으로 시작: ${tpl.name}`}
+                  aria-describedby={showWebOnlyWarning ? `codock-home-template-${tpl.id}-web-notice` : undefined}
                   title={isElectronOnly ? `${tpl.name} (Electron 데스크톱 전용)` : undefined}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
@@ -1628,6 +1638,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </div>
                   {showWebOnlyWarning && (
                     <div
+                      id={`codock-home-template-${tpl.id}-web-notice`}
                       data-testid={`codock-home-template-${tpl.id}-web-notice`}
                       className="home-template-notice"
                     >
