@@ -134,7 +134,7 @@ describe('Built-in EVC compiler discovery & priority', () => {
 
   it('falls back to built-in tools/evc_compiler + Flutter SDK when CODOCK_EVC_COMPILER is unset', () => {
     const resDir = path.join('/app/resources', 'evc_compiler');
-    const flutterBin = '/opt/flutter/bin/flutter';
+    const flutterBin = path.join('/opt/flutter', 'bin', 'flutter');
     const deps = makeFakeFs({
       files: [
         path.join(resDir, 'pubspec.yaml'),
@@ -196,8 +196,8 @@ describe('Built-in EVC compiler discovery & priority', () => {
   });
 
   it('finds FLUTTER_ROOT before PATH and respects disableBuiltin', () => {
-    const rootFlutter = '/custom/flutter/bin/flutter';
-    const pathFlutter = '/usr/local/bin/flutter';
+    const rootFlutter = path.join('/custom/flutter', 'bin', 'flutter');
+    const pathFlutter = path.join('/usr/local/bin', 'flutter');
     const deps = makeFakeFs({
       files: [rootFlutter, pathFlutter],
     });
