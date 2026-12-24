@@ -442,7 +442,8 @@ export async function exportFlutterBdm(
           if (res.status !== 0) {
             const stderr = res.stderr ? res.stderr.toString('utf8').trim() : '';
             const stdout = res.stdout ? res.stdout.toString('utf8').trim() : '';
-            throw new Error(stderr || stdout || `Command failed with exit code ${String(res.status)}`);
+            const detail = [stderr, stdout].filter(Boolean).join('\n');
+            throw new Error(detail ? detail.slice(0, 1200) : `Command failed with exit code ${String(res.status)}`);
           }
         } else {
           const res = spawnSync(compilerBin, flutterArgs, {
