@@ -62,6 +62,8 @@ contextBridge.exposeInMainWorld('codockElectron', {
         opts
       ),
     cancel: (requestId: string) => ipcRenderer.invoke('export:cancel', requestId),
+    saveArchive: (filename: string, data: Uint8Array, outDir?: string) =>
+      ipcRenderer.invoke('export:saveArchive', filename, data, outDir),
   },
   mcp: {
     start: (workspaceDir: string, withTunnel: boolean, currentProject?: unknown) =>

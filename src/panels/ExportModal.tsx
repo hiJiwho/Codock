@@ -425,15 +425,28 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const sanitizeDownloadName = (name: string) =>
     name.replace(/[\\/:*?"<>|]+/g, '-').replace(/\.\./g, '-').trim() || 'codock-export.zip';
 
-  const downloadBlob = (blob: Blob, filename: string) => {
+  const downloadBlob = async (
+    blob: Blob,
+    filename: string
+  ): Promise<{ ok: boolean; outputPath?: string; message?: string }> => {
+    const safeName = sanitizeDownloadName(filename);
+    if (window.codockElectron?.export?.saveArchive) {
+      const arrayBuf = await blob.arrayBuffer();
+      const saved = await window.codockElectron.export.saveArchive(safeName, new Uint8Array(arrayBuf));
+      if (!saved?.ok) {
+        throw new Error(saved?.message || '파일 저장에 실패했습니다.');
+      }
+      return { ok: true, outputPath: saved.outputPath };
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = sanitizeDownloadName(filename);
+    a.download = safeName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return { ok: true };
   };
 
   const runStorePrFolder = async () => {
@@ -485,9 +498,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
         const blob = await bundle.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
         if (!isMountedRef.current || signal.aborted) return;
-        downloadBlob(blob, bundle.filename);
+        const dl = await downloadBlob(blob, bundle.filename);
+        if (!isMountedRef.current || signal.aborted) return;
         const msg = `${bundle.filename} 다운로드 완료 (${(blob.size / 1024).toFixed(1)} KB · ${bundle.bundleDir}/)`;
-        setResults([{ ok: true, target: 'web-bdm', message: msg, warnings: bundle.warnings }]);
+        setResults([{ ok: true, target: 'web-bdm', outputPath: dl.outputPath, message: msg, warnings: bundle.warnings }]);
         onNotify(msg);
       }
     } catch (e) {
@@ -544,9 +558,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
         const blob = await pkg.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
         if (!isMountedRef.current || signal.aborted) return;
-        downloadBlob(blob, `${pkg.manifest.id}.web.BDM`);
+        const dl = await downloadBlob(blob, `${pkg.manifest.id}.web.BDM`);
+        if (!isMountedRef.current || signal.aborted) return;
         const msg = `${pkg.manifest.id}.web.BDM 다운로드 완료 (${(blob.size / 1024).toFixed(1)} KB)`;
-        setResults([{ ok: true, target: 'web-bdm', message: msg, warnings: pkg.warnings }]);
+        setResults([{ ok: true, target: 'web-bdm', outputPath: dl.outputPath, message: msg, warnings: pkg.warnings }]);
         onNotify(msg);
       }
     } catch (e) {
@@ -637,8 +652,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         zip.file('lib/main.dart', generatedDart);
         const blob = await zip.generateAsync({ type: 'blob' });
         if (!isMountedRef.current || signal.aborted) return;
-        downloadBlob(blob, `${manifest.id}.flutter.BDM`);
-        setResults([{ ok: true, target: 'flutter-bdm', message: `${manifest.id}.flutter.BDM 다운로드 완료` }]);
+        const dl = await downloadBlob(blob, `${manifest.id}.flutter.BDM`);
+        if (!isMountedRef.current || signal.aborted) return;
+        setResults([{ ok: true, target: 'flutter-bdm', outputPath: dl.outputPath, message: `${manifest.id}.flutter.BDM 다운로드 완료` }]);
       }
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
@@ -734,9 +750,10 @@ jobs:
       );
       const blob = await zip.generateAsync({ type: 'blob' });
       if (!isMountedRef.current || signal.aborted) return;
-      downloadBlob(blob, `${project.meta.id}-flutter-app.zip`);
+      const dl = await downloadBlob(blob, `${project.meta.id}-flutter-app.zip`);
+      if (!isMountedRef.current || signal.aborted) return;
       const msg = `${project.meta.id}-flutter-app.zip 다운로드 완료`;
-      setResults([{ ok: true, target: 'flutter-app', message: msg }]);
+      setResults([{ ok: true, target: 'flutter-app', outputPath: dl.outputPath, message: msg }]);
       onNotify(msg);
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
@@ -781,12 +798,14 @@ jobs:
       zip.file('wrangler.toml', files['wrangler.toml']);
       const blob = await zip.generateAsync({ type: 'blob' });
       if (!isMountedRef.current || signal.aborted) return;
-      downloadBlob(blob, `${project.meta.id}-web-deploy.zip`);
+      const dl = await downloadBlob(blob, `${project.meta.id}-web-deploy.zip`);
+      if (!isMountedRef.current || signal.aborted) return;
       const msg = `${project.meta.id}-web-deploy.zip 다운로드 완료 (HTML/JS 분리)`;
       setResults([
         {
           ok: true,
           target: 'web-deploy',
+          outputPath: dl.outputPath,
           message: msg,
           warnings: warnings.length > 0 ? warnings : undefined,
         },

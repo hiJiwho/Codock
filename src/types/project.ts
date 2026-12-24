@@ -165,6 +165,11 @@ export interface CodockElectronAPI {
       opts?: { enforceDualRuntime?: boolean }
     ): Promise<ExportResult[]>;
     cancel?(requestId: string): Promise<boolean>;
+    saveArchive?(
+      filename: string,
+      data: Uint8Array,
+      outDir?: string
+    ): Promise<{ ok: boolean; outputPath?: string; bytes?: number; message?: string }>;
   };
   mcp: {
     start(workspaceDir: string, withTunnel: boolean, currentProject?: CodockProject): Promise<McpStatus>;
