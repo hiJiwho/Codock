@@ -159,6 +159,8 @@ export class AntigravityCliBridge {
       actualCmd = process.env.COMSPEC || 'cmd.exe';
       actualArgs = ['/d', '/s', '/c', cmdLine];
       windowsVerbatimArguments = true;
+    } else if (safeRawArgs.length > 64 || safeRawArgs.some((a) => a.length > 4096)) {
+      throw new Error('CLI 인자 개수 또는 길이가 허용 한도를 초과했습니다.');
     }
 
     const displayCmd =
