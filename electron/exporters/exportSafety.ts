@@ -44,7 +44,7 @@ export function resolveCollisionSafePath(
   options?: { avoidCollision?: boolean }
 ): { filePath: string; renamed: boolean } {
   const safeExt = String(ext ?? '');
-  if (/[\/]/.test(safeExt) || safeExt.includes('..')) {
+  if (/[\\/\0]/.test(safeExt) || safeExt.includes('..')) {
     const err = new Error(`안전하지 않은 출력 확장자입니다: ${safeExt}`) as NodeJS.ErrnoException;
     err.code = 'UNSAFE_PATH';
     throw err;

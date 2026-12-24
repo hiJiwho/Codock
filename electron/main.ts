@@ -25,7 +25,7 @@ import {
 import { buildWebBundleFiles, inlineAssetDataUris } from './exporters/irTranspiler';
 import { injectWebTitlebar } from '../sdk/titlebar-spec';
 import { initAutoUpdaterScaffold } from './updater';
-import { isFileUrlWithinDir, isPathWithinAllowedRoots, validateCliArgs } from './securityGuards';
+import { extractAllowedArchiveExt, isFileUrlWithinDir, isPathWithinAllowedRoots, isSafeExternalHttpUrl, validateCliArgs } from './securityGuards';
 
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
@@ -140,6 +140,7 @@ function createMainWindow(): void {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
@@ -154,11 +155,11 @@ function createMainWindow(): void {
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!isAppUrl(url)) {
       event.preventDefault();
-      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+      if (isSafeExternalHttpUrl(url)) void shell.openExternal(url);
     }
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    if (isSafeExternalHttpUrl(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
 
@@ -187,14 +188,14 @@ function createMainWindow(): void {
 }
 
 function splitSafeArchiveFilename(rawName: string): { base: string; ext: string } {
-  const cleaned = String(rawName ?? '').trim().replace(/[\\/:*?"<>|]+/g, '-');
-  const m = /^(.+?)(\.[A-Za-z0-9]{1,8}(?:\.[A-Za-z0-9]{1,8})?)$/.exec(cleaned);
-  if (m) {
+  const allowed = extractAllowedArchiveExt(rawName);
+  if (allowed) {
     return {
-      base: sanitizeExportFilename(m[1], 'codock-export'),
-      ext: m[2],
+      base: sanitizeExportFilename(allowed.baseRaw, 'codock-export'),
+      ext: allowed.ext,
     };
   }
+  const cleaned = String(rawName ?? '').trim().replace(/[\\/:*?"<>|\0]+/g, '-');
   return {
     base: sanitizeExportFilename(cleaned, 'codock-export'),
     ext: '.zip',
@@ -565,6 +566,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('export:cancel', async (event, requestId: string) => {
     requireMainSender(event, 'export:cancel');
+    if (typeof requestId !== 'string' || !requestId.trim()) return false;
     return exportCancelRegistry.cancel(requestId);
   });
 
@@ -573,7 +575,7 @@ function registerIpcHandlers(): void {
     async (event, filename: string, data: Uint8Array, outDir?: string) => {
       requireMainSender(event, 'export:saveArchive');
       try {
-        if (!(data instanceof Uint8Array) && !Buffer.isBuffer(data)) {
+        if (!ArrayBuffer.isView(data) && !Buffer.isBuffer(data)) {
           return { ok: false, message: '저장할 아카이브 데이터가 올바르지 않습니다.' };
         }
         const buf = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
@@ -581,9 +583,18 @@ function registerIpcHandlers(): void {
         if (buf.byteLength === 0 || buf.byteLength > MAX_ARCHIVE_BYTES) {
           return { ok: false, message: '아카이브 크기가 허용 범위(1B~100MB)를 벗어났습니다.' };
         }
-        const targetDir = outDir ? resolveSafeWorkspaceDir(outDir) : app.getPath('downloads');
+        if (typeof filename !== 'string' || !filename.trim()) {
+          return { ok: false, message: '저장할 아카이브 파일명이 올바르지 않습니다.' };
+        }
+        const allowedExt = extractAllowedArchiveExt(filename);
+        if (!allowedExt) {
+          return { ok: false, message: '허용되지 않은 아카이브 확장자입니다(.zip, .bdm, .web.BDM, .flutter.BDM만 가능).' };
+        }
+        const safeOutDir = typeof outDir === 'string' && outDir.trim() ? resolveSafeWorkspaceDir(outDir) : app.getPath('downloads');
+        const targetDir = safeOutDir;
         fs.mkdirSync(targetDir, { recursive: true });
-        const { base, ext } = splitSafeArchiveFilename(filename || 'codock-export.zip');
+        const base = sanitizeExportFilename(allowedExt.baseRaw, 'codock-export');
+        const ext = allowedExt.ext;
         const { filePath: outputPath } = resolveCollisionSafePath(targetDir, base, ext, { avoidCollision: true });
         writeBufferAtomic(outputPath, buf);
         return { ok: true, outputPath, bytes: buf.byteLength };
@@ -631,11 +642,16 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('cli:sendInput', async (event, sessionId: string, input: string) => {
     requireMainSender(event, 'cli:sendInput');
+    if (typeof sessionId !== 'string' || !sessionId.trim()) return;
+    if (typeof input !== 'string' || input.length > 65536) {
+      throw new Error('CLI 입력값이 허용 범위(64KB)를 벗어났습니다.');
+    }
     cliBridge.sendInput(sessionId, input);
   });
 
   ipcMain.handle('cli:kill', async (event, sessionId: string) => {
     requireMainSender(event, 'cli:kill');
+    if (typeof sessionId !== 'string' || !sessionId.trim()) return;
     cliBridge.kill(sessionId);
   });
 
