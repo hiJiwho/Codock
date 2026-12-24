@@ -173,9 +173,28 @@ export interface NativeBodockSDK {
   };
 }
 
+export interface CodockDualHandlers<T = unknown> {
+  /** Bo-dock BDM 호스트 환경에서 실행할 함수 */
+  bdm: () => T | Promise<T>;
+  /** Standalone(독립 실행) 환경에서 실행할 대체/Node.js 함수 또는 미지원 팝업('unsupported') */
+  standalone: (() => T | Promise<T>) | 'unsupported';
+  /** 미지원 팝업에 표시할 기능 이름 (선택) */
+  feature?: string;
+}
+
 export interface CodockRuntimeAPI {
   readonly version: '2.0.0';
   readonly runtime: 'bodock-web' | 'electron' | 'browser-mock';
+  readonly env: {
+    readonly mode: 'bdm' | 'standalone';
+    readonly isBdm: boolean;
+    readonly isStandalone: boolean;
+    readonly track: 'web';
+  };
+  /** Standalone 환경에서 Bo-dock 호스트 전용 기능을 호출했을 때 안내 팝업을 표시합니다. */
+  showUnsupportedPopup(feature?: string): void;
+  /** BDM용 함수와 Standalone용 함수(또는 'unsupported')를 2갈래로 분기 실행합니다. */
+  dual<T = unknown>(handlers: CodockDualHandlers<T>): Promise<T | null>;
   toast(message: string, level?: 'info' | 'success' | 'warn' | 'error'): void;
   alert(message: string): void;
   delay(ms: number): Promise<void>;
@@ -254,6 +273,14 @@ export interface CodockRuntimeAPI {
     onResize(listener: (size: BodockWidgetSize) => void): () => void;
     openApp(params?: Record<string, unknown>): Promise<void>;
     requestRefresh(): Promise<void>;
+  };
+  cloud: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set<T = unknown>(key: string, value: T): Promise<void>;
+    remove(key: string): Promise<void>;
+  };
+  tbp: {
+    call<T = unknown>(action: string, payload?: Record<string, unknown>): Promise<T>;
   };
   sysApi: {
     getModuleUrl(sysModId: string): string;
@@ -403,9 +430,78 @@ export function createCodockSDK(): CodockRuntimeAPI {
     }
   };
 
-  return {
+  const showUnsupportedPopupImpl = (feature?: string): void => {
+    const label = feature && String(feature).trim() ? `${String(feature).trim()} 기능은 ` : '이 기능은 ';
+    const msg = `${label}Bo-dock BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.`;
+    if (typeof document !== 'undefined' && document.body) {
+      const existing = document.getElementById('codock-unsupported-dialog');
+      if (existing) existing.remove();
+      const backdrop = document.createElement('div');
+      backdrop.id = 'codock-unsupported-dialog';
+      backdrop.setAttribute('role', 'alertdialog');
+      backdrop.setAttribute('aria-modal', 'true');
+      backdrop.style.cssText =
+        'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,0.55);display:flex;align-items:center;justify-content:center;padding:16px;';
+      const card = document.createElement('div');
+      card.style.cssText =
+        'max-width:380px;width:100%;background:#0F172A;color:#F8FAFC;border:1px solid #334155;border-radius:14px;padding:18px;box-shadow:0 16px 40px rgba(0,0,0,0.45);font-family:system-ui,-apple-system,sans-serif;';
+      const title = document.createElement('div');
+      title.textContent = '지원되지 않는 기능 (Standalone)';
+      title.style.cssText = 'font-size:15px;font-weight:700;margin-bottom:8px;color:#FBBF24;';
+      const body = document.createElement('div');
+      body.textContent = msg;
+      body.style.cssText = 'font-size:13px;line-height:1.5;color:#CBD5E1;margin-bottom:14px;';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '확인';
+      btn.style.cssText =
+        'width:100%;padding:9px 12px;border-radius:8px;border:none;background:#2563EB;color:#FFFFFF;font-weight:700;cursor:pointer;';
+      const close = () => backdrop.remove();
+      btn.onclick = close;
+      backdrop.onclick = (e) => {
+        if (e.target === backdrop) close();
+      };
+      card.append(title, body, btn);
+      backdrop.appendChild(card);
+      document.body.appendChild(backdrop);
+      btn.focus?.();
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(msg);
+      return;
+    }
+    console.warn('[Codock:unsupported]', msg);
+  };
+
+  const sdk: CodockRuntimeAPI = {
     version: '2.0.0',
     runtime,
+    env: {
+      mode: hasBodock ? 'bdm' : 'standalone',
+      isBdm: hasBodock,
+      isStandalone: !hasBodock,
+      track: 'web',
+    },
+    showUnsupportedPopup: showUnsupportedPopupImpl,
+    async dual<T = unknown>(handlers: CodockDualHandlers<T>): Promise<T | null> {
+      if (!handlers || typeof handlers.bdm !== 'function') {
+        throw new Error('codock.dual({ bdm, standalone })에는 BDM 실행용 bdm 함수가 필요합니다.');
+      }
+      if (handlers.standalone !== 'unsupported' && typeof handlers.standalone !== 'function') {
+        throw new Error(
+          'codock.dual({ bdm, standalone })에는 Standalone 실행용 함수 또는 "unsupported"가 필요합니다.'
+        );
+      }
+      if (hasBodock) {
+        return await handlers.bdm();
+      }
+      if (handlers.standalone === 'unsupported') {
+        showUnsupportedPopupImpl(handlers.feature);
+        return null;
+      }
+      return await handlers.standalone();
+    },
     toast(message, level = 'info') {
       if (hasBodock && window.BodockSDK?.toast) {
         if (typeof window.BodockSDK.toast === 'function') {
@@ -836,6 +932,22 @@ export function createCodockSDK(): CodockRuntimeAPI {
         console.log('[Codock:widget.requestRefresh]');
       },
     },
+    cloud: {
+      async get<T = unknown>(key: string): Promise<T | null> {
+        return await sdk.sysApi.call<T | null>('cloud-core', 'get', { key });
+      },
+      async set<T = unknown>(key: string, value: T): Promise<void> {
+        await sdk.sysApi.call('cloud-core', 'set', { key, value });
+      },
+      async remove(key: string): Promise<void> {
+        await sdk.sysApi.call('cloud-core', 'remove', { key });
+      },
+    },
+    tbp: {
+      async call<T = unknown>(action: string, payload?: Record<string, unknown>): Promise<T> {
+        return await sdk.sysApi.call<T>('tbp', action, payload);
+      },
+    },
     sysApi: {
       /**
        * 외부 독립 앱(Electron/Web)에서도 Bo-dock sys-* 모듈 API를 호출할 수 있는 표준 브리지.
@@ -869,4 +981,5 @@ export function createCodockSDK(): CodockRuntimeAPI {
       },
     },
   };
+  return sdk;
 }

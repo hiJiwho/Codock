@@ -1127,6 +1127,9 @@ interface EmitFlags {
   usesKv: boolean;
   usesNeis: boolean;
   usesSysApi: boolean;
+  usesHostCall: boolean;
+  usesDual: boolean;
+  usesUnsupportedPopup: boolean;
   usesNow: boolean;
   usesBodockSyncDirect: boolean;
 }
@@ -1150,6 +1153,9 @@ class DartEmitter {
     usesKv: false,
     usesNeis: false,
     usesSysApi: false,
+    usesHostCall: false,
+    usesDual: false,
+    usesUnsupportedPopup: false,
     usesNow: false,
     usesBodockSyncDirect: false,
   };
@@ -1363,6 +1369,13 @@ class DartEmitter {
       case 'AwaitExpr':
         return `(await ${this.emitExpr(expr.arg)})`;
       case 'MemberExpr': {
+        const mChain = getMemberChain(expr);
+        if (mChain && mChain[0] === 'codock' && mChain[1] === 'env' && mChain.length === 3) {
+          if (mChain[2] === 'isBdm') return '_kCodockEmbeddedHost';
+          if (mChain[2] === 'isStandalone') return '(!_kCodockEmbeddedHost)';
+          if (mChain[2] === 'mode') return "(_kCodockEmbeddedHost ? 'bdm' : 'standalone')";
+          if (mChain[2] === 'track') return "'flutter'";
+        }
         if (expr.computed && expr.indexExpr) {
           const obj = this.emitExpr(expr.object);
           const idx = this.emitExpr(expr.indexExpr);
@@ -1520,6 +1533,51 @@ class DartEmitter {
         const m = chain[2];
         const params = args[0] ? this.emitExpr(args[0]) : 'const <String, dynamic>{}';
         return `_bodockNeisCall('${escapeDartStr(m)}', ${params})`;
+      }
+
+      // codock.showUnsupportedPopup / codock.dual
+      if (joined === 'codock.showUnsupportedPopup') {
+        this.flags.usesUnsupportedPopup = true;
+        this.flags.usesToText = true;
+        const feature = args[0] ? `_toText(${this.emitExpr(args[0])})` : 'null';
+        return `_codockShowUnsupportedPopup(${feature})`;
+      }
+      if (joined === 'codock.dual') {
+        this.flags.usesDual = true;
+        this.flags.usesUnsupportedPopup = true;
+        this.flags.usesToText = true;
+        const objArg = args[0];
+        if (objArg && objArg.type === 'ObjectExpr') {
+          const bdmProp = objArg.properties.find((prop) => prop.key === 'bdm');
+          const standaloneProp = objArg.properties.find((prop) => prop.key === 'standalone');
+          const featureProp = objArg.properties.find((prop) => prop.key === 'feature');
+          const bdmExpr = bdmProp ? this.emitExpr(bdmProp.value) : '() async => null';
+          const isUnsupported =
+            standaloneProp &&
+            standaloneProp.value.type === 'Literal' &&
+            standaloneProp.value.value === 'unsupported';
+          const standaloneExpr = isUnsupported
+            ? 'null'
+            : standaloneProp
+              ? this.emitExpr(standaloneProp.value)
+              : 'null';
+          const featureExpr = featureProp ? `_toText(${this.emitExpr(featureProp.value)})` : 'null';
+          return `_codockDual(bdm: ${bdmExpr}, standalone: ${standaloneExpr}, feature: ${featureExpr})`;
+        }
+        return `_codockDual(bdm: () async => null, standalone: null, feature: null)`;
+      }
+
+      // codock.school.* / codock.timetable.* / codock.cloud.* / codock.tbp.*
+      if (
+        chain[0] === 'codock' &&
+        (chain[1] === 'school' || chain[1] === 'timetable' || chain[1] === 'cloud' || chain[1] === 'tbp') &&
+        chain.length === 3
+      ) {
+        this.flags.usesHostCall = true;
+        const ns = chain[1];
+        const m = chain[2];
+        const params = args[0] ? this.emitExpr(args[0]) : 'const <String, dynamic>{}';
+        return `_bodockHostCall('${escapeDartStr(ns)}.${escapeDartStr(m)}', ${params})`;
       }
 
       // codock.sysApi.*
@@ -2082,6 +2140,57 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `      return await bodockCall('sysApi.\$method', params);\n` +
         `    }\n` +
         `    return null;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesHostCall) {
+    helpers.push(
+      `  Future<dynamic> _bodockHostCall(String method, [dynamic params]) async {\n` +
+        `    if (_kCodockEmbeddedHost) {\n` +
+        `      final map = params is Map<String, dynamic> ? params : <String, dynamic>{'arg': params};\n` +
+        `      return await bodockCall(method, map);\n` +
+        `    }\n` +
+        `    return null;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesUnsupportedPopup) {
+    helpers.push(
+      `  void _codockShowUnsupportedPopup([String? feature]) {\n` +
+        `    final label = (feature != null && feature.trim().isNotEmpty) ? '\${feature.trim()} 기능은 ' : '이 기능은 ';\n` +
+        `    final msg = '\${label}Bo-dock BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.';\n` +
+        `    if (!mounted) return;\n` +
+        `    showDialog<void>(\n` +
+        `      context: context,\n` +
+        `      builder: (ctx) => AlertDialog(\n` +
+        `        title: const Text('지원되지 않는 기능 (Standalone)'),\n` +
+        `        content: Text(msg),\n` +
+        `        actions: <Widget>[\n` +
+        `          TextButton(\n` +
+        `            onPressed: () => Navigator.of(ctx).pop(),\n` +
+        `            child: const Text('확인'),\n` +
+        `          ),\n` +
+        `        ],\n` +
+        `      ),\n` +
+        `    );\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesDual) {
+    helpers.push(
+      `  Future<dynamic> _codockDual({\n` +
+        `    required dynamic Function() bdm,\n` +
+        `    dynamic Function()? standalone,\n` +
+        `    String? feature,\n` +
+        `  }) async {\n` +
+        `    if (_kCodockEmbeddedHost) {\n` +
+        `      return await bdm();\n` +
+        `    }\n` +
+        `    if (standalone == null) {\n` +
+        `      _codockShowUnsupportedPopup(feature);\n` +
+        `      return null;\n` +
+        `    }\n` +
+        `    return await standalone();\n` +
         `  }`
     );
   }
