@@ -64,6 +64,8 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const isMountedRef = useRef(true);
   const copyTimerRef = useRef<number | null>(null);
+  const latestAssetsRef = useRef<CodockAsset[]>(assets);
+  latestAssetsRef.current = assets;
 
   const [filter, setFilter] = useState<AssetFilter>('all');
   const [showPresets, setShowPresets] = useState<boolean>(assets.length === 0);
@@ -144,16 +146,15 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
-    const nextAssets = [...assets];
+    const addedAssets: CodockAsset[] = [];
     const errors: string[] = [];
-    let addedCount = 0;
 
     for (const file of files) {
       const check = validateAssetFile({
         name: file.name,
         mimeType: file.type,
         sizeBytes: file.size,
-        existingAssets: nextAssets,
+        existingAssets: [...latestAssetsRef.current, ...addedAssets],
       });
       if (!check.ok || !check.kind || !check.normalizedMime) {
         errors.push(check.error || `${file.name} 업로드 실패`);
@@ -171,8 +172,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
           sizeBytes: file.size,
           createdAt: Date.now(),
         };
-        nextAssets.push(created);
-        addedCount += 1;
+        addedAssets.push(created);
         if (check.warning) {
           onNotify?.(check.warning);
         }
@@ -182,9 +182,11 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
     }
 
     if (!isMountedRef.current) return;
-    if (addedCount > 0) {
-      onChangeAssets(nextAssets);
-      onNotify?.(`에셋 ${addedCount}개를 프로젝트에 추가했습니다 (data URI 인라인 저장).`);
+    if (addedAssets.length > 0) {
+      const merged = [...latestAssetsRef.current, ...addedAssets];
+      latestAssetsRef.current = merged;
+      onChangeAssets(merged);
+      onNotify?.(`에셋 ${addedAssets.length}개를 프로젝트에 추가했습니다 (data URI 인라인 저장).`);
     }
     if (errors.length > 0) {
       setUploadError(errors.join(' '));
@@ -259,7 +261,9 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
         onClick={() => fileInputRef.current?.click()}
         role="button"
         tabIndex={0}
+        aria-label="에셋 파일 업로드 (클릭 또는 드래그)"
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             fileInputRef.current?.click();
@@ -309,14 +313,14 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
       </div>
 
       {uploadError && (
-        <div className="asset-alert asset-alert--error" data-testid="codock-asset-error">
+        <div className="asset-alert asset-alert--error" role="alert" data-testid="codock-asset-error">
           <AlertTriangle size={13} />
           <span>{uploadError}</span>
         </div>
       )}
 
       {usage.exceedsRecommendedTotal && (
-        <div className="asset-alert asset-alert--warn" data-testid="codock-asset-size-warning">
+        <div className="asset-alert asset-alert--warn" role="status" aria-live="polite" data-testid="codock-asset-size-warning">
           <AlertTriangle size={13} />
           <span>
             총 용량이 권장 한도({formatAssetBytes(ASSET_RECOMMENDED_TOTAL_BYTES)})를 초과했습니다.
@@ -325,7 +329,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
       )}
 
       {/* Filter Pills */}
-      <div className="asset-filter-row">
+      <div className="asset-filter-row" role="group" aria-label="에셋 종류 필터">
         {(
           [
             { id: 'all', label: '전체' },
@@ -338,6 +342,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
             key={item.id}
             type="button"
             className={`asset-filter-pill ${filter === item.id ? 'active' : ''}`}
+            aria-pressed={filter === item.id}
             onClick={() => setFilter(item.id)}
           >
             {item.label}
