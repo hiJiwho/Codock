@@ -1132,6 +1132,16 @@ textarea:focus-visible,
   color: var(--text-primary);
 }
 
+.modal-card > .mono-box,
+.export-results-box {
+  flex-shrink: 0;
+}
+
+.export-results-box {
+  min-height: 84px;
+  padding: 12px;
+}
+
 .widget-span-preview {
   display: grid;
   grid-template-columns: repeat(6, 7px);

@@ -1332,7 +1332,14 @@ jobs:
         </div>
 
         {results.length > 0 && (
-          <div className="mono-box" role="status" aria-live="polite" aria-atomic="true" style={{ maxHeight: 170, overflowY: 'auto' }}>
+          <div
+            className="mono-box export-results-box"
+            data-testid="codock-export-results-box"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            style={{ flexShrink: 0, minHeight: 84, maxHeight: 220, overflowY: 'auto' }}
+          >
             {results.map((r, i) => {
               const fallbackAction = getElectronRuntimeFallbackAction(r);
               return (

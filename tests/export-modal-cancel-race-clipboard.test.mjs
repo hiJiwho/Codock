@@ -27,3 +27,12 @@ test('ExportModal guards aborted exports against duplicate cancel notifications 
   const abortedCatchGuards = src.match(/catch \(e\) \{\s*if \(!isMountedRef\.current \|\| signal\.aborted\) return;/g) || [];
   assert.equal(abortedCatchGuards.length, 6, 'all 6 export catch blocks must ignore errors after abort');
 });
+
+test('ExportModal results mono-box prevents flex-shrink collapse inside modal-card', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'src/styles/studio.css'), 'utf8');
+  assert.match(
+    src,
+    /className="mono-box export-results-box"[\s\S]*?flexShrink:\s*0,\s*minHeight:\s*84,\s*maxHeight:\s*220,\s*overflowY:\s*'auto'/
+  );
+  assert.match(css, /\.modal-card\s*>\s*\.mono-box,\s*\.export-results-box\s*\{\s*flex-shrink:\s*0;\s*\}/);
+});
