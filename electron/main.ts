@@ -75,7 +75,7 @@ function sanitizeProjectId(raw?: string): string {
 
 function getDefaultOutDir(project: StoredCodockProject): string {
   if (project.workspaceDir && project.workspaceDir !== '.') {
-    return path.join(project.workspaceDir, 'dist-export');
+    return path.join(resolveSafeWorkspaceDir(project.workspaceDir), 'dist-export');
   }
   return path.join(os.homedir(), 'CodockExports', sanitizeProjectId(project.meta.id));
 }
