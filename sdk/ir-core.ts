@@ -105,10 +105,22 @@ export function parseCraftTree(uiJson: string): CraftSerializedTree {
   };
 }
 
-function formatBgImageCss(raw: unknown): string {
-  const s = typeof raw === 'string' ? raw.trim() : '';
+function toSafeFiniteNum(raw: unknown, fallback: number): number {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function formatBgImageCss(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.replace(/[\r\n]/g, '').trim() : '';
   if (!s) return '';
-  return `background-image:url('${escapeHtml(s)}');background-size:cover;background-position:center;`;
+  const cssEscaped = s
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '\\"')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+  return `background-image:url('${escapeHtml(cssEscaped)}');background-size:cover;background-position:center;`;
 }
 
 export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visited = new Set<string>()): string {
@@ -125,19 +137,19 @@ export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visi
 
   switch (type) {
     case 'PageContainer':
-      return `<main id="${compId}" class="cd-page" style="background:${escapeHtml(String(p.background || '#0A0D14'))};${formatBgImageCss(p.backgroundImage)}padding:${Number(p.padding ?? 24)}px;gap:${Number(p.gap ?? 14)}px;">\n${childrenHtml}\n</main>`;
+      return `<main id="${compId}" class="cd-page" style="background:${escapeHtml(String(p.background || '#0A0D14'))};${formatBgImageCss(p.backgroundImage)}padding:${toSafeFiniteNum(p.padding, 24)}px;gap:${toSafeFiniteNum(p.gap, 14)}px;">\n${childrenHtml}\n</main>`;
     case 'RowBox':
-      return `<div id="${compId}" class="cd-row" style="gap:${Number(p.gap ?? 12)}px;align-items:${escapeHtml(String(p.align || 'center'))};justify-content:${escapeHtml(String(p.justify || 'flex-start'))};">\n${childrenHtml}\n</div>`;
+      return `<div id="${compId}" class="cd-row" style="gap:${toSafeFiniteNum(p.gap, 12)}px;align-items:${escapeHtml(String(p.align || 'center'))};justify-content:${escapeHtml(String(p.justify || 'flex-start'))};">\n${childrenHtml}\n</div>`;
     case 'ColumnBox':
-      return `<div id="${compId}" class="cd-col" style="gap:${Number(p.gap ?? 10)}px;">\n${childrenHtml}\n</div>`;
+      return `<div id="${compId}" class="cd-col" style="gap:${toSafeFiniteNum(p.gap, 10)}px;">\n${childrenHtml}\n</div>`;
     case 'CardBox':
-      return `<section id="${compId}" class="cd-card" style="padding:${Number(p.padding ?? 18)}px;background:${escapeHtml(String(p.background || '#111827'))};${formatBgImageCss(p.backgroundImage)}border-radius:${Number(p.radius ?? 14)}px;">\n${p.title ? `<h3 class="cd-card-title">${escapeHtml(String(p.title))}</h3>` : ''}\n${childrenHtml}\n</section>`;
+      return `<section id="${compId}" class="cd-card" style="padding:${toSafeFiniteNum(p.padding, 18)}px;background:${escapeHtml(String(p.background || '#111827'))};${formatBgImageCss(p.backgroundImage)}border-radius:${toSafeFiniteNum(p.radius, 14)}px;">\n${p.title ? `<h3 class="cd-card-title">${escapeHtml(String(p.title))}</h3>` : ''}\n${childrenHtml}\n</section>`;
     case 'DividerBox':
       return `<hr id="${compId}" class="cd-divider" style="border-color:${escapeHtml(String(p.color || '#1F2937'))};" />`;
     case 'SpacerBox':
-      return `<div id="${compId}" style="height:${Number(p.height ?? 16)}px;"></div>`;
+      return `<div id="${compId}" style="height:${toSafeFiniteNum(p.height, 16)}px;"></div>`;
     case 'CodockText':
-      return `<p id="${compId}" class="cd-text" style="font-size:${Number(p.fontSize ?? 15)}px;font-weight:${p.bold ? 700 : 400};color:${escapeHtml(String(p.color || '#F1F5F9'))};text-align:${escapeHtml(String(p.align || 'left'))};">${escapeHtml(String(p.text ?? '텍스트'))}</p>`;
+      return `<p id="${compId}" class="cd-text" style="font-size:${toSafeFiniteNum(p.fontSize, 15)}px;font-weight:${p.bold ? 700 : 400};color:${escapeHtml(String(p.color || '#F1F5F9'))};text-align:${escapeHtml(String(p.align || 'left'))};">${escapeHtml(String(p.text ?? '텍스트'))}</p>`;
     case 'CodockButton': {
       const variant = String(p.variant || 'primary');
       const fullWidth = p.fullWidth ? 'width:100%;' : '';
@@ -147,7 +159,7 @@ export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visi
     case 'CodockInput':
       return `<input id="${compId}" class="cd-input" type="${escapeHtml(String(p.inputType || 'text'))}" placeholder="${escapeHtml(String(p.placeholder ?? '입력하세요...'))}" value="${escapeHtml(String(p.defaultValue ?? ''))}" />`;
     case 'CodockTextarea':
-      return `<textarea id="${compId}" class="cd-input cd-textarea" rows="${Number(p.rows ?? 3)}" placeholder="${escapeHtml(String(p.placeholder ?? '여러 줄 입력...'))}">${escapeHtml(String(p.defaultValue ?? ''))}</textarea>`;
+      return `<textarea id="${compId}" class="cd-input cd-textarea" rows="${Math.max(1, Math.round(toSafeFiniteNum(p.rows, 3)))}" placeholder="${escapeHtml(String(p.placeholder ?? '여러 줄 입력...'))}">${escapeHtml(String(p.defaultValue ?? ''))}</textarea>`;
     case 'CodockSwitch':
       return `<label class="cd-switch-row"><input id="${compId}" type="checkbox" class="cd-switch-input" ${p.checked ? 'checked' : ''} /><span>${escapeHtml(String(p.label ?? '옵션 켜기'))}</span></label>`;
     case 'CodockSelect': {
@@ -164,21 +176,22 @@ export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visi
       return `<div id="${compId}" class="cd-alert cd-alert-${escapeHtml(tone)}">${escapeHtml(String(p.text ?? '안내 메시지입니다.'))}</div>`;
     }
     case 'CodockImage':
-      return `<img id="${compId}" class="cd-img" src="${escapeHtml(String(p.src || 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22600%22%20height%3D%22240%22%20viewBox%3D%220%200%20600%20240%22%3E%3Crect%20width%3D%22600%22%20height%3D%22240%22%20fill%3D%22%23111827%22/%3E%3Ctext%20x%3D%2250%25%22%20y%3D%2250%25%22%20dominant-baseline%3D%22middle%22%20text-anchor%3D%22middle%22%20fill%3D%22%2322D3EE%22%20font-family%3D%22sans-serif%22%20font-size%3D%2224%22%3ECodock%20Image%3C/text%3E%3C/svg%3E'))}" alt="${escapeHtml(String(p.alt || 'image'))}" style="height:${Number(p.height ?? 180)}px;border-radius:${Number(p.radius ?? 10)}px;" />`;
+      return `<img id="${compId}" class="cd-img" src="${escapeHtml(String(p.src || 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22600%22%20height%3D%22240%22%20viewBox%3D%220%200%20600%20240%22%3E%3Crect%20width%3D%22600%22%20height%3D%22240%22%20fill%3D%22%23111827%22/%3E%3Ctext%20x%3D%2250%25%22%20y%3D%2250%25%22%20dominant-baseline%3D%22middle%22%20text-anchor%3D%22middle%22%20fill%3D%22%2322D3EE%22%20font-family%3D%22sans-serif%22%20font-size%3D%2224%22%3ECodock%20Image%3C/text%3E%3C/svg%3E'))}" alt="${escapeHtml(String(p.alt || 'image'))}" style="height:${toSafeFiniteNum(p.height, 180)}px;border-radius:${toSafeFiniteNum(p.radius, 10)}px;" />`;
     case 'CodockStat':
       return `<div id="${compId}" class="cd-stat"><span class="cd-stat-label">${escapeHtml(String(p.label ?? '오늘의 지표'))}</span><strong class="cd-stat-val" style="color:${escapeHtml(String(p.color || '#22D3EE'))};">${escapeHtml(String(p.value ?? '0'))}</strong></div>`;
     case 'CodockProgress': {
-      const pct = Math.max(0, Math.min(100, Number(p.value ?? 60)));
-      return `<div class="cd-progress-wrap"><div class="cd-progress-head"><span>${escapeHtml(String(p.label ?? '진행률'))}</span><span id="${compId}_label">${pct}%</span></div><div class="cd-progress-track"><div id="${compId}" class="cd-progress-fill" style="width:${pct}%;background:${escapeHtml(String(p.color || '#3B82F6'))};"></div></div></div>`;
+      const pct = Math.max(0, Math.min(100, toSafeFiniteNum(p.value, 60)));
+      const labelText = String(p.label ?? '진행률');
+      return `<div class="cd-progress-wrap"><div class="cd-progress-head"><span>${escapeHtml(labelText)}</span><span id="${compId}_label">${pct}%</span></div><div class="cd-progress-track" role="progressbar" aria-label="${escapeHtml(labelText)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div id="${compId}" class="cd-progress-fill" style="width:${pct}%;background:${escapeHtml(String(p.color || '#3B82F6'))};"></div></div></div>`;
     }
     case 'FreeCanvas':
-      return `<div id="${compId}" class="cd-free-board" style="position:relative;width:100%;height:${Number(p.height ?? 360)}px;background:${escapeHtml(String(p.background || '#0B1220'))};border-radius:${Number(p.radius ?? 14)}px;overflow:hidden;">\n${childrenHtml}\n</div>`;
+      return `<div id="${compId}" class="cd-free-board" style="position:relative;width:100%;height:${toSafeFiniteNum(p.height, 360)}px;background:${escapeHtml(String(p.background || '#0B1220'))};border-radius:${toSafeFiniteNum(p.radius, 14)}px;overflow:hidden;">\n${childrenHtml}\n</div>`;
     case 'FreeItem': {
       const tag = p.kind === 'button' ? 'button' : 'div';
       const bg = p.kind === 'button' ? '#3B82F6' : p.kind === 'text' ? 'transparent' : String(p.background || '#1E293B');
       const justify = p.kind === 'text' ? 'flex-start' : 'center';
       const cursor = p.kind === 'button' ? 'cursor:pointer;' : '';
-      return `<${tag} id="${compId}" style="position:absolute;left:${Number(p.x ?? 0)}px;top:${Number(p.y ?? 0)}px;width:${Number(p.width ?? 180)}px;height:${Number(p.height ?? 56)}px;background:${escapeHtml(bg)};color:${escapeHtml(String(p.color || '#F8FAFC'))};font-size:${Number(p.fontSize ?? 14)}px;font-weight:${p.kind === 'button' ? 700 : 500};border-radius:${Number(p.radius ?? 10)}px;border:none;display:flex;align-items:center;justify-content:${justify};padding:6px 12px;${cursor}">${escapeHtml(String(p.text ?? ''))}</${tag}>`;
+      return `<${tag} id="${compId}" style="position:absolute;left:${toSafeFiniteNum(p.x, 0)}px;top:${toSafeFiniteNum(p.y, 0)}px;width:${toSafeFiniteNum(p.width, 180)}px;height:${toSafeFiniteNum(p.height, 56)}px;background:${escapeHtml(bg)};color:${escapeHtml(String(p.color || '#F8FAFC'))};font-size:${toSafeFiniteNum(p.fontSize, 14)}px;font-weight:${p.kind === 'button' ? 700 : 500};border-radius:${toSafeFiniteNum(p.radius, 10)}px;border:none;display:flex;align-items:center;justify-content:${justify};padding:6px 12px;${cursor}">${escapeHtml(String(p.text ?? ''))}</${tag}>`;
     }
     default:
       return `<div id="${compId}">${childrenHtml}</div>`;
