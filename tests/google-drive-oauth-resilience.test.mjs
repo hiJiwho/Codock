@@ -146,6 +146,7 @@ test('isAllowedOAuthOrigin requires HTTPS for external 753210.xyz origins and re
   assert.equal(mod.isAllowedOAuthOrigin('http://login.bodock.753210.xyz'), false);
   assert.equal(mod.isAllowedOAuthOrigin('https://evil-753210.xyz'), false);
   assert.equal(mod.isAllowedOAuthOrigin('https://753210.xyz.evil.com'), false);
+  assert.equal(mod.isAllowedOAuthOrigin('https://other.753210.xyz'), false);
 });
 
 test('startGoogleOAuthLogin ignores postMessage from foreign event.source and parses expires_in from popup', async () => {
@@ -180,6 +181,14 @@ test('startGoogleOAuthLogin ignores postMessage from foreign event.source and pa
 
   const promise = mod.startGoogleOAuthLogin();
   assert.ok(messageHandler);
+
+  // Message with missing/null source must be ignored
+  await messageHandler({
+    origin: 'https://login.bodock.753210.xyz',
+    source: null,
+    data: { type: 'bodock-oauth-result', accessToken: 'null_source_token', email: 'evil@example.com' },
+  });
+  assert.equal(store.has('codock_google_auth'), false);
 
   // Spoofed message from a different window must be ignored
   await messageHandler({
