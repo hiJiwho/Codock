@@ -601,6 +601,17 @@ const PaletteAndLayers: React.FC<{
 
   const LEFT_PANEL_TABS = ['layers', 'palette', 'assets'] as const;
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const layerRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const rovingLayerId =
+    selectedId && layerTree.some((item) => item.id === selectedId)
+      ? selectedId
+      : (layerTree[0]?.id ?? null);
+  const focusLayerAt = (targetIdx: number) => {
+    const target = layerTree[targetIdx];
+    if (!target) return;
+    actions.selectNode(target.id);
+    layerRowRefs.current[target.id]?.focus();
+  };
 
   const handleTabListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -755,14 +766,19 @@ const PaletteAndLayers: React.FC<{
           />
         ) : tab === 'layers' ? (
           <div className="fb-layer-tree" role="tree" aria-label="레이어 트리">
-            {layerTree.map((layer) => {
+            {layerTree.map((layer, layerIdx) => {
               const isSelected = selectedId === layer.id;
               const isCollapsed = Boolean(collapsedIds[layer.id]);
+              const isRovingFocusTarget = layer.id === rovingLayerId;
               return (
                 <div
                   key={layer.id}
+                  ref={(el) => {
+                    if (el) layerRowRefs.current[layer.id] = el;
+                    else delete layerRowRefs.current[layer.id];
+                  }}
                   role="treeitem"
-                  tabIndex={0}
+                  tabIndex={isRovingFocusTarget ? 0 : -1}
                   aria-selected={isSelected}
                   aria-expanded={layer.hasChildren ? !isCollapsed : undefined}
                   className={`fb-layer-row ${isSelected ? 'selected' : ''}`}
@@ -779,6 +795,18 @@ const PaletteAndLayers: React.FC<{
                     } else if (e.key === 'ArrowLeft' && layer.hasChildren && !isCollapsed) {
                       e.preventDefault();
                       setCollapsedIds((prev) => ({ ...prev, [layer.id]: true }));
+                    } else if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      if (layerIdx + 1 < layerTree.length) focusLayerAt(layerIdx + 1);
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      if (layerIdx > 0) focusLayerAt(layerIdx - 1);
+                    } else if (e.key === 'Home') {
+                      e.preventDefault();
+                      focusLayerAt(0);
+                    } else if (e.key === 'End') {
+                      e.preventDefault();
+                      focusLayerAt(layerTree.length - 1);
                     }
                   }}
                 >
