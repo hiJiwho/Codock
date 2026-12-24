@@ -1430,7 +1430,10 @@ export function buildWebBdmWidgetHtml(opts: {
 }): string {
   const widgetModeScript = `<script>window.__BODOCK_WIDGET_MODE__=true;window.__BODOCK_MODULE_ID__=${JSON.stringify(
     opts.moduleId
-  ).replace(/</g, '\\u003c')};</script>`;
+  )
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')};</script>`;
   const withMode = /<head[^>]*>/i.test(opts.widgetBundleHtml)
     ? opts.widgetBundleHtml.replace(/<head[^>]*>/i, (m) => `${m}${widgetModeScript}`)
     : `${widgetModeScript}${opts.widgetBundleHtml}`;
