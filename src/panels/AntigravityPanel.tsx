@@ -102,7 +102,11 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     try {
       const prevSessionId = sessionIdRef.current;
       if (prevSessionId) {
-        await cli.kill(prevSessionId);
+        try {
+          await cli.kill(prevSessionId);
+        } catch {
+          // ignore stale session kill error before launching a new session
+        }
       }
       if (!isMountedRef.current) return false;
       const res = await cli.start(command, args, workspaceDir);
@@ -164,6 +168,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       await window.codockElectron.cli.sendInput(activeSessionId, text);
     } catch (err) {
       if (isMountedRef.current) {
+        setStdinInput((cur) => cur || text);
         onNotify(`CLI 입력 전송 오류: ${err instanceof Error ? err.message : String(err)}`);
       }
     }

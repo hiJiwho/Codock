@@ -119,7 +119,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const activeEndpoint = status.tunnelUrl || status.localUrl || '';
   const clientConfigSnippet = useMemo(
     () =>
-      activeEndpoint
+      activeEndpoint && status.token
         ? JSON.stringify(
             {
               mcpServers: {

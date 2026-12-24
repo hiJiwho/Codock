@@ -258,6 +258,7 @@ type Stmt =
   | { type: 'WhileStmt'; test: Expr; body: Stmt[] }
   | { type: 'DoWhileStmt'; body: Stmt[]; test: Expr }
   | { type: 'TryStmt'; tryBody: Stmt[]; catchParam: string | null; catchBody: Stmt[]; finallyBody: Stmt[] | null }
+  | { type: 'SwitchStmt'; discriminant: Expr; cases: Array<{ test: Expr | null; body: Stmt[] }> }
   | { type: 'ReturnStmt'; argument: Expr | null }
   | { type: 'BreakStmt' }
   | { type: 'ContinueStmt' }
@@ -461,6 +462,7 @@ class Parser {
       if (t.value === 'while') return this.parseWhileStmt();
       if (t.value === 'do') return this.parseDoWhileStmt();
       if (t.value === 'try') return this.parseTryStmt();
+      if (t.value === 'switch') return this.parseSwitchStmt();
       if (t.value === 'return') {
         this.next();
         let argument: Expr | null = null;
@@ -602,6 +604,41 @@ class Parser {
       finallyBody = this.parseBlock();
     }
     return { type: 'TryStmt', tryBody, catchParam, catchBody, finallyBody };
+  }
+
+  private parseSwitchStmt(): Stmt {
+    this.expect('ident', 'switch');
+    this.expect('punc', '(');
+    const discriminant = this.parseExpression();
+    this.expect('punc', ')');
+    this.expect('punc', '{');
+    const cases: Array<{ test: Expr | null; body: Stmt[] }> = [];
+    while (!this.is('punc', '}') && !this.is('eof')) {
+      let test: Expr | null = null;
+      if (this.match('ident', 'case')) {
+        test = this.parseExpression();
+        this.expect('punc', ':');
+      } else if (this.match('ident', 'default')) {
+        this.expect('punc', ':');
+      } else {
+        this.next();
+        continue;
+      }
+      const body: Stmt[] = [];
+      while (
+        !this.is('punc', '}') &&
+        !this.is('eof') &&
+        !this.is('ident', 'case') &&
+        !this.is('ident', 'default')
+      ) {
+        if (this.match('punc', ';')) continue;
+        const st = this.parseStatement();
+        if (st) body.push(st);
+      }
+      cases.push({ test, body });
+    }
+    this.expect('punc', '}');
+    return { type: 'SwitchStmt', discriminant, cases };
   }
 
   /* --- Expressions --- */
@@ -1078,6 +1115,14 @@ function containsAwaitInStmts(stmts: Stmt[] | null | undefined): boolean {
           return true;
         }
         break;
+      case 'SwitchStmt':
+        if (
+          containsAwaitInExpr(s.discriminant) ||
+          s.cases.some((c) => (c.test ? containsAwaitInExpr(c.test) : false) || containsAwaitInStmts(c.body))
+        ) {
+          return true;
+        }
+        break;
       case 'BlockStmt':
         if (containsAwaitInStmts(s.body)) return true;
         break;
@@ -1256,6 +1301,19 @@ class DartEmitter {
           out += ` finally {\n${finBody}\n${pad}}`;
         }
         return out;
+      }
+      case 'SwitchStmt': {
+        const disc = this.emitExpr(stmt.discriminant);
+        const lines: string[] = [`${pad}switch (${disc}) {`];
+        for (const c of stmt.cases) {
+          const label = c.test ? `case ${this.emitExpr(c.test)}:` : 'default:';
+          lines.push(`${pad}  ${label}`);
+          if (c.body.length > 0) {
+            lines.push(this.emitStmts(c.body, indent + 4));
+          }
+        }
+        lines.push(`${pad}}`);
+        return lines.join('\n');
       }
       case 'ReturnStmt':
         return stmt.argument
@@ -1592,6 +1650,22 @@ class DartEmitter {
       if (chain[0] === 'codock' && chain[1] === 'sysApi' && chain.length === 3) {
         this.flags.usesSysApi = true;
         const m = chain[2];
+        if (m === 'call' && args.length >= 2) {
+          this.flags.usesToText = true;
+          const payload = args[2] ? this.emitExpr(args[2]) : 'const <String, dynamic>{}';
+          if (
+            args[0].type === 'Literal' &&
+            typeof args[0].value === 'string' &&
+            args[1].type === 'Literal' &&
+            typeof args[1].value === 'string'
+          ) {
+            const channel = `${args[0].value}.${args[1].value}`;
+            return `_bodockSysApiDirectCall('${escapeDartStr(channel)}', ${payload})`;
+          }
+          const sysModId = this.emitExpr(args[0]);
+          const action = this.emitExpr(args[1]);
+          return `_bodockSysApiDirectCall(_toText(${sysModId}) + '.' + _toText(${action}), ${payload})`;
+        }
         const params = args[0] ? this.emitExpr(args[0]) : 'const <String, dynamic>{}';
         return `_bodockSysApiCall('${escapeDartStr(m)}', ${params})`;
       }
@@ -2252,7 +2326,14 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   }
   if (emitter.flags.usesSysApi) {
     helpers.push(
-      `  Future<dynamic> _bodockSysApiCall(String method, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
+      `  Future<dynamic> _bodockSysApiDirectCall(String channel, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      return await _bodockIpcCall(channel, params, 'sysApi (\$channel)');\n` +
+        `    }\n` +
+        `    _showUnavailable('sysApi (\$channel)');\n` +
+        `    return null;\n` +
+        `  }\n` +
+        `  Future<dynamic> _bodockSysApiCall(String method, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
         `    if (_codockIsHost()) {\n` +
         `      return await _bodockIpcCall('sysApi.\$method', params, 'sysApi (\$method)');\n` +
         `    }\n` +
@@ -2300,13 +2381,17 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
     );
   }
   if (emitter.flags.usesNow) {
+    // Matches JS codock.now() ko-KR formatting without requiring package:intl (dart_eval compatible)
     helpers.push(
       `  String _codockNow(dynamic fmt) {\n` +
         `    final now = DateTime.now();\n` +
         `    final f = fmt?.toString() ?? 'datetime';\n` +
-        `    if (f == 'date') return '\${now.year}-\${now.month.toString().padLeft(2, '0')}-\${now.day.toString().padLeft(2, '0')}';\n` +
-        `    if (f == 'time') return '\${now.hour.toString().padLeft(2, '0')}:\${now.minute.toString().padLeft(2, '0')}:\${now.second.toString().padLeft(2, '0')}';\n` +
-        `    return now.toIso8601String();\n` +
+        `    if (f == 'iso') return now.toIso8601String();\n` +
+        `    if (f == 'date') return '\${now.year}. \${now.month}. \${now.day}.';\n` +
+        `    final period = now.hour < 12 ? '오전' : '오후';\n` +
+        `    final h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;\n` +
+        `    if (f == 'time') return '\$period \${h12.toString().padLeft(2, '0')}:\${now.minute.toString().padLeft(2, '0')}:\${now.second.toString().padLeft(2, '0')}';\n` +
+        `    return '\${now.year}. \${now.month}. \${now.day}. \$period \$h12:\${now.minute.toString().padLeft(2, '0')}:\${now.second.toString().padLeft(2, '0')}';\n` +
         `  }`
     );
   }
