@@ -5,6 +5,10 @@ const SNAP = 8;
 const CENTER_SNAP_THRESHOLD = 6;
 const DRAG_HISTORY_THROTTLE_MS = 500;
 const snapVal = (v: number) => Math.round(v / SNAP) * SNAP;
+const safeFiniteNumber = (v: unknown, fallback: number) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
 
 interface SnapGuides {
   x: number | null;
@@ -79,6 +83,7 @@ export const FreeCanvas: React.FC<{
         }}
       >
         <div
+          aria-hidden="true"
           style={{
             position: 'absolute',
             top: 8,
@@ -100,6 +105,7 @@ export const FreeCanvas: React.FC<{
         {/* Visual center alignment snap guides */}
         {guides.x !== null && (
           <div
+            aria-hidden="true"
             style={{
               position: 'absolute',
               left: `${guides.x}px`,
@@ -115,6 +121,7 @@ export const FreeCanvas: React.FC<{
         )}
         {guides.y !== null && (
           <div
+            aria-hidden="true"
             style={{
               position: 'absolute',
               top: `${guides.y}px`,
@@ -222,7 +229,8 @@ export const FreeItem: React.FC<{
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          target.getAttribute?.('role') === 'separator')
       ) {
         return;
       }
@@ -239,8 +247,8 @@ export const FreeItem: React.FC<{
       e.preventDefault();
       const step = e.shiftKey ? 1 : SNAP;
       setProp((props: Record<string, unknown>) => {
-        const curX = Number(props.x ?? 0);
-        const curY = Number(props.y ?? 0);
+        const curX = safeFiniteNumber(props.x, 0);
+        const curY = safeFiniteNumber(props.y, 0);
         if (e.key === 'ArrowLeft') props.x = Math.max(0, curX - step);
         if (e.key === 'ArrowRight') props.x = Math.max(0, curX + step);
         if (e.key === 'ArrowUp') props.y = Math.max(0, curY - step);
@@ -272,7 +280,7 @@ export const FreeItem: React.FC<{
     e.stopPropagation();
     activeDragCleanupRef.current?.();
     setDragging(true);
-    startRef.current = { mx: e.clientX, my: e.clientY, x, y, w: width, h: height };
+    startRef.current = { mx: e.clientX, my: e.clientY, x: safeFiniteNumber(x, 0), y: safeFiniteNumber(y, 0), w: safeFiniteNumber(width, 180), h: safeFiniteNumber(height, 56) };
 
     const onMove = (ev: MouseEvent) => {
       const dx = ev.clientX - startRef.current.mx;
@@ -331,7 +339,7 @@ export const FreeItem: React.FC<{
     e.stopPropagation();
     e.preventDefault();
     activeDragCleanupRef.current?.();
-    startRef.current = { mx: e.clientX, my: e.clientY, x, y, w: width, h: height };
+    startRef.current = { mx: e.clientX, my: e.clientY, x: safeFiniteNumber(x, 0), y: safeFiniteNumber(y, 0), w: safeFiniteNumber(width, 180), h: safeFiniteNumber(height, 56) };
 
     const onMove = (ev: MouseEvent) => {
       const dx = ev.clientX - startRef.current.mx;
@@ -357,6 +365,27 @@ export const FreeItem: React.FC<{
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', cleanup);
     window.addEventListener('blur', cleanup);
+  };
+
+  const handleResizeKeyDown = (e: React.KeyboardEvent, dir: 'se' | 'e' | 's') => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    const isHorizontal = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+    const isVertical = e.key === 'ArrowUp' || e.key === 'ArrowDown';
+    if (!isHorizontal && !isVertical) return;
+    if (dir === 'e' && !isHorizontal) return;
+    if (dir === 's' && !isVertical) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.nativeEvent.stopPropagation?.();
+    const step = e.shiftKey ? 1 : SNAP;
+    setProp((props: Record<string, unknown>) => {
+      const curW = safeFiniteNumber(props.width, 180);
+      const curH = safeFiniteNumber(props.height, 56);
+      if (dir !== 's' && e.key === 'ArrowLeft') props.width = Math.max(48, curW - step);
+      if (dir !== 's' && e.key === 'ArrowRight') props.width = Math.max(48, curW + step);
+      if (dir !== 'e' && e.key === 'ArrowUp') props.height = Math.max(32, curH - step);
+      if (dir !== 'e' && e.key === 'ArrowDown') props.height = Math.max(32, curH + step);
+    });
   };
 
   const resolvedBg =
@@ -464,6 +493,7 @@ export const FreeItem: React.FC<{
       {selected && !editingText && (
         <>
           <div
+            aria-hidden="true"
             style={{
               position: 'absolute',
               top: -22,
@@ -483,13 +513,15 @@ export const FreeItem: React.FC<{
             {compId} · {width}×{height} ({x},{y})
           </div>
           {/* Passive corner indicators (TL, TR, BL) */}
-          <div style={{ ...cornerHandleStyle, top: -4, left: -4, pointerEvents: 'none' }} />
-          <div style={{ ...cornerHandleStyle, top: -4, right: -4, pointerEvents: 'none' }} />
-          <div style={{ ...cornerHandleStyle, bottom: -4, left: -4, pointerEvents: 'none' }} />
+          <div aria-hidden="true" style={{ ...cornerHandleStyle, top: -4, left: -4, pointerEvents: 'none' }} />
+          <div aria-hidden="true" style={{ ...cornerHandleStyle, top: -4, right: -4, pointerEvents: 'none' }} />
+          <div aria-hidden="true" style={{ ...cornerHandleStyle, bottom: -4, left: -4, pointerEvents: 'none' }} />
           {/* Right edge resize handle */}
           <div
+            tabIndex={0}
             onMouseDown={(e) => startResize(e, 'e')}
-            role="separator" aria-orientation="vertical" aria-label="너비 조절 핸들" title="드래그하여 너비 조절"
+            onKeyDown={(e) => handleResizeKeyDown(e, 'e')}
+            role="separator" aria-orientation="vertical" aria-valuemin={48} aria-valuenow={safeFiniteNumber(width, 180)} aria-label="너비 조절 핸들" title="드래그 또는 방향키로 너비 조절"
             style={{
               position: 'absolute',
               right: -4,
@@ -505,8 +537,10 @@ export const FreeItem: React.FC<{
           />
           {/* Bottom edge resize handle */}
           <div
+            tabIndex={0}
             onMouseDown={(e) => startResize(e, 's')}
-            role="separator" aria-orientation="horizontal" aria-label="높이 조절 핸들" title="드래그하여 높이 조절"
+            onKeyDown={(e) => handleResizeKeyDown(e, 's')}
+            role="separator" aria-orientation="horizontal" aria-valuemin={32} aria-valuenow={safeFiniteNumber(height, 56)} aria-label="높이 조절 핸들" title="드래그 또는 방향키로 높이 조절"
             style={{
               position: 'absolute',
               bottom: -4,
@@ -522,8 +556,10 @@ export const FreeItem: React.FC<{
           />
           {/* Bottom-right corner resize handle */}
           <div
+            tabIndex={0}
             onMouseDown={(e) => startResize(e, 'se')}
-            role="separator" aria-label="크기 조절 핸들" title="드래그하여 크기 조절"
+            onKeyDown={(e) => handleResizeKeyDown(e, 'se')}
+            role="separator" aria-valuemin={48} aria-valuenow={safeFiniteNumber(width, 180)} aria-label="크기 조절 핸들" title="드래그 또는 방향키로 크기 조절"
             style={{
               ...cornerHandleStyle,
               right: -4,
