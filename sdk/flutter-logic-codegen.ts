@@ -1415,6 +1415,10 @@ class DartEmitter {
       }
       if (joined === 'parseInt') {
         this.flags.usesToText = true;
+        if (args[1]) {
+          this.flags.usesToNum = true;
+          return `(int.tryParse(_toText(${this.emitExpr(args[0])}).trim(), radix: _toNum(${this.emitExpr(args[1])}).toInt()) ?? 0)`;
+        }
         return `(int.tryParse(_toText(${args[0] ? this.emitExpr(args[0]) : "'0'"}).trim()) ?? 0)`;
       }
       if (joined === 'parseFloat') {
@@ -1423,7 +1427,10 @@ class DartEmitter {
       }
       if (joined === 'console.log' || joined === 'console.warn' || joined === 'console.error') {
         this.flags.usesToText = true;
-        return `debugPrint(_toText(${args[0] ? this.emitExpr(args[0]) : "''"}))`;
+        if (args.length === 0) return `debugPrint('')`;
+        if (args.length === 1) return `debugPrint(_toText(${this.emitExpr(args[0])}))`;
+        const parts = args.map((a) => `_toText(${this.emitExpr(a)})`).join(" + ' ' + ");
+        return `debugPrint(${parts})`;
       }
 
       // Math.*
@@ -1602,6 +1609,23 @@ class DartEmitter {
         const topic = args[0] ? this.emitExpr(args[0]) : "''";
         const payload = args[1] ? this.emitExpr(args[1]) : "''";
         return `_bodockSync('event.emit', <String, dynamic>{'event': _toText(${topic}), 'payload': _toText(${payload})})`;
+      }
+      if (joined === 'codock.os.clipboardSet' || joined === 'codock.clipboard.write') {
+        this.flags.usesBodockSyncDirect = true;
+        this.flags.usesToText = true;
+        const text = args[0] ? this.emitExpr(args[0]) : "''";
+        return `_bodockSync('clipboard.write', <String, dynamic>{'text': _toText(${text})})`;
+      }
+      if (joined === 'setInterval') {
+        const cb = extractCallbackBody(args[0]);
+        if (cb) {
+          this.flags.usesAsyncTimer = true;
+          this.flags.usesToNum = true;
+          const msCode = args[1] ? this.emitExpr(args[1]) : '1000';
+          const body = this.emitStmts(cb.body, 6);
+          const asyncKw = cb.isAsync ? ' async' : '';
+          return `_startInterval(${msCode}, (_)${asyncKw} {\n${body}\n    })`;
+        }
       }
     }
 
@@ -1978,6 +2002,22 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   // 9) Assemble helper methods (only emit what is referenced so `flutter analyze` stays clean)
   const helpers: string[] = [];
   helpers.push('  bool _isVisible(String id) => _visibleMap[id] ?? true;');
+
+  if (emitter.flags.usesAsyncTimer) {
+    helpers.push(
+      `  Timer _startInterval(dynamic ms, void Function(Timer) cb) {\n` +
+        `    final t = Timer.periodic(Duration(milliseconds: _toNum(ms).toInt()), (timer) {\n` +
+        `      if (!mounted) {\n` +
+        `        timer.cancel();\n` +
+        `        return;\n` +
+        `      }\n` +
+        `      cb(timer);\n` +
+        `    });\n` +
+        `    _timers.add(t);\n` +
+        `    return t;\n` +
+        `  }`
+    );
+  }
 
   if (emitter.flags.usesToText) {
     helpers.push("  String _toText(dynamic v) => v == null ? '' : v.toString();");

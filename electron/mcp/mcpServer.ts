@@ -365,6 +365,25 @@ export function isAuthorizedBearer(authHeader: string, token: string): boolean {
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
+const LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+
+export function resolveAllowedCorsOrigin(
+  origin: string | undefined,
+  envAllowlist: string | undefined = process.env.CODOCK_MCP_ALLOWED_ORIGINS,
+): string | null {
+  const trimmed = typeof origin === 'string' ? origin.trim() : '';
+  if (!trimmed) return null;
+  if (LOOPBACK_ORIGIN_RE.test(trimmed)) return trimmed;
+  if (envAllowlist) {
+    const allowed = envAllowlist
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (allowed.includes(trimmed)) return trimmed;
+  }
+  return null;
+}
+
 export class CodockMcpServer {
   private server: http.Server | null = null;
   private tunnel = new CloudflareTunnelManager();
@@ -457,11 +476,21 @@ export class CodockMcpServer {
   }
 
   private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    const requestOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    const allowedOrigin = resolveAllowedCorsOrigin(requestOrigin);
+    if (allowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    }
 
     if (req.method === 'OPTIONS') {
+      if (requestOrigin && !allowedOrigin) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Origin not allowed' }));
+        return;
+      }
       res.writeHead(204);
       res.end();
       return;

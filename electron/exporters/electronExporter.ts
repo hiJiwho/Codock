@@ -404,14 +404,24 @@ function createWindow() {
   });
   mainWindow = win;
   win.on('closed', () => { if (mainWindow === win) mainWindow = null; });
+  const isSafeExternalHttpUrl = (raw) => {
+    const s = String(raw || '');
+    if (!/^https?:\\/\\//i.test(s) || /[\\u0000-\\u001f\\u007f]/.test(s)) return false;
+    try {
+      const parsed = new URL(s);
+      return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.username && !parsed.password;
+    } catch {
+      return false;
+    }
+  };
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\\/\\//i.test(String(url))) void shell.openExternal(String(url));
+    if (isSafeExternalHttpUrl(url)) void shell.openExternal(String(url));
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event, url) => {
     if (!isAppFileUrl(url)) {
       event.preventDefault();
-      if (/^https?:\\/\\//i.test(String(url))) void shell.openExternal(String(url));
+      if (isSafeExternalHttpUrl(url)) void shell.openExternal(String(url));
     }
   });
   const syncMaximized = () => { if (!win.isDestroyed()) win.webContents.send('window-controls:maximized-changed', win.isMaximized()); };

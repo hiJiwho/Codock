@@ -204,8 +204,9 @@ function splitSafeArchiveFilename(rawName: string): { base: string; ext: string 
 
 function attachMainDownloadHandler(win: BrowserWindow): void {
   const sess = win.webContents.session;
-  sess.on('will-download', (_event, item, webContents) => {
+  sess.on('will-download', (event, item, webContents) => {
     if (!mainWindow || mainWindow.isDestroyed() || webContents !== mainWindow.webContents) {
+      event.preventDefault();
       return;
     }
     try {
@@ -297,6 +298,7 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
         sandbox: true,
       },
     });
+    const createdPreviewWin = previewWindow;
     previewWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     previewWindow.webContents.on('will-navigate', (event, targetUrl) => {
       if (!activePreviewDir || !isFileUrlWithinDir(targetUrl, activePreviewDir)) {
@@ -306,22 +308,37 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
     attachMaximizedStateSync(previewWindow);
     previewWindow.maximize();
     previewWindow.on('closed', () => {
-      previewWindow = null;
-      cleanupPreviewDir(activePreviewDir);
-      activePreviewDir = null;
+      if (previewWindow === createdPreviewWin) {
+        previewWindow = null;
+        cleanupPreviewDir(activePreviewDir);
+        activePreviewDir = null;
+      }
     });
   } else {
     previewWindow.setTitle(`실행 중 — ${project.meta.name}`);
     previewWindow.focus();
   }
 
+  const targetWindow = previewWindow;
   activePreviewDir = previewDir;
-  void previewWindow.loadFile(path.join(previewDir, 'index.html')).catch((err) => {
-    console.error('[Codock] Failed to load preview index.html:', err);
-  });
-  if (prevPreviewDir && prevPreviewDir !== previewDir) {
-    cleanupPreviewDir(prevPreviewDir);
+  if (!targetWindow || targetWindow.isDestroyed()) {
+    cleanupPreviewDir(previewDir);
+    if (activePreviewDir === previewDir) activePreviewDir = null;
+    if (prevPreviewDir && prevPreviewDir !== previewDir) {
+      cleanupPreviewDir(prevPreviewDir);
+    }
+    return { ok: false, error: '미리보기 창이 이미 닫혔습니다.' };
   }
+  void targetWindow
+    .loadFile(path.join(previewDir, 'index.html'))
+    .catch((err) => {
+      console.error('[Codock] Failed to load preview index.html:', err);
+    })
+    .finally(() => {
+      if (prevPreviewDir && prevPreviewDir !== previewDir && prevPreviewDir !== activePreviewDir) {
+        cleanupPreviewDir(prevPreviewDir);
+      }
+    });
   return { ok: true };
   } catch (err) {
     if (createdPreviewDir && createdPreviewDir !== activePreviewDir) {
