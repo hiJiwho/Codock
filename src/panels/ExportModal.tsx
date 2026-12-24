@@ -1363,7 +1363,7 @@ jobs:
             role="status"
             aria-live="polite"
             aria-atomic="true"
-            style={{ flexShrink: 0, minHeight: 84, maxHeight: 220, overflowY: 'auto' }}
+            style={{ flexShrink: 0, minHeight: 84, maxHeight: 220, overflowY: 'auto', wordBreak: 'break-word' }}
           >
             {results.map((r, i) => {
               const fallbackAction = getElectronRuntimeFallbackAction(r);

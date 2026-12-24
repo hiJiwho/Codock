@@ -217,6 +217,13 @@ function attachMainDownloadHandler(win: BrowserWindow): void {
       item.once('done', (_doneEvent, state) => {
         if (state !== 'completed') {
           console.warn(`[Codock] Download did not complete (${state}): ${savePath}`);
+          try {
+            if (fs.existsSync(savePath)) {
+              fs.unlinkSync(savePath);
+            }
+          } catch {
+            // ignore cleanup failure on cancelled/locked downloads
+          }
         }
       });
     } catch (err) {
