@@ -1388,9 +1388,17 @@ textarea:focus-visible,
   text-align: left;
 }
 
-.ide-palette-item:hover {
+.ide-palette-item:hover,
+.ide-palette-item.active {
   background: #EFF6FF;
   color: #1D4ED8;
+}
+
+.ide-palette-empty {
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 
 .ide-kbd {

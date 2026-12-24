@@ -199,6 +199,7 @@ export const App: React.FC = () => {
   const [showPalette, setShowPalette] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
   const [paletteQuery, setPaletteQuery] = useState('');
+  const [paletteActiveIndex, setPaletteActiveIndex] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
   const lastSaveToastAtRef = useRef<number>(0);
@@ -1392,6 +1393,11 @@ export const App: React.FC = () => {
     Boolean(pendingDraftOverwrite),
   );
   useModalA11y(paletteDialogRef, () => setShowPalette(false), showPalette);
+  useEffect(() => {
+    if (showPalette) {
+      setPaletteActiveIndex(0);
+    }
+  }, [showPalette, paletteQuery]);
   useModalA11y(shortcutHelpRef, () => setShowShortcutHelp(false), showShortcutHelp);
   useModalA11y(driveConflictRef, () => setDriveConflict(null), Boolean(driveConflict));
 
@@ -2321,73 +2327,126 @@ export const App: React.FC = () => {
         </Suspense>
       )}
 
-      {showPalette && (
-        <div className="ide-palette-backdrop" onClick={() => setShowPalette(false)}>
-          <div
-            ref={paletteDialogRef}
-            tabIndex={-1}
-            role="dialog"
-            aria-modal="true"
-            aria-label="명령 팔레트"
-            className="ide-palette-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="ide-palette-input-row">
-              <Search size={15} color="#64748B" aria-hidden="true" />
-              <input
-                id="ide-palette-search"
-                name="paletteSearch"
-                autoFocus
-                aria-label="명령 검색"
-                className="ide-palette-input"
-                placeholder="명령 검색... (예: 저장, 실행, Export, Drive, 코드, 블록, 설정)"
-                value={paletteQuery}
-                onChange={(e) => setPaletteQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setShowPalette(false);
-                }}
-              />
-              <kbd className="ide-kbd">ESC</kbd>
-            </div>
-            <div className="ide-palette-list">
-              {[
-                { label: 'UI 설계 모드로 전환', shortcut: '⌘1', run: () => setMode('visual') },
-                { label: '블록 코딩 모드로 전환', shortcut: '⌘2', run: () => setMode('blocks') },
-                { label: '코드 에디터(Monaco)로 전환', shortcut: '⌘3', run: () => setMode('code') },
-                { label: 'UI + 코드 + 도킹 프리뷰 분할 뷰', shortcut: '⌘4', run: () => setMode('split') },
-                { label: '에셋 스튜디오 열기 (이미지/효과음/프리셋)', shortcut: '', run: () => openAssetStudio() },
-                { label: '도킹 프리뷰 다시 시작', shortcut: 'F5', run: () => { setMode('split'); setPreviewRestartSignal((n) => n + 1); } },
-                { label: '도킹 프리뷰 정지', shortcut: '⇧F5', run: () => { setMode('split'); setPreviewStopSignal((n) => n + 1); } },
-                { label: '프로젝트 저장', shortcut: '⌘S', run: () => void handleSave() },
-                { label: 'Google Drive에 동기화', shortcut: '', run: () => void handleSyncToDrive() },
-                { label: '앱 실행 (라이브 팝업)', shortcut: '⌘R', run: () => void handleRunPopup() },
-                { label: '5종 타겟 Export 열기 (.BDM / 앱 / 웹)', shortcut: '⌘E', run: () => setShowExport(true) },
-                { label: '프로젝트 · 매니페스트 설정', shortcut: '⌘,', run: () => setShowSettings(true) },
-                { label: 'AI · MCP / Antigravity 패널 토글', shortcut: '⌘B', run: () => setAiDockOpen((v) => !v) },
-                { label: '첫 실행 온보딩 가이드 다시 보기', shortcut: '', run: () => setShowOnboarding(true) },
-                { label: '홈 화면으로 이동', shortcut: '', run: () => setScreen('home') },
-              ]
-                .filter((cmd) =>
-                  cmd.label.toLowerCase().includes(paletteQuery.trim().toLowerCase())
-                )
-                .map((cmd) => (
-                  <button
-                    key={cmd.label}
-                    type="button"
-                    className="ide-palette-item"
-                    onClick={() => {
-                      cmd.run();
+      {showPalette && (() => {
+        const filteredPaletteCommands = [
+          { label: 'UI 설계 모드로 전환', shortcut: formatModShortcut('1', isMac), run: () => setMode('visual') },
+          { label: '블록 코딩 모드로 전환', shortcut: formatModShortcut('2', isMac), run: () => setMode('blocks') },
+          { label: '코드 에디터(Monaco)로 전환', shortcut: formatModShortcut('3', isMac), run: () => setMode('code') },
+          { label: 'UI + 코드 + 도킹 프리뷰 분할 뷰', shortcut: formatModShortcut('4', isMac), run: () => setMode('split') },
+          { label: '에셋 스튜디오 열기 (이미지/효과음/프리셋)', shortcut: '', run: () => openAssetStudio() },
+          { label: '도킹 프리뷰 다시 시작', shortcut: 'F5', run: () => { setMode('split'); setPreviewRestartSignal((n) => n + 1); } },
+          { label: '도킹 프리뷰 정지', shortcut: isMac ? '⇧F5' : 'Shift+F5', run: () => { setMode('split'); setPreviewStopSignal((n) => n + 1); } },
+          { label: '프로젝트 저장', shortcut: formatModShortcut('S', isMac), run: () => void handleSave() },
+          { label: 'Google Drive에 동기화', shortcut: '', run: () => void handleSyncToDrive() },
+          { label: '앱 실행 (라이브 팝업)', shortcut: formatModShortcut('R', isMac), run: () => void handleRunPopup() },
+          { label: '5종 타겟 Export 열기 (.BDM / 앱 / 웹)', shortcut: formatModShortcut('E', isMac), run: () => setShowExport(true) },
+          { label: '프로젝트 · 매니페스트 설정', shortcut: formatModShortcut(',', isMac), run: () => setShowSettings(true) },
+          { label: 'AI · MCP / Antigravity 패널 토글', shortcut: formatModShortcut('B', isMac), run: () => setAiDockOpen((v) => !v) },
+          { label: '첫 실행 온보딩 가이드 다시 보기', shortcut: '', run: () => setShowOnboarding(true) },
+          { label: '홈 화면으로 이동', shortcut: '', run: () => setScreen('home') },
+        ].filter((cmd) =>
+          cmd.label.toLowerCase().includes(paletteQuery.trim().toLowerCase())
+        );
+        const clampedActiveIdx =
+          filteredPaletteCommands.length > 0
+            ? Math.min(paletteActiveIndex, filteredPaletteCommands.length - 1)
+            : -1;
+        const activeOptionId =
+          clampedActiveIdx >= 0 ? `ide-palette-opt-${clampedActiveIdx}` : undefined;
+
+        return (
+          <div className="ide-palette-backdrop" onClick={() => setShowPalette(false)}>
+            <div
+              ref={paletteDialogRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label="명령 팔레트"
+              className="ide-palette-modal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="ide-palette-input-row">
+                <Search size={15} color="#64748B" aria-hidden="true" />
+                <input
+                  id="ide-palette-search"
+                  name="paletteSearch"
+                  autoFocus
+                  role="combobox"
+                  aria-expanded="true"
+                  aria-controls="ide-palette-listbox"
+                  aria-autocomplete="list"
+                  aria-activedescendant={activeOptionId}
+                  aria-label="명령 검색"
+                  className="ide-palette-input"
+                  placeholder="명령 검색... (예: 저장, 실행, Export, Drive, 코드, 블록, 설정)"
+                  value={paletteQuery}
+                  onChange={(e) => setPaletteQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === 'Escape') {
                       setShowPalette(false);
-                    }}
-                  >
-                    <span>{cmd.label}</span>
-                    {cmd.shortcut && <kbd className="ide-kbd">{cmd.shortcut}</kbd>}
-                  </button>
-                ))}
+                      return;
+                    }
+                    if (filteredPaletteCommands.length === 0) return;
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setPaletteActiveIndex((idx) => (idx + 1) % filteredPaletteCommands.length);
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setPaletteActiveIndex((idx) => (idx - 1 + filteredPaletteCommands.length) % filteredPaletteCommands.length);
+                    } else if (e.key === 'Home') {
+                      e.preventDefault();
+                      setPaletteActiveIndex(0);
+                    } else if (e.key === 'End') {
+                      e.preventDefault();
+                      setPaletteActiveIndex(filteredPaletteCommands.length - 1);
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const selected = filteredPaletteCommands[clampedActiveIdx];
+                      if (selected) {
+                        selected.run();
+                        setShowPalette(false);
+                      }
+                    }
+                  }}
+                />
+                <kbd className="ide-kbd">ESC</kbd>
+              </div>
+              <div
+                id="ide-palette-listbox"
+                role="listbox"
+                aria-label="명령 목록"
+                className="ide-palette-list"
+              >
+                {filteredPaletteCommands.length === 0 ? (
+                  <div className="ide-palette-empty" role="status">
+                    일치하는 명령이 없습니다.
+                  </div>
+                ) : (
+                  filteredPaletteCommands.map((cmd, idx) => (
+                    <button
+                      key={cmd.label}
+                      id={`ide-palette-opt-${idx}`}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === clampedActiveIdx}
+                      className={`ide-palette-item ${idx === clampedActiveIdx ? 'active' : ''}`}
+                      onMouseEnter={() => setPaletteActiveIndex(idx)}
+                      onClick={() => {
+                        cmd.run();
+                        setShowPalette(false);
+                      }}
+                    >
+                      <span>{cmd.label}</span>
+                      {cmd.shortcut && <kbd className="ide-kbd">{cmd.shortcut}</kbd>}
+                    </button>
+                  ))
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <footer className="ide-status-bar">
         <div className="ide-status-left">
