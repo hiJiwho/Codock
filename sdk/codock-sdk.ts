@@ -365,8 +365,8 @@ export function createCodockSDK(): CodockRuntimeAPI {
     'default';
   const isWidgetMode =
     win?.BodockSDK?.widget?.isWidgetMode ??
-    Boolean((win as unknown as { __BODOCK_WIDGET_MODE__?: unknown })?.__BODOCK_WIDGET_MODE__) ??
-    (searchParams?.get('mode') === 'widget' ||
+    (Boolean((win as unknown as { __BODOCK_WIDGET_MODE__?: unknown })?.__BODOCK_WIDGET_MODE__) ||
+      searchParams?.get('mode') === 'widget' ||
       searchParams?.get('bodock_mode') === 'widget' ||
       hashQuery?.get('mode') === 'widget' ||
       hashQuery?.get('bodock_mode') === 'widget');
@@ -429,7 +429,9 @@ export function createCodockSDK(): CodockRuntimeAPI {
       console.warn(`[Codock:alert] ${message}`);
     },
     delay(ms) {
-      return new Promise((resolve) => setTimeout(resolve, Math.max(0, Number(ms) || 0)));
+      const numericMs = Number(ms);
+      const safeMs = Number.isFinite(numericMs) ? Math.max(0, numericMs) : 0;
+      return new Promise((resolve) => setTimeout(resolve, safeMs));
     },
     now(format = 'time') {
       const d = new Date();
@@ -521,7 +523,8 @@ export function createCodockSDK(): CodockRuntimeAPI {
       setProgress(id, pct) {
         const el = document.getElementById(id);
         if (!el) return;
-        const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+        const numericPct = Number(pct);
+        const clamped = Number.isFinite(numericPct) ? Math.max(0, Math.min(100, numericPct)) : 0;
         if (el instanceof HTMLProgressElement) {
           el.max = 100;
           el.value = clamped;
@@ -584,6 +587,8 @@ export function createCodockSDK(): CodockRuntimeAPI {
         return res.text();
       },
       jsonPick(jsonOrObj: unknown, key: string): string {
+        const trimmedKey = String(key ?? '').trim();
+        if (!trimmedKey) return '';
         let data: unknown = jsonOrObj;
         if (typeof data === 'string') {
           try {
@@ -594,8 +599,9 @@ export function createCodockSDK(): CodockRuntimeAPI {
         }
         if (data == null || typeof data !== 'object') return '';
         let current: unknown = data;
-        for (const segment of String(key || '').split('.')) {
-          if (current == null || typeof current !== 'object') return '';
+        for (const segment of trimmedKey.split('.')) {
+          if (!segment || current == null || typeof current !== 'object') return '';
+          if (!Object.prototype.hasOwnProperty.call(current, segment)) return '';
           current = (current as Record<string, unknown>)[segment];
         }
         if (current == null) return '';
@@ -669,7 +675,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         }
         const listeners = eventListeners.get(topic);
         if (listeners) {
-          for (const fn of listeners) {
+          for (const fn of Array.from(listeners)) {
             try {
               void fn(payload);
             } catch {
@@ -694,6 +700,9 @@ export function createCodockSDK(): CodockRuntimeAPI {
         listeners.add(handler);
         return () => {
           listeners?.delete(handler);
+          if (listeners && listeners.size === 0) {
+            eventListeners.delete(topic);
+          }
         };
       },
     },
@@ -835,6 +844,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
       getModuleUrl(sysModId: string): string {
         if (sysModId === 'store') return 'https://store.753210.xyz';
         const clean = String(sysModId ?? '').trim().toLowerCase();
+        if (clean === 'store') return 'https://store.753210.xyz';
         if (!/^[a-z0-9-]+$/.test(clean)) {
           throw new Error(`유효하지 않은 sysModId입니다: ${sysModId}`);
         }
