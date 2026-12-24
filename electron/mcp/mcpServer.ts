@@ -9,6 +9,7 @@ import { exportFlutterBdm } from '../exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from '../exporters/electronExporter';
 import { buildBdmManifest, validateForStorePr } from '../../sdk/bdm-manifest';
 import { CODOCK_PROJECT_SCHEMA_VERSION, migrateAndSanitizeProject } from '../../sdk/project-resilience';
+import { isValidCraftUiJson } from '../../sdk/ir-core';
 
 export interface McpServerStatus {
   running: boolean;
@@ -348,6 +349,15 @@ const MCP_TOOLS = [
  * Codock Built-in MCP Server (Streamable HTTP / JSON-RPC 2.0) + Cloudflare Tunnel bridge.
  * Protected with per-session Bearer Token and strictly scoped to the active workspace directory.
  */
+export function isAuthorizedBearer(authHeader: string, token: string): boolean {
+  if (!token || !authHeader) return false;
+  const expected = `Bearer ${token}`;
+  const actualBuf = Buffer.from(authHeader, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
 export class CodockMcpServer {
   private server: http.Server | null = null;
   private tunnel = new CloudflareTunnelManager();
@@ -462,9 +472,8 @@ export class CodockMcpServer {
       return;
     }
 
-    const authHeader = req.headers.authorization || '';
-    const expected = `Bearer ${this.token}`;
-    if (!this.token || authHeader !== expected) {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    if (!this.token || !isAuthorizedBearer(authHeader, this.token)) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Unauthorized: Bearer token required' }));
       return;
@@ -476,28 +485,49 @@ export class CodockMcpServer {
       return;
     }
 
-    let rawBody = '';
+    const MAX_BODY_BYTES = 5 * 1024 * 1024;
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
     for await (const chunk of req) {
-      rawBody += chunk.toString('utf8');
-      if (rawBody.length > 5 * 1024 * 1024) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+      totalBytes += buf.length;
+      if (totalBytes > MAX_BODY_BYTES) {
         res.writeHead(413, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Payload too large' }));
         return;
       }
+      chunks.push(buf);
     }
+    const rawBody = Buffer.concat(chunks, totalBytes).toString('utf8');
 
-    let rpc: { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
+    let parsedRpc: unknown;
     try {
-      rpc = JSON.parse(rawBody);
+      parsedRpc = JSON.parse(rawBody);
     } catch {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
       return;
     }
 
+    if (!parsedRpc || typeof parsedRpc !== 'object' || Array.isArray(parsedRpc)) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }));
+      return;
+    }
+
+    const rpc = parsedRpc as {
+      jsonrpc?: string;
+      id?: string | number | null;
+      method?: string;
+      params?: Record<string, unknown>;
+    };
     const id = rpc.id ?? null;
+    const rpcParams =
+      rpc.params && typeof rpc.params === 'object' && !Array.isArray(rpc.params)
+        ? rpc.params
+        : {};
     try {
-      const result = await this.dispatchRpc(rpc.method || '', rpc.params || {});
+      const result = await this.dispatchRpc(typeof rpc.method === 'string' ? rpc.method : '', rpcParams);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
     } catch (err) {
@@ -556,7 +586,9 @@ export class CodockMcpServer {
 
       case 'update_ui_tree': {
         const uiJson = String(args.uiJson || '');
-        JSON.parse(uiJson); // validate JSON
+        if (!isValidCraftUiJson(uiJson)) {
+          throw new Error('Invalid Craft.js UI JSON: ROOT node with type.resolvedName is required.');
+        }
         project.uiJson = uiJson;
         saveProjectToDir(this.workspaceDir, project);
         this.onProjectMutated?.(project);
@@ -588,7 +620,9 @@ export class CodockMcpServer {
 
       case 'update_widget_ui_tree': {
         const widgetUiJson = String(args.widgetUiJson || '');
-        JSON.parse(widgetUiJson);
+        if (!isValidCraftUiJson(widgetUiJson)) {
+          throw new Error('Invalid Craft.js widget UI JSON: ROOT node with type.resolvedName is required.');
+        }
         project.widgetUiJson = widgetUiJson;
         saveProjectToDir(this.workspaceDir, project);
         this.onProjectMutated?.(project);
@@ -599,10 +633,21 @@ export class CodockMcpServer {
         const collect = (raw?: string) => {
           if (!raw) return [];
           try {
-            const parsed = JSON.parse(raw) as Record<string, { props?: Record<string, unknown>; displayName?: string }>;
-            return Object.values(parsed)
-              .filter((n) => typeof n.props?.compId === 'string' && n.props.compId)
-              .map((n) => ({ compId: String(n.props!.compId), type: n.displayName || 'Component' }));
+            const parsed: unknown = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+            return Object.values(parsed as Record<string, unknown>)
+              .filter(
+                (n): n is { props: Record<string, unknown>; displayName?: string } =>
+                  Boolean(n) &&
+                  typeof n === 'object' &&
+                  Boolean((n as { props?: unknown }).props) &&
+                  typeof (n as { props?: { compId?: unknown } }).props?.compId === 'string' &&
+                  Boolean((n as { props?: { compId?: string } }).props?.compId),
+              )
+              .map((n) => ({
+                compId: String(n.props.compId),
+                type: typeof n.displayName === 'string' && n.displayName ? n.displayName : 'Component',
+              }));
           } catch {
             return [];
           }
