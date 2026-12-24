@@ -91,12 +91,18 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
     onStepChange?.(clamped);
   };
 
+  const settledRef = useRef(false);
+
   const handleFinish = () => {
+    if (settledRef.current) return;
+    settledRef.current = true;
     markOnboardingCompleted();
     onComplete();
   };
 
   const handleSkip = () => {
+    if (settledRef.current) return;
+    settledRef.current = true;
     markOnboardingCompleted();
     onSkip();
   };
@@ -116,6 +122,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
       className="modal-backdrop"
       data-testid="codock-onboarding-modal"
       style={{ zIndex: 1300 }}
+      onClick={handleSkip}
     >
       <div
         ref={dialogRef}
@@ -143,6 +150,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
               aria-valuemin={1}
               aria-valuemax={ONBOARDING_STEPS.length}
               aria-valuenow={stepIndex + 1}
+              aria-valuetext={`${stepIndex + 1} / ${ONBOARDING_STEPS.length} — ${current.title}`}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
