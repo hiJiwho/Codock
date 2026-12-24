@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Cloud, Copy, Play, Square } from 'lucide-react';
 import type { CodockProject, McpStatus } from '../types/project';
 
@@ -7,6 +7,8 @@ interface McpPanelProps {
   workspaceDir: string;
   onNotify: (msg: string) => void;
 }
+
+const LOG_AUTOSCROLL_THRESHOLD_PX = 24;
 
 const INITIAL_STATUS: McpStatus = {
   running: false,
@@ -28,6 +30,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   ]);
   const isMountedRef = useRef(true);
   const busyRef = useRef(false);
+  const logRef = useRef<HTMLDivElement | null>(null);
+  const autoScrollLogsRef = useRef(true);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -52,6 +56,19 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    const el = logRef.current;
+    if (!el || !autoScrollLogsRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [logs]);
+
+  const handleLogScroll = () => {
+    const el = logRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    autoScrollLogsRef.current = distanceFromBottom <= LOG_AUTOSCROLL_THRESHOLD_PX;
+  };
 
   const toggleServer = async () => {
     if (busyRef.current) return;
@@ -100,22 +117,26 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   };
 
   const activeEndpoint = status.tunnelUrl || status.localUrl || '';
-  const clientConfigSnippet = activeEndpoint
-    ? JSON.stringify(
-        {
-          mcpServers: {
-            codock: {
-              url: activeEndpoint,
-              headers: {
-                Authorization: `Bearer ${status.token}`,
+  const clientConfigSnippet = useMemo(
+    () =>
+      activeEndpoint
+        ? JSON.stringify(
+            {
+              mcpServers: {
+                codock: {
+                  url: activeEndpoint,
+                  headers: {
+                    Authorization: `Bearer ${status.token}`,
+                  },
+                },
               },
             },
-          },
-        },
-        null,
-        2
-      )
-    : '';
+            null,
+            2
+          )
+        : '',
+    [activeEndpoint, status.token]
+  );
 
   return (
     <div className="dock-content">
@@ -129,6 +150,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
             type="button"
             className={`btn btn-sm ${status.running ? 'btn-danger' : 'btn-primary'}`}
             disabled={busy}
+            aria-busy={busy}
             onClick={toggleServer}
             aria-label={status.running ? 'MCP 서버 중지' : 'MCP 서버 시작'}
           >
@@ -150,7 +172,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
             name="withTunnel"
             type="checkbox"
             checked={withTunnel}
-            disabled={status.running}
+            disabled={status.running || busy}
             onChange={(e) => setWithTunnel(e.target.checked)}
           />
           <Cloud size={13} color="#22D3EE" />
@@ -233,7 +255,16 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       )}
 
       <div className="panel-heading">MCP 실시간 로그</div>
-      <div className="terminal-output" role="log" aria-live="polite" aria-relevant="additions" aria-label="MCP 실시간 로그" style={{ minHeight: 140 }}>
+      <div
+        ref={logRef}
+        onScroll={handleLogScroll}
+        className="terminal-output"
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
+        aria-label="MCP 실시간 로그"
+        style={{ minHeight: 140 }}
+      >
         {logs.map((line, idx) => (
           <div key={idx} className="term-system">
             {line}
