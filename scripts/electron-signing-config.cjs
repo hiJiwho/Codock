@@ -253,6 +253,11 @@ function createElectronBuilderConfig(env = process.env) {
         to: 'bin',
         filter: ['**/*'],
       },
+      {
+        from: 'tools/evc_compiler',
+        to: 'evc_compiler',
+        filter: ['**/*', '!.dart_tool/**', '!build/**'],
+      },
     ],
     win: winConfig,
     nsis: {

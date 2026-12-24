@@ -318,12 +318,19 @@ describe('Track H-3: All 9 Starter Presets End-to-End Verification', () => {
       assert.equal(webRes.ok, false, 'exportWebBdm must reject bodock-flutter');
 
       // Without CODOCK_EVC_COMPILER, exportFlutterBdm returns clear 준비 중 error
+      // unless the built-in tools/evc_compiler + Flutter SDK are available.
       const prevEnv = process.env.CODOCK_EVC_COMPILER;
       delete process.env.CODOCK_EVC_COMPILER;
       try {
-        const flRes = await exportFlutterBdm(project, tmpDir);
-        assert.equal(flRes.ok, false);
-        assert.match(flRes.message || '', /CODOCK_EVC_COMPILER/);
+        const { resolveEvcCompiler } = require('../dist-electron/electron/exporters/flutterBdmExporter.js');
+        const detected = resolveEvcCompiler({ envValue: undefined });
+        if (detected.configured && detected.mode === 'builtin-flutter') {
+          assert.equal(detected.status, 'ready');
+        } else {
+          const flRes = await exportFlutterBdm(project, tmpDir);
+          assert.equal(flRes.ok, false);
+          assert.match(flRes.message || '', /CODOCK_EVC_COMPILER/);
+        }
       } finally {
         if (prevEnv !== undefined) process.env.CODOCK_EVC_COMPILER = prevEnv;
       }

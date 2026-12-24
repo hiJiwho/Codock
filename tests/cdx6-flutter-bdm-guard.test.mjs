@@ -12,7 +12,10 @@ const {
   FLUTTER_BDM_WEB_UNAVAILABLE_REASON,
   FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
 } = require('../dist-electron/sdk/conversion-rules.js');
-const { exportFlutterBdm } = require('../dist-electron/electron/exporters/flutterBdmExporter.js');
+const {
+  exportFlutterBdm,
+  resolveEvcCompiler,
+} = require('../dist-electron/electron/exporters/flutterBdmExporter.js');
 
 describe('CDX-6: .flutter.BDM availability helper & desktop/web UI consistency', () => {
   it('blocks web/electron projects with blocked-kind status', () => {
@@ -100,10 +103,20 @@ describe('CDX-6: .flutter.BDM availability helper & desktop/web UI consistency',
     assert.match(homeSrc, /준비 중 \(컴파일러 미설정\)/);
   });
 
-  it('returns clear 준비 중 + CODOCK_EVC_COMPILER message from exportFlutterBdm when unset', async () => {
+  it('returns clear 준비 중 + CODOCK_EVC_COMPILER message when no compiler or Flutter SDK is available', async () => {
+    const disabled = resolveEvcCompiler({ envValue: undefined, disableBuiltin: true });
+    assert.equal(disabled.configured, false);
+    assert.equal(disabled.status, 'unset');
+    assert.equal(disabled.reason, FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON);
+
     const prev = process.env.CODOCK_EVC_COMPILER;
     delete process.env.CODOCK_EVC_COMPILER;
     try {
+      const detected = resolveEvcCompiler({ envValue: undefined });
+      if (detected.configured && detected.mode === 'builtin-flutter') {
+        assert.equal(detected.status, 'ready');
+        return;
+      }
       const res = await exportFlutterBdm(
         {
           meta: {
@@ -127,7 +140,6 @@ describe('CDX-6: .flutter.BDM availability helper & desktop/web UI consistency',
       assert.equal(res.ok, false);
       assert.equal(res.target, 'flutter-bdm');
       assert.equal(res.errorCode, 'COMPILER_NOT_CONFIGURED');
-      assert.equal(res.message, FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON);
       assert.match(res.message, /준비 중/);
       assert.match(res.message, /CODOCK_EVC_COMPILER/);
       assert.match(res.message, /setx CODOCK_EVC_COMPILER/);

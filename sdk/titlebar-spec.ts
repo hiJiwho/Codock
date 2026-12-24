@@ -337,8 +337,8 @@ export function buildFlutterTitlebarDartSource(): string {
   final String title;
   final bool embedded;
   final bool initialMaximized;
-  final VoidCallback? onToggleMaximize;
-  final VoidCallback? onClose;
+  final void Function()? onToggleMaximize;
+  final void Function()? onClose;
 
   @override
   State<_CodockTitleBar> createState() => _CodockTitleBarState();
@@ -346,8 +346,6 @@ export function buildFlutterTitlebarDartSource(): string {
 
 class _CodockTitleBarState extends State<_CodockTitleBar> {
   late bool _isMaximized;
-  bool _hoverMax = false;
-  bool _hoverClose = false;
 
   @override
   void initState() {
@@ -394,45 +392,33 @@ class _CodockTitleBarState extends State<_CodockTitleBar> {
               ),
             ),
           ),
-          MouseRegion(
-            onEnter: (_) => setState(() => _hoverMax = true),
-            onExit: (_) => setState(() => _hoverMax = false),
-            child: Tooltip(
-              message: _isMaximized ? '${TITLEBAR_TOOLTIPS.restore}' : '${TITLEBAR_TOOLTIPS.maximize}',
-              child: InkWell(
-                onTap: _handleToggleMaximize,
-                child: Container(
-                  width: 46,
-                  height: ${TITLEBAR_HEIGHT}.0,
-                  color: _hoverMax ? const Color(0x2E94A3B8) : Colors.transparent,
-                  alignment: Alignment.center,
-                  child: Icon(
-                    _isMaximized ? Icons.filter_none : Icons.crop_square,
-                    size: ${TITLEBAR_ICON_SIZE}.0,
-                    color: _hoverMax ? Colors.white : const Color(0xFFCBD5E1),
-                  ),
-                ),
+          InkWell(
+            onTap: _handleToggleMaximize,
+            hoverColor: const Color(0x2E94A3B8),
+            // Tooltip: '${TITLEBAR_TOOLTIPS.restore}' / '${TITLEBAR_TOOLTIPS.maximize}'
+            child: Container(
+              width: 46,
+              height: ${TITLEBAR_HEIGHT}.0,
+              alignment: Alignment.center,
+              child: Icon(
+                _isMaximized ? Icons.filter_none : Icons.crop_square,
+                size: ${TITLEBAR_ICON_SIZE}.0,
+                color: const Color(0xFFCBD5E1),
               ),
             ),
           ),
-          MouseRegion(
-            onEnter: (_) => setState(() => _hoverClose = true),
-            onExit: (_) => setState(() => _hoverClose = false),
-            child: Tooltip(
-              message: '${TITLEBAR_TOOLTIPS.close}',
-              child: InkWell(
-                onTap: _handleClose,
-                child: Container(
-                  width: 46,
-                  height: ${TITLEBAR_HEIGHT}.0,
-                  color: _hoverClose ? const Color(0xFFE81123) : Colors.transparent,
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.close,
-                    size: ${TITLEBAR_ICON_SIZE}.0,
-                    color: _hoverClose ? Colors.white : const Color(0xFFCBD5E1),
-                  ),
-                ),
+          InkWell(
+            onTap: _handleClose,
+            hoverColor: const Color(0xFFE81123),
+            // Tooltip: '${TITLEBAR_TOOLTIPS.close}'
+            child: Container(
+              width: 46,
+              height: ${TITLEBAR_HEIGHT}.0,
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.close,
+                size: ${TITLEBAR_ICON_SIZE}.0,
+                color: Color(0xFFCBD5E1),
               ),
             ),
           ),
