@@ -38,10 +38,17 @@ interface CodeEditorProps {
   onChangeCss?: (val: string) => void;
 }
 
-function isValidUiJsonObject(raw: string): boolean {
+export function isValidUiJsonObject(raw: string): boolean {
   try {
     const parsed = JSON.parse(raw);
-    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+    return Boolean(
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      parsed.ROOT &&
+      typeof parsed.ROOT === 'object' &&
+      !Array.isArray(parsed.ROOT)
+    );
   } catch {
     return false;
   }
@@ -244,7 +251,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
         setUiJsonError(null);
         onChangeUiJson(next);
       } else {
-        setUiJsonError('ui.json 문법이 유효하지 않습니다. 올바른 JSON 객체가 될 때까지 UI 설계 반영을 보류합니다.');
+        setUiJsonError('ui.json 문법이 유효하지 않거나 ROOT 노드가 없습니다. 올바른 Craft.js JSON 객체가 될 때까지 UI 설계 반영을 보류합니다.');
       }
     }
   };
@@ -313,9 +320,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
           {!isFlutter && (
             <button
               type="button"
+              id="code-tab-typescript"
               ref={(el) => { tabRefs.current.typescript = el; }}
               role="tab"
               aria-selected={lang === 'typescript'}
+              aria-controls="codock-code-editor-panel"
               tabIndex={lang === 'typescript' ? 0 : -1}
               className={`code-tab ${lang === 'typescript' ? 'active' : ''}`}
               onClick={() => setLang('typescript')}
@@ -326,9 +335,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
           {isFlutter && (
             <button
               type="button"
+              id="code-tab-dart"
               ref={(el) => { tabRefs.current.dart = el; }}
               role="tab"
               aria-selected={lang === 'dart'}
+              aria-controls="codock-code-editor-panel"
               tabIndex={lang === 'dart' ? 0 : -1}
               className={`code-tab ${lang === 'dart' ? 'active' : ''}`}
               onClick={() => setLang('dart')}
@@ -340,9 +351,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
             <>
               <button
                 type="button"
+                id="code-tab-html"
                 ref={(el) => { tabRefs.current.html = el; }}
                 role="tab"
                 aria-selected={lang === 'html'}
+                aria-controls="codock-code-editor-panel"
                 tabIndex={lang === 'html' ? 0 : -1}
                 className={`code-tab ${lang === 'html' ? 'active' : ''}`}
                 onClick={() => setLang('html')}
@@ -352,9 +365,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
               </button>
               <button
                 type="button"
+                id="code-tab-css"
                 ref={(el) => { tabRefs.current.css = el; }}
                 role="tab"
                 aria-selected={lang === 'css'}
+                aria-controls="codock-code-editor-panel"
                 tabIndex={lang === 'css' ? 0 : -1}
                 className={`code-tab ${lang === 'css' ? 'active' : ''}`}
                 onClick={() => setLang('css')}
@@ -366,9 +381,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
           )}
           <button
             type="button"
+            id="code-tab-json"
             ref={(el) => { tabRefs.current.json = el; }}
             role="tab"
             aria-selected={lang === 'json'}
+            aria-controls="codock-code-editor-panel"
             tabIndex={lang === 'json' ? 0 : -1}
             className={`code-tab ${lang === 'json' ? 'active' : ''}`}
             onClick={() => setLang('json')}
@@ -385,7 +402,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
               title="Craft.js 자동 생성 Dart로 되돌리기"
               aria-label="Craft.js 자동 생성 Dart로 되돌리기"
             >
-              <RotateCcw size={12} /> 자동 동기화
+              <RotateCcw size={12} aria-hidden="true" /> 자동 동기화
             </button>
           )}
           {lang === 'html' && isCustomHtml && onChangeHtml && (
@@ -396,7 +413,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
               title="비주얼 빌더 자동 HTML로 되돌리기"
               aria-label="비주얼 빌더 자동 HTML로 되돌리기"
             >
-              <RotateCcw size={12} /> 빌더 HTML 복귀
+              <RotateCcw size={12} aria-hidden="true" /> 빌더 HTML 복귀
             </button>
           )}
           {lang === 'css' && isCustomCss && onChangeCss && (
@@ -407,7 +424,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
               title="기본 CSS로 되돌리기"
               aria-label="기본 CSS로 되돌리기"
             >
-              <RotateCcw size={12} /> 기본 CSS 복귀
+              <RotateCcw size={12} aria-hidden="true" /> 기본 CSS 복귀
             </button>
           )}
           <button
@@ -425,7 +442,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
       {lang === 'json' && uiJsonError && (
         <div className="monaco-fallback-banner" role="alert" aria-live="polite">
           <div className="monaco-fallback-banner-text">
-            <AlertCircle size={14} />
+            <AlertCircle size={14} aria-hidden="true" />
             <span>{uiJsonError}</span>
           </div>
         </div>
@@ -434,7 +451,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
       {useFallback && autoFallbackNotice && (
         <div className="monaco-fallback-banner" role="status" aria-live="polite">
           <div className="monaco-fallback-banner-text">
-            <AlertCircle size={14} />
+            <AlertCircle size={14} aria-hidden="true" />
             <span>
               {monacoError ||
                 'Monaco 에디터 로딩이 지연되어 경량 모드로 자동 전환했습니다.'}
@@ -462,7 +479,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
               title="알림 닫기"
               aria-label="알림 닫기"
             >
-              <X size={13} />
+              <X size={13} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -481,14 +498,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
           }}
         >
           <span style={{ fontSize: 11, color: '#94A3B8', whiteSpace: 'nowrap' }}>UI ID:</span>
-          {compIds.map((c) => (
+          {compIds.map((c, idx) => (
             <button
-              key={c.compId}
+              key={`${c.compId}-${idx}`}
               type="button"
               className="btn btn-sm"
               style={{ padding: '1px 6px', fontSize: 11, whiteSpace: 'nowrap' }}
               onClick={() => void navigator.clipboard?.writeText(c.compId).catch(() => {})}
               title={`${c.type} (${c.label}) — 클릭해서 복사`}
+              aria-label={`${c.compId} ID 복사`}
             >
               #{c.compId}
             </button>
@@ -496,7 +514,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
         </div>
       )}
 
-      <div className="code-editor-stage" style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+      <div
+        id="codock-code-editor-panel"
+        role="tabpanel"
+        aria-labelledby={`code-tab-${lang}`}
+        className="code-editor-stage"
+        style={{ flex: 1, minHeight: 0, display: 'flex' }}
+      >
         {useFallback ? (
           <textarea
             id="codock-code-editor-fallback"
