@@ -465,21 +465,35 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
     }
   }
 
-  // 2. Scan explicit 2-sided `if (codock.env.isBdm) { ... } else { ... }` / `if (_codockIsHost()) { ... } else { ... }`
+  // Helper: classify pure runtime condition expression inside `(...)`
+  const parseRuntimeCond = (condText: string): { meansBdm: boolean } | null => {
+    const trimmed = condText.trim();
+    const m = /^(!\s*)?(?:codock\.env\.(isBdm|isStandalone)|_codockIsHost\s*\(\s*\))$/.exec(trimmed);
+    if (!m) return null;
+    const negated = Boolean(m[1]);
+    const prop = m[2]; // 'isBdm' | 'isStandalone' | undefined (_codockIsHost)
+    return { meansBdm: prop === 'isStandalone' ? negated : !negated };
+  };
+
+  // 2. Scan explicit 2-sided `if (codock.env.isBdm) { ... } [else if (...) { ... }]* [else { ... }]`
   const ifEnvRe = /\bif\s*\(\s*(!\s*)?(?:codock\.env\.(isBdm|isStandalone)|_codockIsHost\s*\(\s*\))\s*\)/g;
+  const consumedIfIndices = new Set<number>();
   let im: RegExpExecArray | null;
   while ((im = ifEnvRe.exec(masked)) !== null) {
+    if (consumedIfIndices.has(im.index)) continue;
     const negated = Boolean(im[1]);
-    const prop = im[2]; // 'isBdm' | 'isStandalone' | undefined (_kCodockEmbeddedHost)
+    const prop = im[2]; // 'isBdm' | 'isStandalone' | undefined (_codockIsHost)
     const condMeansBdm = prop === 'isStandalone' ? negated : !negated;
+    const thenRole: BranchSpan['role'] = condMeansBdm ? 'bdm' : 'standalone';
+    const oppositeRole: BranchSpan['role'] = condMeansBdm ? 'standalone' : 'bdm';
 
     const thenStart = skipWhitespace(masked, im.index + im[0].length);
     if (masked[thenStart] !== '{') continue;
     const thenEnd = findMatchingDelimiter(masked, thenStart, '{', '}');
     if (thenEnd === -1) continue;
 
-    const afterThen = skipWhitespace(masked, thenEnd + 1);
-    const hasElse = masked.startsWith('else', afterThen) && !/[\w$]/.test(masked[afterThen + 4] ?? '');
+    let cursor = skipWhitespace(masked, thenEnd + 1);
+    const hasElse = masked.startsWith('else', cursor) && !/[\w$]/.test(masked[cursor + 4] ?? '');
     if (!hasElse) {
       // One-sided `if (codock.env.isBdm) { ... }` without `else`: check if it uses host APIs
       const thenSlice = masked.slice(thenStart, thenEnd + 1);
@@ -499,20 +513,230 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
       continue;
     }
 
-    const elseBodyStart = skipWhitespace(masked, afterThen + 4);
-    if (masked[elseBodyStart] !== '{') continue;
-    const elseBodyEnd = findMatchingDelimiter(masked, elseBodyStart, '{', '}');
-    if (elseBodyEnd === -1) continue;
+    // Walk `else { ... }` or `else if (...) { ... } [else if (...) { ... }]* [else { ... }]` chain.
+    // Every branch after the outer `else` can only execute when the outer runtime condition is false.
+    const oppositeSpans: BranchSpan[] = [];
+    let hasCompleteOppositeBranch = false;
 
+    while (masked.startsWith('else', cursor) && !/[\w$]/.test(masked[cursor + 4] ?? '')) {
+      const elseBodyStart = skipWhitespace(masked, cursor + 4);
+      if (masked[elseBodyStart] === '{') {
+        const elseBodyEnd = findMatchingDelimiter(masked, elseBodyStart, '{', '}');
+        if (elseBodyEnd === -1) break;
+        oppositeSpans.push({ role: oppositeRole, start: elseBodyStart, end: elseBodyEnd + 1 });
+        hasCompleteOppositeBranch = true;
+        break;
+      }
+      if (masked.startsWith('if', elseBodyStart) && !/[\w$]/.test(masked[elseBodyStart + 2] ?? '')) {
+        consumedIfIndices.add(elseBodyStart);
+        const subParenStart = skipWhitespace(masked, elseBodyStart + 2);
+        if (masked[subParenStart] !== '(') break;
+        const subParenEnd = findMatchingDelimiter(masked, subParenStart, '(', ')');
+        if (subParenEnd === -1) break;
+        const subCondInfo = parseRuntimeCond(masked.slice(subParenStart + 1, subParenEnd));
+        if (subCondInfo && subCondInfo.meansBdm !== condMeansBdm) {
+          hasCompleteOppositeBranch = true;
+        }
+        const subBodyStart = skipWhitespace(masked, subParenEnd + 1);
+        if (masked[subBodyStart] !== '{') break;
+        const subBodyEnd = findMatchingDelimiter(masked, subBodyStart, '{', '}');
+        if (subBodyEnd === -1) break;
+        oppositeSpans.push({ role: oppositeRole, start: subBodyStart, end: subBodyEnd + 1 });
+        cursor = skipWhitespace(masked, subBodyEnd + 1);
+        continue;
+      }
+      break;
+    }
+
+    if (oppositeSpans.length === 0) continue;
+
+    for (const sp of oppositeSpans) {
+      branchSpans.push(sp);
+    }
+
+    if (hasCompleteOppositeBranch) {
+      branchSpans.push({ role: thenRole, start: thenStart, end: thenEnd + 1 });
+      dualBlockCount += 1;
+    } else if (condMeansBdm) {
+      // `if (codock.env.isBdm) { hostApi(); } else if (otherFlag) { ... }` without final `else`:
+      // Standalone has an uncovered path when `otherFlag` is falsy.
+      const thenSlice = masked.slice(thenStart, thenEnd + 1);
+      const innerHostMatches = scanApiMatches(thenSlice, HOST_API_PATTERNS);
+      for (const hm of innerHostMatches) {
+        violations.push({
+          api: hm.api,
+          category: hm.category,
+          kind: 'missing-standalone-branch',
+          message: `${hm.api} 호출이 BDM 분기 후 else if 체인으로만 분기되어 최종 else(Standalone 기본 분기)가 없습니다. else 분기에 대체 로직(또는 codock.showUnsupportedPopup)을 추가하거나 codock.dual({ bdm, standalone })을 사용하세요.`,
+        });
+      }
+      if (innerHostMatches.length > 0) {
+        branchSpans.push({ role: 'bdm', start: thenStart, end: thenEnd + 1 });
+      }
+    }
+  }
+
+  // 2b. Scan ternary expressions: `codock.env.isBdm ? bdmExpr : standaloneExpr` (and negated / `_codockIsHost()`)
+  const ternaryCondRe = /(!\s*)?(?:codock\.env\.(isBdm|isStandalone)|_codockIsHost\s*\(\s*\))/g;
+  let tm: RegExpExecArray | null;
+  while ((tm = ternaryCondRe.exec(masked)) !== null) {
+    let condStart = tm.index;
+    let condEnd = tm.index + tm[0].length;
+
+    // Expand enclosing balanced parentheses around the condition, e.g. `(codock.env.isBdm)`
+    while (true) {
+      let prevIdx = condStart - 1;
+      while (prevIdx >= 0 && /\s/.test(masked[prevIdx])) prevIdx -= 1;
+      const nextIdx = skipWhitespace(masked, condEnd);
+      if (prevIdx >= 0 && masked[prevIdx] === '(' && masked[nextIdx] === ')') {
+        condStart = prevIdx;
+        condEnd = nextIdx + 1;
+      } else {
+        break;
+      }
+    }
+
+    // Reject compound OR/nullish conditions like `foo || codock.env.isBdm ? ... : ...`
+    // because the consequent could run in Standalone when `foo` is truthy.
+    let beforeIdx = condStart - 1;
+    while (beforeIdx >= 0 && /\s/.test(masked[beforeIdx])) beforeIdx -= 1;
+    if (
+      beforeIdx >= 1 &&
+      ((masked[beforeIdx] === '|' && masked[beforeIdx - 1] === '|') ||
+        (masked[beforeIdx] === '?' && masked[beforeIdx - 1] === '?'))
+    ) {
+      continue;
+    }
+
+    const qIdx = skipWhitespace(masked, condEnd);
+    // Must be ternary `?`, NOT optional chaining `?.` or nullish coalescing `??`
+    if (masked[qIdx] !== '?' || masked[qIdx + 1] === '.' || masked[qIdx + 1] === '?') {
+      continue;
+    }
+
+    // Find matching `:` at delimiter depth 0 and nested ternary depth 0
+    let depthP = 0;
+    let depthB = 0;
+    let depthBr = 0;
+    let nestedTernary = 0;
+    let colonIdx = -1;
+    for (let i = qIdx + 1; i < masked.length; i += 1) {
+      const c = masked[i];
+      if (c === '(') depthP += 1;
+      else if (c === ')') {
+        if (depthP === 0) break;
+        depthP -= 1;
+      } else if (c === '{') depthB += 1;
+      else if (c === '}') {
+        if (depthB === 0) break;
+        depthB -= 1;
+      } else if (c === '[') depthBr += 1;
+      else if (c === ']') {
+        if (depthBr === 0) break;
+        depthBr -= 1;
+      } else if (depthP === 0 && depthB === 0 && depthBr === 0) {
+        if (c === '?' && masked[i + 1] !== '.' && masked[i + 1] !== '?' && masked[i - 1] !== '?') {
+          nestedTernary += 1;
+        } else if (c === ':') {
+          if (nestedTernary === 0) {
+            colonIdx = i;
+            break;
+          }
+          nestedTernary -= 1;
+        } else if (c === ';') {
+          break;
+        }
+      }
+    }
+    if (colonIdx === -1) continue;
+
+    // Find end of alternate expression
+    depthP = 0;
+    depthB = 0;
+    depthBr = 0;
+    let altEnd = masked.length;
+    let lastNonWsChar = ':';
+    for (let i = colonIdx + 1; i < masked.length; i += 1) {
+      const c = masked[i];
+      if (c === '(') {
+        depthP += 1;
+        lastNonWsChar = c;
+      } else if (c === ')') {
+        if (depthP === 0) {
+          altEnd = i;
+          break;
+        }
+        depthP -= 1;
+        lastNonWsChar = c;
+      } else if (c === '{') {
+        depthB += 1;
+        lastNonWsChar = c;
+      } else if (c === '}') {
+        if (depthB === 0) {
+          altEnd = i;
+          break;
+        }
+        depthB -= 1;
+        lastNonWsChar = c;
+      } else if (c === '[') {
+        depthBr += 1;
+        lastNonWsChar = c;
+      } else if (c === ']') {
+        if (depthBr === 0) {
+          altEnd = i;
+          break;
+        }
+        depthBr -= 1;
+        lastNonWsChar = c;
+      } else if (depthP === 0 && depthB === 0 && depthBr === 0) {
+        if (c === ';' || c === ',') {
+          altEnd = i;
+          break;
+        }
+        if (c === '\n') {
+          const nextNonWs = skipWhitespace(masked, i + 1);
+          const nextCh = masked[nextNonWs] ?? '';
+          const prevContinues = /[?:+\-*/%&|=,.(\[{!~^<>]/.test(lastNonWsChar);
+          const nextContinues =
+            nextCh === '.' ||
+            nextCh === '?' ||
+            nextCh === ':' ||
+            nextCh === '+' ||
+            nextCh === '-' ||
+            nextCh === '*' ||
+            nextCh === '/' ||
+            nextCh === '%' ||
+            nextCh === '&' ||
+            nextCh === '|' ||
+            nextCh === '=' ||
+            nextCh === '<' ||
+            nextCh === '>';
+          if (!prevContinues && !nextContinues) {
+            altEnd = i;
+            break;
+          }
+          continue;
+        }
+        if (!/\s/.test(c)) {
+          lastNonWsChar = c;
+        }
+      } else if (!/\s/.test(c)) {
+        lastNonWsChar = c;
+      }
+    }
+
+    const negated = Boolean(tm[1]);
+    const prop = tm[2];
+    const condMeansBdm = prop === 'isStandalone' ? negated : !negated;
     branchSpans.push({
       role: condMeansBdm ? 'bdm' : 'standalone',
-      start: thenStart,
-      end: thenEnd + 1,
+      start: qIdx + 1,
+      end: colonIdx,
     });
     branchSpans.push({
       role: condMeansBdm ? 'standalone' : 'bdm',
-      start: elseBodyStart,
-      end: elseBodyEnd + 1,
+      start: colonIdx + 1,
+      end: altEnd,
     });
     dualBlockCount += 1;
   }

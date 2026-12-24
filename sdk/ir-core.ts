@@ -597,6 +597,28 @@ const codock = (() => {
     };
   };
 
+  const parseHostIpcResponse = (raw, featureLabel) => {
+    if (raw === null || raw === undefined || raw === '') return null;
+    let parsed = raw;
+    if (typeof raw === 'string') {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return raw;
+      }
+    }
+    if (parsed && typeof parsed === 'object') {
+      if (parsed.ok === false) {
+        if (parsed.code === 'E_HOST_API_UNAVAILABLE') {
+          showUnsupportedPopupImpl(featureLabel);
+        }
+        return null;
+      }
+      if ('data' in parsed) return parsed.data;
+    }
+    return parsed;
+  };
+
   const showUnsupportedPopupImpl = (feature) => {
     const label = feature && String(feature).trim() ? String(feature).trim() + ' 기능은 ' : '이 기능은 ';
     const msg = label + 'Bo-dock BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.';
@@ -997,13 +1019,7 @@ const codock = (() => {
         emitPreviewLog('sdk', 'info', 'cloud.get', String(key));
         if (hasBodock && typeof window.bodockCall === 'function') {
           const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'cloud-core.get', payload: { key } }));
-          if (!raw) return null;
-          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          if (parsed && parsed.ok === false) {
-            if (parsed.code === 'E_HOST_API_UNAVAILABLE') showUnsupportedPopupImpl('클라우드 저장소');
-            return null;
-          }
-          return parsed && typeof parsed === 'object' && 'data' in parsed ? parsed.data : parsed;
+          return parseHostIpcResponse(raw, '클라우드 저장소');
         }
         return __safeStorage.getItem(KV_PREFIX + 'cloud_' + key);
       },
@@ -1011,12 +1027,7 @@ const codock = (() => {
         emitPreviewLog('sdk', 'info', 'cloud.set', String(key));
         if (hasBodock && typeof window.bodockCall === 'function') {
           const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'cloud-core.set', payload: { key, value } }));
-          if (raw) {
-            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-            if (parsed && parsed.ok === false && parsed.code === 'E_HOST_API_UNAVAILABLE') {
-              showUnsupportedPopupImpl('클라우드 저장소');
-            }
-          }
+          parseHostIpcResponse(raw, '클라우드 저장소');
           return;
         }
         __safeStorage.setItem(KV_PREFIX + 'cloud_' + key, JSON.stringify(value));
@@ -1025,12 +1036,7 @@ const codock = (() => {
         emitPreviewLog('sdk', 'info', 'cloud.remove', String(key));
         if (hasBodock && typeof window.bodockCall === 'function') {
           const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'cloud-core.remove', payload: { key } }));
-          if (raw) {
-            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-            if (parsed && parsed.ok === false && parsed.code === 'E_HOST_API_UNAVAILABLE') {
-              showUnsupportedPopupImpl('클라우드 저장소');
-            }
-          }
+          parseHostIpcResponse(raw, '클라우드 저장소');
           return;
         }
         __safeStorage.removeItem(KV_PREFIX + 'cloud_' + key);
@@ -1041,13 +1047,7 @@ const codock = (() => {
         emitPreviewLog('sdk', 'info', 'tbp.call', String(action));
         if (hasBodock && typeof window.bodockCall === 'function') {
           const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'sys-tbp.' + String(action), payload: payload || {} }));
-          if (!raw) return null;
-          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          if (parsed && parsed.ok === false) {
-            if (parsed.code === 'E_HOST_API_UNAVAILABLE') showUnsupportedPopupImpl('TBP (' + String(action) + ')');
-            return null;
-          }
-          return parsed && typeof parsed === 'object' && 'data' in parsed ? parsed.data : parsed;
+          return parseHostIpcResponse(raw, 'TBP (' + String(action) + ')');
         }
         showUnsupportedPopupImpl('TBP (' + String(action) + ')');
         return null;
