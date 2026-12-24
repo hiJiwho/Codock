@@ -78,7 +78,12 @@ function resolveAntigravityBinary(): string | null {
         '/usr/local/bin/antigravity',
       ];
   for (const c of candidates) {
-    if (c && fs.existsSync(c)) return c;
+    if (!c) continue;
+    try {
+      if (fs.statSync(c).isFile()) return c;
+    } catch {
+      // ignore missing/inaccessible candidate
+    }
   }
   return null;
 }
@@ -290,7 +295,6 @@ export class AntigravityCliBridge {
       } catch {
         // ignore
       }
-      this.sessions.delete(id);
     }
   }
 
