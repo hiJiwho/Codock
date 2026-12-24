@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { resolveCloudflaredBinary } from '../mcp/tunnelManager';
+import { buildWindowsCmdCommandLine, validateCliArgs } from '../securityGuards';
 
 export interface CliOutputPayload {
   sessionId: string;
@@ -112,24 +113,47 @@ export class AntigravityCliBridge {
     const sessionId = `cli_${crypto.randomBytes(6).toString('hex')}`;
     const safeCwd = cwd && fs.existsSync(cwd) ? cwd : process.cwd();
     const isWin = process.platform === 'win32';
+    const safeRawArgs =
+      command === 'shell'
+        ? []
+        : Array.isArray(args)
+          ? args.map((a) => {
+              if (typeof a !== 'string' || a.includes('\0')) {
+                throw new Error('CLI 인자는 NUL 문자가 없는 문자열이어야 합니다.');
+              }
+              return a;
+            })
+          : [];
 
     let actualCmd = command;
-    let actualArgs = args;
-    let useShell = isWin;
+    let actualArgs = safeRawArgs;
+    let windowsVerbatimArguments = false;
 
     if (command === 'antigravity') {
+      const validatedArgs = validateCliArgs(args);
+      actualArgs = validatedArgs;
       const found = resolveAntigravityBinary();
       if (found) actualCmd = found;
+      if (isWin && !/\.exe$/i.test(actualCmd)) {
+        const cmdLine = buildWindowsCmdCommandLine(actualCmd, validatedArgs);
+        actualCmd = process.env.COMSPEC || 'cmd.exe';
+        actualArgs = ['/d', '/s', '/c', cmdLine];
+        windowsVerbatimArguments = true;
+      }
     } else if (command === 'shell') {
       if (isWin) {
         actualCmd = process.env.COMSPEC || 'cmd.exe';
         actualArgs = ['/K', 'chcp 65001 >nul'];
-        useShell = false;
       } else {
         actualCmd = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
         actualArgs = [];
-        useShell = false;
       }
+    } else if (isWin && !/\.exe$/i.test(actualCmd)) {
+      const validatedArgs = validateCliArgs(args);
+      const cmdLine = buildWindowsCmdCommandLine(actualCmd, validatedArgs);
+      actualCmd = process.env.COMSPEC || 'cmd.exe';
+      actualArgs = ['/d', '/s', '/c', cmdLine];
+      windowsVerbatimArguments = true;
     }
 
     const displayCmd =
@@ -137,7 +161,7 @@ export class AntigravityCliBridge {
         ? isWin
           ? 'cmd.exe (UTF-8)'
           : actualCmd
-        : `${command} ${args.join(' ')}`.trim();
+        : `${command} ${safeRawArgs.join(' ')}`.trim();
 
     this.emit(sessionId, 'system', `$ ${displayCmd}\n[작업 폴더: ${safeCwd}]\n`);
 
@@ -145,8 +169,9 @@ export class AntigravityCliBridge {
     try {
       child = spawn(actualCmd, actualArgs, {
         cwd: safeCwd,
-        shell: useShell,
+        shell: false,
         windowsHide: true,
+        ...(windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
         env: {
           ...buildAugmentedEnv(),
           FORCE_COLOR: '0',
