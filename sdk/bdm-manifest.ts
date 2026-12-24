@@ -459,10 +459,254 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
  * Infers required Bo-dock SDK v2.0 permissions by scanning TypeScript/Dart source code.
  * Emits only valid Bo-dock v2.0 public/safe permissions for BDM packages.
  */
-function stripCodeComments(source: string): string {
-  return (source ?? '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+const REGEX_PREFIX_KEYWORDS = new Set([
+  'return',
+  'case',
+  'throw',
+  'in',
+  'of',
+  'typeof',
+  'void',
+  'delete',
+  'new',
+  'yield',
+  'await',
+  'else',
+  'do',
+  'instanceof',
+]);
+
+function isIdentStart(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95 ||
+    code === 36
+  );
+}
+
+function isIdentPart(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return isIdentStart(ch) || (code >= 48 && code <= 57);
+}
+
+/**
+ * Strips JavaScript/TypeScript/Dart line (`//`) and block (`/* ... *\/`) comments
+ * using a state-machine scanner that preserves string literals (`'...'`, `"..."`,
+ * Dart triple-quoted strings), template literals (with nested `${...}` expressions),
+ * and regex literals so comment delimiters inside literals cannot hide subsequent code.
+ */
+export function stripCodeComments(source: string): string {
+  const text = source ?? '';
+  const len = text.length;
+  const out: string[] = [];
+  const templateExprBraceStack: number[] = [];
+  let inTemplate = false;
+  let canStartRegex = true;
+  let i = 0;
+
+  while (i < len) {
+    if (inTemplate) {
+      const ch = text[i];
+      if (ch === '\\' && i + 1 < len) {
+        out.push(ch, text[i + 1]);
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        out.push(ch);
+        i += 1;
+        inTemplate = false;
+        canStartRegex = false;
+        continue;
+      }
+      if (ch === '$' && i + 1 < len && text[i + 1] === '{') {
+        out.push('${');
+        i += 2;
+        templateExprBraceStack.push(0);
+        inTemplate = false;
+        canStartRegex = true;
+        continue;
+      }
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+
+    const ch = text[i];
+    const next = i + 1 < len ? text[i + 1] : '';
+
+    // Whitespace: preserve without changing canStartRegex
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '\f' || ch === '\v') {
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+
+    // Line comment: // ...
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < len && text[i] !== '\n' && text[i] !== '\r') {
+        i += 1;
+      }
+      continue;
+    }
+
+    // Block comment: /* ... */
+    if (ch === '/' && next === '*') {
+      i += 2;
+      let hadNewline = false;
+      while (i < len) {
+        if (text[i] === '*' && i + 1 < len && text[i + 1] === '/') {
+          i += 2;
+          break;
+        }
+        if (text[i] === '\n') hadNewline = true;
+        i += 1;
+      }
+      out.push(hadNewline ? '\n' : ' ');
+      continue;
+    }
+
+    // Regex literal: /pattern/flags
+    if (ch === '/' && canStartRegex) {
+      let j = i + 1;
+      let inCharClass = false;
+      let closed = false;
+      while (j < len) {
+        const rc = text[j];
+        if (rc === '\\' && j + 1 < len) {
+          if (text[j + 1] === '\n' || text[j + 1] === '\r') break;
+          j += 2;
+          continue;
+        }
+        if (rc === '\n' || rc === '\r') break;
+        if (rc === '[') {
+          inCharClass = true;
+        } else if (rc === ']') {
+          inCharClass = false;
+        } else if (rc === '/' && !inCharClass) {
+          j += 1;
+          while (j < len && isIdentStart(text[j])) j += 1;
+          closed = true;
+          break;
+        }
+        j += 1;
+      }
+      if (closed) {
+        out.push(text.slice(i, j));
+        i = j;
+        canStartRegex = false;
+        continue;
+      }
+      // Fallback: treat as division operator
+      out.push(ch);
+      i += 1;
+      canStartRegex = true;
+      continue;
+    }
+
+    // String literals: '...', "...", Dart '''...''' / """..."""
+    if (ch === "'" || ch === '"') {
+      const isTriple = text.startsWith(ch.repeat(3), i);
+      if (isTriple) {
+        const delim = ch.repeat(3);
+        out.push(delim);
+        i += 3;
+        while (i < len) {
+          if (text[i] === '\\' && i + 1 < len) {
+            out.push(text[i], text[i + 1]);
+            i += 2;
+            continue;
+          }
+          if (text.startsWith(delim, i)) {
+            out.push(delim);
+            i += 3;
+            break;
+          }
+          out.push(text[i]);
+          i += 1;
+        }
+      } else {
+        out.push(ch);
+        i += 1;
+        while (i < len) {
+          const sc = text[i];
+          if (sc === '\\' && i + 1 < len) {
+            out.push(sc, text[i + 1]);
+            i += 2;
+            continue;
+          }
+          out.push(sc);
+          i += 1;
+          if (sc === ch || sc === '\n') break;
+        }
+      }
+      canStartRegex = false;
+      continue;
+    }
+
+    // Template literal start
+    if (ch === '`') {
+      out.push(ch);
+      i += 1;
+      inTemplate = true;
+      continue;
+    }
+
+    // Track braces inside template literal ${...} expressions
+    if (templateExprBraceStack.length > 0) {
+      if (ch === '{') {
+        templateExprBraceStack[templateExprBraceStack.length - 1] += 1;
+        out.push(ch);
+        i += 1;
+        canStartRegex = true;
+        continue;
+      }
+      if (ch === '}') {
+        const top = templateExprBraceStack[templateExprBraceStack.length - 1];
+        out.push(ch);
+        i += 1;
+        if (top === 0) {
+          templateExprBraceStack.pop();
+          inTemplate = true;
+        } else {
+          templateExprBraceStack[templateExprBraceStack.length - 1] = top - 1;
+          canStartRegex = true;
+        }
+        continue;
+      }
+    }
+
+    // Identifiers and keywords
+    if (isIdentStart(ch)) {
+      let j = i + 1;
+      while (j < len && isIdentPart(text[j])) j += 1;
+      const word = text.slice(i, j);
+      out.push(word);
+      i = j;
+      canStartRegex = REGEX_PREFIX_KEYWORDS.has(word);
+      continue;
+    }
+
+    // Numeric literals
+    if (ch >= '0' && ch <= '9') {
+      let j = i + 1;
+      while (j < len && (isIdentPart(text[j]) || text[j] === '.')) j += 1;
+      out.push(text.slice(i, j));
+      i = j;
+      canStartRegex = false;
+      continue;
+    }
+
+    // Punctuation / operators
+    out.push(ch);
+    i += 1;
+    canStartRegex = ch !== ')' && ch !== ']';
+  }
+
+  return out.join('');
 }
 
 export function inferPermissionsFromCode(rawCode: string): string[] {
