@@ -373,6 +373,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
     const cmd = buildStorePrCommand(project.meta, { isFlutterTarget });
     const copied = await copyTextToClipboard(cmd);
+    if (!isMountedRef.current) return;
     if (copied) {
       onNotify('Bo-dock Store PR 생성 명령어를 클립보드에 복사했습니다.');
     } else {
@@ -903,6 +904,7 @@ jobs:
               type="button"
               className="btn btn-primary btn-sm"
               disabled={isWebBdmDisabled}
+              aria-busy={busy}
               title={webBdmBlockedReason || 'Bo-dock Web 모듈 (.web.BDM) 빌드'}
               aria-label="Bo-dock Web 모듈 (.web.BDM) 빌드"
               style={isWebBdmDisabled ? { cursor: 'not-allowed' } : undefined}
@@ -982,6 +984,7 @@ jobs:
               className="btn btn-primary btn-sm"
               disabled={flutterBdmDisabled}
               aria-disabled={flutterBdmDisabled}
+              aria-busy={busy}
               aria-label={flutterBdmComingSoon ? 'Flutter BDM (.flutter.BDM) 준비 중' : 'Flutter BDM (.flutter.BDM) 빌드'}
               title={flutterBdmUnavailableReason}
               style={flutterBdmDisabled ? { cursor: 'not-allowed', opacity: 0.7 } : undefined}
@@ -1020,6 +1023,7 @@ jobs:
               type="button"
               className="btn btn-cyan btn-sm"
               disabled={busy || selectedPlatforms.length === 0 || !electronCheck.allowed}
+              aria-busy={busy}
               title={electronCheck.reason || 'Electron 멀티 OS 빌드'}
               aria-label="Electron 멀티 OS 빌드"
               onClick={() => void runElectronExport()}
@@ -1034,7 +1038,7 @@ jobs:
                 <input
                   name={`export-platform-${p.id}`}
                   type="checkbox"
-                  disabled={!electronCheck.allowed}
+                  disabled={busy || !electronCheck.allowed}
                   checked={selectedPlatforms.includes(p.id)}
                   onChange={() => togglePlatform(p.id)}
                 />
@@ -1048,7 +1052,7 @@ jobs:
               id="export-auto-download-runtime"
               name="autoDownloadRuntime"
               type="checkbox"
-              disabled={!electronCheck.allowed}
+              disabled={busy || !electronCheck.allowed}
               checked={autoDownloadRuntime}
               onChange={(e) => setAutoDownloadRuntime(e.target.checked)}
             />
@@ -1074,6 +1078,7 @@ jobs:
               type="button"
               className="btn btn-primary btn-sm"
               disabled={busy || !flutterAppCheck.allowed}
+              aria-busy={busy}
               title={flutterAppCheck.reason || 'Flutter 독립 앱 패키지 빌드'}
               aria-label="Flutter 독립 앱 패키지 빌드"
               onClick={runFlutterStandaloneApp}
@@ -1101,6 +1106,7 @@ jobs:
               type="button"
               className="btn btn-primary btn-sm"
               disabled={isWebDeployDisabled}
+              aria-busy={busy}
               title={webDeployBlockedReason || '웹 배포 번들 빌드'}
               aria-label="웹 배포 번들 빌드"
               style={isWebDeployDisabled ? { cursor: 'not-allowed' } : undefined}
@@ -1136,6 +1142,7 @@ jobs:
               data-testid="codock-export-store-pr-bundle-btn"
               className="btn btn-sm"
               disabled={!storeValidation.result.valid || busy || !webBdmCheck.allowed || !webCompat.compatible}
+              aria-busy={busy}
               onClick={runStorePrFolder}
               aria-label={
                 isElectronEnv
@@ -1169,7 +1176,7 @@ jobs:
             </button>
           </div>
           {storeValidation.result.errors.map((err, idx) => (
-            <div key={idx} style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4 }}>
+            <div key={idx} role="alert" style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4 }}>
               ✕ {err}
             </div>
           ))}
