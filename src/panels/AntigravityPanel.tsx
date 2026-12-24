@@ -7,8 +7,11 @@ interface AntigravityPanelProps {
   onNotify: (msg: string) => void;
 }
 
+const TERMINAL_AUTOSCROLL_THRESHOLD_PX = 24;
+
 export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir, onNotify }) => {
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [launching, setLaunching] = useState(false);
   const [promptText, setPromptText] = useState('');
   const [stdinInput, setStdinInput] = useState('');
   const [lines, setLines] = useState<CliOutputEvent[]>([
@@ -24,7 +27,8 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     cloudflared: false,
     dart: false,
   });
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const terminalRef = useRef<HTMLDivElement | null>(null);
+  const autoScrollRef = useRef(true);
   const sessionIdRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
   const launchingRef = useRef(false);
@@ -66,9 +70,24 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
   }, []);
 
   useEffect(() => {
-    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    endRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
+    const el = terminalRef.current;
+    if (!el || !autoScrollRef.current) return;
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: reduceMotion ? 'auto' : 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [lines]);
+
+  const handleTerminalScroll = () => {
+    const el = terminalRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    autoScrollRef.current = distanceFromBottom <= TERMINAL_AUTOSCROLL_THRESHOLD_PX;
+  };
 
   const launch = async (command: string, args: string[] = []): Promise<boolean> => {
     if (launchingRef.current) return false;
@@ -78,6 +97,8 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       return false;
     }
     launchingRef.current = true;
+    setLaunching(true);
+    autoScrollRef.current = true;
     try {
       const prevSessionId = sessionIdRef.current;
       if (prevSessionId) {
@@ -99,6 +120,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       return false;
     } finally {
       launchingRef.current = false;
+      if (isMountedRef.current) setLaunching(false);
     }
   };
 
@@ -133,6 +155,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     if (!stdinInput.trim() || !activeSessionId || !window.codockElectron?.cli) return;
     const text = stdinInput;
     setStdinInput('');
+    autoScrollRef.current = true;
     setLines((prev) => [
       ...prev.slice(-300),
       { sessionId: activeSessionId, stream: 'system', data: `> ${text}\n`, timestamp: Date.now() },
@@ -164,10 +187,22 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
         </div>
 
         <div className="pill-row">
-          <button type="button" className="btn btn-cyan btn-sm" onClick={() => void launch('antigravity')}>
+          <button
+            type="button"
+            className="btn btn-cyan btn-sm"
+            disabled={launching}
+            aria-busy={launching}
+            onClick={() => void launch('antigravity')}
+          >
             <Terminal size={12} /> Antigravity CLI {tools.antigravity ? '●' : ''}
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => void launch('shell')}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={launching}
+            aria-busy={launching}
+            onClick={() => void launch('shell')}
+          >
             Shell (UTF-8)
           </button>
         </div>
@@ -198,19 +233,28 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
           type="button"
           className="btn btn-primary btn-sm"
           style={{ width: 'fit-content' }}
+          disabled={launching}
+          aria-busy={launching}
           onClick={() => void runAntigravityPrompt()}
         >
           <Sparkles size={12} /> Antigravity로 실행
         </button>
       </div>
 
-      <div className="terminal-output" role="log" aria-live="polite" aria-relevant="additions" aria-label="Antigravity CLI 출력">
+      <div
+        ref={terminalRef}
+        onScroll={handleTerminalScroll}
+        className="terminal-output"
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
+        aria-label="Antigravity CLI 출력"
+      >
         {lines.map((l, idx) => (
           <span key={idx} className={`term-${l.stream}`}>
             {l.data}
           </span>
         ))}
-        <div ref={endRef} />
       </div>
 
       <form className="terminal-input-row" onSubmit={sendLine}>
