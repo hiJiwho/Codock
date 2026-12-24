@@ -1508,7 +1508,7 @@ function hexToDartColor(hex: string, fallback = '0xFF0A0D14'): string {
 }
 
 function wrapVisibilityDart(compId: string, expr: string, pad: string): string {
-  return `${pad}Visibility(visible: _isVisible('${compId}'), child: ${expr})`;
+  return `${pad}_isVisible('${compId}') ? ${expr} : const SizedBox.shrink()`;
 }
 
 export function renderNodeToDart(
@@ -1531,11 +1531,11 @@ export function renderNodeToDart(
 
   switch (type) {
     case 'PageContainer':
-      return `${pad}Container(\n${pad}  color: const Color(${hexToDartColor(String(p.background || '#0A0D14'))}),\n${pad}  padding: const EdgeInsets.all(${Number(p.padding ?? 24)}.0),\n${pad}  child: SingleChildScrollView(\n${pad}    child: Column(\n${pad}      crossAxisAlignment: CrossAxisAlignment.stretch,\n${pad}      children: [\n${childrenDart}\n${pad}      ],\n${pad}    ),\n${pad}  ),\n${pad})`;
+      return `${pad}Container(\n${pad}  color: const Color(${hexToDartColor(String(p.background || '#0A0D14'))}),\n${pad}  padding: const EdgeInsets.all(${Number(p.padding ?? 24)}.0),\n${pad}  child: ListView(\n${pad}    children: [\n${childrenDart}\n${pad}    ],\n${pad}  ),\n${pad})`;
     case 'RowBox':
       return wrapVisibilityDart(
         compId,
-        `Wrap(spacing: ${Number(p.gap ?? 12)}.0, runSpacing: ${Number(p.gap ?? 12)}.0, children: [\n${childrenDart}\n${pad}])`,
+        `Row(children: [\n${childrenDart}\n${pad}])`,
         pad
       );
     case 'ColumnBox':
@@ -1553,7 +1553,7 @@ export function renderNodeToDart(
     case 'DividerBox':
       return wrapVisibilityDart(
         compId,
-        `const Divider(color: Color(${hexToDartColor(String(p.color || '#1F2937'), '0xFF1F2937')}))`,
+        `Container(height: 1.0, color: const Color(${hexToDartColor(String(p.color || '#1F2937'), '0xFF1F2937')}))`,
         pad
       );
     case 'SpacerBox':
@@ -1575,13 +1575,13 @@ export function renderNodeToDart(
     case 'CodockInput':
       return wrapVisibilityDart(
         compId,
-        `TextField(style: const TextStyle(color: Colors.white), decoration: const InputDecoration(hintText: '${escapeDart(String(p.placeholder ?? '입력하세요...'))}', filled: true, fillColor: Color(0xFF0F172A), border: OutlineInputBorder()), onChanged: (v) => _handleChange('${compId}', v))`,
+        `TextField(style: const TextStyle(color: Colors.white), onChanged: (v) => _handleChange('${compId}', v))`,
         pad
       );
     case 'CodockTextarea':
       return wrapVisibilityDart(
         compId,
-        `TextField(maxLines: ${Number(p.rows ?? 3)}, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(hintText: '${escapeDart(String(p.placeholder ?? '여러 줄 입력...'))}', filled: true, fillColor: Color(0xFF0F172A), border: OutlineInputBorder()), onChanged: (v) => _handleChange('${compId}', v))`,
+        `TextField(maxLines: ${Number(p.rows ?? 3)}, style: const TextStyle(color: Colors.white), onChanged: (v) => _handleChange('${compId}', v))`,
         pad
       );
     case 'CodockSwitch':
@@ -1608,7 +1608,7 @@ export function renderNodeToDart(
     case 'CodockBadge':
       return wrapVisibilityDart(
         compId,
-        `Chip(backgroundColor: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')}), label: Text(_stateText['${compId}'] ?? '${escapeDart(String(p.text ?? 'LIVE'))}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)))`,
+        `Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: BoxDecoration(color: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')}), borderRadius: BorderRadius.circular(999)), child: Text(_stateText['${compId}'] ?? '${escapeDart(String(p.text ?? 'LIVE'))}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)))`,
         pad
       );
     case 'CodockAlert': {
@@ -1634,10 +1634,13 @@ export function renderNodeToDart(
         pad
       );
     case 'CodockProgress': {
-      const pct = (Math.max(0, Math.min(100, Number(p.value ?? 60))) / 100).toFixed(2);
+      const clamped = Math.max(0, Math.min(100, Math.round(Number(p.value ?? 60))));
+      const rest = Math.max(0, 100 - clamped);
+      const fillBar = `Expanded(flex: ${Math.max(1, clamped)}, child: Container(color: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')})))`;
+      const restBar = rest > 0 ? `, Expanded(flex: ${rest}, child: const SizedBox.shrink())` : '';
       return wrapVisibilityDart(
         compId,
-        `Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '진행률'))}', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12)), const SizedBox(height: 6), LinearProgressIndicator(value: ${pct}, color: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')}), backgroundColor: const Color(0xFF1E293B))])`,
+        `Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '진행률'))}', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12)), const SizedBox(height: 6), Container(height: 8.0, color: const Color(0xFF1E293B), child: Row(children: [${clamped > 0 ? fillBar : 'const SizedBox.shrink()'}${restBar}]))])`,
         pad
       );
     }
@@ -1659,7 +1662,7 @@ export function renderNodeToDart(
         p.kind === 'button'
           ? `ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(${bg}), foregroundColor: const Color(${fg})), onPressed: () => _handleAction('${compId}'), child: Text(_stateText['${compId}'] ?? '${text}'))`
           : `Container(alignment: ${p.kind === 'text' ? 'Alignment.centerLeft' : 'Alignment.center'}, decoration: BoxDecoration(color: const Color(${bg}), borderRadius: BorderRadius.circular(${Number(p.radius ?? 10)}.0)), child: Text(_stateText['${compId}'] ?? '${text}', style: const TextStyle(color: Color(${fg}), fontSize: ${Number(p.fontSize ?? 14)}.0)))`;
-      return `${pad}Positioned(left: ${x}.0, top: ${y}.0, width: ${w}.0, height: ${h}.0, child: Visibility(visible: _isVisible('${compId}'), child: ${inner}))`;
+      return `${pad}Positioned(left: ${x}.0, top: ${y}.0, width: ${w}.0, height: ${h}.0, child: _isVisible('${compId}') ? ${inner} : const SizedBox.shrink())`;
     }
     default:
       return `${pad}const SizedBox.shrink()`;
@@ -1678,7 +1681,10 @@ function buildStateBodyFromLogic(logic: ReturnType<typeof compileTsToFlutterDart
     .join('\n\n');
 }
 
-export function buildFlutterDartSource(input: TranspileInput): string {
+export function buildFlutterDartSource(
+  input: TranspileInput,
+  options?: { target?: 'bdm' | 'standalone' }
+): string {
   if (input.dartCodeOverride && input.dartCodeOverride.trim().length > 0) {
     return input.dartCodeOverride;
   }
@@ -1688,6 +1694,21 @@ export function buildFlutterDartSource(input: TranspileInput): string {
   const stateBody = buildStateBodyFromLogic(logic);
   const extraImportsBlock =
     logic.extraImports.length > 0 ? logic.extraImports.join('\n') + '\n' : '';
+
+  const bdmStateBody =
+    options?.target === 'standalone'
+      ? stateBody
+      : stateBody
+          .replace(
+            /showDialog<void>\(\s*context: context,\s*builder: \(ctx\) => AlertDialog\([\s\S]*?\),\s*\);/g,
+            'ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));'
+          )
+          .replace(/\bdebugPrint\(/g, 'print(')
+          .replace(
+            /if\s*\(_isTruthy\(navigator\.clipboard\.writeText\)\)\s*\{\s*\(await navigator\.clipboard\.writeText\(([^)]*)\)\);\s*\}/g,
+            "bodockCallSync('clipboard.write', jsonEncode(<String, dynamic>{'text': _toText($1)}));"
+          )
+          .replace(/^[ \t]*_v_void;\s*\n/gm, '');
 
   const hasCustomWidget = Boolean(input.widgetUiJson && input.widgetUiJson.trim().length > 0);
   const widgetBodyDart = hasCustomWidget
@@ -1703,7 +1724,7 @@ class _CodockGeneratedWidget extends StatefulWidget {
 }
 
 class _CodockGeneratedWidgetState extends State<_CodockGeneratedWidget> {
-${stateBody}
+${bdmStateBody}
 
   @override
   Widget build(BuildContext context) {
@@ -1750,7 +1771,7 @@ class _CodockGeneratedApp extends StatefulWidget {
 }
 
 class _CodockGeneratedAppState extends State<_CodockGeneratedApp> {
-${stateBody}
+${bdmStateBody}
 
   @override
   Widget build(BuildContext context) {
@@ -1776,7 +1797,7 @@ ${customWidgetClass}`;
 }
 
 export function buildFlutterStandaloneDartSource(input: TranspileInput): string {
-  let source = buildFlutterDartSource(input).replace(/\r\n/g, '\n');
+  let source = buildFlutterDartSource(input, { target: 'standalone' }).replace(/\r\n/g, '\n');
 
   // Update Bo-dock dart_eval header comment to standalone app header
   source = source.replace(
