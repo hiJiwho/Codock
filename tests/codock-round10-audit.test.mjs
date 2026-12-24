@@ -128,6 +128,13 @@ describe('Codock Round 10 Deep Audit Regressions', () => {
     assert.equal(manifest.id, 'bridge-e2e-app');
 
     const dartSrc = await zip.file('lib/main.dart').async('string');
+    const elevatedBtns = dartSrc.match(/ElevatedButton\(/g) || [];
+    assert.ok(elevatedBtns.length >= 4, `expected at least 4 ElevatedButton widgets, got ${elevatedBtns.length}`);
+    assert.ok(dartSrc.includes("_handleAction('btnClip')"), 'must wire btnClip button action');
+    assert.ok(dartSrc.includes("_handleAction('btnKv')"), 'must wire btnKv button action');
+    assert.ok(dartSrc.includes("_handleAction('btnToast')"), 'must wire btnToast button action');
+    assert.ok(dartSrc.includes("_handleAction('btnOpen')"), 'must wire btnOpen button action');
+    assert.ok(dartSrc.includes("_stateText['statusText']"), 'must render statusText Text widget');
     assert.ok(dartSrc.includes("bodockCallSync('clipboard.write'"), 'must call clipboard.write directly');
     assert.ok(dartSrc.includes("bodockCall('ipc.call'"), 'must call ipc.call directly');
     assert.ok(dartSrc.includes('kv.set'), 'must include kv.set');
@@ -135,5 +142,22 @@ describe('Codock Round 10 Deep Audit Regressions', () => {
     assert.ok(dartSrc.includes('kv.remove'), 'must include kv.remove');
     assert.ok(dartSrc.includes("bodockCallSync('toast.show'"), 'must call toast.show directly');
     assert.ok(dartSrc.includes("bodockCallSync('module.open'"), 'must call module.open directly');
+  });
+
+  it('PR #152 review: getTypeName normalizes legacy Button/Text aliases to CodockButton/CodockText', () => {
+    const legacyUi = JSON.stringify({
+      ROOT: { type: { resolvedName: 'PageContainer' }, isCanvas: true, props: { title: 'Legacy' }, nodes: ['t', 'b'] },
+      t: { type: { resolvedName: 'Text' }, props: { compId: 'legacyText', text: 'Hi' }, parent: 'ROOT', nodes: [] },
+      b: { type: { resolvedName: 'Button' }, props: { compId: 'legacyBtn', label: 'Tap' }, parent: 'ROOT', nodes: [] },
+    });
+    const dart = buildFlutterDartSource({
+      id: 'legacy_alias',
+      name: 'Legacy Alias',
+      uiJson: legacyUi,
+      tsCode: "codock.ui.onClick('legacyBtn', () => { codock.ui.setText('legacyText', 'OK'); });",
+    });
+    assert.ok(dart.includes('ElevatedButton('), 'legacy Button must render ElevatedButton');
+    assert.ok(dart.includes("_handleAction('legacyBtn')"), 'legacy Button must wire _handleAction');
+    assert.ok(dart.includes("_stateText['legacyText']"), 'legacy Text must render Text widget');
   });
 });

@@ -39,13 +39,14 @@
 
 - 경로: `tests/fixtures/bridge-e2e-app.flutter.BDM`
 - 공개 raw URL: `https://raw.githubusercontent.com/hiJiwho/Codock/main/tests/fixtures/bridge-e2e-app.flutter.BDM`
-- 파일 크기: `143,879` bytes
-- SHA-256: `ff49cdc4b570dc51dc8eeb715efc191842457c52cf03f0c94f96a25310b511f8`
+- 파일 크기: `145,196` bytes
+- SHA-256: `82293af8ce6b178b7fbb1693ba9a4154404043135f6eaf01050012e0a1983597`
 - ZIP 구성: `manifest.json`, `module.evc`, `lib/main.dart`, `ui_ir.json`, `widget_ir.json`
-- `module.evc`: `789,917` bytes, 매직 `58 56 43 00` (`XVC\0`)
-- Standalone(`hostMode='standalone'`)에서도 브리지를 직접 호출하도록 4개 버튼(`btnClip`, `btnKv`, `btnToast`, `btnOpen`)과 `statusText` 결과 표시 위젯 구성:
+- `module.evc`: `793,164` bytes, 매직 `58 56 43 00` (`XVC\0`)
+- 정식 `CodockButton`(4개, `ElevatedButton(` 4개 렌더) + `CodockText`(`statusText`) 구성. Standalone(`hostMode='standalone'`)에서도 브리지를 직접 호출:
   - `btnClip`: `bodockCallSync('clipboard.write', '{"text":"Codock Bridge E2E OK"}')`
   - `btnKv`: `await bodockCall('ipc.call', '{"channel":"kv.set",...}')`, `kv.get`, `kv.remove`
   - `btnToast`: `bodockCallSync('toast.show', '{"message":"Codock Bridge E2E Toast","level":"info"}')`
   - `btnOpen`: `bodockCallSync('module.open', '{"moduleId":"store"}')`
-- 회귀 테스트: `tests/codock-round10-audit.test.mjs` 추가 완료.
+- **PR #152 리뷰 동반 보완**: `sdk/ir-core.ts`의 `getTypeName`에 레거시 별칭(`Button`→`CodockButton`, `Text`→`CodockText`) 매핑 추가 및 `tests/fixtures/smoke-app.flutter.BDM` 재생성(`144,627` bytes, SHA-256 `afeb5ee31c0883e5aff71653a392c8a7c7d5b2773e7b4271c9ba4261983fbfb8`, `module.evc` `790,567` bytes, 매직 `58 56 43 00`, `ElevatedButton(` 1개).
+- 회귀 테스트: `tests/codock-round10-audit.test.mjs`, `tests/codock-round8-audit.test.mjs` 렌더 검증 포함 완료.
