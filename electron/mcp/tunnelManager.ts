@@ -15,6 +15,14 @@ const TRY_CF_REGEX = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
  * Resolves the bundled `cloudflared` binary inside the packaged Electron app (`resources/bin/`)
  * or local dev `vendor/bin/`, falling back to system PATH.
  */
+function isRegularFile(filePath: string): boolean {
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function resolveCloudflaredBinary(): { bin: string; bundled: boolean } {
   const exeName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
   const bundledCandidates = [
@@ -25,7 +33,7 @@ export function resolveCloudflaredBinary(): { bin: string; bundled: boolean } {
   ].filter(Boolean);
 
   for (const c of bundledCandidates) {
-    if (fs.existsSync(c)) {
+    if (isRegularFile(c)) {
       return { bin: c, bundled: true };
     }
   }
@@ -39,7 +47,7 @@ export function resolveCloudflaredBinary(): { bin: string; bundled: boolean } {
       '/usr/bin/cloudflared',
     ];
     for (const c of systemCandidates) {
-      if (fs.existsSync(c)) {
+      if (isRegularFile(c)) {
         return { bin: c, bundled: false };
       }
     }
@@ -62,7 +70,7 @@ export class CloudflareTunnelManager {
   getState(): TunnelState {
     const { bundled } = resolveCloudflaredBinary();
     return {
-      running: this.proc !== null && !this.proc.killed,
+      running: this.proc !== null && !this.proc.killed && this.proc.exitCode === null,
       url: this.url,
       error: this.error,
       bundled,
@@ -74,6 +82,12 @@ export class CloudflareTunnelManager {
     const seq = ++this.startSeq;
     this.error = null;
     this.url = null;
+
+    if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) {
+      this.error = `올바르지 않은 로컬 MCP 포트입니다: ${String(localPort)} (1~65535 정수 필요)`;
+      onLog?.(`[Tunnel] ${this.error}`);
+      return this.getState();
+    }
 
     const { bin, bundled } = resolveCloudflaredBinary();
     const targetUrl = `http://127.0.0.1:${localPort}`;
