@@ -1566,7 +1566,13 @@ class DartEmitter {
         }
         if (m === 'setBg' || m === 'setImage' || m === 'setStyle') {
           this.flags.usesToText = true;
-          return `debugPrint('codock.ui.${m}: ' + _toText(${idArg}))`;
+          const styleValArg = m === 'setStyle' && args[2] ? this.emitExpr(args[2]) : "''";
+          const detailExpr =
+            m === 'setStyle'
+              ? `' ' + _toText(${valArg}) + '=' + _toText(${styleValArg})`
+              : `' ' + _toText(${valArg})`;
+          // CSS/DOM-based dynamic styling is safely reduced to diagnostic logging on dart_eval/flutter_eval.
+          return `debugPrint('codock.ui.${m}: ' + _toText(${idArg}) + ${detailExpr})`;
         }
       }
 

@@ -380,9 +380,26 @@ function readKv() {
     return Object.create(null);
   }
 }
+const MAX_KV_BYTES = 1024 * 1024;
+const MAX_NODE_FILE_BYTES = 5 * 1024 * 1024;
+function writeFileAtomic(targetPath, data) {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = targetPath + '.tmp-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8);
+  try {
+    fs.writeFileSync(tmpPath, data, 'utf8');
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch {}
+    throw err;
+  }
+}
 function writeKv(obj) {
-  fs.mkdirSync(path.dirname(kvPath), { recursive: true });
-  fs.writeFileSync(kvPath, JSON.stringify(obj, null, 2));
+  const serialized = JSON.stringify(obj, null, 2);
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_KV_BYTES) {
+    throw new Error('KV storage size limit exceeded (1MB)');
+  }
+  writeFileAtomic(kvPath, serialized);
 }
 
 function createWindow() {
@@ -487,8 +504,11 @@ ipcMain.handle('codock:nodeReadFile', (event, p) => {
 ipcMain.handle('codock:nodeWriteFile', (event, p, c) => {
   requireMainSender(event);
   const f = safePath(p);
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, String(c), 'utf8');
+  const data = String(c);
+  if (Buffer.byteLength(data, 'utf8') > MAX_NODE_FILE_BYTES) {
+    throw new Error('File size limit exceeded (5MB)');
+  }
+  writeFileAtomic(f, data);
 });
 ipcMain.handle('codock:nodeExec', async (event) => {
   requireMainSender(event);
