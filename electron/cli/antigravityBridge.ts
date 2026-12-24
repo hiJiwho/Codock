@@ -113,13 +113,25 @@ export class AntigravityCliBridge {
     const sessionId = `cli_${crypto.randomBytes(6).toString('hex')}`;
     const safeCwd = cwd && fs.existsSync(cwd) ? cwd : process.cwd();
     const isWin = process.platform === 'win32';
-    const validatedArgs = command === 'shell' ? [] : validateCliArgs(args);
+    const safeRawArgs =
+      command === 'shell'
+        ? []
+        : Array.isArray(args)
+          ? args.map((a) => {
+              if (typeof a !== 'string' || a.includes('\0')) {
+                throw new Error('CLI 인자는 NUL 문자가 없는 문자열이어야 합니다.');
+              }
+              return a;
+            })
+          : [];
 
     let actualCmd = command;
-    let actualArgs = validatedArgs;
+    let actualArgs = safeRawArgs;
     let windowsVerbatimArguments = false;
 
     if (command === 'antigravity') {
+      const validatedArgs = validateCliArgs(args);
+      actualArgs = validatedArgs;
       const found = resolveAntigravityBinary();
       if (found) actualCmd = found;
       if (isWin && !/\.exe$/i.test(actualCmd)) {
@@ -137,6 +149,7 @@ export class AntigravityCliBridge {
         actualArgs = [];
       }
     } else if (isWin && !/\.exe$/i.test(actualCmd)) {
+      const validatedArgs = validateCliArgs(args);
       const cmdLine = buildWindowsCmdCommandLine(actualCmd, validatedArgs);
       actualCmd = process.env.COMSPEC || 'cmd.exe';
       actualArgs = ['/d', '/s', '/c', cmdLine];
@@ -148,7 +161,7 @@ export class AntigravityCliBridge {
         ? isWin
           ? 'cmd.exe (UTF-8)'
           : actualCmd
-        : `${command} ${validatedArgs.join(' ')}`.trim();
+        : `${command} ${safeRawArgs.join(' ')}`.trim();
 
     this.emit(sessionId, 'system', `$ ${displayCmd}\n[작업 폴더: ${safeCwd}]\n`);
 
