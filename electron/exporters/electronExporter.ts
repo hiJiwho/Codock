@@ -428,7 +428,9 @@ function createWindow() {
   win.on('maximize', syncMaximized);
   win.on('unmaximize', syncMaximized);
   win.webContents.on('did-finish-load', syncMaximized);
-  win.loadFile(path.join(__dirname, 'index.html'));
+  win.loadFile(path.join(__dirname, 'index.html')).catch((err) => {
+    console.error('[App] Failed to load index.html:', err);
+  });
   win.maximize();
 }
 

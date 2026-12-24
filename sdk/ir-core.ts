@@ -53,7 +53,10 @@ function escapeDart(s: string): string {
     .replace(/'/g, "\\'")
     .replace(/\$/g, '\\$')
     .replace(/\r/g, '\\r')
-    .replace(/\n/g, '\\n');
+    .replace(/\n/g, '\\n')
+    .replace(/\0/g, '')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 export function isValidCraftUiJson(uiJson?: string): boolean {
@@ -1531,6 +1534,23 @@ function hexToDartColor(hex: string, fallback = '0xFF0A0D14'): string {
   return fallback;
 }
 
+function safeDartDouble(raw: unknown, fallback: number, min = 0, max = 10000): string {
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    return Number.isInteger(fallback) ? `${fallback}.0` : String(fallback);
+  }
+  const n = Number(raw);
+  const v = Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  return Number.isInteger(v) ? `${v}.0` : String(v);
+}
+
+function safeDartInt(raw: unknown, fallback: number, min = 0, max = 100): number {
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    return fallback;
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
+}
+
 function wrapVisibilityDart(compId: string, expr: string, pad: string): string {
   return `${pad}_isVisible('${compId}') ? ${expr} : const SizedBox.shrink()`;
 }
@@ -1555,7 +1575,7 @@ export function renderNodeToDart(
 
   switch (type) {
     case 'PageContainer':
-      return `${pad}Container(\n${pad}  color: const Color(${hexToDartColor(String(p.background || '#0A0D14'))}),\n${pad}  padding: const EdgeInsets.all(${Number(p.padding ?? 24)}.0),\n${pad}  child: ListView(\n${pad}    children: [\n${childrenDart}\n${pad}    ],\n${pad}  ),\n${pad})`;
+      return `${pad}Container(\n${pad}  color: const Color(${hexToDartColor(String(p.background || '#0A0D14'))}),\n${pad}  padding: const EdgeInsets.all(${safeDartDouble(p.padding, 24, 0, 500)}),\n${pad}  child: ListView(\n${pad}    children: [\n${childrenDart}\n${pad}    ],\n${pad}  ),\n${pad})`;
     case 'RowBox':
       return wrapVisibilityDart(
         compId,
@@ -1571,7 +1591,7 @@ export function renderNodeToDart(
     case 'CardBox':
       return wrapVisibilityDart(
         compId,
-        `Card(color: const Color(${hexToDartColor(String(p.background || '#111827'), '0xFF111827')}), margin: const EdgeInsets.symmetric(vertical: 6), child: Padding(padding: const EdgeInsets.all(${Number(p.padding ?? 18)}.0), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [\n${p.title ? `${pad}  const Text('${escapeDart(String(p.title))}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF22D3EE))),\n${pad}  const SizedBox(height: 8),\n` : ''}${childrenDart}\n${pad}])))`,
+        `Card(color: const Color(${hexToDartColor(String(p.background || '#111827'), '0xFF111827')}), margin: const EdgeInsets.symmetric(vertical: 6), child: Padding(padding: const EdgeInsets.all(${safeDartDouble(p.padding, 18, 0, 500)}), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [\n${p.title ? `${pad}  const Text('${escapeDart(String(p.title))}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF22D3EE))),\n${pad}  const SizedBox(height: 8),\n` : ''}${childrenDart}\n${pad}])))`,
         pad
       );
     case 'DividerBox':
@@ -1581,11 +1601,11 @@ export function renderNodeToDart(
         pad
       );
     case 'SpacerBox':
-      return wrapVisibilityDart(compId, `const SizedBox(height: ${Number(p.height ?? 16)}.0)`, pad);
+      return wrapVisibilityDart(compId, `const SizedBox(height: ${safeDartDouble(p.height, 16, 0, 2000)})`, pad);
     case 'CodockText':
       return wrapVisibilityDart(
         compId,
-        `Text(_stateText['${compId}'] ?? '${escapeDart(String(p.text ?? '텍스트'))}', style: const TextStyle(fontSize: ${Number(p.fontSize ?? 15)}.0, fontWeight: ${p.bold ? 'FontWeight.bold' : 'FontWeight.normal'}, color: Color(${hexToDartColor(String(p.color || '#F1F5F9'), '0xFFF1F5F9')})))`,
+        `Text(_stateText['${compId}'] ?? '${escapeDart(String(p.text ?? '텍스트'))}', style: const TextStyle(fontSize: ${safeDartDouble(p.fontSize, 15, 1, 200)}, fontWeight: ${p.bold ? 'FontWeight.bold' : 'FontWeight.normal'}, color: Color(${hexToDartColor(String(p.color || '#F1F5F9'), '0xFFF1F5F9')})))`,
         pad
       );
     case 'CodockButton': {
@@ -1605,7 +1625,7 @@ export function renderNodeToDart(
     case 'CodockTextarea':
       return wrapVisibilityDart(
         compId,
-        `TextField(maxLines: ${Number(p.rows ?? 3)}, style: const TextStyle(color: Colors.white), onChanged: (v) => _handleChange('${compId}', v))`,
+        `TextField(maxLines: ${safeDartInt(p.rows, 3, 1, 50)}, style: const TextStyle(color: Colors.white), onChanged: (v) => _handleChange('${compId}', v))`,
         pad
       );
     case 'CodockSwitch':
@@ -1647,7 +1667,7 @@ export function renderNodeToDart(
     case 'CodockImage':
       return wrapVisibilityDart(
         compId,
-        `ClipRRect(borderRadius: BorderRadius.circular(${Number(p.radius ?? 10)}.0), child: Image.network('${escapeDart(String(p.src || 'https://placehold.co/600x260/111827/22D3EE?text=Codock+Image'))}', height: ${Number(p.height ?? 180)}.0, width: double.infinity, fit: BoxFit.cover))`,
+        `ClipRRect(borderRadius: BorderRadius.circular(${safeDartDouble(p.radius, 10, 0, 999)}), child: Image.network('${escapeDart(String(p.src || 'https://placehold.co/600x260/111827/22D3EE?text=Codock+Image'))}', height: ${safeDartDouble(p.height, 180, 1, 4000)}, width: double.infinity, fit: BoxFit.cover))`,
         pad
       );
     case 'CodockStat':
@@ -1657,7 +1677,7 @@ export function renderNodeToDart(
         pad
       );
     case 'CodockProgress': {
-      const clamped = Math.max(0, Math.min(100, Math.round(Number(p.value ?? 60))));
+      const clamped = safeDartInt(p.value, 60, 0, 100);
       const rest = Math.max(0, 100 - clamped);
       const fillBar = `Expanded(flex: ${Math.max(1, clamped)}, child: Container(color: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')})))`;
       const restBar = rest > 0 ? `, Expanded(flex: ${rest}, child: const SizedBox.shrink())` : '';
@@ -1670,22 +1690,22 @@ export function renderNodeToDart(
     case 'FreeCanvas':
       return wrapVisibilityDart(
         compId,
-        `SizedBox(\n${pad}  height: ${Number(p.height ?? 360)}.0,\n${pad}  child: Container(\n${pad}    decoration: BoxDecoration(\n${pad}      color: const Color(${hexToDartColor(String(p.background || '#0B1220'), '0xFF0B1220')}),\n${pad}      borderRadius: BorderRadius.circular(${Number(p.radius ?? 14)}.0),\n${pad}    ),\n${pad}    child: Stack(\n${pad}      children: [\n${childrenDart}\n${pad}      ],\n${pad}    ),\n${pad}  ),\n${pad})`,
+        `SizedBox(\n${pad}  height: ${safeDartDouble(p.height, 360, 1, 4000)},\n${pad}  child: Container(\n${pad}    decoration: BoxDecoration(\n${pad}      color: const Color(${hexToDartColor(String(p.background || '#0B1220'), '0xFF0B1220')}),\n${pad}      borderRadius: BorderRadius.circular(${safeDartDouble(p.radius, 14, 0, 999)}),\n${pad}    ),\n${pad}    child: Stack(\n${pad}      children: [\n${childrenDart}\n${pad}      ],\n${pad}    ),\n${pad}  ),\n${pad})`,
         pad
       );
     case 'FreeItem': {
-      const x = Number(p.x ?? 0);
-      const y = Number(p.y ?? 0);
-      const w = Number(p.width ?? 180);
-      const h = Number(p.height ?? 56);
+      const x = safeDartDouble(p.x, 0, -10000, 10000);
+      const y = safeDartDouble(p.y, 0, -10000, 10000);
+      const w = safeDartDouble(p.width, 180, 1, 10000);
+      const h = safeDartDouble(p.height, 56, 1, 10000);
       const text = escapeDart(String(p.text ?? ''));
       const fg = hexToDartColor(String(p.color || '#F8FAFC'), '0xFFF8FAFC');
       const bg = p.kind === 'button' ? '0xFF3B82F6' : p.kind === 'text' ? '0x00000000' : hexToDartColor(String(p.background || '#1E293B'), '0xFF1E293B');
       const inner =
         p.kind === 'button'
           ? `ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(${bg}), foregroundColor: const Color(${fg})), onPressed: () => _handleAction('${compId}'), child: Text(_stateText['${compId}'] ?? '${text}'))`
-          : `Container(alignment: ${p.kind === 'text' ? 'Alignment.centerLeft' : 'Alignment.center'}, decoration: BoxDecoration(color: const Color(${bg}), borderRadius: BorderRadius.circular(${Number(p.radius ?? 10)}.0)), child: Text(_stateText['${compId}'] ?? '${text}', style: const TextStyle(color: Color(${fg}), fontSize: ${Number(p.fontSize ?? 14)}.0)))`;
-      return `${pad}Positioned(left: ${x}.0, top: ${y}.0, width: ${w}.0, height: ${h}.0, child: _isVisible('${compId}') ? ${inner} : const SizedBox.shrink())`;
+          : `Container(alignment: ${p.kind === 'text' ? 'Alignment.centerLeft' : 'Alignment.center'}, decoration: BoxDecoration(color: const Color(${bg}), borderRadius: BorderRadius.circular(${safeDartDouble(p.radius, 10, 0, 999)})), child: Text(_stateText['${compId}'] ?? '${text}', style: const TextStyle(color: Color(${fg}), fontSize: ${safeDartDouble(p.fontSize, 14, 1, 200)})))`;
+      return `${pad}Positioned(left: ${x}, top: ${y}, width: ${w}, height: ${h}, child: _isVisible('${compId}') ? ${inner} : const SizedBox.shrink())`;
     }
     default:
       return `${pad}const SizedBox.shrink()`;
