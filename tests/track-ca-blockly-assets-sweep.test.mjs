@@ -65,7 +65,15 @@ test('CA-1: public/blockly/media bundles sprites.png and all Blockly media asset
     assert.ok(pubBuf.length > 0, `Empty Blockly media file: ${file}`);
     const srcFile = path.join(nodeMedia, file);
     if (fs.existsSync(srcFile)) {
-      assert.deepEqual(pubBuf, fs.readFileSync(srcFile), `Drift detected in public/blockly/media/${file}`);
+      if (file.endsWith('.svg')) {
+        assert.equal(
+          pubBuf.toString('utf8').replace(/\r\n/g, '\n'),
+          fs.readFileSync(srcFile, 'utf8').replace(/\r\n/g, '\n'),
+          `Drift detected in public/blockly/media/${file}`
+        );
+      } else {
+        assert.deepEqual(pubBuf, fs.readFileSync(srcFile), `Drift detected in public/blockly/media/${file}`);
+      }
     }
   }
 

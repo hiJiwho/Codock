@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import JSZip from 'jszip';
 import {
   buildBdmManifest,
@@ -206,8 +206,26 @@ export async function exportFlutterBdm(
       const outEvc = path.join(tmpDir, 'module.evc');
       fs.writeFileSync(srcFile, dartSource, 'utf8');
       checkExportAbort(opts?.signal);
-      const useShell = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(compilerBin);
-      execFileSync(compilerBin, [srcFile, outEvc], { stdio: 'pipe', timeout: 30_000, shell: useShell });
+      if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(compilerBin)) {
+        const quoteCmd = (v: string) => {
+          if (/[\r\n\0]/.test(v)) throw new Error('Invalid control character in Windows compiler argument');
+          return `"${v.replace(/"/g, '""')}"`;
+        };
+        const cmdLine = `"${quoteCmd(compilerBin)} ${quoteCmd(srcFile)} ${quoteCmd(outEvc)}"`;
+        const res = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine], {
+          stdio: 'pipe',
+          timeout: 30_000,
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+        });
+        if (res.error) throw res.error;
+        if (res.status !== 0) {
+          const stderr = res.stderr ? res.stderr.toString('utf8').trim() : '';
+          throw new Error(stderr || `Command failed with exit code ${String(res.status)}`);
+        }
+      } else {
+        execFileSync(compilerBin, [srcFile, outEvc], { stdio: 'pipe', timeout: 30_000 });
+      }
       if (!fs.existsSync(outEvc)) {
         return {
           ok: false,
