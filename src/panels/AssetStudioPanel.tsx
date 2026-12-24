@@ -66,6 +66,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
   const copyTimerRef = useRef<number | null>(null);
   const latestAssetsRef = useRef<CodockAsset[]>(assets);
   latestAssetsRef.current = assets;
+  const presetTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const [filter, setFilter] = useState<AssetFilter>('all');
   const [showPresets, setShowPresets] = useState<boolean>(assets.length === 0);
@@ -195,35 +196,51 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
 
   const handleAddPreset = (preset: CodockAsset) => {
     setUploadError(null);
-    if (assets.some((a) => a.id === preset.id)) {
+    const currentAssets = latestAssetsRef.current;
+    if (currentAssets.some((a) => a.id === preset.id)) {
       onNotify?.(`'${preset.name}' 프리셋은 이미 추가되어 있습니다.`);
       return;
     }
-    const nextAssets: CodockAsset[] = [...assets, { ...preset, createdAt: Date.now() }];
+    const nextAssets: CodockAsset[] = [...currentAssets, { ...preset, createdAt: Date.now() }];
+    latestAssetsRef.current = nextAssets;
     onChangeAssets(nextAssets);
     onNotify?.(`내장 프리셋 '${preset.name}' 추가 완료!`);
   };
 
   const handleDeleteAsset = (id: string) => {
     if (playingId === id) stopAudio();
-    const target = assets.find((a) => a.id === id);
-    onChangeAssets(assets.filter((a) => a.id !== id));
+    const currentAssets = latestAssetsRef.current;
+    const target = currentAssets.find((a) => a.id === id);
+    const nextAssets = currentAssets.filter((a) => a.id !== id);
+    latestAssetsRef.current = nextAssets;
+    onChangeAssets(nextAssets);
     if (target) onNotify?.(`에셋 '${target.name}'을(를) 삭제했습니다.`);
   };
 
-  const handleCopyId = (id: string) => {
+  const handleCopyId = async (id: string) => {
     const ref = `asset:${id}`;
-    void navigator.clipboard?.writeText(ref).catch(() => undefined);
-    setCopiedId(id);
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
+    if (!navigator.clipboard?.writeText) {
+      onNotify?.('클립보드 복사를 지원하지 않는 환경입니다.');
+      return;
     }
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
+    try {
+      await navigator.clipboard.writeText(ref);
       if (!isMountedRef.current) return;
-      setCopiedId((c) => (c === id ? null : c));
-    }, 1400);
-    onNotify?.(`에셋 참조 복사됨: ${ref}`);
+      setCopiedId(id);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (!isMountedRef.current) return;
+        setCopiedId((c) => (c === id ? null : c));
+      }, 1400);
+      onNotify?.(`에셋 참조 복사됨: ${ref}`);
+    } catch {
+      if (isMountedRef.current) {
+        onNotify?.('에셋 참조 복사에 실패했습니다.');
+      }
+    }
   };
 
   const handleDragStart = (e: React.DragEvent, asset: CodockAsset) => {
@@ -250,7 +267,11 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
           e.preventDefault();
           setDropActive(true);
         }}
-        onDragLeave={() => setDropActive(false)}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDropActive(false);
+          }
+        }}
         onDrop={(e) => {
           e.preventDefault();
           setDropActive(false);
@@ -301,7 +322,15 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
             {formatAssetBytes(usage.totalBytes)} / 권장 {formatAssetBytes(ASSET_RECOMMENDED_TOTAL_BYTES)}
           </span>
         </div>
-        <div className="asset-usage-track">
+        <div
+          className="asset-usage-track"
+          role="progressbar"
+          aria-label="에셋 용량 사용률"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={usagePercent}
+          aria-valuetext={`${formatAssetBytes(usage.totalBytes)} / 권장 ${formatAssetBytes(ASSET_RECOMMENDED_TOTAL_BYTES)} (${usagePercent}%)`}
+        >
           <div
             className={`asset-usage-fill ${usage.exceedsRecommendedTotal ? 'warn' : ''}`}
             style={{ width: `${usagePercent}%` }}
@@ -352,40 +381,72 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
           type="button"
           className={`asset-preset-toggle ${showPresets ? 'active' : ''}`}
           data-testid="codock-asset-presets-toggle"
+          aria-expanded={showPresets}
+          aria-controls="asset-studio-presets-panel"
           onClick={() => setShowPresets((v) => !v)}
           title="내장 교실 아이콘 · 합성 톤 · 칠판/모눈 배경 프리셋"
         >
-          <Sparkles size={11} /> 프리셋
+          <Sparkles size={11} aria-hidden="true" /> 프리셋
         </button>
       </div>
 
       {/* Built-in Presets Section */}
       {showPresets && (
-        <div className="asset-presets-box" data-testid="codock-asset-presets">
-          <div className="asset-preset-tabs">
-            <button
-              type="button"
-              className={`asset-preset-tab ${presetTab === 'image' ? 'active' : ''}`}
-              onClick={() => setPresetTab('image')}
-            >
-              <ImageIcon size={11} /> 교실 아이콘
-            </button>
-            <button
-              type="button"
-              className={`asset-preset-tab ${presetTab === 'audio' ? 'active' : ''}`}
-              onClick={() => setPresetTab('audio')}
-            >
-              <Music size={11} /> 합성 톤
-            </button>
-            <button
-              type="button"
-              className={`asset-preset-tab ${presetTab === 'background' ? 'active' : ''}`}
-              onClick={() => setPresetTab('background')}
-            >
-              <Layers size={11} /> 칠판/모눈
-            </button>
+        <div id="asset-studio-presets-panel" className="asset-presets-box" data-testid="codock-asset-presets">
+          <div
+            className="asset-preset-tabs"
+            role="tablist"
+            aria-label="내장 프리셋 분류"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              const tabs: CodockAssetKind[] = ['image', 'audio', 'background'];
+              const curIdx = tabs.indexOf(presetTab);
+              let nextIdx = -1;
+              if (e.key === 'ArrowRight') nextIdx = (curIdx + 1) % tabs.length;
+              else if (e.key === 'ArrowLeft') nextIdx = (curIdx - 1 + tabs.length) % tabs.length;
+              else if (e.key === 'Home') nextIdx = 0;
+              else if (e.key === 'End') nextIdx = tabs.length - 1;
+              if (nextIdx >= 0) {
+                e.preventDefault();
+                setPresetTab(tabs[nextIdx]);
+                presetTabRefs.current[nextIdx]?.focus();
+              }
+            }}
+          >
+            {(
+              [
+                { id: 'image', label: '교실 아이콘', icon: <ImageIcon size={11} aria-hidden="true" /> },
+                { id: 'audio', label: '합성 톤', icon: <Music size={11} aria-hidden="true" /> },
+                { id: 'background', label: '칠판/모눈', icon: <Layers size={11} aria-hidden="true" /> },
+              ] as Array<{ id: CodockAssetKind; label: string; icon: React.ReactNode }>
+            ).map((tab, idx) => {
+              const selected = presetTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  ref={(el) => {
+                    presetTabRefs.current[idx] = el;
+                  }}
+                  id={`asset-preset-tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls="asset-studio-preset-tabpanel"
+                  tabIndex={selected ? 0 : -1}
+                  className={`asset-preset-tab ${selected ? 'active' : ''}`}
+                  onClick={() => setPresetTab(tab.id)}
+                >
+                  {tab.icon} {tab.label}
+                </button>
+              );
+            })}
           </div>
-          <div className="asset-preset-grid">
+          <div
+            id="asset-studio-preset-tabpanel"
+            role="tabpanel"
+            aria-labelledby={`asset-preset-tab-${presetTab}`}
+            className="asset-preset-grid"
+          >
             {filteredPresets.map((preset) => {
               const added = assets.some((a) => a.id === preset.id);
               const isPlaying = playingId === preset.id;
@@ -397,6 +458,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                       className={`asset-audio-thumb ${isPlaying ? 'playing' : ''}`}
                       onClick={() => togglePlayAudio(preset)}
                       title={isPlaying ? '정지' : '효과음 미리듣기'}
+                      aria-pressed={isPlaying}
                       aria-label={isPlaying ? `${preset.name} 정지` : `${preset.name} 효과음 미리듣기`}
                     >
                       {isPlaying ? <Square size={12} /> : <Play size={12} />}
@@ -471,6 +533,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                       data-testid={`codock-asset-play-${asset.id}`}
                       onClick={() => togglePlayAudio(asset)}
                       title={isPlaying ? '정지' : '효과음 미리듣기'}
+                      aria-pressed={isPlaying}
                       aria-label={isPlaying ? `${asset.name} 정지` : `${asset.name} 효과음 미리듣기`}
                     >
                       {isPlaying ? <Square size={14} /> : <Play size={14} />}
@@ -490,7 +553,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                     <button
                       type="button"
                       className="fb-icon-btn"
-                      onClick={() => handleCopyId(asset.id)}
+                      onClick={() => void handleCopyId(asset.id)}
                       title="asset:ID 참조 복사"
                       aria-label={`${asset.name} 참조 ID 복사`}
                     >
@@ -557,7 +620,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                     <button
                       type="button"
                       className="asset-apply-btn"
-                      onClick={() => handleCopyId(asset.id)}
+                      onClick={() => void handleCopyId(asset.id)}
                     >
                       참조 복사
                     </button>
