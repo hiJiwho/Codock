@@ -475,6 +475,23 @@ describe('Exporters, IPC, CLI, MCP & Starter/Block Dual-Runtime Enforcement', ()
       assert.ok(deployOptOut.files['index.html'] && deployOptOut.files['app.js']);
       const deployBranched = await buildWebDeployBundleFiles(branchedWeb);
       assert.ok(deployBranched.files['index.html'] && deployBranched.files['app.js']);
+
+      // 6) Web Deploy bundle blocks bodock-flutter & Electron-only codock.node.* even with opt-out
+      const flutterProject = makeProject(`codock.onStart(() => {});`, 'bodock-flutter');
+      await assert.rejects(
+        () => buildWebDeployBundleFiles(flutterProject, { enforceDualRuntime: false }),
+        (err) => err && err.errorCode === 'UNSUPPORTED_TARGET',
+        'buildWebDeployBundleFiles must reject bodock-flutter projects'
+      );
+      const nodeOnlyProject = makeProject(
+        `codock.onStart(async () => { await codock.node.readFile('a.txt'); });`,
+        'electron-app'
+      );
+      await assert.rejects(
+        () => buildWebDeployBundleFiles(nodeOnlyProject, { enforceDualRuntime: false }),
+        (err) => err && err.errorCode === 'WEB_INCOMPATIBLE',
+        'buildWebDeployBundleFiles must reject Electron-only codock.node.* projects'
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
