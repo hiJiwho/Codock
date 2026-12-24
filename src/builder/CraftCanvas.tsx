@@ -1,3 +1,4 @@
+import { isValidCraftUiJson } from '../../sdk/ir-core';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Editor, Frame, Element, useEditor } from '@craftjs/core';
 import {
@@ -1963,6 +1964,8 @@ const KeyboardShortcutsBridge: React.FC = () => {
   return null;
 };
 
+export const MAX_CRAFT_UI_JSON_BYTES = 2 * 1024 * 1024;
+
 const ExternalSyncBridge: React.FC<{
   uiJson: string;
   lastEmittedRef: React.MutableRefObject<string>;
@@ -1971,13 +1974,15 @@ const ExternalSyncBridge: React.FC<{
 
   useEffect(() => {
     if (uiJson && uiJson !== lastEmittedRef.current) {
+      if (uiJson.length > MAX_CRAFT_UI_JSON_BYTES || !isValidCraftUiJson(uiJson)) {
+        return;
+      }
       try {
-        JSON.parse(uiJson);
         lastEmittedRef.current = uiJson;
         actions.deserialize(uiJson);
         actions.history.clear();
       } catch {
-        // ignore
+        // ignore malformed external Craft.js tree
       }
     }
   }, [uiJson, actions, lastEmittedRef]);

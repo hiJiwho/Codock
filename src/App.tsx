@@ -76,6 +76,7 @@ import {
 import { buildLivePreviewHtml } from './utils/liveTranspiler';
 import { inlineAssetDataUris } from '../sdk/asset-utils';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
+import { PanelErrorBoundary } from './components/PanelErrorBoundary';
 import {
   DriveConflictError,
   clearGoogleAuth,
@@ -2096,20 +2097,27 @@ export const App: React.FC = () => {
           <div className="workspace-pane">
             <Suspense fallback={<div style={{ padding: 24, color: "#64748B", fontSize: 13 }}>작업 공간을 불러오는 중...</div>}>
             {mode === 'visual' && (
-              <CraftCanvas
-                key={projectSessionId}
-                uiJson={project.uiJson}
-                widgetUiJson={project.widgetUiJson}
-                projectKind={project.meta.projectKind || 'electron-app'}
-                assets={project.assets || []}
-                onChangeAssets={handleChangeAssets}
-                onNotify={notify}
-                requestedLeftTab={requestedCraftLeftTab}
-                onLeftTabRequestHandled={handleLeftTabRequestHandled}
-                onChangeUiJson={handleChangeUiJson}
-                onChangeWidgetUiJson={handleChangeWidgetUiJson}
-                onJumpToCode={handleJumpToCode}
-              />
+              <PanelErrorBoundary
+                panelName="디자인 캔버스"
+                resetKey={projectSessionId}
+                fallbackActionLabel="코드 탭으로 이동"
+                onFallbackAction={() => setMode('code')}
+              >
+                <CraftCanvas
+                  key={projectSessionId}
+                  uiJson={project.uiJson}
+                  widgetUiJson={project.widgetUiJson}
+                  projectKind={project.meta.projectKind || 'electron-app'}
+                  assets={project.assets || []}
+                  onChangeAssets={handleChangeAssets}
+                  onNotify={notify}
+                  requestedLeftTab={requestedCraftLeftTab}
+                  onLeftTabRequestHandled={handleLeftTabRequestHandled}
+                  onChangeUiJson={handleChangeUiJson}
+                  onChangeWidgetUiJson={handleChangeWidgetUiJson}
+                  onJumpToCode={handleJumpToCode}
+                />
+              </PanelErrorBoundary>
             )}
 
             <div
@@ -2125,14 +2133,21 @@ export const App: React.FC = () => {
               aria-hidden={mode !== 'blocks'}
             >
               {hasMountedBlocks && (
-                <BlocklyWorkspace
-                  key={projectSessionId}
-                  projectKind={project.meta.projectKind || 'electron-app'}
-                  blocksXml={project.blocksXml}
-                  compIds={compIds}
-                  tsDivergedFromBlocks={tsDivergedFromBlocks}
-                  onSyncFromBlocks={handleSyncFromBlocks}
-                />
+                <PanelErrorBoundary
+                  panelName="블록 에디터"
+                  resetKey={projectSessionId}
+                  fallbackActionLabel="코드 탭으로 이동"
+                  onFallbackAction={() => setMode('code')}
+                >
+                  <BlocklyWorkspace
+                    key={projectSessionId}
+                    projectKind={project.meta.projectKind || 'electron-app'}
+                    blocksXml={project.blocksXml}
+                    compIds={compIds}
+                    tsDivergedFromBlocks={tsDivergedFromBlocks}
+                    onSyncFromBlocks={handleSyncFromBlocks}
+                  />
+                </PanelErrorBoundary>
               )}
             </div>
 
@@ -2149,24 +2164,31 @@ export const App: React.FC = () => {
                 }}
                 aria-hidden={mode !== 'code'}
               >
-                <CodeEditor
-                  isActive={mode === 'code'}
-                  projectId={project.meta.id}
-                  projectSessionId={projectSessionId}
-                  projectKind={project.meta.projectKind || 'electron-app'}
-                  projectName={project.meta.name}
-                  tsCode={project.tsCode}
-                  dartCode={project.dartCode}
-                  uiJson={project.uiJson}
-                  customHtml={project.customHtml}
-                  customCss={project.customCss}
-                  compIds={compIds}
-                  onChangeTs={handleChangeTs}
-                  onChangeDart={handleChangeDart}
-                  onChangeUiJson={handleChangeUiJson}
-                  onChangeHtml={handleChangeHtml}
-                  onChangeCss={handleChangeCss}
-                />
+                <PanelErrorBoundary
+                  panelName="코드 에디터"
+                  resetKey={projectSessionId}
+                  fallbackActionLabel="디자인 탭으로 이동"
+                  onFallbackAction={() => setMode('visual')}
+                >
+                  <CodeEditor
+                    isActive={mode === 'code'}
+                    projectId={project.meta.id}
+                    projectSessionId={projectSessionId}
+                    projectKind={project.meta.projectKind || 'electron-app'}
+                    projectName={project.meta.name}
+                    tsCode={project.tsCode}
+                    dartCode={project.dartCode}
+                    uiJson={project.uiJson}
+                    customHtml={project.customHtml}
+                    customCss={project.customCss}
+                    compIds={compIds}
+                    onChangeTs={handleChangeTs}
+                    onChangeDart={handleChangeDart}
+                    onChangeUiJson={handleChangeUiJson}
+                    onChangeHtml={handleChangeHtml}
+                    onChangeCss={handleChangeCss}
+                  />
+                </PanelErrorBoundary>
               </div>
             )}
 
@@ -2207,13 +2229,15 @@ export const App: React.FC = () => {
                   />
                 </div>
                 <div className="split-pane split-pane--preview" style={{ borderRight: 'none' }}>
-                  <PreviewPane
-                    key={project.meta.id}
-                    docked
-                    project={project}
-                    restartSignal={previewRestartSignal}
-                    stopSignal={previewStopSignal}
-                  />
+                  <PanelErrorBoundary panelName="미리보기" resetKey={projectSessionId}>
+                    <PreviewPane
+                      key={project.meta.id}
+                      docked
+                      project={project}
+                      restartSignal={previewRestartSignal}
+                      stopSignal={previewStopSignal}
+                    />
+                  </PanelErrorBoundary>
                 </div>
               </div>
             )}

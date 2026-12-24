@@ -27,6 +27,8 @@ interface BlocklyWorkspaceProps {
 
 export const BLOCKLY_LOCAL_MEDIA_PATH = './blockly/media/';
 
+export const MAX_BLOCKS_XML_BYTES = 2 * 1024 * 1024;
+
 export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   projectKind,
   blocksXml,
@@ -134,6 +136,9 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       autoConnect.setLoading(true);
       Blockly.Events.disable();
       try {
+        if (initialXml.length > MAX_BLOCKS_XML_BYTES) {
+          throw new Error('Blocks XML exceeds safety size limit');
+        }
         const dom = Blockly.utils.xml.textToDom(initialXml);
         Blockly.Xml.domToWorkspace(dom, ws);
         ws.clearUndo();
@@ -351,6 +356,9 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     try {
       ws.clear();
       if (nextXml) {
+        if (nextXml.length > MAX_BLOCKS_XML_BYTES) {
+          throw new Error('Blocks XML exceeds safety size limit');
+        }
         const dom = Blockly.utils.xml.textToDom(nextXml);
         Blockly.Xml.domToWorkspace(dom, ws);
       }
