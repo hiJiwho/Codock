@@ -43,8 +43,9 @@ describe('buildFlutterStandaloneDartSource', () => {
     assert.ok(dart.includes('MaterialApp('), 'must include MaterialApp');
     assert.ok(dart.includes('class _CodockStandaloneApp extends StatelessWidget'));
     assert.ok(dart.includes('home: Builder(builder: (_) => buildRoot())'));
-    assert.ok(dart.includes('void bodockCallSync('), 'must include bodockCallSync stub');
-    assert.ok(!dart.includes('Future<dynamic> bodockCall('), 'must not add unused bodockCall stub');
+    assert.ok(dart.includes('String bodockCallSync('), 'must include bodockCallSync stub');
+    assert.ok(dart.includes('{"ok":true,"hostMode":"standalone"}'), 'must return standalone hostMode');
+    assert.ok(!dart.includes('Future<String> bodockCall('), 'must not add unused bodockCall stub');
     assert.ok(dart.includes('Widget buildRoot() => const _CodockGeneratedApp();'));
     assert.ok(dart.includes('class _CodockGeneratedApp extends StatefulWidget'));
     assert.ok(dart.includes('Standalone Flutter App'));
@@ -81,8 +82,8 @@ class MyCustomScreen extends StatelessWidget {
 
     assert.ok(dart.startsWith("import 'package:flutter/material.dart';\n"));
     assert.ok(!dart.includes('package:bodock_root'));
-    assert.ok(dart.includes('void bodockCallSync('));
-    assert.ok(dart.includes('Future<dynamic> bodockCall('));
+    assert.ok(dart.includes('String bodockCallSync('));
+    assert.ok(dart.includes('Future<String> bodockCall('));
     assert.ok(dart.includes('void main()'));
     assert.ok(dart.includes('runApp(const _CodockStandaloneApp());'));
     assert.ok(dart.includes('home: Builder(builder: (_) => buildRoot())'));

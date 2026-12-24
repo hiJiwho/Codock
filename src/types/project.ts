@@ -147,16 +147,22 @@ export interface CodockElectronAPI {
     webBdm(
       project: CodockProject,
       outDir?: string,
-      opts?: { storePrFolder?: boolean },
+      opts?: { storePrFolder?: boolean; enforceDualRuntime?: boolean },
       requestId?: string
     ): Promise<ExportResult>;
-    flutterBdm(project: CodockProject, outDir?: string, requestId?: string): Promise<ExportResult>;
+    flutterBdm(
+      project: CodockProject,
+      outDir?: string,
+      requestId?: string,
+      opts?: { enforceDualRuntime?: boolean }
+    ): Promise<ExportResult>;
     electronApp(
       project: CodockProject,
       platforms: ElectronPlatform[],
       autoDownloadRuntime?: boolean,
       outDir?: string,
-      requestId?: string
+      requestId?: string,
+      opts?: { enforceDualRuntime?: boolean }
     ): Promise<ExportResult[]>;
     cancel?(requestId: string): Promise<boolean>;
   };

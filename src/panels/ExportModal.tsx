@@ -469,14 +469,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const res = await window.codockElectron.export.webBdm(
           project,
           undefined,
-          { storePrFolder: true },
+          { storePrFolder: true, enforceDualRuntime },
           requestId ?? undefined
         );
         if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
         onNotify(res.message);
       } else {
-        const bundle = await buildBrowserStorePrBundle(project, { signal });
+        const bundle = await buildBrowserStorePrBundle(project, { signal, enforceDualRuntime });
         if (!isMountedRef.current || signal.aborted) return;
         if (!bundle.ok) {
           setResults([{ ok: false, target: 'web-bdm', canceled: bundle.canceled, errorCode: bundle.errorCode, message: bundle.message }]);
@@ -528,14 +528,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const res = await window.codockElectron.export.webBdm(
           project,
           undefined,
-          undefined,
+          { enforceDualRuntime },
           requestId ?? undefined
         );
         if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
         onNotify(res.message);
       } else {
-        const pkg = await buildBrowserWebBdmPackage(project, { signal });
+        const pkg = await buildBrowserWebBdmPackage(project, { signal, enforceDualRuntime });
         if (!isMountedRef.current || signal.aborted) return;
         if (!pkg.ok) {
           setResults([{ ok: false, target: 'web-bdm', canceled: pkg.canceled, errorCode: pkg.errorCode, message: pkg.message }]);
@@ -593,7 +593,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const res = await window.codockElectron.export.flutterBdm(
           project,
           undefined,
-          requestId ?? undefined
+          requestId ?? undefined,
+          { enforceDualRuntime }
         );
         if (!isMountedRef.current || signal.aborted) return;
         setResults([res]);
@@ -831,7 +832,8 @@ jobs:
           targetPlatforms,
           useAutoDownload,
           undefined,
-          requestId ?? undefined
+          requestId ?? undefined,
+          { enforceDualRuntime }
         );
         if (!isMountedRef.current || signal.aborted) return;
         setResults(resList);

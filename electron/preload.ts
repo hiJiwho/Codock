@@ -35,17 +35,22 @@ contextBridge.exposeInMainWorld('codockElectron', {
     webBdm: (
       project: unknown,
       outDir?: string,
-      opts?: { storePrFolder?: boolean },
+      opts?: { storePrFolder?: boolean; enforceDualRuntime?: boolean },
       requestId?: string
     ) => ipcRenderer.invoke('export:webBdm', project, outDir, opts, requestId),
-    flutterBdm: (project: unknown, outDir?: string, requestId?: string) =>
-      ipcRenderer.invoke('export:flutterBdm', project, outDir, requestId),
+    flutterBdm: (
+      project: unknown,
+      outDir?: string,
+      requestId?: string,
+      opts?: { enforceDualRuntime?: boolean }
+    ) => ipcRenderer.invoke('export:flutterBdm', project, outDir, requestId, opts),
     electronApp: (
       project: unknown,
       platforms: string[],
       autoDownloadRuntime = false,
       outDir?: string,
-      requestId?: string
+      requestId?: string,
+      opts?: { enforceDualRuntime?: boolean }
     ) =>
       ipcRenderer.invoke(
         'export:electronApp',
@@ -53,7 +58,8 @@ contextBridge.exposeInMainWorld('codockElectron', {
         platforms,
         autoDownloadRuntime,
         outDir,
-        requestId
+        requestId,
+        opts
       ),
     cancel: (requestId: string) => ipcRenderer.invoke('export:cancel', requestId),
   },

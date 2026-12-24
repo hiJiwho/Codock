@@ -389,13 +389,14 @@ function registerIpcHandlers(): void {
       _,
       project: StoredCodockProject,
       outDir?: string,
-      opts?: { storePrFolder?: boolean },
+      opts?: { storePrFolder?: boolean; enforceDualRuntime?: boolean },
       requestId?: string
     ) => {
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         return await exportWebBdm(project, outDir || getDefaultOutDir(project), {
           ...(opts || {}),
+          enforceDualRuntime: opts?.enforceDualRuntime !== false,
           signal,
         });
       } finally {
@@ -406,10 +407,19 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'export:flutterBdm',
-    async (_, project: StoredCodockProject, outDir?: string, requestId?: string) => {
+    async (
+      _,
+      project: StoredCodockProject,
+      outDir?: string,
+      requestId?: string,
+      opts?: { enforceDualRuntime?: boolean }
+    ) => {
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
-        return await exportFlutterBdm(project, outDir || getDefaultOutDir(project), { signal });
+        return await exportFlutterBdm(project, outDir || getDefaultOutDir(project), {
+          enforceDualRuntime: opts?.enforceDualRuntime !== false,
+          signal,
+        });
       } finally {
         cleanup();
       }
@@ -424,7 +434,8 @@ function registerIpcHandlers(): void {
       platforms: ElectronTargetPlatform[],
       autoDownloadRuntime = false,
       outDir?: string,
-      requestId?: string
+      requestId?: string,
+      opts?: { enforceDualRuntime?: boolean }
     ) => {
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
@@ -433,7 +444,10 @@ function registerIpcHandlers(): void {
           platforms,
           outDir || getDefaultOutDir(project),
           autoDownloadRuntime,
-          { signal }
+          {
+            enforceDualRuntime: opts?.enforceDualRuntime !== false,
+            signal,
+          }
         );
       } finally {
         cleanup();

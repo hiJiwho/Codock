@@ -65,7 +65,8 @@ describe('codockBlocks codegen timing & compId edge-case guards', () => {
     const [code] = javascriptGenerator.forBlock.codock_bodock_meal_offset({
       getFieldValue: () => 'invalid',
     });
-    assert.equal(code, '(await codock.neis.getMeal({ offsetDays: 0 }))');
+    assert.ok(code.includes('codock.dual('), 'must wrap host API in codock.dual');
+    assert.ok(code.includes('codock.neis.getMeal({ offsetDays: 0 })'), 'must normalize invalid OFFSET to 0');
   });
 
   it('ignores null or non-string compId entries in setCodockCompIdOptions without throwing', () => {

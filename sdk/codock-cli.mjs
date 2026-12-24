@@ -58,10 +58,14 @@ Commands:
   const project = loadProjectFromDir(targetDir);
   const positionalOut = rest.find((a) => !a.startsWith('-'));
   const outDir = path.resolve(positionalOut || path.join(targetDir, 'dist-export'));
+  const enforceDualRuntime = !(
+    rest.includes('--allow-unbranched-host-api') ||
+    rest.includes('--no-enforce-dual-runtime')
+  );
 
   if (cmd === 'pack-web') {
     const { exportWebBdm } = require(path.join(distElectron, 'exporters', 'webBdmExporter.js'));
-    const res = await exportWebBdm(project, outDir);
+    const res = await exportWebBdm(project, outDir, { enforceDualRuntime });
     console.log(JSON.stringify(res, null, 2));
     if (!res?.ok) process.exitCode = 1;
     return;
@@ -69,7 +73,7 @@ Commands:
 
   if (cmd === 'pack-flutter') {
     const { exportFlutterBdm } = require(path.join(distElectron, 'exporters', 'flutterBdmExporter.js'));
-    const res = await exportFlutterBdm(project, outDir);
+    const res = await exportFlutterBdm(project, outDir, { enforceDualRuntime });
     console.log(JSON.stringify(res, null, 2));
     if (!res?.ok) process.exitCode = 1;
     return;
@@ -95,7 +99,7 @@ Commands:
         ? path.resolve(rest[outFlagIdx + 1])
         : path.join(targetDir, 'dist-export');
     const platforms = platArg.split(',').map((s) => s.trim()).filter(Boolean);
-    const results = await exportElectronApp(project, platforms, electronOutDir, autoDownloadRuntime);
+    const results = await exportElectronApp(project, platforms, electronOutDir, autoDownloadRuntime, { enforceDualRuntime });
     console.log(JSON.stringify(results, null, 2));
     if (Array.isArray(results) && results.some((r) => !r?.ok)) process.exitCode = 1;
     return;

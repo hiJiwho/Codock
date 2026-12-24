@@ -134,14 +134,14 @@ describe('PR #54: Electron IPC export cancellation propagation', () => {
     const mainSrc = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf-8');
     assert.match(mainSrc, /ExportCancelRegistry/);
     assert.match(mainSrc, /ipcMain\.handle\(\s*'export:webBdm'[\s\S]*?exportCancelRegistry\.register\(requestId\)[\s\S]*?exportWebBdm\([\s\S]*?signal/);
-    assert.match(mainSrc, /ipcMain\.handle\(\s*'export:flutterBdm'[\s\S]*?exportCancelRegistry\.register\(requestId\)[\s\S]*?exportFlutterBdm\([\s\S]*?\{\s*signal\s*\}/);
-    assert.match(mainSrc, /ipcMain\.handle\(\s*'export:electronApp'[\s\S]*?exportCancelRegistry\.register\(requestId\)[\s\S]*?exportElectronApp\([\s\S]*?\{\s*signal\s*\}/);
+    assert.match(mainSrc, /ipcMain\.handle\(\s*'export:flutterBdm'[\s\S]*?exportCancelRegistry\.register\(requestId\)[\s\S]*?exportFlutterBdm\([\s\S]*?signal/);
+    assert.match(mainSrc, /ipcMain\.handle\(\s*'export:electronApp'[\s\S]*?exportCancelRegistry\.register\(requestId\)[\s\S]*?exportElectronApp\([\s\S]*?signal/);
     assert.match(mainSrc, /ipcMain\.handle\(\s*'export:cancel'[\s\S]*?exportCancelRegistry\.cancel\(requestId\)/);
 
     const preloadSrc = fs.readFileSync(path.join(ROOT, 'electron/preload.ts'), 'utf-8');
     assert.match(preloadSrc, /ipcRenderer\.invoke\('export:webBdm', project, outDir, opts, requestId\)/);
-    assert.match(preloadSrc, /ipcRenderer\.invoke\('export:flutterBdm', project, outDir, requestId\)/);
-    assert.match(preloadSrc, /ipcRenderer\.invoke\(\s*'export:electronApp'[\s\S]*?requestId\s*\)/);
+    assert.match(preloadSrc, /ipcRenderer\.invoke\('export:flutterBdm', project, outDir, requestId, opts\)/);
+    assert.match(preloadSrc, /ipcRenderer\.invoke\(\s*'export:electronApp'[\s\S]*?requestId,\s*opts\s*\)/);
     assert.match(preloadSrc, /cancel:\s*\(requestId:\s*string\)\s*=>\s*ipcRenderer\.invoke\('export:cancel', requestId\)/);
 
     const typesSrc = fs.readFileSync(path.join(ROOT, 'src/types/project.ts'), 'utf-8');

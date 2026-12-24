@@ -130,6 +130,9 @@ export interface BodockWidgetSize {
 export interface NativeBodockSDK {
   readonly version: string;
   readonly isNative: boolean;
+  readonly hostMode?: 'full' | 'standalone';
+  readonly capabilities?: Record<string, boolean> | string[];
+  can?(feature: string): boolean;
   school?: {
     getProfile(): Promise<SchoolProfile>;
   };
@@ -187,9 +190,12 @@ export interface CodockRuntimeAPI {
   readonly runtime: 'bodock-web' | 'electron' | 'browser-mock';
   readonly env: {
     readonly mode: 'bdm' | 'standalone';
+    readonly hostMode: 'full' | 'standalone';
     readonly isBdm: boolean;
     readonly isStandalone: boolean;
     readonly track: 'web';
+    readonly capabilities: Record<string, boolean>;
+    can(feature: string): boolean;
   };
   /** Standalone 환경에서 Bo-dock 호스트 전용 기능을 호출했을 때 안내 팝업을 표시합니다. */
   showUnsupportedPopup(feature?: string): void;
@@ -324,8 +330,65 @@ const DEFAULT_DARK_THEME: BodockTheme = {
   borderColor: '#334155',
 };
 
+function normalizeCapabilities(
+  caps: NativeBodockSDK['capabilities']
+): Record<string, boolean> {
+  if (!caps) return {};
+  if (Array.isArray(caps)) {
+    const out: Record<string, boolean> = {};
+    for (const item of caps) {
+      if (typeof item === 'string' && item.trim()) out[item.trim()] = true;
+    }
+    return out;
+  }
+  if (typeof caps === 'object') {
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(caps)) {
+      out[k] = Boolean(v);
+    }
+    return out;
+  }
+  return {};
+}
+
+export function resolveBodockHostMode(
+  sdk: NativeBodockSDK | undefined | null
+): 'full' | 'standalone' {
+  if (!sdk) return 'standalone';
+  if (sdk.hostMode === 'standalone') return 'standalone';
+  if (sdk.hostMode === 'full') return 'full';
+  // Legacy kernel without hostMode field defaults to 'full'
+  return 'full';
+}
+
+export function canHostFeature(
+  sdk: NativeBodockSDK | undefined | null,
+  feature: string
+): boolean {
+  if (!sdk) return false;
+  if (typeof sdk.can === 'function') {
+    try {
+      return Boolean(sdk.can(feature));
+    } catch {
+      return false;
+    }
+  }
+  if (Array.isArray(sdk.capabilities)) {
+    return sdk.capabilities.includes(feature);
+  }
+  if (sdk.capabilities && typeof sdk.capabilities === 'object') {
+    return Boolean(sdk.capabilities[feature]);
+  }
+  // Legacy kernel without capabilities/can assumes full host capabilities only when hostMode === 'full'
+  return resolveBodockHostMode(sdk) === 'full';
+}
+
 export function createCodockSDK(): CodockRuntimeAPI {
-  const hasBodock = typeof window !== 'undefined' && !!window.BodockSDK;
+  const rawBodock = typeof window !== 'undefined' ? window.BodockSDK : undefined;
+  const hasBodockBridge = Boolean(rawBodock);
+  const hostMode = resolveBodockHostMode(rawBodock);
+  const hasBodock = hostMode === 'full';
+  const hostCapabilities = normalizeCapabilities(rawBodock?.capabilities);
   const hasElectron = typeof window !== 'undefined' && !!window.codockDesktop;
   const runtime: CodockRuntimeAPI['runtime'] = hasBodock
     ? 'bodock-web'
@@ -479,9 +542,14 @@ export function createCodockSDK(): CodockRuntimeAPI {
     runtime,
     env: {
       mode: hasBodock ? 'bdm' : 'standalone',
+      hostMode,
       isBdm: hasBodock,
       isStandalone: !hasBodock,
       track: 'web',
+      capabilities: hostCapabilities,
+      can(feature: string): boolean {
+        return canHostFeature(rawBodock, feature);
+      },
     },
     showUnsupportedPopup: showUnsupportedPopupImpl,
     async dual<T = unknown>(handlers: CodockDualHandlers<T>): Promise<T | null> {
@@ -503,7 +571,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
       return await handlers.standalone();
     },
     toast(message, level = 'info') {
-      if (hasBodock && window.BodockSDK?.toast) {
+      if (hasBodockBridge && window.BodockSDK?.toast) {
         if (typeof window.BodockSDK.toast === 'function') {
           window.BodockSDK.toast(message, level);
         } else {
@@ -538,7 +606,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
     },
     kv: {
       async get<T = string>(key: string): Promise<T | null> {
-        if (hasBodock && window.BodockSDK?.kv) return window.BodockSDK.kv.get<T>(key);
+        if (hasBodockBridge && window.BodockSDK?.kv) return window.BodockSDK.kv.get<T>(key);
         if (hasElectron && window.codockDesktop?.kvGet) {
           return (await window.codockDesktop.kvGet(key)) as T | null;
         }
@@ -551,7 +619,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         }
       },
       async set<T = unknown>(key: string, value: T): Promise<void> {
-        if (hasBodock && window.BodockSDK?.kv) return window.BodockSDK.kv.set(key, value);
+        if (hasBodockBridge && window.BodockSDK?.kv) return window.BodockSDK.kv.set(key, value);
         const serialized = typeof value === 'string' ? value : JSON.stringify(value);
         if (hasElectron && window.codockDesktop?.kvSet) {
           return window.codockDesktop.kvSet(key, serialized);
@@ -559,7 +627,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         safeStorage.setItem(KV_PREFIX + key, serialized);
       },
       async remove(key: string): Promise<void> {
-        if (hasBodock && window.BodockSDK?.kv) return window.BodockSDK.kv.remove(key);
+        if (hasBodockBridge && window.BodockSDK?.kv) return window.BodockSDK.kv.remove(key);
         if (hasElectron && window.codockDesktop?.kvRemove) return window.codockDesktop.kvRemove(key);
         safeStorage.removeItem(KV_PREFIX + key);
       },
@@ -945,13 +1013,13 @@ export function createCodockSDK(): CodockRuntimeAPI {
     },
     tbp: {
       async call<T = unknown>(action: string, payload?: Record<string, unknown>): Promise<T> {
-        return await sdk.sysApi.call<T>('tbp', action, payload);
+        return await sdk.sysApi.call<T>('sys-tbp', action, payload);
       },
     },
     sysApi: {
       /**
        * 외부 독립 앱(Electron/Web)에서도 Bo-dock sys-* 모듈 API를 호출할 수 있는 표준 브리지.
-       * @param sysModId 예: 'neis' | 'auth' | 'class-messaging' | 'cloud-core' | 'timetable' | 'store'
+       * @param sysModId 예: 'neis' | 'auth' | 'class-messaging' | 'cloud-core' | 'sys-tbp' | 'timetable' | 'store'
        */
       getModuleUrl(sysModId: string): string {
         if (sysModId === 'store') return 'https://store.753210.xyz';
@@ -963,12 +1031,21 @@ export function createCodockSDK(): CodockRuntimeAPI {
         return `https://${clean}.sys.mod.bodock.753210.xyz`;
       },
       async call<T = unknown>(sysModId: string, action: string, payload?: Record<string, unknown>): Promise<T> {
+        const channel = `${sysModId}.${action}`;
         if (hasBodock && (window as unknown as { bodockCall?: (a: string, p: string) => Promise<string> }).bodockCall) {
           const raw = await (window as unknown as { bodockCall: (a: string, p: string) => Promise<string> }).bodockCall(
-            `sys.${sysModId}.${action}`,
-            JSON.stringify(payload ?? {}),
+            'ipc.call',
+            JSON.stringify({ channel, payload: payload ?? {} }),
           );
-          return JSON.parse(raw) as T;
+          const parsed = typeof raw === 'string' && raw ? JSON.parse(raw) : raw;
+          if (parsed && typeof parsed === 'object' && parsed.ok === false && parsed.code === 'E_HOST_API_UNAVAILABLE') {
+            showUnsupportedPopupImpl(channel);
+            return null as T;
+          }
+          if (parsed && typeof parsed === 'object' && 'data' in parsed) {
+            return (parsed as { data: T }).data;
+          }
+          return parsed as T;
         }
         const url = `${this.getModuleUrl(sysModId)}/api/${encodeURIComponent(action)}`;
         const res = await fetch(url, {

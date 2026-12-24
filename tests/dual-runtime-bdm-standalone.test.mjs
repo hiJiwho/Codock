@@ -78,18 +78,30 @@ describe('Dual-Runtime (BDM + Standalone) Static Compliance Guard', () => {
     assert.equal(report.violations.length, 0);
   });
 
-  it('rejects unbranched Bo-dock Host-Only APIs (school, neis, timetable, cloud, kv, tbp, sysApi, widget, module.open, bodockCall)', () => {
+  it('treats codock.kv.* as a universal common API (allowed without branching)', () => {
+    const kvReport = analyzeDualRuntimeCompliance(`
+      codock.onClick('run_btn', async () => {
+        await codock.kv.set('theme', 'dark');
+        const v = await codock.kv.get('theme');
+        codock.ui.setText('status_label', v ?? 'none');
+      });
+    `);
+    assert.equal(kvReport.compliant, true, `Unexpected kv violations: ${JSON.stringify(kvReport.violations)}`);
+    assert.equal(kvReport.mode, 'unified-common');
+    assert.deepEqual(kvReport.hostApisUsed, []);
+  });
+
+  it('rejects unbranched Bo-dock Host-Only APIs (school, neis, timetable, cloud, tbp, sysApi, widget, module.open, bodockCall)', () => {
     const cases = [
       ['codock.school.getInfo()', 'school'],
       ['codock.neis.getMeal({ offsetDays: 0 })', 'neis'],
       ['codock.timetable.getToday()', 'timetable'],
       ['codock.cloud.get("k")', 'cloud'],
-      ['codock.kv.set("k", 1)', 'cloud'],
       ['codock.tbp.call("sync")', 'tbp'],
       ['codock.sysApi.call("auth", "me")', 'tbp'],
       ['codock.widget.getSize()', 'widget'],
       ['codock.module.open("calendar")', 'module'],
-      ['bodockCall("school.getInfo", "{}")', 'dart-host'],
+      ['bodockCall("ipc.call", "{}")', 'dart-host'],
     ];
 
     for (const [expr, expectedCategory] of cases) {
@@ -259,15 +271,61 @@ describe('Dual-Runtime SDK & Web Shim Behavior', () => {
       assert.equal(unsupportedRes, null);
       assert.ok(alerts.some((m) => String(m).includes('시간표 조회') && String(m).includes('Bo-dock')));
 
-      // 2) Bo-dock BDM environment (BodockSDK present)
+      // 2) Standalone kernel injecting lightweight BodockSDK with hostMode: 'standalone'
+      const injectedKvStore = new Map();
+      globalThis.window = {
+        alert: (msg) => alerts.push(msg),
+        BodockSDK: {
+          version: '2.1.0',
+          hostMode: 'standalone',
+          capabilities: ['kv', 'toast'],
+          can: (f) => f === 'kv' || f === 'toast',
+          kv: {
+            get: async (k) => injectedKvStore.get(k) ?? null,
+            set: async (k, v) => { injectedKvStore.set(k, v); },
+            remove: async (k) => { injectedKvStore.delete(k); },
+          },
+        },
+        location: { search: '', hash: '' },
+      };
+      const standaloneInjectedSdk = createCodockSDK();
+      assert.equal(standaloneInjectedSdk.env.mode, 'standalone');
+      assert.equal(standaloneInjectedSdk.env.hostMode, 'standalone');
+      assert.equal(standaloneInjectedSdk.env.isBdm, false);
+      assert.equal(standaloneInjectedSdk.env.isStandalone, true);
+      assert.equal(standaloneInjectedSdk.env.can('kv'), true);
+      assert.equal(standaloneInjectedSdk.env.can('neis'), false);
+      await standaloneInjectedSdk.kv.set('k1', 'v1');
+      assert.equal(await standaloneInjectedSdk.kv.get('k1'), 'v1');
+      const injectedDualRes = await standaloneInjectedSdk.dual({
+        bdm: async () => 'from-bdm',
+        standalone: async () => 'from-standalone-injected',
+      });
+      assert.equal(injectedDualRes, 'from-standalone-injected');
+
+      // 3) Bo-dock BDM environment (legacy kernel omitting hostMode defaults to 'full')
+      const ipcCalls = [];
       globalThis.window = {
         BodockSDK: { version: '2.0.0' },
+        bodockCall: async (action, payloadJson) => {
+          ipcCalls.push({ action, payload: JSON.parse(payloadJson) });
+          return JSON.stringify({ ok: true, data: { synced: true } });
+        },
         location: { search: '', hash: '' },
       };
       const bdmSdk = createCodockSDK();
       assert.equal(bdmSdk.env.mode, 'bdm');
+      assert.equal(bdmSdk.env.hostMode, 'full');
       assert.equal(bdmSdk.env.isBdm, true);
       assert.equal(bdmSdk.env.isStandalone, false);
+      const cloudVal = await bdmSdk.cloud.get('profile');
+      const tbpVal = await bdmSdk.tbp.call('ping', { ok: 1 });
+      assert.deepEqual(cloudVal, { synced: true });
+      assert.deepEqual(tbpVal, { synced: true });
+      assert.equal(ipcCalls[0].action, 'ipc.call');
+      assert.equal(ipcCalls[0].payload.channel, 'cloud-core.get');
+      assert.equal(ipcCalls[1].action, 'ipc.call');
+      assert.equal(ipcCalls[1].payload.channel, 'sys-tbp.ping');
 
       let standaloneCalled = false;
       const bdmRes = await bdmSdk.dual({
@@ -297,21 +355,26 @@ describe('Dual-Runtime SDK & Web Shim Behavior', () => {
     assert.ok(bundle.js.includes('async dual(handlers)'), 'Web shim must include dual()');
     assert.ok(bundle.js.includes('cloud: {'), 'Web shim must include cloud namespace');
     assert.ok(bundle.js.includes('tbp: {'), 'Web shim must include tbp namespace');
+    assert.ok(bundle.js.includes("'cloud-core.get'"), 'Web shim must route cloud via ipc.call cloud-core.*');
+    assert.ok(bundle.js.includes("'sys-tbp.'"), 'Web shim must route tbp via ipc.call sys-tbp.*');
+    assert.ok(!bundle.js.includes('sys.cloud-core.'), 'Web shim must not keep legacy sys.cloud-core.* calls');
+    assert.ok(!bundle.js.includes('sys.tbp.'), 'Web shim must not keep legacy sys.tbp.* calls');
   });
 });
 
 describe('Dual-Runtime Flutter BDM & Flutter Standalone Codegen', () => {
-  it('compiles codock.dual, codock.env, codock.showUnsupportedPopup, school, timetable, cloud, and tbp across BDM and Standalone Dart', () => {
+  it('uses runtime _codockIsHost() and kernel-contract ipc.call across BDM and Standalone Dart with zero legacy actions', () => {
     const tsCode = `
       codock.onClick('run_btn', async () => {
         const res = await codock.dual({
           feature: '학교 시간표',
           bdm: async () => {
             const info = await codock.school.getInfo();
+            const meal = await codock.neis.getMeal({ offsetDays: 0 });
             const tt = await codock.timetable.getToday();
             await codock.cloud.set('last', info);
             await codock.tbp.call('ping', { ok: true });
-            return tt;
+            return meal ?? tt;
           },
           standalone: 'unsupported',
         });
@@ -324,24 +387,34 @@ describe('Dual-Runtime Flutter BDM & Flutter Standalone Codegen', () => {
     `;
 
     const bdmDart = buildFlutterDartSource({ name: 'Dual Flutter', uiJson: SAMPLE_UI_JSON, tsCode });
-    assert.ok(bdmDart.includes('const bool _kCodockEmbeddedHost = true;'), 'BDM Dart must set _kCodockEmbeddedHost = true');
+    assert.ok(bdmDart.includes("import 'dart:convert';"), 'BDM Dart must import dart:convert');
+    assert.ok(!bdmDart.includes('_kCodockEmbeddedHost'), 'BDM Dart must NOT emit _kCodockEmbeddedHost constant');
+    assert.ok(bdmDart.includes("bodockCallSync('bridge.hostMode', '{}')"), 'BDM Dart must query bridge.hostMode at runtime');
+    assert.ok(bdmDart.includes("decoded['hostMode'] == 'full'"), 'BDM Dart must check hostMode == full');
+    assert.ok(bdmDart.includes('Future<dynamic> _bodockIpcCall('), 'BDM Dart must emit _bodockIpcCall');
+    assert.ok(bdmDart.includes("bodockCall(\n      'ipc.call',\n      jsonEncode("), 'BDM Dart must invoke kernel ipc.call with jsonEncode');
+    assert.ok(bdmDart.includes("code == 'E_HOST_API_UNAVAILABLE'"), 'BDM Dart must handle E_HOST_API_UNAVAILABLE');
+    assert.ok(bdmDart.includes('_showUnavailable('), 'BDM Dart must route unavailable responses to _showUnavailable');
+    assert.ok(!bdmDart.includes("bodockCall('neis."), 'BDM Dart must NOT emit legacy bodockCall(neis.*) action');
+    assert.ok(!bdmDart.includes("bodockCall('sysApi."), 'BDM Dart must NOT emit legacy bodockCall(sysApi.*) action');
+    assert.ok(!bdmDart.includes("bodockCall('kv."), 'BDM Dart must NOT emit legacy bodockCall(kv.*) action');
     assert.ok(bdmDart.includes('Future<dynamic> _codockDual('), 'BDM Dart must emit _codockDual helper');
-    assert.ok(bdmDart.includes('void _codockShowUnsupportedPopup('), 'BDM Dart must emit _codockShowUnsupportedPopup');
-    assert.ok(bdmDart.includes("Future<dynamic> _bodockHostCall("), 'BDM Dart must emit _bodockHostCall');
     assert.ok(bdmDart.includes("_bodockHostCall('school.getInfo'"), 'BDM Dart must compile codock.school.getInfo');
     assert.ok(bdmDart.includes("_bodockHostCall('timetable.getToday'"), 'BDM Dart must compile codock.timetable.getToday');
     assert.ok(bdmDart.includes("_bodockHostCall('cloud.set'"), 'BDM Dart must compile codock.cloud.set');
     assert.ok(bdmDart.includes("_bodockHostCall('tbp.call'"), 'BDM Dart must compile codock.tbp.call');
 
     const standaloneDart = buildFlutterStandaloneDartSource({ name: 'Dual Flutter', uiJson: SAMPLE_UI_JSON, tsCode });
-    assert.ok(standaloneDart.includes('const bool _kCodockEmbeddedHost = false;'), 'Standalone Dart must set _kCodockEmbeddedHost = false');
+    assert.ok(!standaloneDart.includes('_kCodockEmbeddedHost'), 'Standalone Dart must NOT emit _kCodockEmbeddedHost');
+    assert.ok(standaloneDart.includes('{"ok":true,"hostMode":"standalone"}'), 'Standalone stub must return hostMode standalone');
+    assert.ok(standaloneDart.includes('E_HOST_API_UNAVAILABLE'), 'Standalone async stub must return E_HOST_API_UNAVAILABLE');
     assert.ok(standaloneDart.includes('Future<dynamic> _codockDual('), 'Standalone Dart must include _codockDual helper');
     assert.ok(standaloneDart.includes('showDialog<void>('), 'Standalone Dart must include Material AlertDialog popup');
   });
 });
 
-describe('Exporters & ExportModal Dual-Runtime Gate', () => {
-  it('blocks unbranched host APIs with DUAL_RUNTIME_REQUIRED when enforceDualRuntime is true and allows unified/dual code', async () => {
+describe('Exporters, IPC, CLI, MCP & Starter/Block Dual-Runtime Enforcement', () => {
+  it('enforces dual-runtime by default (omitted opts) and supports explicit opt-out across all exporters', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-dual-test-'));
     try {
       const unbranchedWeb = makeProject(`codock.onStart(async () => { await codock.school.getInfo(); });`, 'bodock-web');
@@ -356,44 +429,60 @@ describe('Exporters & ExportModal Dual-Runtime Gate', () => {
         'bodock-web'
       );
 
-      // 1) Browser Web BDM
-      const bFail = await buildBrowserWebBdmPackage(unbranchedWeb, { enforceDualRuntime: true });
-      assert.equal(bFail.ok, false);
-      assert.equal(bFail.errorCode, 'DUAL_RUNTIME_REQUIRED');
+      // 1) Browser Web BDM (default ON, explicit opt-out works)
+      const bFailDefault = await buildBrowserWebBdmPackage(unbranchedWeb);
+      assert.equal(bFailDefault.ok, false);
+      assert.equal(bFailDefault.errorCode, 'DUAL_RUNTIME_REQUIRED');
 
-      const bPass = await buildBrowserWebBdmPackage(branchedWeb, { enforceDualRuntime: true });
+      const bOptOut = await buildBrowserWebBdmPackage(unbranchedWeb, { enforceDualRuntime: false });
+      assert.equal(bOptOut.ok, true, `Expected opt-out browser web.BDM pass, got: ${bOptOut.ok ? '' : bOptOut.message}`);
+
+      const bPass = await buildBrowserWebBdmPackage(branchedWeb);
       assert.equal(bPass.ok, true, `Expected browser web.BDM pass, got: ${bPass.ok ? '' : bPass.message}`);
 
-      // 2) Desktop Web BDM
-      const wFail = await exportWebBdm(unbranchedWeb, tmpDir, { enforceDualRuntime: true });
-      assert.equal(wFail.ok, false);
-      assert.equal(wFail.errorCode, 'DUAL_RUNTIME_REQUIRED');
+      // 2) Desktop Web BDM (default ON)
+      const wFailDefault = await exportWebBdm(unbranchedWeb, tmpDir);
+      assert.equal(wFailDefault.ok, false);
+      assert.equal(wFailDefault.errorCode, 'DUAL_RUNTIME_REQUIRED');
 
-      const wPass = await exportWebBdm(branchedWeb, tmpDir, { enforceDualRuntime: true });
+      const wPass = await exportWebBdm(branchedWeb, tmpDir);
       assert.equal(wPass.ok, true, `Expected desktop web.BDM pass, got: ${wPass.message}`);
 
-      // 3) Flutter BDM
+      // 3) Flutter BDM (default ON)
       const unbranchedFlutter = makeProject(`codock.onStart(async () => { await codock.timetable.getToday(); });`, 'bodock-flutter');
-      const fFail = await exportFlutterBdm(unbranchedFlutter, tmpDir, { enforceDualRuntime: true });
-      assert.equal(fFail.ok, false);
-      assert.equal(fFail.errorCode, 'DUAL_RUNTIME_REQUIRED');
+      const fFailDefault = await exportFlutterBdm(unbranchedFlutter, tmpDir);
+      assert.equal(fFailDefault.ok, false);
+      assert.equal(fFailDefault.errorCode, 'DUAL_RUNTIME_REQUIRED');
 
-      // 4) Electron Standalone
+      // 4) Electron Standalone (default ON)
       const unbranchedElectron = makeProject(`codock.onStart(async () => { await codock.tbp.call('sync'); });`, 'electron-app');
-      const eFail = await exportElectronApp(unbranchedElectron, ['linux-x64'], tmpDir, false, { enforceDualRuntime: true });
-      assert.equal(eFail[0].ok, false);
-      assert.equal(eFail[0].errorCode, 'DUAL_RUNTIME_REQUIRED');
+      const eFailDefault = await exportElectronApp(unbranchedElectron, ['linux-x64'], tmpDir, false);
+      assert.equal(eFailDefault[0].ok, false);
+      assert.equal(eFailDefault[0].errorCode, 'DUAL_RUNTIME_REQUIRED');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it('wires dual-runtime status card, toggle, snippet button, and DUAL_RUNTIME_REQUIRED gate in ExportModal.tsx', () => {
+  it('forwards enforceDualRuntime through ExportModal, Electron IPC, CLI, and MCP without bypasses', () => {
     const modalSrc = fs.readFileSync(path.join(ROOT, 'src/panels/ExportModal.tsx'), 'utf8');
     assert.ok(modalSrc.includes('analyzeDualRuntimeCompliance'));
     assert.ok(modalSrc.includes('buildDualBranchTemplateSnippet'));
     assert.ok(modalSrc.includes('data-testid="codock-export-dual-runtime-card"'));
     assert.ok(modalSrc.includes('id="export-enforce-dual-runtime"'));
     assert.ok(modalSrc.includes("errorCode: 'DUAL_RUNTIME_REQUIRED'"));
+    assert.ok(modalSrc.includes('{ storePrFolder: true, enforceDualRuntime }'));
+    assert.ok(modalSrc.includes('{ signal, enforceDualRuntime }'));
+    assert.ok(modalSrc.includes('{ enforceDualRuntime }'));
+
+    const mainSrc = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
+    assert.ok(mainSrc.includes('enforceDualRuntime: opts?.enforceDualRuntime !== false'));
+
+    const cliSrc = fs.readFileSync(path.join(ROOT, 'sdk/codock-cli.mjs'), 'utf8');
+    assert.ok(cliSrc.includes('--allow-unbranched-host-api'));
+    assert.ok(cliSrc.includes('{ enforceDualRuntime }'));
+
+    const mcpSrc = fs.readFileSync(path.join(ROOT, 'electron/mcp/mcpServer.ts'), 'utf8');
+    assert.ok(mcpSrc.includes('enforceDualRuntime = args.enforceDualRuntime !== false'));
   });
 });

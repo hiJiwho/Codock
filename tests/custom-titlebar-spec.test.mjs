@@ -169,8 +169,9 @@ describe('Generated Web / .web.BDM & Flutter Outputs Titlebar Integration', () =
       tsCode: '',
     });
     assert.ok(bdmDart.includes('class _CodockTitleBar extends StatefulWidget'));
-    assert.ok(bdmDart.includes('const bool _kCodockEmbeddedHost = true;'));
-    assert.ok(bdmDart.includes('embedded: _kCodockEmbeddedHost'));
+    assert.ok(!bdmDart.includes('_kCodockEmbeddedHost'));
+    assert.ok(bdmDart.includes('bool _codockIsHost()'));
+    assert.ok(bdmDart.includes('embedded: _codockIsHost()'));
     assert.ok(bdmDart.includes("title: 'Titlebar Flutter App'"));
     assert.ok(!/Icons\.minimize|최소화/i.test(bdmDart));
 
@@ -182,7 +183,8 @@ describe('Generated Web / .web.BDM & Flutter Outputs Titlebar Integration', () =
       tsCode: '',
     });
     assert.ok(standaloneDart.includes('class _CodockTitleBar extends StatefulWidget'));
-    assert.ok(standaloneDart.includes('const bool _kCodockEmbeddedHost = false;'));
+    assert.ok(!standaloneDart.includes('_kCodockEmbeddedHost'));
+    assert.ok(standaloneDart.includes('{"ok":true,"hostMode":"standalone"}'));
     assert.ok(standaloneDart.includes('WidgetsFlutterBinding.ensureInitialized();'));
     assert.ok(!/Icons\.minimize|최소화/i.test(standaloneDart));
   });

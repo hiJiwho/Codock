@@ -727,30 +727,33 @@ export function registerCodockBlocks(): void {
   ];
 
   javascriptGenerator.forBlock['codock_open_module'] = (b) =>
-    `codock.module.open(${JSON.stringify(b.getFieldValue('MOD_ID') || 'meals')});\n`;
+    `await codock.dual({ feature: '모듈 열기', bdm: () => codock.module.open(${JSON.stringify(b.getFieldValue('MOD_ID') || 'meals')}), standalone: () => codock.showUnsupportedPopup('모듈 열기') });\n`;
   javascriptGenerator.forBlock['codock_emit_event'] = (b, g) =>
     `codock.event.emit(${JSON.stringify(b.getFieldValue('TOPIC') || 'event')}, String(${g.valueToCode(b, 'PAYLOAD', Order.NONE) || "''"}));\n`;
   javascriptGenerator.forBlock['codock_on_event'] = (b, g) =>
     `codock.event.on(${JSON.stringify(b.getFieldValue('TOPIC') || 'event')}, async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}});\n`;
   javascriptGenerator.forBlock['codock_neis_meals'] = () => [
-    `((await codock.neis.getTodayMeals()).join(', '))`,
+    `(((await codock.dual({ feature: '오늘 급식', bdm: () => codock.neis.getTodayMeals(), standalone: () => { codock.showUnsupportedPopup('오늘 급식'); return []; } })) ?? []).join(', '))`,
     Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_neis_timetable'] = () => [
-    `((await codock.timetable.getToday()).periods.map((p) => p.subject).join(', '))`,
+    `((((await codock.dual({ feature: '오늘 시간표', bdm: () => codock.timetable.getToday(), standalone: () => { codock.showUnsupportedPopup('오늘 시간표'); return { periods: [] }; } }))?.periods ?? [])).map((p) => p.subject).join(', '))`,
     Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_bodock_school_profile'] = () => [
-    `(await codock.school.getProfile())`,
+    `(await codock.dual({ feature: '학교 정보', bdm: () => codock.school.getProfile(), standalone: () => { codock.showUnsupportedPopup('학교 정보'); return null; } }))`,
     Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_bodock_meal_offset'] = (block) => {
     const rawOffset = Number(block.getFieldValue('OFFSET') ?? '0');
     const offset = Number.isFinite(rawOffset) ? Math.trunc(rawOffset) : 0;
-    return [`(await codock.neis.getMeal({ offsetDays: ${offset} }))`, Order.ATOMIC];
+    return [
+      `(await codock.dual({ feature: '급식 조회', bdm: () => codock.neis.getMeal({ offsetDays: ${offset} }), standalone: () => { codock.showUnsupportedPopup('급식 조회'); return null; } }))`,
+      Order.ATOMIC,
+    ];
   };
   javascriptGenerator.forBlock['codock_bodock_schedule'] = () => [
-    `((await codock.neis.getSchedule()).events)`,
+    `(((await codock.dual({ feature: '학사 일정', bdm: () => codock.neis.getSchedule(), standalone: () => { codock.showUnsupportedPopup('학사 일정'); return { events: [] }; } }))?.events ?? []))`,
     Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_bodock_theme_mode'] = () => [
@@ -758,13 +761,13 @@ export function registerCodockBlocks(): void {
     Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_bodock_widget_size'] = () => [
-    `codock.widget.getSize().sizeClass`,
-    Order.MEMBER,
+    `(() => { if (codock.env.isBdm) { return codock.widget.getSize().sizeClass; } else { return 'standalone'; } })()`,
+    Order.ATOMIC,
   ];
   javascriptGenerator.forBlock['codock_bodock_widget_open_app'] = () =>
-    `await codock.widget.openApp();\n`;
+    `await codock.dual({ feature: '위젯 앱 열기', bdm: () => codock.widget.openApp(), standalone: () => codock.showUnsupportedPopup('위젯 앱 열기') });\n`;
   javascriptGenerator.forBlock['codock_bodock_widget_refresh'] = () =>
-    `await codock.widget.requestRefresh();\n`;
+    `await codock.dual({ feature: '위젯 새로고침', bdm: () => codock.widget.requestRefresh(), standalone: () => codock.showUnsupportedPopup('위젯 새로고침') });\n`;
 
   javascriptGenerator.forBlock['codock_node_read_file'] = (block, gen) => {
     const p = gen.valueToCode(block, 'PATH', Order.NONE) || `'./data.txt'`;

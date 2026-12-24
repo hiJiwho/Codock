@@ -80,9 +80,12 @@ interface CodockRuntimeAPI {
   readonly runtime: 'bodock-web' | 'electron' | 'browser-mock';
   readonly env: {
     readonly mode: 'bdm' | 'standalone';
+    readonly hostMode: 'full' | 'standalone';
     readonly isBdm: boolean;
     readonly isStandalone: boolean;
-    readonly track: 'web';
+    readonly track: 'web' | 'flutter';
+    readonly capabilities: Record<string, boolean>;
+    can(feature: string): boolean;
   };
   showUnsupportedPopup(feature?: string): void;
   dual<T = unknown>(handlers: CodockDualHandlers<T>): Promise<T | null>;

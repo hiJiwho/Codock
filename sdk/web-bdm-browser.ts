@@ -187,7 +187,7 @@ export async function buildBrowserWebBdmPackage(
     };
   }
 
-  if (options?.enforceDualRuntime) {
+  if (options?.enforceDualRuntime !== false) {
     const dualReport = analyzeDualRuntimeCompliance(project.tsCode);
     if (!dualReport.compliant) {
       return {

@@ -1236,7 +1236,7 @@ export async function exportElectronApp(
       ];
     }
 
-    if (opts?.enforceDualRuntime) {
+    if (opts?.enforceDualRuntime !== false) {
       const dualReport = analyzeDualRuntimeCompliance(project.tsCode);
       if (!dualReport.compliant) {
         return [

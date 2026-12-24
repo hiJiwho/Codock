@@ -320,6 +320,7 @@ const MCP_TOOLS = [
       type: 'object',
       properties: {
         kind: { type: 'string', enum: ['web', 'flutter'], default: 'web' },
+        enforceDualRuntime: { type: 'boolean', default: true },
       },
       required: ['kind'],
     },
@@ -335,6 +336,7 @@ const MCP_TOOLS = [
           items: { type: 'string', enum: ['win32-x64', 'darwin-arm64', 'linux-x64'] },
           default: ['win32-x64', 'darwin-arm64', 'linux-x64'],
         },
+        enforceDualRuntime: { type: 'boolean', default: true },
       },
     },
   },
@@ -703,10 +705,11 @@ export class CodockMcpServer {
 
       case 'export_bdm': {
         const kind = args.kind === 'flutter' ? 'flutter' : 'web';
+        const enforceDualRuntime = args.enforceDualRuntime !== false;
         const result =
           kind === 'flutter'
-            ? await exportFlutterBdm(project, outDir)
-            : await exportWebBdm(project, outDir);
+            ? await exportFlutterBdm(project, outDir, { enforceDualRuntime })
+            : await exportWebBdm(project, outDir, { enforceDualRuntime });
         return wrap(result);
       }
 
@@ -714,7 +717,8 @@ export class CodockMcpServer {
         const platforms = Array.isArray(args.platforms)
           ? (args.platforms as ElectronTargetPlatform[])
           : (['win32-x64', 'darwin-arm64', 'linux-x64'] as ElectronTargetPlatform[]);
-        const results = await exportElectronApp(project, platforms, outDir);
+        const enforceDualRuntime = args.enforceDualRuntime !== false;
+        const results = await exportElectronApp(project, platforms, outDir, false, { enforceDualRuntime });
         return wrap(results);
       }
 

@@ -78,7 +78,7 @@ const HOST_API_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }>
   { category: 'school', re: /\b(?:codock|BodockSDK)\.school\.[A-Za-z_$][\w$]*/g },
   { category: 'neis', re: /\b(?:codock|BodockSDK)\.neis\.[A-Za-z_$][\w$]*/g },
   { category: 'timetable', re: /\b(?:codock|BodockSDK)\.timetable\.[A-Za-z_$][\w$]*/g },
-  { category: 'cloud', re: /\b(?:codock|BodockSDK)\.(?:kv|cloud)\.[A-Za-z_$][\w$]*/g },
+  { category: 'cloud', re: /\b(?:codock|BodockSDK)\.cloud\.[A-Za-z_$][\w$]*/g },
   { category: 'tbp', re: /\b(?:codock|BodockSDK)\.(?:tbp|sysApi)\.[A-Za-z_$][\w$]*/g },
   { category: 'widget', re: /\b(?:codock|BodockSDK)\.widget\.[A-Za-z_$][\w$]*/g },
   { category: 'module', re: /\bcodock\.module\.open\b/g },
@@ -89,11 +89,32 @@ const STANDALONE_ONLY_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: Re
   { category: 'node', re: /\bcodock\.node\.[A-Za-z_$][\w$]*/g },
 ];
 
+export const UNIVERSAL_COMMON_API_NAMESPACES = [
+  'ui',
+  'storage',
+  'kv',
+  'toast',
+  'alert',
+  'theme',
+  'clipboard',
+  'openUrl',
+  'now',
+  'delay',
+  'log',
+  'event',
+  'env',
+  'dual',
+  'showUnsupportedPopup',
+  'onStart',
+  'onClick',
+  'onChange',
+] as const;
+
 export const HOST_ONLY_API_LABELS_KO: Record<DualRuntimeApiCategory, string> = {
   school: '학교 정보(school)',
   neis: '급식·학사(neis)',
   timetable: '시간표(timetable)',
-  cloud: '클라우드/KV(cloud/kv)',
+  cloud: '클라우드(cloud)',
   tbp: 'TBP/시스템 API(tbp/sysApi)',
   widget: '보독 위젯(widget)',
   module: '모듈 열기(module.open)',
@@ -444,8 +465,8 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
     }
   }
 
-  // 2. Scan explicit 2-sided `if (codock.env.isBdm) { ... } else { ... }` / `if (_kCodockEmbeddedHost) { ... } else { ... }`
-  const ifEnvRe = /\bif\s*\(\s*(!\s*)?(?:codock\.env\.(isBdm|isStandalone)|_kCodockEmbeddedHost)\s*\)/g;
+  // 2. Scan explicit 2-sided `if (codock.env.isBdm) { ... } else { ... }` / `if (_codockIsHost()) { ... } else { ... }`
+  const ifEnvRe = /\bif\s*\(\s*(!\s*)?(?:codock\.env\.(isBdm|isStandalone)|_codockIsHost\s*\(\s*\))\s*\)/g;
   let im: RegExpExecArray | null;
   while ((im = ifEnvRe.exec(masked)) !== null) {
     const negated = Boolean(im[1]);
