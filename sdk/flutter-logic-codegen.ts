@@ -1601,7 +1601,7 @@ class DartEmitter {
         this.flags.usesToText = true;
         const topic = args[0] ? this.emitExpr(args[0]) : "''";
         const payload = args[1] ? this.emitExpr(args[1]) : "''";
-        return `_bodockSync('event.emit', <String, dynamic>{'topic': _toText(${topic}), 'payload': _toText(${payload})})`;
+        return `_bodockSync('event.emit', <String, dynamic>{'event': _toText(${topic}), 'payload': _toText(${payload})})`;
       }
     }
 
@@ -2137,6 +2137,9 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `      }\n` +
         `      if (decoded.containsKey('data')) {\n` +
         `        return decoded['data'];\n` +
+        `      }\n` +
+        `      if (decoded.containsKey('value')) {\n` +
+        `        return decoded['value'];\n` +
         `      }\n` +
         `    }\n` +
         `    return decoded;\n` +
