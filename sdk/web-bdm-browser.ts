@@ -429,6 +429,10 @@ export interface WebDeployBundleFiles {
   'wrangler.toml': string;
 }
 
+export interface WebDeployBundleOptions {
+  enforceDualRuntime?: boolean;
+}
+
 export interface WebDeployBundleResult {
   files: WebDeployBundleFiles;
   warnings: string[];
@@ -440,10 +444,23 @@ export interface WebDeployBundleResult {
  * = CODOCK_BASE_CSS when `customCss` is empty) and wraps fragment `customHtml` in a full
  * HTML document linking `./styles.css` and `./app.js` before injecting the titlebar and
  * inlining `asset:` data URIs.
+ *
+ * Enforces dual-runtime (BDM + Standalone) compliance by default unless
+ * `options.enforceDualRuntime === false`.
  */
 export async function buildWebDeployBundleFiles(
-  project: WebBdmPackageProjectInput
+  project: WebBdmPackageProjectInput,
+  options?: WebDeployBundleOptions
 ): Promise<WebDeployBundleResult> {
+  if (options?.enforceDualRuntime !== false) {
+    const dualReport = analyzeDualRuntimeCompliance(project.tsCode);
+    if (!dualReport.compliant) {
+      const err = new Error(dualReport.summaryKo) as Error & { errorCode?: string };
+      err.errorCode = 'DUAL_RUNTIME_REQUIRED';
+      throw err;
+    }
+  }
+
   const bundle = await buildWebBundleFilesAsync({
     id: project.meta.id,
     name: project.meta.name,

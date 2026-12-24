@@ -4,6 +4,7 @@
  * Usage:
  *   codock init [dir]
  *   codock pack-web [dir] [outDir]
+ *   codock pack-web-deploy [dir] [outDir]
  *   codock pack-flutter [dir] [outDir]
  *   codock pack-electron [dir] [--platforms win32-x64,darwin-arm64,linux-x64]
  *   codock mcp [dir] [--tunnel] [--port 47821]
@@ -36,6 +37,7 @@ async function main() {
 Commands:
   codock init [dir]                                      새 Codock 프로젝트(codock.project.json) 생성
   codock pack-web [dir] [outDir]                         *.web.BDM (tier: third) 패키징
+  codock pack-web-deploy [dir] [outDir]                  웹 배포 번들(HTML/JS/CSS + wrangler.toml) 생성
   codock pack-flutter [dir] [outDir]                     *.flutter.BDM (tier: second, dart_eval) 패키징
   codock pack-electron [dir] [--platforms list] [outDir] Windows/macOS/Linux Electron 앱 번들 익스포트
   codock mcp [dir] [--tunnel] [--port N]                 MCP 서버 (+ Cloudflare Tunnel) 단독 실행
@@ -68,6 +70,28 @@ Commands:
     const res = await exportWebBdm(project, outDir, { enforceDualRuntime });
     console.log(JSON.stringify(res, null, 2));
     if (!res?.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'pack-web-deploy') {
+    const { buildWebDeployBundleFiles } = require(
+      path.resolve(__dirname, '..', 'dist-electron', 'sdk', 'web-bdm-browser.js')
+    );
+    try {
+      const { files, warnings } = await buildWebDeployBundleFiles(project, { enforceDualRuntime });
+      fs.mkdirSync(outDir, { recursive: true });
+      for (const [name, content] of Object.entries(files)) {
+        fs.writeFileSync(path.join(outDir, name), content, 'utf8');
+      }
+      console.log(JSON.stringify({ ok: true, outDir, files: Object.keys(files), warnings }, null, 2));
+    } catch (err) {
+      console.log(JSON.stringify({
+        ok: false,
+        errorCode: err?.errorCode || 'WEB_DEPLOY_FAILED',
+        message: err instanceof Error ? err.message : String(err),
+      }, null, 2));
+      process.exitCode = 1;
+    }
     return;
   }
 

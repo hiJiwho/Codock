@@ -37,3 +37,54 @@ test('Command Palette uses platform-aware formatModShortcut instead of hardcoded
   assert.match(cmdBlock, /formatModShortcut\('B', isMac\)/);
   assert.match(cmdBlock, /isMac \? '⇧F5' : 'Shift\+F5'/);
 });
+
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const {
+  computePaletteScrollTop,
+  syncPaletteScrollToActiveOption,
+} = require('../dist-electron/src/utils/commandPaletteScroll.js');
+
+test('Command Palette tracks scroll on End/Home/Arrow keyboard navigation without pointer jump', () => {
+  assert.match(appSrc, /paletteListRef\s*=\s*useRef<HTMLDivElement>\(null\)/);
+  assert.match(appSrc, /paletteNavSourceRef\s*=\s*useRef<'keyboard' \| 'pointer'>\('keyboard'\)/);
+  assert.match(appSrc, /syncPaletteScrollToActiveOption\(listEl,\s*activeEl\)/);
+  assert.match(appSrc, /ref=\{paletteListRef\}[\s\S]*?id="ide-palette-listbox"/);
+  assert.match(appSrc, /e\.key === 'End'[\s\S]*?paletteNavSourceRef\.current = 'keyboard'[\s\S]*?setPaletteActiveIndex\(filteredPaletteCommands\.length - 1\)[\s\S]*?setPaletteScrollSeq/);
+  assert.match(appSrc, /onMouseEnter=\{\(\) => \{\s*paletteNavSourceRef\.current = 'pointer';/);
+
+  // Simulate pressing End when list (clientHeight 320, scrollHeight 580) is at scrollTop 0
+  // and last option sits below the visible viewport (top 540, bottom 574 relative to list top 100)
+  const listEl = {
+    scrollTop: 0,
+    scrollHeight: 580,
+    clientHeight: 320,
+    getBoundingClientRect: () => ({ top: 100, bottom: 420 }),
+  };
+  const lastOptionEl = {
+    getBoundingClientRect: () => ({ top: 640, bottom: 674 }),
+  };
+  const endScrollTop = syncPaletteScrollToActiveOption(listEl, lastOptionEl);
+  assert.equal(endScrollTop, 260, 'End key must scroll listbox to bottom so last option is visible');
+  assert.equal(listEl.scrollTop, 260);
+
+  // Simulate pressing Home from bottom (scrollTop 260) when first option is above viewport
+  const firstOptionEl = {
+    getBoundingClientRect: () => ({ top: -154, bottom: -120 }),
+  };
+  const homeScrollTop = syncPaletteScrollToActiveOption(listEl, firstOptionEl);
+  assert.equal(homeScrollTop, 0, 'Home key must scroll listbox back to top');
+  assert.equal(listEl.scrollTop, 0);
+
+  // Option already fully visible inside viewport should not change scrollTop
+  const midScroll = computePaletteScrollTop({
+    listTop: 100,
+    listBottom: 420,
+    listScrollTop: 80,
+    listScrollHeight: 580,
+    listClientHeight: 320,
+    itemTop: 200,
+    itemBottom: 236,
+  });
+  assert.equal(midScroll, 80);
+});

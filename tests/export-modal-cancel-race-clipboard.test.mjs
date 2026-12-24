@@ -23,7 +23,7 @@ test('ExportModal clears activeRequestIdRef and guards setBusy(false) across all
 test('ExportModal guards aborted exports against duplicate cancel notifications and post-abort error overwrites', () => {
   assert.match(src, /await buildBrowserStorePrBundle\(project, \{ signal, enforceDualRuntime \}\);\s*if \(!isMountedRef\.current \|\| signal\.aborted\) return;/);
   assert.match(src, /await buildBrowserWebBdmPackage\(project, \{ signal, enforceDualRuntime \}\);\s*if \(!isMountedRef\.current \|\| signal\.aborted\) return;/);
-  assert.match(src, /await buildWebDeployBundleFiles\(project\);\s*if \(!isMountedRef\.current \|\| signal\.aborted\) return;/);
+  assert.match(src, /await buildWebDeployBundleFiles\(project, \{ enforceDualRuntime \}\);\s*if \(!isMountedRef\.current \|\| signal\.aborted\) return;/);
   const abortedCatchGuards = src.match(/catch \(e\) \{\s*if \(!isMountedRef\.current \|\| signal\.aborted\) return;/g) || [];
   assert.equal(abortedCatchGuards.length, 6, 'all 6 export catch blocks must ignore errors after abort');
 });
