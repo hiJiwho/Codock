@@ -126,3 +126,50 @@ export function isFileUrlWithinDir(
     return false;
   }
 }
+
+export const ALLOWED_ARCHIVE_EXTENSIONS = new Set([
+  '.zip',
+  '.bdm',
+  '.web.bdm',
+  '.flutter.bdm',
+]);
+
+/**
+ * Returns the canonical archive extension if `rawName` ends with an allowlisted
+ * Codock export extension (case-insensitive), otherwise `null` (CDK-R5-01).
+ */
+export function extractAllowedArchiveExt(rawName: string): { baseRaw: string; ext: string } | null {
+  const cleaned = String(rawName ?? '').trim().replace(/[\\/:*?"<>|\0]+/g, '-');
+  if (!cleaned) return null;
+  const m = /^(.+?)(\.[A-Za-z0-9]{1,8}(?:\.[A-Za-z0-9]{1,8})?)$/.exec(cleaned);
+  if (!m) return null;
+  const rawExt = m[2];
+  if (ALLOWED_ARCHIVE_EXTENSIONS.has(rawExt.toLowerCase())) {
+    return { baseRaw: m[1], ext: rawExt };
+  }
+  // Check single trailing extension for names containing dots (e.g. my.app.zip)
+  const single = /^(.+?)(\.[A-Za-z0-9]{1,8})$/.exec(cleaned);
+  if (single && ALLOWED_ARCHIVE_EXTENSIONS.has(single[2].toLowerCase())) {
+    return { baseRaw: single[1], ext: single[2] };
+  }
+  return null;
+}
+
+/**
+ * Validates that a URL is a safe external HTTP/HTTPS URL with no control chars
+ * or embedded userinfo credentials before passing to `shell.openExternal` (CDK-R5-02).
+ */
+export function isSafeExternalHttpUrl(rawUrl: string): boolean {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim() || /[\r\n\0]/.test(rawUrl)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (!parsed.hostname) return false;
+    if (parsed.username || parsed.password) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
