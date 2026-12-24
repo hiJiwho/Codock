@@ -17,6 +17,11 @@ import { exportWebBdm } from './exporters/webBdmExporter';
 import { exportFlutterBdm, resolveEvcCompilerStatus } from './exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from './exporters/electronExporter';
 import { ExportCancelRegistry } from './exporters/exportCancelRegistry';
+import {
+  resolveCollisionSafePath,
+  sanitizeExportFilename,
+  writeBufferAtomic,
+} from './exporters/exportSafety';
 import { buildWebBundleFiles, inlineAssetDataUris } from './exporters/irTranspiler';
 import { injectWebTitlebar } from '../sdk/titlebar-spec';
 import { initAutoUpdaterScaffold } from './updater';
@@ -158,6 +163,7 @@ function createMainWindow(): void {
   });
 
   attachMaximizedStateSync(mainWindow);
+  attachMainDownloadHandler(mainWindow);
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -176,6 +182,44 @@ function createMainWindow(): void {
     mainWindow = null;
     if (previewWindow && !previewWindow.isDestroyed()) {
       previewWindow.close();
+    }
+  });
+}
+
+function splitSafeArchiveFilename(rawName: string): { base: string; ext: string } {
+  const cleaned = String(rawName ?? '').trim().replace(/[\\/:*?"<>|]+/g, '-');
+  const m = /^(.+?)(\.[A-Za-z0-9]{1,8}(?:\.[A-Za-z0-9]{1,8})?)$/.exec(cleaned);
+  if (m) {
+    return {
+      base: sanitizeExportFilename(m[1], 'codock-export'),
+      ext: m[2],
+    };
+  }
+  return {
+    base: sanitizeExportFilename(cleaned, 'codock-export'),
+    ext: '.zip',
+  };
+}
+
+function attachMainDownloadHandler(win: BrowserWindow): void {
+  const sess = win.webContents.session;
+  sess.on('will-download', (_event, item, webContents) => {
+    if (!mainWindow || mainWindow.isDestroyed() || webContents !== mainWindow.webContents) {
+      return;
+    }
+    try {
+      const downloadsDir = app.getPath('downloads');
+      fs.mkdirSync(downloadsDir, { recursive: true });
+      const { base, ext } = splitSafeArchiveFilename(item.getFilename() || 'codock-export.zip');
+      const { filePath: savePath } = resolveCollisionSafePath(downloadsDir, base, ext, { avoidCollision: true });
+      item.setSavePath(savePath);
+      item.once('done', (_doneEvent, state) => {
+        if (state !== 'completed') {
+          console.warn(`[Codock] Download did not complete (${state}): ${savePath}`);
+        }
+      });
+    } catch (err) {
+      console.error('[Codock] will-download setup failed:', err);
     }
   });
 }
@@ -417,7 +461,7 @@ function registerIpcHandlers(): void {
     requireMainSender(event, 'shell:openPath');
     if (typeof targetPath !== 'string' || !targetPath.trim()) return;
     const resolvedTarget = path.resolve(targetPath);
-    if (!isPathWithinAllowedRoots(resolvedTarget, [...allowedWorkspaceRoots, path.resolve(os.tmpdir())])) {
+    if (!isPathWithinAllowedRoots(resolvedTarget, [...allowedWorkspaceRoots, path.resolve(os.tmpdir()), path.resolve(app.getPath('downloads'))])) {
       throw new Error(`허용된 경로 범위를 벗어난 열기 요청입니다: ${resolvedTarget}`);
     }
     try {
@@ -523,6 +567,34 @@ function registerIpcHandlers(): void {
     requireMainSender(event, 'export:cancel');
     return exportCancelRegistry.cancel(requestId);
   });
+
+  ipcMain.handle(
+    'export:saveArchive',
+    async (event, filename: string, data: Uint8Array, outDir?: string) => {
+      requireMainSender(event, 'export:saveArchive');
+      try {
+        if (!(data instanceof Uint8Array) && !Buffer.isBuffer(data)) {
+          return { ok: false, message: '저장할 아카이브 데이터가 올바르지 않습니다.' };
+        }
+        const buf = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+        const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
+        if (buf.byteLength === 0 || buf.byteLength > MAX_ARCHIVE_BYTES) {
+          return { ok: false, message: '아카이브 크기가 허용 범위(1B~100MB)를 벗어났습니다.' };
+        }
+        const targetDir = outDir ? resolveSafeWorkspaceDir(outDir) : app.getPath('downloads');
+        fs.mkdirSync(targetDir, { recursive: true });
+        const { base, ext } = splitSafeArchiveFilename(filename || 'codock-export.zip');
+        const { filePath: outputPath } = resolveCollisionSafePath(targetDir, base, ext, { avoidCollision: true });
+        writeBufferAtomic(outputPath, buf);
+        return { ok: true, outputPath, bytes: buf.byteLength };
+      } catch (err) {
+        return {
+          ok: false,
+          message: `아카이브 저장 실패: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+  );
 
   // MCP + Cloudflare Tunnel
   ipcMain.handle(
