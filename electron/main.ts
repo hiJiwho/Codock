@@ -14,7 +14,7 @@ import {
 import { classifyStorageError, formatStorageErrorKo } from '../sdk/project-resilience';
 import { AntigravityCliBridge } from './cli/antigravityBridge';
 import { exportWebBdm } from './exporters/webBdmExporter';
-import { exportFlutterBdm, resolveEvcCompilerStatus } from './exporters/flutterBdmExporter';
+import { exportFlutterBdm, resolveEvcCompiler } from './exporters/flutterBdmExporter';
 import { exportElectronApp, type ElectronTargetPlatform } from './exporters/electronExporter';
 import { ExportCancelRegistry } from './exporters/exportCancelRegistry';
 import {
@@ -480,10 +480,11 @@ function registerIpcHandlers(): void {
   // Exporters (3 targets)
   ipcMain.handle('export:getCapabilities', async (event) => {
     requireMainSender(event, 'export:getCapabilities');
-    const evcStatus = resolveEvcCompilerStatus(process.env.CODOCK_EVC_COMPILER);
+    const evcStatus = resolveEvcCompiler();
     return {
       evcCompilerConfigured: evcStatus.configured,
       evcCompilerReason: evcStatus.configured ? undefined : evcStatus.reason,
+      evcCompilerMode: evcStatus.mode,
     };
   });
 

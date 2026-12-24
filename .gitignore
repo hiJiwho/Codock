@@ -6,3 +6,5 @@ dist-export/
 vendor/
 .DS_Store
 *.log
+tools/evc_compiler/.dart_tool/
+tools/evc_compiler/build/

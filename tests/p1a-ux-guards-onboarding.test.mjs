@@ -176,7 +176,7 @@ describe('3) CDX-6: .flutter.BDM compiler unconfigured guard & web mode guidance
     const mainSrc = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
     const preloadSrc = fs.readFileSync(path.join(ROOT, 'electron/preload.ts'), 'utf8');
     assert.match(mainSrc, /ipcMain\.handle\('export:getCapabilities'/);
-    assert.match(mainSrc, /resolveEvcCompilerStatus\(process\.env\.CODOCK_EVC_COMPILER\)/);
+    assert.match(mainSrc, /resolveEvcCompiler\(\)/);
     assert.match(mainSrc, /evcCompilerConfigured:\s*evcStatus\.configured/);
     assert.match(preloadSrc, /getCapabilities:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('export:getCapabilities'\)/);
   });
@@ -194,10 +194,16 @@ describe('3) CDX-6: .flutter.BDM compiler unconfigured guard & web mode guidance
     assert.match(exportSrc, /Codock 데스크톱 앱/);
   });
 
-  it('returns clear error from exportFlutterBdm when CODOCK_EVC_COMPILER is unset', async () => {
+  it('returns clear error from exportFlutterBdm when CODOCK_EVC_COMPILER is unset and no built-in Flutter SDK is present', async () => {
+    const { resolveEvcCompiler } = require('../dist-electron/electron/exporters/flutterBdmExporter.js');
     const prev = process.env.CODOCK_EVC_COMPILER;
     delete process.env.CODOCK_EVC_COMPILER;
     try {
+      const detected = resolveEvcCompiler({ envValue: undefined });
+      if (detected.configured && detected.mode === 'builtin-flutter') {
+        assert.equal(detected.status, 'ready');
+        return;
+      }
       const res = await exportFlutterBdm(
         {
           meta: {

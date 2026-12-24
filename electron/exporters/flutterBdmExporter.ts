@@ -30,17 +30,76 @@ import {
 } from './exportSafety';
 
 export type EvcCompilerStatusKind = 'ready' | 'unset' | 'not-found' | 'not-file';
+export type EvcCompilerMode = 'external-bin' | 'builtin-flutter';
 
 export interface EvcCompilerStatus {
   configured: boolean;
   status: EvcCompilerStatusKind;
+  mode?: EvcCompilerMode;
   path?: string;
+  compilerDir?: string;
   reason?: string;
 }
 
 export interface EvcCompilerFsDeps {
   existsSync?: (targetPath: string) => boolean;
-  statSync?: (targetPath: string) => { isFile(): boolean };
+  statSync?: (targetPath: string) => { isFile(): boolean; isDirectory?(): boolean };
+}
+
+export interface ResolveEvcCompilerOptions {
+  envValue?: string | undefined | null;
+  flutterRoot?: string | undefined | null;
+  pathEnv?: string | undefined | null;
+  resourcesPath?: string | undefined | null;
+  cwd?: string;
+  homeDir?: string;
+  platform?: NodeJS.Platform;
+  disableBuiltin?: boolean;
+  deps?: EvcCompilerFsDeps;
+}
+
+function safeExists(existsFn: (p: string) => boolean, targetPath: string): boolean {
+  try {
+    return Boolean(existsFn(targetPath));
+  } catch {
+    return false;
+  }
+}
+
+function safeIsFile(
+  statFn: (p: string) => { isFile(): boolean; isDirectory?(): boolean },
+  targetPath: string
+): boolean {
+  try {
+    return Boolean(statFn(targetPath)?.isFile());
+  } catch {
+    return false;
+  }
+}
+
+function safeIsDir(
+  existsFn: (p: string) => boolean,
+  statFn: (p: string) => { isFile(): boolean; isDirectory?(): boolean },
+  targetPath: string
+): boolean {
+  if (!safeExists(existsFn, targetPath)) return false;
+  try {
+    const st = statFn(targetPath);
+    if (typeof st?.isDirectory === 'function') return Boolean(st.isDirectory());
+    return !st?.isFile();
+  } catch {
+    return false;
+  }
+}
+
+function buildEvcPkgName(rawId: string): string {
+  const cleaned = rawId
+    .trim()
+    .toLowerCase()
+    .replace(/-/g, '_')
+    .replace(/[^a-z0-9_]/g, '_');
+  if (!cleaned) return 'codock_module';
+  return /^[0-9]/.test(cleaned) ? `mod_${cleaned}` : cleaned;
 }
 
 /**
@@ -63,13 +122,7 @@ export function resolveEvcCompilerStatus(
   const existsFn = deps?.existsSync ?? fs.existsSync;
   const statFn = deps?.statSync ?? fs.statSync;
 
-  let exists = false;
-  try {
-    exists = Boolean(existsFn(trimmed));
-  } catch {
-    exists = false;
-  }
-  if (!exists) {
+  if (!safeExists(existsFn, trimmed)) {
     return {
       configured: false,
       status: 'not-found',
@@ -78,13 +131,7 @@ export function resolveEvcCompilerStatus(
     };
   }
 
-  let isFile = false;
-  try {
-    isFile = Boolean(statFn(trimmed)?.isFile());
-  } catch {
-    isFile = false;
-  }
-  if (!isFile) {
+  if (!safeIsFile(statFn, trimmed)) {
     return {
       configured: false,
       status: 'not-file',
@@ -96,7 +143,166 @@ export function resolveEvcCompilerStatus(
   return {
     configured: true,
     status: 'ready',
+    mode: 'external-bin',
     path: trimmed,
+  };
+}
+
+/**
+ * Locates the bundled or repo-local `tools/evc_compiler` Dart package directory.
+ */
+export function findBuiltinEvcCompilerDir(options?: {
+  resourcesPath?: string | null;
+  cwd?: string;
+  deps?: EvcCompilerFsDeps;
+}): string | undefined {
+  const existsFn = options?.deps?.existsSync ?? fs.existsSync;
+  const statFn = options?.deps?.statSync ?? fs.statSync;
+  const candidates: string[] = [];
+
+  const resourcesPath =
+    options?.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath && resourcesPath.trim()) {
+    candidates.push(path.join(resourcesPath, 'evc_compiler'));
+  }
+
+  // Relative to compiled file: dist-electron/electron/exporters/flutterBdmExporter.js
+  candidates.push(path.resolve(__dirname, '..', '..', '..', 'tools', 'evc_compiler'));
+  // Relative to source/cwd
+  candidates.push(path.resolve(options?.cwd ?? process.cwd(), 'tools', 'evc_compiler'));
+
+  for (const dir of candidates) {
+    if (
+      safeIsDir(existsFn, statFn, dir) &&
+      safeExists(existsFn, path.join(dir, 'pubspec.yaml')) &&
+      safeExists(existsFn, path.join(dir, 'test', 'compile_evc_test.dart'))
+    ) {
+      return dir;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Locates the `flutter` executable via FLUTTER_ROOT, PATH, or standard local install locations.
+ */
+export function findFlutterExecutable(options?: {
+  flutterRoot?: string | null;
+  pathEnv?: string | null;
+  homeDir?: string;
+  platform?: NodeJS.Platform;
+  deps?: EvcCompilerFsDeps;
+}): string | undefined {
+  const existsFn = options?.deps?.existsSync ?? fs.existsSync;
+  const statFn = options?.deps?.statSync ?? fs.statSync;
+  const platform = options?.platform ?? process.platform;
+  const isWin = platform === 'win32';
+  const binNames = isWin ? ['flutter.bat', 'flutter.cmd', 'flutter.exe'] : ['flutter'];
+  const pathSep = isWin ? ';' : ':';
+  const home = options?.homeDir ?? os.homedir();
+
+  const candidates: string[] = [];
+
+  const flutterRoot = (options?.flutterRoot ?? process.env.FLUTTER_ROOT ?? '').trim();
+  if (flutterRoot) {
+    for (const binName of binNames) {
+      candidates.push(path.join(flutterRoot, 'bin', binName));
+    }
+  }
+
+  const pathValue = options?.pathEnv ?? process.env.PATH ?? '';
+  if (pathValue) {
+    for (const rawEntry of pathValue.split(pathSep)) {
+      const entry = rawEntry.trim().replace(/^"(.*)"$/, '$1');
+      if (!entry) continue;
+      for (const binName of binNames) {
+        candidates.push(path.join(entry, binName));
+      }
+    }
+  }
+
+  if (isWin) {
+    candidates.push(
+      'C:\\src\\flutter\\bin\\flutter.bat',
+      path.join(home, 'development', 'flutter', 'bin', 'flutter.bat'),
+      path.join(home, 'flutter', 'bin', 'flutter.bat')
+    );
+  } else {
+    candidates.push(
+      path.join(home, 'development', 'flutter', 'bin', 'flutter'),
+      path.join(home, 'flutter', 'bin', 'flutter'),
+      '/opt/homebrew/bin/flutter',
+      '/usr/local/bin/flutter',
+      '/snap/bin/flutter'
+    );
+  }
+
+  for (const candidate of candidates) {
+    if (safeExists(existsFn, candidate) && safeIsFile(statFn, candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Resolves the active EVC compiler with priority:
+ * 1) Explicit `CODOCK_EVC_COMPILER` environment override (external `<src.dart> <out.evc>` binary)
+ * 2) Built-in `tools/evc_compiler` Dart package + detected Flutter SDK (`flutter test`)
+ * 3) Unavailable (`status: 'unset'`) with localized setup guidance
+ */
+export function resolveEvcCompiler(options?: ResolveEvcCompilerOptions): EvcCompilerStatus {
+  const envValue = options && 'envValue' in options ? options.envValue : process.env.CODOCK_EVC_COMPILER;
+  const trimmedEnv = typeof envValue === 'string' ? envValue.trim() : '';
+
+  if (trimmedEnv) {
+    return resolveEvcCompilerStatus(trimmedEnv, options?.deps);
+  }
+
+  if (options?.disableBuiltin) {
+    return {
+      configured: false,
+      status: 'unset',
+      reason: FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
+    };
+  }
+
+  const compilerDir = findBuiltinEvcCompilerDir({
+    resourcesPath: options?.resourcesPath,
+    cwd: options?.cwd,
+    deps: options?.deps,
+  });
+  const flutterBin = findFlutterExecutable({
+    flutterRoot: options?.flutterRoot,
+    pathEnv: options?.pathEnv,
+    homeDir: options?.homeDir,
+    platform: options?.platform,
+    deps: options?.deps,
+  });
+
+  if (compilerDir && flutterBin) {
+    return {
+      configured: true,
+      status: 'ready',
+      mode: 'builtin-flutter',
+      path: flutterBin,
+      compilerDir,
+    };
+  }
+
+  if (compilerDir && !flutterBin) {
+    return {
+      configured: false,
+      status: 'unset',
+      compilerDir,
+      reason: `Flutter SDK를 찾을 수 없어 내장 EVC 컴파일러를 실행할 수 없습니다. — ${FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON}`,
+    };
+  }
+
+  return {
+    configured: false,
+    status: 'unset',
+    reason: FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
   };
 }
 
@@ -186,7 +392,7 @@ export async function exportFlutterBdm(
       };
     }
 
-    const compilerStatus = resolveEvcCompilerStatus(process.env.CODOCK_EVC_COMPILER);
+    const compilerStatus = resolveEvcCompiler();
     if (!compilerStatus.configured || !compilerStatus.path) {
       return {
         ok: false,
@@ -206,12 +412,48 @@ export async function exportFlutterBdm(
       const outEvc = path.join(tmpDir, 'module.evc');
       fs.writeFileSync(srcFile, dartSource, 'utf8');
       checkExportAbort(opts?.signal);
-      if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(compilerBin)) {
-        const quoteCmd = (v: string) => {
-          if (/[\r\n\0]/.test(v)) throw new Error('Invalid control character in Windows compiler argument');
-          return `"${v.replace(/"/g, '""')}"`;
+      const quoteWinCmdArg = (v: string) => {
+        if (/[\r\n\0]/.test(v)) throw new Error('Invalid control character in Windows compiler argument');
+        return `"${v.replace(/"/g, '""')}"`;
+      };
+      if (compilerStatus.mode === 'builtin-flutter' && compilerStatus.compilerDir) {
+        const compilerDir = compilerStatus.compilerDir;
+        const pkgConfigExists = fs.existsSync(path.join(compilerDir, '.dart_tool', 'package_config.json'));
+        const flutterArgs = pkgConfigExists
+          ? ['test', '--no-pub', 'test/compile_evc_test.dart']
+          : ['test', 'test/compile_evc_test.dart'];
+        const childEnv: NodeJS.ProcessEnv = {
+          ...process.env,
+          CODOCK_EVC_SRC: srcFile,
+          CODOCK_EVC_OUT: outEvc,
+          CODOCK_EVC_PKG: buildEvcPkgName(manifest.id),
         };
-        const cmdLine = `"${quoteCmd(compilerBin)} ${quoteCmd(srcFile)} ${quoteCmd(outEvc)}"`;
+        if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(compilerBin)) {
+          const cmdLine = `"${[compilerBin, ...flutterArgs].map(quoteWinCmdArg).join(' ')}"`;
+          const res = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine], {
+            cwd: compilerDir,
+            env: childEnv,
+            stdio: 'pipe',
+            timeout: 120_000,
+            windowsHide: true,
+            windowsVerbatimArguments: true,
+          });
+          if (res.error) throw res.error;
+          if (res.status !== 0) {
+            const stderr = res.stderr ? res.stderr.toString('utf8').trim() : '';
+            const stdout = res.stdout ? res.stdout.toString('utf8').trim() : '';
+            throw new Error(stderr || stdout || `Command failed with exit code ${String(res.status)}`);
+          }
+        } else {
+          execFileSync(compilerBin, flutterArgs, {
+            cwd: compilerDir,
+            env: childEnv,
+            stdio: 'pipe',
+            timeout: 120_000,
+          });
+        }
+      } else if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(compilerBin)) {
+        const cmdLine = `"${quoteWinCmdArg(compilerBin)} ${quoteWinCmdArg(srcFile)} ${quoteWinCmdArg(outEvc)}"`;
         const res = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine], {
           stdio: 'pipe',
           timeout: 30_000,
