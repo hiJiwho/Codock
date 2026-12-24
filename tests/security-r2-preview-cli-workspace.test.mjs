@@ -49,7 +49,7 @@ describe('CDK-R2-01: Preview popup isolation, IPC sender guard & prod dist URL c
     assert.match(previewBlock, /contextIsolation:\s*true/);
     assert.match(previewBlock, /nodeIntegration:\s*false/);
     assert.match(previewBlock, /sandbox:\s*true/);
-    assert.match(previewBlock, /isFileUrlWithinDir\(targetUrl,\s*previewDir\)/);
+    assert.match(previewBlock, /isFileUrlWithinDir\(targetUrl,\s*(?:activePreviewDir|previewDir)\)/);
   });
 
   it('verifies event.sender === mainWindow.webContents on every privileged ipcMain.handle', () => {
