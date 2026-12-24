@@ -6,7 +6,12 @@ import type { AddressInfo } from 'net';
 import { CloudflareTunnelManager } from './tunnelManager';
 import { exportWebBdm, type ExporterProjectInput } from '../exporters/webBdmExporter';
 import { exportFlutterBdm } from '../exporters/flutterBdmExporter';
-import { exportElectronApp, type ElectronTargetPlatform } from '../exporters/electronExporter';
+import {
+  ALLOWED_ELECTRON_PLATFORMS,
+  exportElectronApp,
+  isAllowedElectronPlatform,
+  type ElectronTargetPlatform,
+} from '../exporters/electronExporter';
 import { buildBdmManifest, validateForStorePr } from '../../sdk/bdm-manifest';
 import { CODOCK_PROJECT_SCHEMA_VERSION, migrateAndSanitizeProject } from '../../sdk/project-resilience';
 import { isValidCraftUiJson } from '../../sdk/ir-core';
@@ -400,7 +405,14 @@ export class CodockMcpServer {
     this.lastError = null;
 
     this.server = http.createServer((req, res) => {
-      void this.handleHttp(req, res);
+      void this.handleHttp(req, res).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.onLog?.(`[MCP] HTTP 처리 오류: ${msg}`);
+        if (!res.headersSent && !res.writableEnded) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Internal Server Error' }));
+        }
+      });
     });
 
     try {
@@ -490,15 +502,24 @@ export class CodockMcpServer {
     const MAX_BODY_BYTES = 5 * 1024 * 1024;
     const chunks: Buffer[] = [];
     let totalBytes = 0;
-    for await (const chunk of req) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
-      totalBytes += buf.length;
-      if (totalBytes > MAX_BODY_BYTES) {
-        res.writeHead(413, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Payload too large' }));
-        return;
+    try {
+      for await (const chunk of req) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+        totalBytes += buf.length;
+        if (totalBytes > MAX_BODY_BYTES) {
+          req.resume();
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Payload too large' }));
+          return;
+        }
+        chunks.push(buf);
       }
-      chunks.push(buf);
+    } catch {
+      if (!res.headersSent && !res.writableEnded) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Request stream aborted' }));
+      }
+      return;
     }
     const rawBody = Buffer.concat(chunks, totalBytes).toString('utf8');
 
@@ -559,7 +580,14 @@ export class CodockMcpServer {
 
     if (method === 'tools/call') {
       const toolName = String(params.name || '');
-      const args = (params.arguments || {}) as Record<string, unknown>;
+      const rawArgs = params.arguments;
+      if (
+        rawArgs !== undefined &&
+        (rawArgs === null || typeof rawArgs !== 'object' || Array.isArray(rawArgs))
+      ) {
+        throw new Error('Invalid tool arguments: plain object expected.');
+      }
+      const args = (rawArgs ?? {}) as Record<string, unknown>;
       return this.executeTool(toolName, args);
     }
 
@@ -598,7 +626,10 @@ export class CodockMcpServer {
       }
 
       case 'read_code': {
-        const lang = String(args.language || 'ts');
+        const lang = args.language === undefined ? 'ts' : String(args.language);
+        if (lang !== 'ts' && lang !== 'dart' && lang !== 'html' && lang !== 'css') {
+          throw new Error(`Unsupported language: ${lang} (expected ts, dart, html, or css)`);
+        }
         if (lang === 'dart') return wrap(project.dartCode);
         if (lang === 'html') return wrap(project.customHtml ?? '');
         if (lang === 'css') return wrap(project.customCss ?? '');
@@ -606,7 +637,10 @@ export class CodockMcpServer {
       }
 
       case 'write_code': {
-        const lang = String(args.language || 'ts');
+        const lang = args.language === undefined ? 'ts' : String(args.language);
+        if (lang !== 'ts' && lang !== 'dart' && lang !== 'html' && lang !== 'css') {
+          throw new Error(`Unsupported language: ${lang} (expected ts, dart, html, or css)`);
+        }
         const code = String(args.code ?? '');
         if (lang === 'dart') project.dartCode = code;
         else if (lang === 'html') project.customHtml = code;
@@ -704,19 +738,33 @@ export class CodockMcpServer {
       }
 
       case 'export_bdm': {
-        const kind = args.kind === 'flutter' ? 'flutter' : 'web';
+        const rawKind = args.kind === undefined ? 'web' : args.kind;
+        if (rawKind !== 'web' && rawKind !== 'flutter') {
+          throw new Error(`Unsupported BDM kind: ${String(rawKind)} (expected web or flutter)`);
+        }
         const enforceDualRuntime = args.enforceDualRuntime !== false;
         const result =
-          kind === 'flutter'
+          rawKind === 'flutter'
             ? await exportFlutterBdm(project, outDir, { enforceDualRuntime })
             : await exportWebBdm(project, outDir, { enforceDualRuntime });
         return wrap(result);
       }
 
       case 'export_electron': {
-        const platforms = Array.isArray(args.platforms)
-          ? (args.platforms as ElectronTargetPlatform[])
-          : (['win32-x64', 'darwin-arm64', 'linux-x64'] as ElectronTargetPlatform[]);
+        let platforms: ElectronTargetPlatform[];
+        if (args.platforms === undefined) {
+          platforms = [...ALLOWED_ELECTRON_PLATFORMS];
+        } else if (!Array.isArray(args.platforms) || args.platforms.length === 0) {
+          throw new Error('Invalid platforms: non-empty array expected.');
+        } else {
+          const invalid = args.platforms.filter((item) => !isAllowedElectronPlatform(item));
+          if (invalid.length > 0) {
+            throw new Error(
+              `Unsupported Electron platform(s): ${invalid.map((v) => String(v)).join(', ')}`
+            );
+          }
+          platforms = Array.from(new Set(args.platforms as ElectronTargetPlatform[]));
+        }
         const enforceDualRuntime = args.enforceDualRuntime !== false;
         const results = await exportElectronApp(project, platforms, outDir, false, { enforceDualRuntime });
         return wrap(results);

@@ -10,6 +10,7 @@ import { escapeHtml } from '../../sdk/ir-core';
 import { inlineAssetDataUris } from '../../sdk/asset-utils';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
 import { checkEmptyProject } from '../../sdk/bdm-manifest';
+import { canExportTarget } from '../../sdk/conversion-rules';
 import { analyzeDualRuntimeCompliance } from '../../sdk/dual-runtime-guard';
 import type { ExportCommonOptions, ExporterProjectInput, ExporterResult } from './webBdmExporter';
 import {
@@ -22,6 +23,28 @@ import {
 } from './exportSafety';
 
 export type ElectronTargetPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
+export const ALLOWED_ELECTRON_PLATFORMS: readonly ElectronTargetPlatform[] = [
+  'win32-x64',
+  'darwin-arm64',
+  'linux-x64',
+];
+const ELECTRON_PLATFORM_ALIASES: Readonly<Record<string, ElectronTargetPlatform>> = {
+  'win32-x64': 'win32-x64',
+  win: 'win32-x64',
+  'darwin-arm64': 'darwin-arm64',
+  mac: 'darwin-arm64',
+  'linux-x64': 'linux-x64',
+  linux: 'linux-x64',
+};
+
+export function normalizeElectronPlatform(value: unknown): ElectronTargetPlatform | null {
+  if (typeof value !== 'string') return null;
+  return ELECTRON_PLATFORM_ALIASES[value] ?? null;
+}
+
+export function isAllowedElectronPlatform(value: unknown): value is ElectronTargetPlatform {
+  return typeof value === 'string' && (ALLOWED_ELECTRON_PLATFORMS as readonly string[]).includes(value);
+}
 
 const DEFAULT_ELECTRON_VERSION = '35.2.0';
 export const DEFAULT_RUNTIME_STALL_TIMEOUT_MS = 30_000;
@@ -1224,6 +1247,19 @@ export async function exportElectronApp(
   try {
     checkExportAbort(opts?.signal);
 
+    const projectKind = (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind;
+    const targetCheck = canExportTarget(projectKind, 'electron');
+    if (!targetCheck.allowed) {
+      return [
+        {
+          ok: false,
+          target: 'electron',
+          errorCode: 'UNSUPPORTED_TARGET',
+          message: targetCheck.reason ?? '현재 프로젝트 유형에서는 Electron 앱을 내보낼 수 없습니다.',
+        },
+      ];
+    }
+
     const emptyCheck = checkEmptyProject(project);
     if (emptyCheck.empty && opts?.rejectEmpty) {
       return [
@@ -1301,9 +1337,19 @@ export async function exportElectronApp(
       signal: opts?.signal,
     };
 
-    for (const platform of platforms) {
+    for (const rawPlatform of platforms) {
+      const platform = normalizeElectronPlatform(rawPlatform);
       try {
         checkExportAbort(opts?.signal);
+        if (!platform) {
+          results.push({
+            ok: false,
+            target: 'electron',
+            errorCode: 'INVALID_PLATFORM',
+            message: `지원하지 않는 Electron 플랫폼입니다: ${String(rawPlatform)}`,
+          });
+          continue;
+        }
         let cachePlatformDir = path.resolve(getRuntimeCacheDir(), platform);
         const cacheExists = fs.existsSync(cachePlatformDir);
         const cacheValidation = validateElectronRuntimeDir(cachePlatformDir, platform);
