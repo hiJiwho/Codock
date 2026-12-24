@@ -20,12 +20,15 @@ import { ExportCancelRegistry } from './exporters/exportCancelRegistry';
 import { buildWebBundleFiles, inlineAssetDataUris } from './exporters/irTranspiler';
 import { injectWebTitlebar } from '../sdk/titlebar-spec';
 import { initAutoUpdaterScaffold } from './updater';
+import { isFileUrlWithinDir, isPathWithinAllowedRoots, validateCliArgs } from './securityGuards';
 
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
 const mcpServer = new CodockMcpServer();
 const cliBridge = new AntigravityCliBridge();
 const exportCancelRegistry = new ExportCancelRegistry();
+
+const allowedWorkspaceRoots = new Set<string>([path.resolve(os.homedir())]);
 
 function getDefaultWorkspaceDir(): string {
   const dir = path.join(os.homedir(), 'CodockProjects', 'default-workspace');
@@ -38,6 +41,9 @@ function resolveSafeWorkspaceDir(dir?: string): string {
     return getDefaultWorkspaceDir();
   }
   const resolved = path.resolve(dir);
+  if (!isPathWithinAllowedRoots(resolved, allowedWorkspaceRoots)) {
+    throw new Error(`허용된 작업 폴더 범위를 벗어난 경로입니다: ${resolved}`);
+  }
   fs.mkdirSync(resolved, { recursive: true });
   return resolved;
 }
@@ -65,10 +71,18 @@ const CSP =
   "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; " +
   "img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ws://localhost:* http://localhost:* http://127.0.0.1:*";
 
+const PROD_DIST_DIR = path.resolve(__dirname, '..', '..', 'dist');
+
 function isAppUrl(url: string): boolean {
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) return url.startsWith(devUrl);
-  return url.startsWith('file://');
+  return isFileUrlWithinDir(url, PROD_DIST_DIR);
+}
+
+function requireMainSender(event: Electron.IpcMainInvokeEvent, channel: string): void {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+    throw new Error(`허용되지 않은 IPC 호출 출처입니다 (${channel}).`);
+  }
 }
 
 function canSendToWindow(win: BrowserWindow | null): win is BrowserWindow {
@@ -211,14 +225,15 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
             frame: false,
           }),
       webPreferences: {
-        preload: path.join(__dirname, 'preload.js'),
+        preload: path.join(__dirname, 'preload-preview.js'),
         contextIsolation: true,
         nodeIntegration: false,
+        sandbox: true,
       },
     });
     previewWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     previewWindow.webContents.on('will-navigate', (event, targetUrl) => {
-      if (!targetUrl.startsWith('file://')) {
+      if (!isFileUrlWithinDir(targetUrl, previewDir)) {
         event.preventDefault();
       }
     });
@@ -267,6 +282,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'window-controls',
     async (event, action: 'toggleMaximize' | 'isMaximized' | 'close') => {
+      const isMain = Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents);
+      const isPreview = Boolean(previewWindow && !previewWindow.isDestroyed() && event.sender === previewWindow.webContents);
+      if (!isMain && !isPreview) {
+        throw new Error('허용되지 않은 IPC 호출 출처입니다 (window-controls).');
+      }
       const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
       if (!win || win.isDestroyed()) return false;
       if (action === 'toggleMaximize') {
@@ -289,16 +309,19 @@ function registerIpcHandlers(): void {
   );
 
   // Native Preview Popup Window
-  ipcMain.handle('preview:open', async (_, project: StoredCodockProject) => {
+  ipcMain.handle('preview:open', async (event, project: StoredCodockProject) => {
+    requireMainSender(event, 'preview:open');
     return openPreviewPopup(project);
   });
 
   // Workspace
-  ipcMain.handle('workspace:getDefaultDir', async () => {
+  ipcMain.handle('workspace:getDefaultDir', async (event) => {
+    requireMainSender(event, 'workspace:getDefaultDir');
     return getDefaultWorkspaceDir();
   });
 
-  ipcMain.handle('workspace:pickFolder', async () => {
+  ipcMain.handle('workspace:pickFolder', async (event) => {
+    requireMainSender(event, 'workspace:pickFolder');
     const opts: Electron.OpenDialogOptions = {
       properties: ['openDirectory', 'createDirectory'],
       title: 'Codock 프로젝트 폴더 선택',
@@ -308,14 +331,18 @@ function registerIpcHandlers(): void {
         ? await dialog.showOpenDialog(mainWindow, opts)
         : await dialog.showOpenDialog(opts);
     if (res.canceled || res.filePaths.length === 0) return null;
-    return res.filePaths[0];
+    const picked = path.resolve(res.filePaths[0]);
+    allowedWorkspaceRoots.add(picked);
+    return picked;
   });
 
-  ipcMain.handle('workspace:loadProject', async (_, dir: string) => {
+  ipcMain.handle('workspace:loadProject', async (event, dir: string) => {
+    requireMainSender(event, 'workspace:loadProject');
     return loadProjectFromDir(resolveSafeWorkspaceDir(dir));
   });
 
-  ipcMain.handle('workspace:saveProject', async (_, dir: string, project: StoredCodockProject) => {
+  ipcMain.handle('workspace:saveProject', async (event, dir: string, project: StoredCodockProject) => {
+    requireMainSender(event, 'workspace:saveProject');
     try {
       const safeDir = resolveSafeWorkspaceDir(dir);
       const savedPath = saveProjectToDir(safeDir, project);
@@ -331,7 +358,8 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('workspace:saveRecoverySnapshot', async (_, dir: string, project: StoredCodockProject) => {
+  ipcMain.handle('workspace:saveRecoverySnapshot', async (event, dir: string, project: StoredCodockProject) => {
+    requireMainSender(event, 'workspace:saveRecoverySnapshot');
     try {
       const safeDir = resolveSafeWorkspaceDir(dir);
       return saveRecoverySnapshotToDir(safeDir, project);
@@ -341,7 +369,8 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('workspace:loadRecoverySnapshot', async (_, dir: string) => {
+  ipcMain.handle('workspace:loadRecoverySnapshot', async (event, dir: string) => {
+    requireMainSender(event, 'workspace:loadRecoverySnapshot');
     try {
       const safeDir = resolveSafeWorkspaceDir(dir);
       return loadRecoverySnapshotFromDir(safeDir);
@@ -350,7 +379,8 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('workspace:clearRecoverySnapshot', async (_, dir: string) => {
+  ipcMain.handle('workspace:clearRecoverySnapshot', async (event, dir: string) => {
+    requireMainSender(event, 'workspace:clearRecoverySnapshot');
     try {
       const safeDir = resolveSafeWorkspaceDir(dir);
       clearRecoverySnapshotFromDir(safeDir);
@@ -360,7 +390,8 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('shell:openPath', async (_, targetPath: string) => {
+  ipcMain.handle('shell:openPath', async (event, targetPath: string) => {
+    requireMainSender(event, 'shell:openPath');
     if (typeof targetPath !== 'string' || !targetPath.trim()) return;
     try {
       const stat = fs.existsSync(targetPath) ? fs.statSync(targetPath) : null;
@@ -375,7 +406,8 @@ function registerIpcHandlers(): void {
   });
 
   // Exporters (3 targets)
-  ipcMain.handle('export:getCapabilities', async () => {
+  ipcMain.handle('export:getCapabilities', async (event) => {
+    requireMainSender(event, 'export:getCapabilities');
     const evcStatus = resolveEvcCompilerStatus(process.env.CODOCK_EVC_COMPILER);
     return {
       evcCompilerConfigured: evcStatus.configured,
@@ -386,12 +418,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'export:webBdm',
     async (
-      _,
+      event,
       project: StoredCodockProject,
       outDir?: string,
       opts?: { storePrFolder?: boolean; enforceDualRuntime?: boolean },
       requestId?: string
     ) => {
+      requireMainSender(event, 'export:webBdm');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         return await exportWebBdm(project, outDir || getDefaultOutDir(project), {
@@ -408,12 +441,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'export:flutterBdm',
     async (
-      _,
+      event,
       project: StoredCodockProject,
       outDir?: string,
       requestId?: string,
       opts?: { enforceDualRuntime?: boolean }
     ) => {
+      requireMainSender(event, 'export:flutterBdm');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         return await exportFlutterBdm(project, outDir || getDefaultOutDir(project), {
@@ -429,7 +463,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'export:electronApp',
     async (
-      _,
+      event,
       project: StoredCodockProject,
       platforms: ElectronTargetPlatform[],
       autoDownloadRuntime = false,
@@ -437,6 +471,7 @@ function registerIpcHandlers(): void {
       requestId?: string,
       opts?: { enforceDualRuntime?: boolean }
     ) => {
+      requireMainSender(event, 'export:electronApp');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         return await exportElectronApp(
@@ -455,14 +490,16 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('export:cancel', async (_, requestId: string) => {
+  ipcMain.handle('export:cancel', async (event, requestId: string) => {
+    requireMainSender(event, 'export:cancel');
     return exportCancelRegistry.cancel(requestId);
   });
 
   // MCP + Cloudflare Tunnel
   ipcMain.handle(
     'mcp:start',
-    async (_, workspaceDir: string, withTunnel: boolean, currentProject?: StoredCodockProject) => {
+    async (event, workspaceDir: string, withTunnel: boolean, currentProject?: StoredCodockProject) => {
+      requireMainSender(event, 'mcp:start');
       const safeDir = resolveSafeWorkspaceDir(workspaceDir);
       if (currentProject) {
         saveProjectToDir(safeDir, currentProject);
@@ -471,32 +508,38 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('mcp:stop', async () => {
+  ipcMain.handle('mcp:stop', async (event) => {
+    requireMainSender(event, 'mcp:stop');
     return mcpServer.stop();
   });
 
-  ipcMain.handle('mcp:status', async () => {
+  ipcMain.handle('mcp:status', async (event) => {
+    requireMainSender(event, 'mcp:status');
     return mcpServer.getStatus();
   });
 
   // Embedded Antigravity CLI & Shell
-  ipcMain.handle('cli:start', async (_, command: string, args: string[], cwd: string) => {
+  ipcMain.handle('cli:start', async (event, command: string, args: string[], cwd: string) => {
+    requireMainSender(event, 'cli:start');
     if (typeof command !== 'string' || !ALLOWED_CLI_COMMANDS.has(command)) {
       throw new Error(`허용되지 않은 CLI 명령입니다: ${String(command)}`);
     }
-    const safeArgs = Array.isArray(args) ? args.filter((a) => typeof a === 'string') : [];
+    const safeArgs = command === 'shell' ? [] : validateCliArgs(args);
     return cliBridge.startSession(command, safeArgs, resolveSafeWorkspaceDir(cwd));
   });
 
-  ipcMain.handle('cli:sendInput', async (_, sessionId: string, input: string) => {
+  ipcMain.handle('cli:sendInput', async (event, sessionId: string, input: string) => {
+    requireMainSender(event, 'cli:sendInput');
     cliBridge.sendInput(sessionId, input);
   });
 
-  ipcMain.handle('cli:kill', async (_, sessionId: string) => {
+  ipcMain.handle('cli:kill', async (event, sessionId: string) => {
+    requireMainSender(event, 'cli:kill');
     cliBridge.kill(sessionId);
   });
 
-  ipcMain.handle('cli:detectTools', async () => {
+  ipcMain.handle('cli:detectTools', async (event) => {
+    requireMainSender(event, 'cli:detectTools');
     return cliBridge.detectTools();
   });
 }
