@@ -445,12 +445,19 @@ export async function exportFlutterBdm(
             throw new Error(stderr || stdout || `Command failed with exit code ${String(res.status)}`);
           }
         } else {
-          execFileSync(compilerBin, flutterArgs, {
+          const res = spawnSync(compilerBin, flutterArgs, {
             cwd: compilerDir,
             env: childEnv,
             stdio: 'pipe',
             timeout: 120_000,
           });
+          if (res.error) throw res.error;
+          if (res.status !== 0) {
+            const stderr = res.stderr ? res.stderr.toString('utf8').trim() : '';
+            const stdout = res.stdout ? res.stdout.toString('utf8').trim() : '';
+            const detail = [stderr, stdout].filter(Boolean).join('\n');
+            throw new Error(detail ? detail.slice(0, 1200) : `Command failed with exit code ${String(res.status)}`);
+          }
         }
       } else if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(compilerBin)) {
         const cmdLine = `"${quoteWinCmdArg(compilerBin)} ${quoteWinCmdArg(srcFile)} ${quoteWinCmdArg(outEvc)}"`;

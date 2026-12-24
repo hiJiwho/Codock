@@ -212,6 +212,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const isElectronEnv = typeof window !== 'undefined' && Boolean(window.codockElectron);
   const [evcCompilerConfigured, setEvcCompilerConfigured] = useState<boolean>(false);
   const [evcCompilerReason, setEvcCompilerReason] = useState<string | undefined>(undefined);
+  const [evcCompilerMode, setEvcCompilerMode] = useState<'external-bin' | 'builtin-flutter' | undefined>(undefined);
   const isMountedRef = useRef(true);
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeRequestIdRef = useRef<string | null>(null);
@@ -287,6 +288,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (active) {
           setEvcCompilerConfigured(Boolean(caps?.evcCompilerConfigured));
           setEvcCompilerReason(caps?.evcCompilerReason);
+          setEvcCompilerMode(caps?.evcCompilerMode);
         }
       })
       .catch(() => {
@@ -1137,7 +1139,11 @@ jobs:
                   )}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  tier: second · dart_eval + flutter_eval (module.evc 컴파일러 필요)
+                  {evcCompilerConfigured
+                    ? evcCompilerMode === 'builtin-flutter'
+                      ? 'tier: second · dart_eval + flutter_eval (내장 컴파일러 준비됨)'
+                      : 'tier: second · dart_eval + flutter_eval (외부 컴파일러 연결됨)'
+                    : 'tier: second · dart_eval + flutter_eval (module.evc 컴파일러 필요)'}
                 </div>
               </div>
             </div>

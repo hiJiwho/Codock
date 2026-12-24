@@ -1948,7 +1948,7 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   if (startBlocks.length > 0 || intervalInits.length > 0) {
     const initLines: string[] = ['    super.initState();'];
     if (startBlocks.length > 0) {
-      initLines.push('    WidgetsBinding.instance.addPostFrameCallback((_) {');
+      initLines.push('    Future.delayed(Duration.zero, () {');
       initLines.push('      if (mounted) _onStart();');
       initLines.push('    });');
     }

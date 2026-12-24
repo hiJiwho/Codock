@@ -83,7 +83,7 @@ describe('Flutter Block Logic Codegen (sdk/flutter-logic-codegen.ts)', () => {
     assert.ok(dart.includes('if ((count > 0))'), 'must emit if condition');
     assert.ok(dart.includes('} else {'), 'must emit else branch');
     assert.ok(dart.includes("onPressed: () => _handleAction('btn_inc')"));
-    assert.ok(dart.includes("Visibility(visible: _isVisible('lbl_count')"));
+    assert.ok(dart.includes("_isVisible('lbl_count') ?"));
   });
 
   it('compiles control flow (if/else if/else, for, for..of, while), list ops, Math, templates, setVisible/setValue/getValue, onChange, and helper functions', () => {
