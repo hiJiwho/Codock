@@ -21,7 +21,20 @@ export function sanitizeExportFilename(raw: string, fallback = 'codock-app'): st
     }
     return fallback;
   }
-  return cleaned.slice(0, 80);
+  const truncated = cleaned.slice(0, 80).replace(/[.-]+$/, '');
+  if (!truncated || WINDOWS_RESERVED_NAMES.test(truncated)) {
+    return fallback;
+  }
+  return truncated;
+}
+
+function assertContainedInDir(resolvedDir: string, candidatePath: string): void {
+  const rel = path.relative(resolvedDir, candidatePath);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    const err = new Error(`안전하지 않은 출력 경로입니다: ${candidatePath}`) as NodeJS.ErrnoException;
+    err.code = 'UNSAFE_PATH';
+    throw err;
+  }
 }
 
 export function resolveCollisionSafePath(
@@ -30,24 +43,28 @@ export function resolveCollisionSafePath(
   ext: string,
   options?: { avoidCollision?: boolean }
 ): { filePath: string; renamed: boolean } {
-  const safeBase = sanitizeExportFilename(baseName);
-  const resolvedDir = path.resolve(dir);
-  const initial = path.resolve(resolvedDir, `${safeBase}${ext}`);
-  if (!initial.startsWith(resolvedDir + path.sep)) {
-    const err = new Error(`안전하지 않은 출력 경로입니다: ${initial}`) as NodeJS.ErrnoException;
+  const safeExt = String(ext ?? '');
+  if (/[\/]/.test(safeExt) || safeExt.includes('..')) {
+    const err = new Error(`안전하지 않은 출력 확장자입니다: ${safeExt}`) as NodeJS.ErrnoException;
     err.code = 'UNSAFE_PATH';
     throw err;
   }
+  const safeBase = sanitizeExportFilename(baseName);
+  const resolvedDir = path.resolve(dir);
+  const initial = path.resolve(resolvedDir, `${safeBase}${safeExt}`);
+  assertContainedInDir(resolvedDir, initial);
   if (!options?.avoidCollision || !fs.existsSync(initial)) {
     return { filePath: initial, renamed: false };
   }
   for (let i = 2; i <= 999; i += 1) {
-    const candidate = path.resolve(resolvedDir, `${safeBase}-${i}${ext}`);
+    const candidate = path.resolve(resolvedDir, `${safeBase}-${i}${safeExt}`);
+    assertContainedInDir(resolvedDir, candidate);
     if (!fs.existsSync(candidate)) {
       return { filePath: candidate, renamed: true };
     }
   }
-  const tsCandidate = path.resolve(resolvedDir, `${safeBase}-${Date.now()}${ext}`);
+  const tsCandidate = path.resolve(resolvedDir, `${safeBase}-${Date.now()}${safeExt}`);
+  assertContainedInDir(resolvedDir, tsCandidate);
   return { filePath: tsCandidate, renamed: true };
 }
 
@@ -64,6 +81,11 @@ export function assertWithinBundleSizeLimit(
   bytes: number,
   maxBytes: number = MAX_EXPORT_BUNDLE_BYTES
 ): void {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    const err = new Error('유효하지 않은 번들 크기입니다.') as NodeJS.ErrnoException;
+    err.code = 'BUNDLE_TOO_LARGE';
+    throw err;
+  }
   if (bytes > maxBytes) {
     const actualMb = (bytes / (1024 * 1024)).toFixed(1);
     const maxMb = (maxBytes / (1024 * 1024)).toFixed(0);
@@ -83,7 +105,7 @@ export function writeBufferAtomic(
   checkExportAbort(signal);
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
   try {
     checkExportAbort(signal);
     fs.writeFileSync(tmpPath, data);
@@ -162,6 +184,20 @@ export function classifyExportFsError(err: unknown): {
       code,
       canceled: false,
       message: '출력 경로를 찾을 수 없습니다. 선택한 폴더가 존재하는지 확인해 주세요.',
+    };
+  }
+  if (code === 'EBUSY') {
+    return {
+      code,
+      canceled: false,
+      message: '대상 파일이 다른 프로그램에서 사용 중입니다. 해당 프로그램을 닫고 다시 시도해 주세요.',
+    };
+  }
+  if (code === 'EMFILE' || code === 'ENFILE') {
+    return {
+      code,
+      canceled: false,
+      message: '시스템의 열린 파일 수 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.',
     };
   }
   return {
