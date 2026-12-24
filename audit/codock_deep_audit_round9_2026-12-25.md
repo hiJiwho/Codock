@@ -43,8 +43,8 @@
 | **CDK-R9-01** | P2 | `electron/mcp/mcpServer.ts` | Bearer 인증 SHA-256 해시 기반 상수 시간 비교 |
 | **CDK-R9-02** | P2 | `electron/mcp/mcpServer.ts` | `/health` 최소화, 보안 헤더, `405 Allow`, `Content-Length` 사전 차단/소켓 종료, 타임아웃·동시성 상한(32) |
 | **CDK-R9-03** | P1 | `sdk/ir-core.ts` | 누락된 `codock.sysApi.call` 추가 및 `codock.delay` 음수/NaN 클램핑 |
-| **CDK-R9-04** | P2 | `sdk/codock-sdk.ts` | `codock.now()` 기본 포맷 `'datetime'`으로 통일 |
-| **CDK-R9-05** | P1 | `sdk/flutter-logic-codegen.ts` | `codock.sysApi.call` 3인자 코드젠 수정 |
+| **CDK-R9-04** | P2 | `sdk/codock-sdk.ts`, `sdk/flutter-logic-codegen.ts` | `codock.now()` 기본 포맷 `'datetime'`으로 통일 및 Dart `_codockNow` 출력도 JS `ko-KR`(`iso`/`date`/`time`/`datetime`) 포맷과 일치 |
+| **CDK-R9-05** | P1 | `sdk/flutter-logic-codegen.ts` | `codock.sysApi.call(sysModId, action, payload)` 3인자 코드젠 수정 및 `_bodockSysApiDirectCall`로 `sysApi.` 접두사 없이 `${sysModId}.${action}` 채널 직접 호출 |
 | **CDK-R9-06** | P1 | `sdk/flutter-logic-codegen.ts` | `SwitchStmt` 파싱·`await` 순회·Dart `switch` 출력 구현 |
 | **CDK-R9-07** | P2 | `src/panels/McpPanel.tsx` | `clientConfigSnippet`에 `status.token` 가드 추가 |
 | **CDK-R9-08** | P2 | `src/panels/AntigravityPanel.tsx` | `launch()` stale `kill` 오류 무시 및 `sendLine()` 실패 시 입력 복원 |

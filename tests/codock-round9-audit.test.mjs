@@ -110,22 +110,43 @@ describe('Codock Round 9 Deep Audit Regressions', () => {
     assert.ok(sdkSrc.includes("now(format = 'datetime')"), 'codock-sdk now() default must match ir-core and Dart codegen');
   });
 
-  it('CDK-R9-05: codock.sysApi.call(sysModId, action, payload) emits channel string + Map payload', () => {
+  it('CDK-R9-05: codock.sysApi.call(sysModId, action, payload) routes directly without sysApi. channel prefix', () => {
     const dart = buildFlutterDartSource({
       id: 'r9_sysapi',
       name: 'R9 SysApi',
       uiJson: makeUiJson(),
       tsCode: `
         codock.ui.onClick('runBtn', async () => {
-          const res = await codock.sysApi.call('sys-demo', 'ping', { x: 1 });
+          const res = await codock.sysApi.call('neis', 'getMeal', { x: 1 });
           codock.ui.setText('statusText', String(res));
         });
       `,
     });
     assert.ok(
-      dart.includes("_bodockSysApiCall(_toText('sys-demo') + '.' + _toText('ping'),"),
-      'expected 3-arg sysApi.call to emit combined module.action channel',
+      dart.includes("_bodockSysApiDirectCall('neis.getMeal',"),
+      'expected codock.sysApi.call(neis, getMeal, ...) to emit neis.getMeal channel without sysApi. prefix',
     );
+    assert.ok(
+      !dart.includes("_bodockSysApiCall('neis.getMeal'"),
+      'must not route sysApi.call through prefixed _bodockSysApiCall',
+    );
+    assert.ok(
+      dart.includes("return await _bodockIpcCall(channel, params, 'sysApi ($channel)');"),
+      'expected _bodockSysApiDirectCall to forward raw channel directly to _bodockIpcCall',
+    );
+  });
+
+  it('CDK-R9-04 (Dart parity): _codockNow formats iso, date, time, and datetime in ko-KR matching JS', () => {
+    const dart = buildFlutterDartSource({
+      id: 'r9_now',
+      name: 'R9 Now',
+      uiJson: makeUiJson(),
+      tsCode: `codock.ui.onClick('runBtn', () => { codock.ui.setText('statusText', codock.now()); });`,
+    });
+    assert.ok(dart.includes("if (f == 'iso') return now.toIso8601String();"));
+    assert.ok(dart.includes("if (f == 'date') return '${now.year}. ${now.month}. ${now.day}.';"));
+    assert.ok(dart.includes("final period = now.hour < 12 ? '오전' : '오후';"));
+    assert.ok(dart.includes("if (f == 'time') return '$period "));
   });
 
   it('CDK-R9-06: transpiles JS switch/case/default statements into valid Dart switch syntax', () => {

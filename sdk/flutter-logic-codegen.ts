@@ -1652,10 +1652,19 @@ class DartEmitter {
         const m = chain[2];
         if (m === 'call' && args.length >= 2) {
           this.flags.usesToText = true;
+          const payload = args[2] ? this.emitExpr(args[2]) : 'const <String, dynamic>{}';
+          if (
+            args[0].type === 'Literal' &&
+            typeof args[0].value === 'string' &&
+            args[1].type === 'Literal' &&
+            typeof args[1].value === 'string'
+          ) {
+            const channel = `${args[0].value}.${args[1].value}`;
+            return `_bodockSysApiDirectCall('${escapeDartStr(channel)}', ${payload})`;
+          }
           const sysModId = this.emitExpr(args[0]);
           const action = this.emitExpr(args[1]);
-          const payload = args[2] ? this.emitExpr(args[2]) : 'const <String, dynamic>{}';
-          return `_bodockSysApiCall(_toText(${sysModId}) + '.' + _toText(${action}), ${payload})`;
+          return `_bodockSysApiDirectCall(_toText(${sysModId}) + '.' + _toText(${action}), ${payload})`;
         }
         const params = args[0] ? this.emitExpr(args[0]) : 'const <String, dynamic>{}';
         return `_bodockSysApiCall('${escapeDartStr(m)}', ${params})`;
@@ -2317,7 +2326,14 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   }
   if (emitter.flags.usesSysApi) {
     helpers.push(
-      `  Future<dynamic> _bodockSysApiCall(String method, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
+      `  Future<dynamic> _bodockSysApiDirectCall(String channel, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
+        `    if (_codockIsHost()) {\n` +
+        `      return await _bodockIpcCall(channel, params, 'sysApi (\$channel)');\n` +
+        `    }\n` +
+        `    _showUnavailable('sysApi (\$channel)');\n` +
+        `    return null;\n` +
+        `  }\n` +
+        `  Future<dynamic> _bodockSysApiCall(String method, [Map<String, dynamic> params = const <String, dynamic>{}]) async {\n` +
         `    if (_codockIsHost()) {\n` +
         `      return await _bodockIpcCall('sysApi.\$method', params, 'sysApi (\$method)');\n` +
         `    }\n` +
@@ -2365,13 +2381,17 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
     );
   }
   if (emitter.flags.usesNow) {
+    // Matches JS codock.now() ko-KR formatting without requiring package:intl (dart_eval compatible)
     helpers.push(
       `  String _codockNow(dynamic fmt) {\n` +
         `    final now = DateTime.now();\n` +
         `    final f = fmt?.toString() ?? 'datetime';\n` +
-        `    if (f == 'date') return '\${now.year}-\${now.month.toString().padLeft(2, '0')}-\${now.day.toString().padLeft(2, '0')}';\n` +
-        `    if (f == 'time') return '\${now.hour.toString().padLeft(2, '0')}:\${now.minute.toString().padLeft(2, '0')}:\${now.second.toString().padLeft(2, '0')}';\n` +
-        `    return now.toIso8601String();\n` +
+        `    if (f == 'iso') return now.toIso8601String();\n` +
+        `    if (f == 'date') return '\${now.year}. \${now.month}. \${now.day}.';\n` +
+        `    final period = now.hour < 12 ? '오전' : '오후';\n` +
+        `    final h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;\n` +
+        `    if (f == 'time') return '\$period \${h12.toString().padLeft(2, '0')}:\${now.minute.toString().padLeft(2, '0')}:\${now.second.toString().padLeft(2, '0')}';\n` +
+        `    return '\${now.year}. \${now.month}. \${now.day}. \$period \$h12:\${now.minute.toString().padLeft(2, '0')}:\${now.second.toString().padLeft(2, '0')}';\n` +
         `  }`
     );
   }
