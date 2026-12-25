@@ -43,7 +43,10 @@ export function writeLocalDraftThrottled(
   tracker: AutosaveBackupTracker,
   options?: { now?: number; forceBackup?: boolean }
 ): ThrottledDraftWriteResult {
-  const now = options?.now ?? Date.now();
+  const now =
+    typeof options?.now === 'number' && Number.isFinite(options.now)
+      ? options.now
+      : Date.now();
   let serialized: string;
   let payload: string;
   try {

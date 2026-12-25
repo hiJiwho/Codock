@@ -227,6 +227,27 @@ function hasUnsafeRelativeEntryPath(entry: string): boolean {
   return false;
 }
 
+const SAFE_IMAGE_DATA_URI_RE = /^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i;
+
+function isSafeHttpsUrlNoCredentials(raw: string): boolean {
+  if (!raw || /[\r\n\0]/.test(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname) && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+function isSafeManifestImageRef(raw: string): boolean {
+  const s = raw.trim();
+  if (!s || /[\r\n\0]/.test(s)) return false;
+  if (/^https:\/\//i.test(s)) return isSafeHttpsUrlNoCredentials(s);
+  if (/^data:/i.test(s)) return SAFE_IMAGE_DATA_URI_RE.test(s);
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return false;
+  return !hasUnsafeRelativeEntryPath(s);
+}
+
 export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): string[] {
   const errors: string[] = [];
   if (!manifest.id || !BDM_ID_REGEX.test(manifest.id)) {
@@ -260,8 +281,8 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   }
   if (manifest.icon !== undefined && typeof manifest.icon === 'string' && manifest.icon.trim()) {
     const ic = manifest.icon.trim();
-    if (!ic.startsWith('https://') && !ic.startsWith('data:image/') && hasUnsafeRelativeEntryPath(ic)) {
-      errors.push('icon 경로에 상위 디렉터리(..) 또는 안전하지 않은 절대 경로를 사용할 수 없습니다.');
+    if (!isSafeManifestImageRef(ic)) {
+      errors.push('icon 경로는 안전한 상대 경로, https:// URL(인증정보 없음), 또는 안전한 이미지 data URI(SVG 제외)여야 합니다.');
     }
   }
   if (manifest.accentColor !== undefined && typeof manifest.accentColor === 'string' && manifest.accentColor.trim() && !HEX_COLOR_REGEX.test(manifest.accentColor.trim())) {
@@ -275,8 +296,8 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
         const s = shot.trim();
         if (!s) {
           errors.push(`screenshots[${idx}]가 비어 있습니다.`);
-        } else if (!s.startsWith('https://') && !s.startsWith('data:image/') && hasUnsafeRelativeEntryPath(s)) {
-          errors.push(`screenshots[${idx}] 경로에 상위 디렉터리(..) 또는 안전하지 않은 경로를 사용할 수 없습니다.`);
+        } else if (!isSafeManifestImageRef(s)) {
+          errors.push(`screenshots[${idx}] 경로는 안전한 상대 경로, https:// URL(인증정보 없음), 또는 안전한 이미지 data URI(SVG 제외)여야 합니다.`);
         }
       });
     }
@@ -457,8 +478,8 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
     errors.push('외부 Store PR에서는 "required": true를 설정할 수 없습니다.');
   }
 
-  if (manifest.tier === 'third' && manifest.url && !manifest.url.startsWith('https://')) {
-    errors.push('Tier-3 모듈의 url은 "https://"로 시작해야 합니다.');
+  if (manifest.tier === 'third' && manifest.url && !isSafeHttpsUrlNoCredentials(manifest.url.trim())) {
+    errors.push('Tier-3 모듈의 url은 인증정보와 제어 문자가 없는 유효한 "https://" URL이어야 합니다.');
   }
 
   const forbidden = perms.filter(isForbiddenPermission);
