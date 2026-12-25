@@ -260,8 +260,18 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
   const blocksXml = typeof raw.blocksXml === 'string' ? raw.blocksXml : (raw.blocksXml !== undefined ? (repairedFields.push('blocksXml'), fallback.blocksXml) : fallback.blocksXml);
   const dartCode = typeof raw.dartCode === 'string' ? raw.dartCode : (raw.dartCode !== undefined ? (repairedFields.push('dartCode'), fallback.dartCode) : fallback.dartCode);
 
-  const customHtml = typeof raw.customHtml === 'string' ? raw.customHtml : undefined;
-  const customCss = typeof raw.customCss === 'string' ? raw.customCss : undefined;
+  let customHtml: string | undefined;
+  if (typeof raw.customHtml === 'string') {
+    customHtml = raw.customHtml;
+  } else if (raw.customHtml !== undefined) {
+    repairedFields.push('customHtml');
+  }
+  let customCss: string | undefined;
+  if (typeof raw.customCss === 'string') {
+    customCss = raw.customCss;
+  } else if (raw.customCss !== undefined) {
+    repairedFields.push('customCss');
+  }
 
   // assets array
   let assets: any[] = Array.isArray(fallback.assets) ? [...fallback.assets] : [];
@@ -280,6 +290,7 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
   }
 
   // npmDependencies
+  const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   let npmDependencies: Record<string, string> = isPlainObject(fallback.npmDependencies)
     ? { ...fallback.npmDependencies }
     : {};
@@ -287,6 +298,10 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     if (isPlainObject(raw.npmDependencies)) {
       const cleanDeps: Record<string, string> = {};
       for (const [k, v] of Object.entries(raw.npmDependencies)) {
+        if (FORBIDDEN_KEYS.has(k)) {
+          repairedFields.push('npmDependencies');
+          continue;
+        }
         if (typeof v === 'string') cleanDeps[k] = v;
       }
       npmDependencies = cleanDeps;
@@ -305,11 +320,19 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     tsCode,
     blocksXml,
     dartCode,
-    ...(customHtml !== undefined ? { customHtml } : {}),
-    ...(customCss !== undefined ? { customCss } : {}),
     assets,
     npmDependencies,
   };
+  if (customHtml !== undefined) {
+    (project as Record<string, any>).customHtml = customHtml;
+  } else if ('customHtml' in project) {
+    delete (project as Record<string, any>).customHtml;
+  }
+  if (customCss !== undefined) {
+    (project as Record<string, any>).customCss = customCss;
+  } else if ('customCss' in project) {
+    delete (project as Record<string, any>).customCss;
+  }
 
   return {
     project,
