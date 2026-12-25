@@ -98,7 +98,7 @@ export function isPathWithinAllowedRoots(
   const normalizedCandidate = normalizeForPlatform(resolveExistingRealPath(candidatePath), platform);
 
   for (const rawRoot of allowedRoots) {
-    if (!rawRoot || !rawRoot.trim()) continue;
+    if (typeof rawRoot !== 'string' || !rawRoot.trim() || rawRoot.includes('\0')) continue;
     const normalizedRoot = normalizeForPlatform(resolveExistingRealPath(rawRoot), platform);
     const rootWithSep = normalizedRoot.endsWith(sep) ? normalizedRoot : `${normalizedRoot}${sep}`;
     if (normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(rootWithSep)) {

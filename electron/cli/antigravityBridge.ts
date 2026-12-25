@@ -206,6 +206,7 @@ export class AntigravityCliBridge {
         'stderr',
         `프로세스 시작 실패: ${err instanceof Error ? err.message : String(err)}\n`
       );
+      this.emit(sessionId, 'system', '\n[세션 종료: spawn 실패]\n');
       return { sessionId };
     }
 

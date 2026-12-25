@@ -70,7 +70,9 @@ function sanitizeUpdaterFeedUrl(raw?: string): string | null {
 
 function sanitizeUpdaterChannel(raw?: string): string {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  return /^[a-zA-Z0-9._-]{1,64}$/.test(trimmed) ? trimmed : 'latest';
+  return /^[a-zA-Z0-9._-]{1,64}$/.test(trimmed) && trimmed !== '.' && !trimmed.includes('..')
+    ? trimmed
+    : 'latest';
 }
 
 export function resolveUpdaterConfig(

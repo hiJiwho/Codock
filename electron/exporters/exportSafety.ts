@@ -81,14 +81,18 @@ export function assertWithinBundleSizeLimit(
   bytes: number,
   maxBytes: number = MAX_EXPORT_BUNDLE_BYTES
 ): void {
+  const safeMaxBytes =
+    typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes >= 0
+      ? maxBytes
+      : MAX_EXPORT_BUNDLE_BYTES;
   if (!Number.isFinite(bytes) || bytes < 0) {
     const err = new Error('유효하지 않은 번들 크기입니다.') as NodeJS.ErrnoException;
     err.code = 'BUNDLE_TOO_LARGE';
     throw err;
   }
-  if (bytes > maxBytes) {
+  if (bytes > safeMaxBytes) {
     const actualMb = (bytes / (1024 * 1024)).toFixed(1);
-    const maxMb = (maxBytes / (1024 * 1024)).toFixed(0);
+    const maxMb = (safeMaxBytes / (1024 * 1024)).toFixed(0);
     const err = new Error(
       `내보내기 번들 크기(${actualMb} MB)가 최대 허용 용량(${maxMb} MB)을 초과했습니다. 대용량 이미지/에셋을 줄인 뒤 다시 시도해 주세요.`
     ) as NodeJS.ErrnoException;
