@@ -15,7 +15,7 @@ export function shouldEmitSaveToast(
   cooldownMs: number = SAVE_TOAST_COOLDOWN_MS,
 ): boolean {
   if (!Number.isFinite(now)) return true;
-  if (!Number.isFinite(lastToastAt) || lastToastAt <= 0) return true;
+  if (!Number.isFinite(lastToastAt) || lastToastAt <= 0 || now < lastToastAt) return true;
   const safeCooldown = Number.isFinite(cooldownMs) && cooldownMs >= 0 ? cooldownMs : SAVE_TOAST_COOLDOWN_MS;
   return now - lastToastAt >= safeCooldown;
 }

@@ -1309,7 +1309,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     if (!formatted || typeof localDraft.savedAt !== 'number' || !Number.isFinite(localDraft.savedAt)) {
                       return ' · 이 브라우저에 자동 저장됨';
                     }
-                    return Date.now() - localDraft.savedAt < 60_000
+                    const ageMs = Date.now() - localDraft.savedAt;
+                    return ageMs >= 0 && ageMs < 60_000
                       ? ' · 방금 자동 저장됨'
                       : ` · ${formatted} 저장됨`;
                   })()}

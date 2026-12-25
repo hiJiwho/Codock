@@ -22,8 +22,15 @@ const EXTERNAL_OR_SPECIAL_URI_RE =
   /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 
 function normalizeRelPath(raw) {
+  if (typeof raw !== 'string' || raw.includes('\0')) return '';
   const withoutQuery = raw.split(/[?#]/, 1)[0];
-  return withoutQuery.replace(/^\.\//, '').replace(/^\/+/, '');
+  const slashNorm = withoutQuery.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+  if (!slashNorm || slashNorm.split('/').includes('..')) return '';
+  const posixNorm = path.posix.normalize(slashNorm).replace(/^\/+/, '');
+  if (!posixNorm || posixNorm === '.' || posixNorm === '..' || posixNorm.startsWith('../')) {
+    return '';
+  }
+  return posixNorm;
 }
 
 /**
@@ -33,13 +40,16 @@ function normalizeRelPath(raw) {
  * maps 1-to-1 to the file path inside `codock.web.BDM`.
  */
 export function resolveAuxiliaryBundlePath(entryFileName, assetFileName) {
-  const entryDir = path.posix.dirname(entryFileName);
+  const safeAsset = normalizeRelPath(assetFileName);
+  if (!safeAsset) return '';
+  const safeEntry = normalizeRelPath(entryFileName);
+  const entryDir = safeEntry ? path.posix.dirname(safeEntry) : '.';
   const rel =
     entryDir && entryDir !== '.'
-      ? path.posix.relative(entryDir, assetFileName)
-      : assetFileName;
+      ? path.posix.relative(entryDir, safeAsset)
+      : safeAsset;
   if (!rel || rel.startsWith('..')) {
-    return normalizeRelPath(assetFileName);
+    return safeAsset;
   }
   return normalizeRelPath(rel);
 }
