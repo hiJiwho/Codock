@@ -1013,15 +1013,10 @@ export const App: React.FC = () => {
       const raw = await ws.loadProject(dir);
       if (!raw || !isMountedRef.current || projectLoadGenRef.current !== g) return;
       const loaded = migrateAndSanitizeProject(raw, INITIAL_PROJECT).project;
-      setProjectSessionId((n) => n + 1);
-      lastBlockGeneratedTsRef.current = '';
-      tsDivergenceGuardRef.current.reset();
-      latestProjectRef.current = loaded;
-      activeProjectSessionIdRef.current += 1;
-      setProject(loaded);
-      resetDriveStateOnProjectSwitch();
-      setScreen('studio');
-      setMode('visual');
+      lastBlockGeneratedTsRef.current = ''; setProjectSessionId((n) => n + 1);
+      tsDivergenceGuardRef.current.reset(); latestProjectRef.current = loaded;
+      activeProjectSessionIdRef.current += 1; setProject(loaded); resetDriveStateOnProjectSwitch();
+      setScreen('studio'); setMode('visual');
       notify(`워크스페이스 열림: ${dir}`);
     } catch (err) {
       if (isMountedRef.current) notify(`워크스페이스 열기 실패: ${err instanceof Error ? err.message : String(err)}`);
