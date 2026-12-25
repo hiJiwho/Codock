@@ -141,6 +141,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   projectRef.current = project;
   const p2pRef = useRef<P2pMcpTransport | null>(null);
   const p2pOpGenRef = useRef(0);
+  const p2pBusyRef = useRef(false);
+  const p2pRpcBusyRef = useRef(false);
   const p2pLocalCodeRef = useRef<HTMLDivElement | null>(null);
   const p2pSectionRef = useRef<HTMLDivElement | null>(null);
   const namedAccordionBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -150,12 +152,17 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const appendLogLine = (line: string) => {
+    // CDK-R51-05: redact active Named Tunnel token BEFORE slicing so boundary-straddling tokens cannot leak
     const MAX_MCP_LOG_LINE_CHARS = 8_192;
-    const truncated =
-      line.length > MAX_MCP_LOG_LINE_CHARS
-        ? `${line.slice(0, MAX_MCP_LOG_LINE_CHARS)}...[생략됨]`
-        : line;
     const activeNamedToken = namedTokenRef.current.trim();
+    const preRedacted =
+      activeNamedToken.length >= 8
+        ? redactNamedTunnelTokenInText(line, activeNamedToken)
+        : line;
+    const truncated =
+      preRedacted.length > MAX_MCP_LOG_LINE_CHARS
+        ? `${preRedacted.slice(0, MAX_MCP_LOG_LINE_CHARS)}...[생략됨]`
+        : preRedacted;
     const safeLine =
       activeNamedToken.length >= 8
         ? redactNamedTunnelTokenInText(truncated, activeNamedToken)
@@ -265,8 +272,13 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   };
 
   const handleCreateP2pOffer = async () => {
-    if (p2pBusy) return;
+    if (p2pBusy || p2pBusyRef.current) return;
+    if (p2pState === 'connected') {
+      setP2pError('이미 연결되어 있습니다. 새 Offer를 생성하려면 먼저 연결 해제 또는 초기화를 눌러 주세요.');
+      return;
+    }
     const opGen = ++p2pOpGenRef.current;
+    p2pBusyRef.current = true;
     setP2pBusy(true);
     setP2pError(null);
     setP2pRpcResult('');
@@ -288,12 +300,15 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       setP2pSessionId(res.sessionId);
       onNotify(`P2P Offer 코드 생성 완료 (ICE ${res.iceCandidateCount}건) — 코드를 복사해 상대방에게 전달해 주세요.`);
     } finally {
-      if (isMountedRef.current && opGen === p2pOpGenRef.current) setP2pBusy(false);
+      if (opGen === p2pOpGenRef.current) {
+        p2pBusyRef.current = false;
+        if (isMountedRef.current) setP2pBusy(false);
+      }
     }
   };
 
   const handleApplyRemoteP2pCode = async () => {
-    if (p2pBusy) return;
+    if (p2pBusy || p2pBusyRef.current) return;
     const raw = p2pRemoteCode.trim();
     if (!raw) {
       setP2pError('상대방의 codock-p2p:v1:... 코드를 붙여넣어 주세요.');
@@ -318,6 +333,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     }
 
     const opGen = ++p2pOpGenRef.current;
+    p2pBusyRef.current = true;
     setP2pBusy(true);
     setP2pError(null);
     try {
@@ -348,18 +364,24 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         onNotify('P2P Answer 적용 완료 — DataChannel 연결을 수립 중입니다.');
       }
     } finally {
-      if (isMountedRef.current && opGen === p2pOpGenRef.current) setP2pBusy(false);
+      if (opGen === p2pOpGenRef.current) {
+        p2pBusyRef.current = false;
+        if (isMountedRef.current) setP2pBusy(false);
+      }
     }
   };
 
   const handleDisconnectP2p = () => {
     p2pOpGenRef.current += 1;
+    p2pBusyRef.current = false;
+    p2pRpcBusyRef.current = false;
     p2pRef.current?.close();
     setP2pState('closed');
     setP2pDetail('사용자가 P2P 연결을 해제했습니다.');
     setP2pLocalCode('');
     setP2pLocalRole(null);
     setP2pSessionId(null);
+    setP2pError(null);
     setP2pShowQr(false);
     setP2pRpcResult('');
     setP2pBusy(false);
@@ -370,6 +392,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
 
   const handleResetP2p = () => {
     p2pOpGenRef.current += 1;
+    p2pBusyRef.current = false;
+    p2pRpcBusyRef.current = false;
     p2pRef.current?.reset();
     setP2pState('idle');
     setP2pDetail('');
@@ -386,24 +410,31 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   };
 
   const handlePingP2pMcp = async () => {
-    if (!p2pRef.current || p2pState !== 'connected' || p2pRpcBusy) return;
+    // CDK-R51-07: guard against stale RPC response after disconnect/reset & rapid double-clicks
+    if (!p2pRef.current || p2pState !== 'connected' || p2pRpcBusy || p2pRpcBusyRef.current) return;
+    const opGen = p2pOpGenRef.current;
+    p2pRpcBusyRef.current = true;
     setP2pRpcBusy(true);
     setP2pError(null);
     try {
       const initRes = await p2pRef.current.sendRequest('initialize', {});
+      if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
       const toolsRes = await p2pRef.current.sendRequest('tools/list', {});
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
       const summary = JSON.stringify({ initialize: initRes, tools: toolsRes }, null, 2);
       setP2pRpcResult(summary);
       appendLogLine('[P2P] MCP JSON-RPC initialize + tools/list 응답 수신 완료');
       onNotify('P2P MCP JSON-RPC 연결 확인 완료');
     } catch (err) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       setP2pError(`P2P JSON-RPC 오류: ${msg}`);
       appendLogLine(`[P2P] JSON-RPC 오류: ${msg}`);
     } finally {
-      if (isMountedRef.current) setP2pRpcBusy(false);
+      if (opGen === p2pOpGenRef.current) {
+        p2pRpcBusyRef.current = false;
+        if (isMountedRef.current) setP2pRpcBusy(false);
+      }
     }
   };
 
@@ -709,6 +740,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (isEscapeKey(e) && namedTunnelOpen) {
+          e.preventDefault();
           e.stopPropagation();
           setNamedTunnelOpen(false);
           namedAccordionBtnRef.current?.focus();

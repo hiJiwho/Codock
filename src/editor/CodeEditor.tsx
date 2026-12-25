@@ -441,7 +441,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
             type="button"
             className="btn btn-sm"
             onClick={handleToggleEditorMode}
-            title="오프라인 환경이거나 Monaco 로딩이 느릴 때 경량 에디터로 전환"
+            title={useFallback ? 'Monaco 에디터로 다시 전환' : '오프라인 환경이거나 Monaco 로딩이 느릴 때 경량 에디터로 전환'}
             aria-label={useFallback ? 'Monaco 에디터로 전환' : '경량 에디터 모드로 전환'}
           >
             {useFallback ? 'Monaco' : '경량 모드'}

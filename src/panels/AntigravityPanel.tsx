@@ -301,7 +301,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({
           aria-label="Antigravity 프롬프트"
           className="field-input"
           rows={2}
-          placeholder="예: codock.project.json에 급식 조회 버튼과 로직을 추가해줘"
+          placeholder="예: codock.project.json에 급식 조회 버튼과 로직을 추가해 주세요"
           value={promptText}
           onChange={(e) => setPromptText(e.target.value)}
           style={{ resize: 'none' }}
@@ -355,7 +355,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({
           type="submit"
           className="btn btn-primary btn-sm"
           disabled={!sessionId}
-          title="명령 전송"
+          title={!sessionId ? '먼저 위에서 Antigravity CLI 또는 Shell을 실행하세요.' : '명령 전송'}
           aria-label="명령 전송"
         >
           <Send size={13} />

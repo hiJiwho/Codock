@@ -239,7 +239,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         setFailedRawXml(null);
       } catch (err) {
         const isSizeError = err instanceof Error && /size limit/i.test(err.message);
-        setFailedRawXml(initialXml);
+        setFailedRawXml(blocksXml || initialXml);
         setRawXmlCopied(false);
         const limitMb = Math.round(MAX_BLOCKS_XML_BYTES / (1024 * 1024));
         setXmlRecoveryNotice(
@@ -607,7 +607,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
                       document.body.removeChild(ta);
                     }
                   }
-                  if (copied) {
+                  if (copied && isMountedRef.current) {
                     setRawXmlCopied(true);
                   }
                 }}
@@ -642,7 +642,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
           <span className="codock-blockly-mode-desc">
             {isBodock
               ? 'Bo-dock 모듈 모드 — 학교 · 급식 · 시간표 · 테마 · 위젯 블록 활성화됨'
-              : '노트북 앱 모드 — Node.js 파일/쉘 API & NPM 모듈 추가 블록 활성화됨'}
+              : '노트북 앱 모드 — Node.js 파일/셸 API & NPM 모듈 추가 블록 활성화됨'}
           </span>
         </div>
         <div className="codock-blockly-header-right">
@@ -806,7 +806,9 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
               <button
                 type="button"
                 className="codock-sdk-modal-close"
+                disabled={extLoading}
                 onClick={() => !extLoading && setExtModalOpen(false)}
+                title={extLoading ? '확장을 불러오는 중에는 닫을 수 없습니다.' : '닫기'}
                 aria-label="닫기"
               >
                 ×

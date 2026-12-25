@@ -683,26 +683,30 @@ export class P2pMcpTransport {
   }
 
   private recordNonceOrReject(nonce: string, expiresAt?: number): boolean {
-    const now = this.now();
-    const skew = this.codecOptions?.maxClockSkewMs ?? 60_000;
+    const rawNow = this.now();
+    const now = Number.isFinite(rawNow) ? rawNow : Date.now();
+    const rawSkew = this.codecOptions?.maxClockSkewMs ?? 60_000;
+    const skew = Number.isFinite(rawSkew) && rawSkew >= 0 ? rawSkew : 60_000;
     if (this.seenNonces.has(nonce)) {
       return false;
     }
     if (this.seenNonces.size >= P2P_MAX_SEEN_NONCES) {
-      // CDK-R50-06: prune expired nonces first so unexpired replay protection is preserved
+      // CDK-R50-06 / CDK-R51-06: prune expired (<= now - skew) & non-finite nonces first
       for (const [k, exp] of this.seenNonces) {
-        if (exp < now - skew) {
+        if (!Number.isFinite(exp) || exp === now - skew) {
+          this.seenNonces.delete(k);
+        } else if (exp < now - skew) {
           this.seenNonces.delete(k);
         }
       }
+      // Fail-closed when saturated with active unexpired nonces to preserve replay protection
       if (this.seenNonces.size >= P2P_MAX_SEEN_NONCES) {
-        const oldest = this.seenNonces.keys().next().value;
-        if (oldest !== undefined) {
-          this.seenNonces.delete(oldest);
-        }
+        return false;
       }
     }
-    this.seenNonces.set(nonce, expiresAt ?? now + this.ttlMs);
+    const rawExp = expiresAt ?? now + this.ttlMs;
+    const safeExp = Number.isFinite(rawExp) ? Math.min(rawExp, now + this.ttlMs + skew) : now + this.ttlMs;
+    this.seenNonces.set(nonce, safeExp);
     return true;
   }
 

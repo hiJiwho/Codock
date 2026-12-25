@@ -42,14 +42,14 @@
   - **DoS 방어**: `requestTimeout = 30s`, `headersTimeout = 15s`, `keepAliveTimeout = 5s`, `maxConnections = 64`, 동시 요청 `32` (`429`), 본문 `5 MiB` (`413`), 내보내기 큐 `4` 직렬화.
 
 ### C. Cloudflare Quick Tunnel (`electron/mcp/tunnelManager.ts`)
-- **UI 제어**: `McpPanel.tsx`의 `withTunnel` 체크박스(기본 `true`, 실행 중 비활성화) + Quick Tunnel 실시간 상태 배지(`실행 중`/`중지`/`데스크톱 전용`).
+- **UI 제어**: `McpPanel.tsx`의 `withTunnel` 체크박스(기본 `true`, 실행 중 비활성화) + Quick Tunnel 실시간 상태 배지(`실행 중`/`중지됨`/`터널 오류`/`데스크톱 전용`).
 - **프로세스 격리 및 종료**:
   - 부모 `process.env` 전체를 상속하지 않고 최소 허용 키(`PATH`, `HOME`/`USERPROFILE`, `TMP`/`TEMP`, Windows `SystemRoot` 등)만 전달(R46-04).
   - 15초 내 `https://<label>.trycloudflare.com` URL 미검출 시 타임아웃 처리 후 프로세스 트리 종료(로컬 MCP는 유지).
   - 종료 시 `stopAsync()`로 프로세스 종료를 대기(타임아웃 시 `SIGKILL` 에스컬레이션)해 Windows/POSIX 고아 프로세스 방지(R46-04).
 
-### D. CLI 단독 실행 (`sdk/codock-cli.mjs`, `npm run mcp`)
-- 기본 포트 `47821` (정수 `1..65535` 검증). Electron 없이 터미널에서 워크스페이스 기준 로컬 MCP 서버를 직접 기동할 수 있습니다.
+### D. CLI 단독 실행 (`codock mcp` / `npm run mcp`)
+- 기본 포트 `47821` (정수 `1..65535` 검증). `codock mcp [dir] [--tunnel] [--port 47821]` (`sdk/codock-cli.mjs`) 또는 `npm run build:electron && npm run mcp` (`dist-electron/electron/mcp/mcpServer.js`)로 Electron 없이 터미널에서 로컬 MCP 서버를 직접 기동할 수 있습니다.
 
 ---
 

@@ -27,8 +27,13 @@ const CHUNK_ERROR_PATTERNS = [
 
 const MAX_FAILED_CHUNK_CACHE_ENTRIES = 64;
 const failedChunkCooldown = new Map<string, { failedAt: number; error: unknown }>();
-const inFlightImports = new Map<string, { gen: number; promise: Promise<unknown> }>();
+const inFlightImports = new Map<string, { globalGen: number; keyGen: number; promise: Promise<unknown> }>();
+const keyCacheGenerations = new Map<string, number>();
 let importCacheGeneration = 0;
+
+function normalizeCacheKey(cacheKey?: string): string | undefined {
+  return typeof cacheKey === 'string' && cacheKey.trim() !== '' ? cacheKey : undefined;
+}
 
 export function isChunkLoadError(err: unknown): boolean {
   if (!err) return false;
@@ -40,14 +45,19 @@ export function isChunkLoadError(err: unknown): boolean {
 }
 
 export function clearDynamicImportFailureCache(cacheKey?: string): void {
-  importCacheGeneration += 1;
+  // CDK-R51-03: empty/whitespace cacheKey is a true no-op; single-key clear only bumps that key's generation
   if (cacheKey !== undefined) {
-    failedChunkCooldown.delete(cacheKey);
-    inFlightImports.delete(cacheKey);
-  } else {
-    failedChunkCooldown.clear();
-    inFlightImports.clear();
+    const normalized = normalizeCacheKey(cacheKey);
+    if (!normalized) return;
+    keyCacheGenerations.set(normalized, (keyCacheGenerations.get(normalized) ?? 0) + 1);
+    failedChunkCooldown.delete(normalized);
+    inFlightImports.delete(normalized);
+    return;
   }
+  importCacheGeneration += 1;
+  keyCacheGenerations.clear();
+  failedChunkCooldown.clear();
+  inFlightImports.clear();
 }
 
 export interface RetryDynamicImportOptions {
@@ -86,26 +96,32 @@ export async function retryDynamicImport<T>(
       ? opts.cooldownMs
       : DEFAULT_FAILURE_COOLDOWN_MS;
 
-  if (opts.cacheKey) {
+  const normalizedKey = normalizeCacheKey(opts.cacheKey);
+  const runGlobalGen = importCacheGeneration;
+  const runKeyGen = normalizedKey ? (keyCacheGenerations.get(normalizedKey) ?? 0) : 0;
+  const isCurrentGen = () =>
+    runGlobalGen === importCacheGeneration &&
+    (!normalizedKey || runKeyGen === (keyCacheGenerations.get(normalizedKey) ?? 0));
+
+  if (normalizedKey && opts.cacheKey) {
     const cached = failedChunkCooldown.get(opts.cacheKey);
     if (cached && nowFn() - cached.failedAt < cooldownMs) {
       throw cached.error;
     }
     const inFlight = inFlightImports.get(opts.cacheKey);
-    if (inFlight && inFlight.gen === importCacheGeneration) {
+    if (inFlight && inFlight.globalGen === runGlobalGen && inFlight.keyGen === runKeyGen) {
       return inFlight.promise as Promise<T>;
     }
   }
 
-  const runGen = importCacheGeneration;
   const runPromise = (async (): Promise<T> => {
     let lastError: unknown;
     const maxAttempts = safeRetries + 1;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
         const mod = await importer();
-        if (opts.cacheKey && runGen === importCacheGeneration) {
-          failedChunkCooldown.delete(opts.cacheKey);
+        if (normalizedKey && isCurrentGen()) {
+          failedChunkCooldown.delete(normalizedKey);
         }
         return mod;
       } catch (err) {
@@ -117,29 +133,37 @@ export async function retryDynamicImport<T>(
         if (safeDelayMs > 0) {
           const backoff = Math.min(MAX_DYNAMIC_IMPORT_DELAY_MS, safeDelayMs * (attempt + 1));
           await new Promise((resolve) => setTimeout(resolve, backoff));
+          // CDK-R51-03: abort remaining retries if cache was reset during backoff
+          if (normalizedKey && !isCurrentGen()) {
+            break;
+          }
         }
       }
     }
 
-    if (opts.cacheKey && runGen === importCacheGeneration) {
+    if (normalizedKey && isCurrentGen()) {
+      // CDK-R51-03: delete existing key first so LRU recency is refreshed without spurious eviction
+      failedChunkCooldown.delete(normalizedKey);
       if (failedChunkCooldown.size >= MAX_FAILED_CHUNK_CACHE_ENTRIES) {
         const oldestKey = failedChunkCooldown.keys().next().value;
         if (oldestKey !== undefined) failedChunkCooldown.delete(oldestKey);
       }
-      failedChunkCooldown.set(opts.cacheKey, { failedAt: nowFn(), error: lastError });
+      failedChunkCooldown.set(normalizedKey, { failedAt: nowFn(), error: lastError });
     }
     throw lastError;
   })();
 
-  if (opts.cacheKey) {
-    const key = opts.cacheKey;
-    inFlightImports.set(key, { gen: runGen, promise: runPromise });
-    void runPromise.finally(() => {
+  if (normalizedKey) {
+    const key = normalizedKey;
+    inFlightImports.set(key, { globalGen: runGlobalGen, keyGen: runKeyGen, promise: runPromise });
+    // CDK-R51-03: use .then(cleanup, cleanup) instead of void .finally() to prevent UnhandledPromiseRejection
+    const cleanup = () => {
       const current = inFlightImports.get(key);
       if (current && current.promise === runPromise) {
         inFlightImports.delete(key);
       }
-    });
+    };
+    runPromise.then(cleanup, cleanup);
   }
 
   return runPromise;

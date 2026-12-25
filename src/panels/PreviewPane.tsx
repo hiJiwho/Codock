@@ -576,7 +576,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
                   <iframe
                     ref={iframeRef}
                     key={iframeKey}
-                    title={viewportPreset === 'widget' ? 'Codock Widget Frame Preview' : 'Codock Live Preview'}
+                    title={viewportPreset === 'widget' ? 'Codock 위젯 프레임 미리보기' : 'Codock 라이브 미리보기'}
                     sandbox="allow-scripts"
                     srcDoc={srcDoc}
                     className={`preview-iframe vp-${viewportPreset}`}

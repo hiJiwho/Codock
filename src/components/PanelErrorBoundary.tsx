@@ -85,7 +85,13 @@ function InlineErrorAlert({
       // Ignore focus errors in headless environments
     }
     return () => {
-      if (prevFocus && prevFocus.isConnected && prevFocus !== alertRef.current) {
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      const shouldRestore =
+        !active ||
+        active === document.body ||
+        active === alertRef.current ||
+        Boolean(alertRef.current?.contains(active));
+      if (shouldRestore && prevFocus && prevFocus !== document.body && prevFocus.isConnected && prevFocus !== alertRef.current) {
         try {
           prevFocus.focus();
         } catch {
@@ -267,7 +273,9 @@ export class PanelErrorBoundary extends React.Component<
     this.retryInFlight = false;
     if (prevProps.resetKey !== this.props.resetKey) {
       if (this.state.error) {
-        resetFailedLazyModules();
+        if (isChunkLoadError(this.state.error)) {
+          resetFailedLazyModules();
+        }
         this.setState((prev) => ({
           error: null,
           retryCount: 0,
@@ -280,12 +288,17 @@ export class PanelErrorBoundary extends React.Component<
   }
 
   private handleRetry = (): void => {
-    // CDK-R50-03: guard rapid double-clicks & cap before triggering global lazy reset
+    // CDK-R50-03 / CDK-R51-04: guard rapid double-clicks & cap before chunk-only lazy reset
     if (this.retryInFlight || this.state.retryCount >= MAX_PANEL_MANUAL_RETRIES) return;
     this.retryInFlight = true;
-    resetFailedLazyModules();
+    if (this.state.error && isChunkLoadError(this.state.error)) {
+      resetFailedLazyModules();
+    }
     this.setState((prev) => {
-      if (prev.retryCount >= MAX_PANEL_MANUAL_RETRIES) return prev;
+      if (prev.retryCount >= MAX_PANEL_MANUAL_RETRIES) {
+        this.retryInFlight = false;
+        return prev;
+      }
       return {
         error: null,
         retryNonce: prev.retryNonce + 1,

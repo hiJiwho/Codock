@@ -931,7 +931,7 @@ export const App: React.FC = () => {
       } else if (key === 'r' && !isEditable) {
         e.preventDefault();
         setPreviewRestartSignal((n) => n + 1);
-        notify('프리뷰 재시작 (⌘R)');
+        notify(`프리뷰 재시작 (${formatModShortcut('R', isMac)})`);
       } else if (key === '1') {
         e.preventDefault();
         setMode('visual');
@@ -1847,7 +1847,7 @@ export const App: React.FC = () => {
         </div>
         <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55, margin: 0 }}>
           이 브라우저에 저장된 <strong>&apos;{project.meta.name || '새 프로젝트'}&apos;</strong> 로컬 드래프트가
-          있습니다. <strong>{pendingDraftOverwrite.label}</strong>을(를) 진행하면 기존 초안이 덮어쓰여집니다.
+          있습니다. <strong>{pendingDraftOverwrite.label}</strong>을(를) 진행하면 기존 초안을 덮어씁니다.
         </p>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
           <button
@@ -2180,6 +2180,7 @@ export const App: React.FC = () => {
               }))
             }
             title="프로젝트 이름"
+            aria-label="프로젝트 이름"
           />
           <span
             style={{
@@ -2229,7 +2230,7 @@ export const App: React.FC = () => {
             tabIndex={mode === 'visual' ? 0 : -1}
             className={`mode-tab ${mode === 'visual' ? 'active' : ''}`}
             onClick={() => setMode('visual')}
-            title="UI 설계 (⌘1)"
+            title={`UI 설계 (${formatModShortcut('1', isMac)})`}
             aria-label="1. UI 설계"
           >
             <Layout size={14} /> 1. UI 설계
@@ -2241,7 +2242,7 @@ export const App: React.FC = () => {
             tabIndex={mode === 'blocks' ? 0 : -1}
             className={`mode-tab ${mode === 'blocks' ? 'active' : ''}`}
             onClick={() => setMode('blocks')}
-            title="블록 코딩 (⌘2)"
+            title={`블록 코딩 (${formatModShortcut('2', isMac)})`}
             aria-label="2. 블록 코딩"
           >
             <Blocks size={14} /> 2. 블록 코딩
@@ -2253,7 +2254,7 @@ export const App: React.FC = () => {
             tabIndex={mode === 'code' ? 0 : -1}
             className={`mode-tab ${mode === 'code' ? 'active' : ''}`}
             onClick={() => setMode('code')}
-            title="코드 에디터 (⌘3)"
+            title={`코드 에디터 (${formatModShortcut('3', isMac)})`}
             aria-label="3. TS 코드"
           >
             <Code2 size={14} /> 3. TS 코드
@@ -2265,7 +2266,7 @@ export const App: React.FC = () => {
             tabIndex={mode === 'split' ? 0 : -1}
             className={`mode-tab ${mode === 'split' ? 'active' : ''}`}
             onClick={() => setMode('split')}
-            title="UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (⌘4)"
+            title={`UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (${formatModShortcut('4', isMac)})`}
             aria-label="분할 뷰"
           >
             <Columns2 size={14} /> 분할
@@ -2295,7 +2296,8 @@ export const App: React.FC = () => {
                 className="btn btn-sm"
                 disabled={driveBusy}
                 onClick={() => void handleSyncToDrive()}
-                title="Google Drive (appDataFolder)에 현재 프로젝트 저장"
+                aria-busy={driveBusy}
+              title={driveBusy ? 'Google Drive 동기화 중...' : 'Google Drive (appDataFolder)에 현재 프로젝트 저장'}
                 aria-label="Google Drive에 현재 프로젝트 저장"
               >
                 <CloudUpload size={14} />
@@ -2379,7 +2381,7 @@ export const App: React.FC = () => {
             className="btn btn-sm"
             data-saved={justSaved ? 'true' : 'false'}
             onClick={() => void handleSave()}
-            title={justSaved ? '저장됨 (Ctrl+S)' : '저장 (Ctrl+S)'}
+            title={justSaved ? `저장됨 (${formatModShortcut('S', isMac)})` : `저장 (${formatModShortcut('S', isMac)})`}
             aria-label="저장 (Ctrl+S)"
           >
             {justSaved ? <CheckCircle2 size={14} color="#16a34a" /> : <Save size={14} />}
@@ -2407,7 +2409,7 @@ export const App: React.FC = () => {
       </header>
 
       <div className="studio-body">
-        <aside className="ide-activity-bar" aria-label="IDE Activity Bar">
+        <aside className="ide-activity-bar" aria-label="IDE 작업 표시줄">
           <div className="ide-activity-group">
             <button
               type="button"
@@ -3173,7 +3175,7 @@ export const App: React.FC = () => {
             }}
           >
             <div style={{ fontWeight: 700 }}>
-              다른 브라우저 탭에서 프로젝트가 저장되었습니다. 덮어쓰기를 방지하기 위해 자동저장을 일시 중지했습니다.
+              다른 브라우저 탭에서 프로젝트가 저장되었습니다. 덮어쓰기를 방지하기 위해 자동 저장을 일시 중지했습니다.
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button

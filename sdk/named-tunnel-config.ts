@@ -197,31 +197,131 @@ export function maskNamedTunnelToken(token: string): string {
   return `${token.slice(0, 4)}...${token.slice(-4)}`;
 }
 
-function escapeRegExpChar(ch: string): string {
-  return ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+interface NormalizedSpanChar {
+  ch: string;
+  start: number;
+  end: number;
 }
 
-function buildFlexibleTokenRegex(token: string): RegExp | null {
-  if (token.length < 8 || token.length > 512) return null;
-  const parts: string[] = [];
-  for (let i = 0; i < token.length; i += 1) {
-    const ch = token[i];
-    const hex = ch.charCodeAt(0).toString(16).padStart(2, '0');
-    const alts = [escapeRegExpChar(ch)];
-    // Match single/double/triple percent-encoding (any hex case) and \u00xx escapes
-    alts.push(`%(?:25){0,2}${hex}`);
-    alts.push(`\\\\u00${hex}`);
-    if (ch === '/') {
-      alts.push('\\\\/');
+function isHexDigitCode(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 70) ||
+    (code >= 97 && code <= 102)
+  );
+}
+
+function isIgnorableGapCode(code: number): boolean {
+  return (
+    code === 9 ||
+    code === 10 ||
+    code === 11 ||
+    code === 12 ||
+    code === 13 ||
+    code === 32 ||
+    code === 0x200b ||
+    code === 0xfeff
+  );
+}
+
+// CDK-R51-05: linear span-mapped decoder for arbitrary token lengths (up to NAMED_TUNNEL_MAX_TOKEN_LEN),
+// nested percent-encoding (up to 5 passes), single/double JSON escapes (\/, \\/, \u00xx, \\u00xx),
+// multi-char whitespace wrapping, and zero-width characters without regex backtracking.
+function redactNormalizedTokenSpans(text: string, token: string): string {
+  const needle = token.toLowerCase();
+  if (needle.length < 8) return text;
+
+  // Pass 1: tokenize text into chars with [start, end) spans, stripping whitespace/ZWSP and decoding JSON escapes
+  let units: NormalizedSpanChar[] = [];
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const code = text.charCodeAt(i);
+    if (isIgnorableGapCode(code)) {
+      i += 1;
+      continue;
     }
-    const piece = `(?:${alts.join('|')})`;
-    parts.push(i > 0 ? `(?:[\\r\\n\\s]{0,2})${piece}` : piece);
+    if (code === 92) {
+      // Handle double-escaped (\\/ or \\u00xx) and single-escaped (\/ or \u00xx)
+      const slashCount = i + 1 < n && text.charCodeAt(i + 1) === 92 ? 2 : 1;
+      const nextIdx = i + slashCount;
+      if (nextIdx < n && text.charCodeAt(nextIdx) === 47) {
+        units.push({ ch: '/', start: i, end: nextIdx + 1 });
+        i = nextIdx + 1;
+        continue;
+      }
+      if (
+        nextIdx + 4 < n &&
+        (text.charCodeAt(nextIdx) === 117 || text.charCodeAt(nextIdx) === 85) &&
+        text.charCodeAt(nextIdx + 1) === 48 &&
+        text.charCodeAt(nextIdx + 2) === 48 &&
+        isHexDigitCode(text.charCodeAt(nextIdx + 3)) &&
+        isHexDigitCode(text.charCodeAt(nextIdx + 4))
+      ) {
+        const val = parseInt(text.slice(nextIdx + 3, nextIdx + 5), 16);
+        units.push({ ch: String.fromCharCode(val), start: i, end: nextIdx + 5 });
+        i = nextIdx + 5;
+        continue;
+      }
+    }
+    units.push({ ch: text[i], start: i, end: i + 1 });
+    i += 1;
   }
-  try {
-    return new RegExp(parts.join(''), 'gi');
-  } catch {
-    return null;
+
+  // Pass 2: iteratively decode percent-encoding (%XX) up to 5 layers while preserving original spans
+  for (let pass = 0; pass < 5; pass += 1) {
+    let changed = false;
+    const nextUnits: NormalizedSpanChar[] = [];
+    let j = 0;
+    while (j < units.length) {
+      if (
+        units[j].ch === '%' &&
+        j + 2 < units.length &&
+        units[j + 1].ch.length === 1 &&
+        units[j + 2].ch.length === 1 &&
+        isHexDigitCode(units[j + 1].ch.charCodeAt(0)) &&
+        isHexDigitCode(units[j + 2].ch.charCodeAt(0))
+      ) {
+        const val = parseInt(units[j + 1].ch + units[j + 2].ch, 16);
+        nextUnits.push({
+          ch: String.fromCharCode(val),
+          start: units[j].start,
+          end: units[j + 2].end,
+        });
+        j += 3;
+        changed = true;
+      } else {
+        nextUnits.push(units[j]);
+        j += 1;
+      }
+    }
+    units = nextUnits;
+    if (!changed) break;
   }
+
+  if (units.length < needle.length) return text;
+  const normalizedLower = units.map((u) => u.ch.toLowerCase()).join('');
+  let searchFrom = 0;
+  const ranges: Array<[number, number]> = [];
+  while (searchFrom <= normalizedLower.length - needle.length) {
+    const idx = normalizedLower.indexOf(needle, searchFrom);
+    if (idx === -1) break;
+    const origStart = units[idx].start;
+    const origEnd = units[idx + needle.length - 1].end;
+    ranges.push([origStart, origEnd]);
+    searchFrom = idx + needle.length;
+  }
+  if (ranges.length === 0) return text;
+
+  let out = '';
+  let cursor = 0;
+  for (const [s, e] of ranges) {
+    if (s < cursor) continue;
+    out += text.slice(cursor, s) + '[REDACTED_TUNNEL_TOKEN]';
+    cursor = e;
+  }
+  out += text.slice(cursor);
+  return out;
 }
 
 export function redactNamedTunnelTokenInText(text: string, token: string): string {
@@ -260,11 +360,9 @@ export function redactNamedTunnelTokenInText(text: string, token: string): strin
     }
   }
 
-  // CDK-R50-05: also catch mixed-case percent-encoding, %7E, JSON \/, \u00xx, and newline-wrapped tokens
-  const flexRe = buildFlexibleTokenRegex(token);
-  if (flexRe) {
-    redacted = redacted.replace(flexRe, '[REDACTED_TUNNEL_TOKEN]');
-  }
+  // CDK-R50-05 / CDK-R51-05: catch mixed-case/multi-layer percent-encoding, %7E, JSON \//\u00xx,
+  // whitespace/ZWSP-split tokens, and long tokens (>512 chars up to 4096) in O(N) linear time
+  redacted = redactNormalizedTokenSpans(redacted, token);
   return redacted;
 }
 

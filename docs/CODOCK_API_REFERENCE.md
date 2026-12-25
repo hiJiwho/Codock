@@ -133,4 +133,7 @@ Codock Studio 내장 MCP 서버(로컬 HTTP 또는 Cloudflare Tunnel, Bearer Tok
 | `list_components` | 현재 UI 캔버스에 배치된 컴포넌트 `compId` 및 타입 목록 반환 | 없음 |
 | `get_api_reference` | 본 `CODOCK_API_REFERENCE.md` 명세 전문 반환 | 없음 |
 | `validate_store_pr` | 현재 프로젝트의 Bo-dock Store PR 규칙(권한/티어/매니페스트) 사전 검증 | 없음 |
-| `export_target` | 지정한 타깃(`web-bdm`, `flutter-bdm`, `electron`)으로 즉시 빌드/패키징 | `target`, `platforms?` |
+| `update_manifest` | 프로젝트 메타데이터(이름, 버전, 작성자, 설명, 권한, 위젯 설정 등) 수정 | `name?`, `version?`, `author?`, `description?`, `permissions?`, `widgetEnabled?` 등 |
+| `export_bdm` | 현재 프로젝트를 `*.web.BDM` 또는 `*.flutter.BDM` 패키지로 내보내기 | `target?: 'web' \| 'flutter'`, `outPath?` |
+| `export_electron` | 현재 프로젝트를 Electron 독립 앱 패키지로 내보내기 | `platforms?`, `outPath?` |
+| `get_cloud_status` | Google Drive 클라우드 동기화 및 로그인 상태 조회 | 없음 |

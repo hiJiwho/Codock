@@ -547,7 +547,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                 onDragStart={(e) => {
                   if (isVisual) handleDragStart(e, asset);
                 }}
-                title={isVisual ? '클릭하거나 캔버스 이미지/버튼으로 드래그하여 적용' : '미리듣기 버튼으로 효과음 재생'}
+                title={isVisual ? (onApplyAsset ? '썸네일을 클릭하거나 캔버스 이미지/버튼으로 드래그하여 적용' : '캔버스 이미지/버튼으로 드래그하여 적용') : '미리듣기 버튼으로 효과음 재생'}
               >
                 <div className="asset-card-top">
                   {isVisual ? (
@@ -663,7 +663,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
                       className="asset-apply-btn"
                       onClick={() => void handleCopyId(asset.id)}
                     >
-                      참조 복사
+                      {copiedId === asset.id ? '복사됨' : '참조 복사'}
                     </button>
                   </div>
                 )}
