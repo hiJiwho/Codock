@@ -170,7 +170,8 @@ echo "[Codock] 빌드 완료! 출력 경로: build/"
 }
 
 function buildLocalReadmeMd(appName: string): string {
-  return `# ${appName} — 최소 로컬 Flutter 빌드 가이드
+  const safeAppName = sanitizeBuildScriptComment(appName);
+  return `# ${safeAppName} — 최소 로컬 Flutter 빌드 가이드
 
 이 패키지는 Codock에서 생성된 독립 Flutter 앱 프로젝트입니다.
 
@@ -431,7 +432,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const sanitizeDownloadName = (name: string) =>
-    name.replace(/[\\/:*?"<>|]+/g, '-').replace(/\.\./g, '-').trim() || 'codock-export.zip';
+    // eslint-disable-next-line no-control-regex
+    name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/\.\./g, '-').trim() || 'codock-export.zip';
 
   const downloadBlob = async (
     blob: Blob,
