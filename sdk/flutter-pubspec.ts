@@ -97,7 +97,7 @@ export function buildFlutterStandalonePubspecYaml(options: FlutterStandalonePubs
   const safeName = sanitizeDartPackageName(options.packageName);
   const rawDescription = String(options.description ?? '').trim() || safeName;
   const safeDescription = formatYamlScalar(rawDescription);
-  const sdkConstraint = options.sdkConstraint ?? '>=3.0.0 <4.0.0';
+  const sdkConstraint = String(options.sdkConstraint ?? '').trim() || '>=3.0.0 <4.0.0';
 
   return [
     `name: ${safeName}`,

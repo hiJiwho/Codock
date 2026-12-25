@@ -65,10 +65,10 @@ export function canExportTarget(
     return { allowed: true };
   }
 
-  const allowedSet = ALLOWED_TARGETS_BY_KIND[projectKind];
-  if (!allowedSet) {
+  if (!Object.prototype.hasOwnProperty.call(ALLOWED_TARGETS_BY_KIND, projectKind)) {
     return { allowed: true };
   }
+  const allowedSet = ALLOWED_TARGETS_BY_KIND[projectKind];
 
   if (allowedSet.has(target)) {
     return { allowed: true };
