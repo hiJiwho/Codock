@@ -156,13 +156,46 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
   const commaIdx = trimmed.indexOf(',');
   const header = trimmed.slice(0, commaIdx).toLowerCase();
   const payload = trimmed.slice(commaIdx + 1);
+  const isSvg = header.startsWith('data:image/svg+xml');
+  const UNSAFE_SVG_MARKUP_RE =
+    /<\s*(?:script|foreignobject|iframe|object|embed|meta|link|base)\b|\bon[a-z]+\s*=|(?:javascript|vbscript)\s*:/i;
+
   if (header.endsWith(';base64')) {
     // RFC 2397 / RFC 4648 §4 standard Base64 only (+, /, =); base64url (-, _) is rejected
     if (!/^[A-Za-z0-9+/=\s]*$/.test(payload)) {
       return false;
     }
-  } else if (/["')]/.test(payload)) {
-    return false;
+    if (isSvg) {
+      try {
+        const cleanB64 = payload.replace(/\s+/g, '');
+        const decoded =
+          typeof Buffer !== 'undefined'
+            ? Buffer.from(cleanB64, 'base64').toString('utf8')
+            : typeof atob === 'function'
+              ? atob(cleanB64)
+              : '';
+        if (UNSAFE_SVG_MARKUP_RE.test(decoded)) {
+          return false;
+        }
+      } catch {
+        return false;
+      }
+    }
+  } else {
+    if (/["')<>\\;]/.test(payload)) {
+      return false;
+    }
+    if (isSvg) {
+      let decoded = payload;
+      try {
+        decoded = decodeURIComponent(payload);
+      } catch {
+        return false;
+      }
+      if (UNSAFE_SVG_MARKUP_RE.test(decoded)) {
+        return false;
+      }
+    }
   }
   return true;
 }

@@ -236,6 +236,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const lastActionRef = useRef<LastExportAction | null>(null);
 
   useEffect(() => {
+    runGenerationRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    const pendingId = activeRequestIdRef.current;
+    activeRequestIdRef.current = null;
+    if (pendingId && window.codockElectron?.export?.cancel) {
+      void window.codockElectron.export.cancel(pendingId).catch(() => {});
+    }
+    lastActionRef.current = null;
+    setResults([]);
+    setBusy(false);
+  }, [project.meta.id]);
+
+  useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
@@ -454,9 +468,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     );
   };
 
-  const sanitizeDownloadName = (name: string) =>
+  const sanitizeDownloadName = (name: string) => {
     // eslint-disable-next-line no-control-regex
-    name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/\.\./g, '-').trim() || 'codock-export.zip';
+    const cleaned = name
+      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
+      .replace(/\.\./g, '-')
+      .replace(/[. ]+$/g, '')
+      .trim();
+    if (!cleaned) return 'codock-export.zip';
+    if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(cleaned)) {
+      return `_${cleaned}`;
+    }
+    return cleaned;
+  };
 
   const downloadBlob = async (
     blob: Blob,

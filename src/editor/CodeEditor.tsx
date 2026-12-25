@@ -47,7 +47,8 @@ export function isValidUiJsonObject(raw: string): boolean {
       !Array.isArray(parsed) &&
       parsed.ROOT &&
       typeof parsed.ROOT === 'object' &&
-      !Array.isArray(parsed.ROOT)
+      !Array.isArray(parsed.ROOT) &&
+      (parsed.ROOT.nodes === undefined || Array.isArray(parsed.ROOT.nodes))
     );
   } catch {
     return false;

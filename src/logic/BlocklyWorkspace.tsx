@@ -21,6 +21,8 @@ interface BlocklyWorkspaceProps {
   projectKind: ProjectKind;
   blocksXml: string;
   compIds?: UiComponentEntry[];
+  projectSessionId?: number;
+  activeSessionIdRef?: React.MutableRefObject<number>;
   onSyncFromBlocks: (xml: string, generatedTs: string) => void;
   tsDivergedFromBlocks?: boolean;
 }
@@ -33,6 +35,8 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   projectKind,
   blocksXml,
   compIds = [],
+  projectSessionId,
+  activeSessionIdRef,
   onSyncFromBlocks,
   tsDivergedFromBlocks = false,
 }) => {
@@ -195,14 +199,21 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         const nextPayload = queuedSyncPayload;
         queuedSyncPayload = null;
         pendingSyncRef.current = false;
-        if (nextPayload && !disposed && workspaceRef.current === ws) {
+        if (nextPayload && !disposed && workspaceRef.current === ws && !isStaleSession()) {
           onSyncRef.current(nextPayload.xmlText, nextPayload.ts);
         }
       });
     };
 
+    const isStaleSession = (): boolean =>
+      Boolean(
+        activeSessionIdRef &&
+          typeof projectSessionId === 'number' &&
+          activeSessionIdRef.current !== projectSessionId
+      );
+
     const flushWorkspaceSyncNow = () => {
-      if (disposed || isApplyingExternalXmlRef.current || workspaceRef.current !== ws) return;
+      if (disposed || isApplyingExternalXmlRef.current || workspaceRef.current !== ws || isStaleSession()) return;
       try {
         Blockly.WidgetDiv?.hide?.();
       } catch {
@@ -268,7 +279,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
                 const nextPayload = queuedSyncPayload;
                 queuedSyncPayload = null;
                 pendingSyncRef.current = false;
-                if (nextPayload && !disposed && workspaceRef.current === ws) {
+                if (nextPayload && !disposed && workspaceRef.current === ws && !isStaleSession()) {
                   onSyncRef.current(nextPayload.xmlText, nextPayload.ts);
                 }
               });

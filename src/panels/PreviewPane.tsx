@@ -108,6 +108,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
 
   const handleRestart = useCallback(() => {
     stoppedRef.current = false;
+    activeBuildVersionRef.current += 1;
     setBuildError(null);
     setLogs([
       {
@@ -160,6 +161,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   const handleScenarioChange = useCallback(
     (nextScenario: PreviewScenarioId) => {
       stoppedRef.current = false;
+      activeBuildVersionRef.current += 1;
       setBuildError(null);
       setPreviewState((prev) => requestScenarioSwitch(prev, nextScenario));
       const meta = getPreviewScenarioById(nextScenario);

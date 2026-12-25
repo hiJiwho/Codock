@@ -190,8 +190,11 @@ Commands:
     } else if (positionalArgs.length > 0) {
       platArg = positionalArgs[0];
     }
+    if (outFlagEq && !outFlagEq.slice('--out='.length).trim()) {
+      throw new Error('--out= 옵션에 출력 디렉터리 경로를 지정해 주세요.');
+    }
     const electronOutDir = outFlagEq
-      ? path.resolve(outFlagEq.slice('--out='.length))
+      ? path.resolve(outFlagEq.slice('--out='.length).trim())
       : outFlagIdx >= 0 && rest[outFlagIdx + 1] && !rest[outFlagIdx + 1].startsWith('-')
         ? path.resolve(rest[outFlagIdx + 1])
         : hasExplicitPlatforms && positionalArgs.length > 0

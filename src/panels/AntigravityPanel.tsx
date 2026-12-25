@@ -83,8 +83,11 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     const unsubscribe = cli.onOutput((ev) => {
       if (cancelled) return;
       if (!ev || typeof ev !== 'object') return;
+      if (sessionIdRef.current && ev.sessionId && ev.sessionId !== sessionIdRef.current) return;
+      const safeStream: 'stdout' | 'stderr' | 'system' =
+        ev.stream === 'stdout' || ev.stream === 'stderr' || ev.stream === 'system' ? ev.stream : 'stdout';
       const evData = typeof ev.data === 'string' ? ev.data : String(ev.data ?? '');
-      setLines((prev) => appendCappedTerminalLine(prev, { ...ev, data: evData }));
+      setLines((prev) => appendCappedTerminalLine(prev, { ...ev, stream: safeStream, data: evData }));
       if (
         ev.sessionId === sessionIdRef.current &&
         ((ev.stream === 'system' && evData.includes('[세션 종료:')) ||

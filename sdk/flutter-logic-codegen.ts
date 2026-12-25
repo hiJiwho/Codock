@@ -676,21 +676,26 @@ class Parser {
   }
 
   private parseAssignment(): Expr {
-    // Check for arrow function first: `async (...) =>` or `(...) =>` or `x =>`
-    const arrow = this.tryParseArrowFunction();
-    if (arrow) return arrow;
+    this.enterDepth();
+    try {
+      // Check for arrow function first: `async (...) =>` or `(...) =>` or `x =>`
+      const arrow = this.tryParseArrowFunction();
+      if (arrow) return arrow;
 
-    const left = this.parseConditional();
-    const t = this.peek();
-    if (
-      t.kind === 'op' &&
-      (t.value === '=' || t.value === '+=' || t.value === '-=' || t.value === '*=' || t.value === '/=' || t.value === '%=')
-    ) {
-      this.next();
-      const right = this.parseAssignment();
-      return { type: 'AssignExpr', op: t.value, left, right };
+      const left = this.parseConditional();
+      const t = this.peek();
+      if (
+        t.kind === 'op' &&
+        (t.value === '=' || t.value === '+=' || t.value === '-=' || t.value === '*=' || t.value === '/=' || t.value === '%=')
+      ) {
+        this.next();
+        const right = this.parseAssignment();
+        return { type: 'AssignExpr', op: t.value, left, right };
+      }
+      return left;
+    } finally {
+      this.leaveDepth();
     }
-    return left;
   }
 
   private tryParseArrowFunction(): Expr | null {
@@ -1203,6 +1208,7 @@ interface EmitFlags {
   usesToText: boolean;
   usesToNum: boolean;
   usesToSafeInt: boolean;
+  usesSafeMathRound: boolean;
   usesIsTruthy: boolean;
   usesTypeof: boolean;
   usesAdd: boolean;
@@ -1230,6 +1236,7 @@ class DartEmitter {
     usesToText: false,
     usesToNum: false,
     usesToSafeInt: false,
+    usesSafeMathRound: false,
     usesIsTruthy: false,
     usesTypeof: false,
     usesAdd: false,
@@ -1380,7 +1387,11 @@ class DartEmitter {
       case 'Literal': {
         if (expr.value === null) return 'null';
         if (typeof expr.value === 'boolean') return expr.value ? 'true' : 'false';
-        if (typeof expr.value === 'number') return String(expr.value);
+        if (typeof expr.value === 'number') {
+          if (Number.isNaN(expr.value)) return 'double.nan';
+          if (!Number.isFinite(expr.value)) return expr.value < 0 ? 'double.negativeInfinity' : 'double.infinity';
+          return String(expr.value);
+        }
         return `'${escapeDartStr(expr.value)}'`;
       }
       case 'Template': {
@@ -1545,9 +1556,14 @@ class DartEmitter {
       // Math.*
       if (chain[0] === 'Math' && chain.length === 2) {
         const fn = chain[1];
-        if (fn === 'floor' || fn === 'ceil' || fn === 'round' || fn === 'abs') {
+        if (fn === 'floor' || fn === 'ceil' || fn === 'round') {
           this.flags.usesToNum = true;
-          return `_toNum(${args[0] ? this.emitExpr(args[0]) : '0'}).${fn}()`;
+          this.flags.usesSafeMathRound = true;
+          return `_safeMathRound(${args[0] ? this.emitExpr(args[0]) : '0'}, '${fn}')`;
+        }
+        if (fn === 'abs') {
+          this.flags.usesToNum = true;
+          return `_toNum(${args[0] ? this.emitExpr(args[0]) : '0'}).abs()`;
         }
         if (fn === 'min' || fn === 'max') {
           this.flags.usesMath = true;
@@ -2203,6 +2219,17 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `    if (min != null && i < min) i = min;\n` +
         `    if (max != null && i > max) i = max;\n` +
         `    return i;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesSafeMathRound) {
+    helpers.push(
+      `  num _safeMathRound(dynamic v, String op) {\n` +
+        `    final n = _toNum(v);\n` +
+        `    if (!n.isFinite) return n;\n` +
+        `    if (op == 'floor') return n.floor();\n` +
+        `    if (op == 'ceil') return n.ceil();\n` +
+        `    return n.round();\n` +
         `  }`
     );
   }

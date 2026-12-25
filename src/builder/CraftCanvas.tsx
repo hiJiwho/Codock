@@ -531,15 +531,23 @@ const PaletteAndLayers: React.FC<{
     const visited = new Set<string>();
     const result: LayerTreeEntry[] = [];
 
+    const hasOwn = (obj: unknown, key: string): boolean =>
+      Boolean(obj && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key));
+
     const walk = (id: string, depth: number) => {
+      if (!hasOwn(nodesSnapshot, id) || visited.has(id)) return;
       const node = nodesSnapshot[id];
-      if (!node || visited.has(id)) return;
+      if (!node || !node.data || typeof node.data !== 'object') return;
       visited.add(id);
 
-      const childIds = [
-        ...(node.data.nodes || []),
-        ...Object.values(node.data.linkedNodes || {}),
-      ].filter((cid) => Boolean(nodesSnapshot[cid]));
+      const rawNodes = Array.isArray(node.data.nodes) ? node.data.nodes : [];
+      const rawLinked =
+        node.data.linkedNodes && typeof node.data.linkedNodes === 'object'
+          ? Object.values(node.data.linkedNodes)
+          : [];
+      const childIds = [...rawNodes, ...rawLinked].filter(
+        (cid): cid is string => typeof cid === 'string' && hasOwn(nodesSnapshot, cid)
+      );
 
       const displayName = node.data.displayName || node.data.name || id;
       const typeName = node.data.name || displayName;
@@ -1315,7 +1323,9 @@ const Inspector: React.FC<{
   const isRoot = selected.id === 'ROOT';
 
   const INSPECTOR_HISTORY_THROTTLE_MS = 400;
+  const UNSAFE_PROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const updateProp = (key: string, value: unknown) => {
+    if (UNSAFE_PROP_KEYS.has(key)) return;
     actions.history.throttle(INSPECTOR_HISTORY_THROTTLE_MS).setProp(selected.id, (p: Record<string, unknown>) => {
       p[key] = value;
     });
@@ -1349,7 +1359,7 @@ const Inspector: React.FC<{
   const showImageSrcAssetPicker = typeName === 'CodockImage';
   const visualAssets = assets.filter((a) => a.kind === 'image' || a.kind === 'background');
 
-  const extraPropEntries = Object.entries(props).filter(([k]) => !HANDLED_STYLE_KEYS.has(k));
+  const extraPropEntries = Object.entries(props).filter(([k]) => !HANDLED_STYLE_KEYS.has(k) && !UNSAFE_PROP_KEYS.has(k));
 
   return (
     <aside className="fb-inspector">

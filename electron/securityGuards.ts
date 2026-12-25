@@ -54,7 +54,8 @@ export function quoteWindowsCmdArg(value: string): string {
   if (WINDOWS_CMD_UNSAFE_EXPANSION_RE.test(value)) {
     throw new Error('Windows 명령 인자에 따옴표("), 환경변수 확장(%) 또는 셸 메타문자를 포함할 수 없습니다.');
   }
-  return `"${value}"`;
+  const escaped = value.replace(/(\\+)$/, '$1$1');
+  return `"${escaped}"`;
 }
 
 /**

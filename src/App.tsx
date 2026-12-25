@@ -39,6 +39,7 @@ const ExportModal = lazy(() => import('./panels/ExportModal').then((m) => ({ def
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
 import {
+  CODOCK_PROJECT_SCHEMA_VERSION,
   DRAFT_MIGRATED_KEY,
   DRAFT_STORAGE_KEY,
   computeProjectHash,
@@ -146,6 +147,7 @@ function formatProjectBranchLabel(meta: CodockProjectMeta): string {
 }
 
 const INITIAL_PROJECT: CodockProject = {
+  schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION,
   meta: {
     id: 'class-notice',
     name: '학급 알림장',
@@ -246,6 +248,8 @@ export const App: React.FC = () => {
   const isMountedRef = useRef<boolean>(true);
   const authGenRef = useRef<number>(0);
   const projectLoadGenRef = useRef<number>(0);
+  const syncGenRef = useRef<number>(0);
+  const activeProjectSessionIdRef = useRef<number>(1);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -380,6 +384,7 @@ export const App: React.FC = () => {
         setGoogleAuth(redirected);
         notify(`Google Drive 로그인 완료: ${redirected.email}`);
         await refreshDriveFiles(redirected);
+        if (cancelled) return;
         maybeOfferDraftMigration();
       } else {
         const existing = loadGoogleAuth();
@@ -396,24 +401,31 @@ export const App: React.FC = () => {
   }, []);
 
   const handleGoogleLogin = useCallback(async () => {
+    const loginAuthGen = ++authGenRef.current;
     try {
       const session = await startGoogleOAuthLogin();
-      if (!session) return;
+      if (!session || !isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       setGoogleAuth(session);
       notify(`Google Drive 로그인 완료: ${session.email}`);
       await refreshDriveFiles(session);
+      if (!isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       maybeOfferDraftMigration();
     } catch (err) {
+      if (!isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       notify(err instanceof Error ? err.message : 'Google Drive 로그인에 실패했습니다.');
     }
   }, [maybeOfferDraftMigration, notify, refreshDriveFiles]);
 
   const handleGoogleLogout = useCallback(() => {
     authGenRef.current += 1;
+    syncGenRef.current += 1;
+    syncInFlightRef.current = false;
+    lastDriveModifiedTimeRef.current = undefined;
     clearGoogleAuth();
     setGoogleAuth(null);
     setDriveFiles([]);
     setActiveDriveFileId(undefined);
+    setDriveConflict(null);
     setDriveBusy(false);
     setDriveSyncStatus('idle');
     notify('Google 계정에서 로그아웃했습니다.');
@@ -434,7 +446,8 @@ export const App: React.FC = () => {
         tsDivergenceGuardRef.current.reset();
         latestProjectRef.current = sanitized.project;
         setProject(sanitized.project);
-        setProjectSessionId((n) => n + 1);
+        activeProjectSessionIdRef.current += 1;
+    setProjectSessionId((n) => n + 1);
         lastDriveModifiedTimeRef.current = file.modifiedTime;
         setActiveDriveFileId(file.id);
         setMode('visual');
@@ -472,6 +485,7 @@ export const App: React.FC = () => {
         return false;
       }
       syncInFlightRef.current = true;
+      const reqSyncGen = ++syncGenRef.current;
       const reqAuthGen = authGenRef.current;
       const reqLoadGen = projectLoadGenRef.current;
       const target = opts?.asNewCopy
@@ -534,8 +548,12 @@ export const App: React.FC = () => {
         }
         return false;
       } finally {
-        syncInFlightRef.current = false;
-        setDriveBusy(false);
+        if (syncGenRef.current === reqSyncGen) {
+          syncInFlightRef.current = false;
+        }
+        if (isMountedRef.current && authGenRef.current === reqAuthGen && projectLoadGenRef.current === reqLoadGen) {
+          setDriveBusy(false);
+        }
       }
     },
     [activeDriveFileId, googleAuth, handleGoogleLogin, notify, project]
@@ -554,7 +572,8 @@ export const App: React.FC = () => {
         tsDivergenceGuardRef.current.reset();
         latestProjectRef.current = readRes.project;
         setProject(readRes.project);
-        setProjectSessionId((n) => n + 1);
+        activeProjectSessionIdRef.current += 1;
+    setProjectSessionId((n) => n + 1);
         setHasLocalDraft(true);
         const savedAtRaw = readRes.savedAt ?? localStorage.getItem('codock_draft_saved_at');
         const parsedSavedAt = savedAtRaw ? Number(savedAtRaw) || Date.parse(savedAtRaw) : NaN;
@@ -646,7 +665,11 @@ export const App: React.FC = () => {
         try {
           const parsed = JSON.parse(e.newValue);
           const incomingHash = computeProjectHash(parsed);
-          const localHash = computeProjectHash(latestProjectRef.current);
+          const localSnap =
+            latestProjectRef.current.schemaVersion === CODOCK_PROJECT_SCHEMA_VERSION
+              ? latestProjectRef.current
+              : { ...latestProjectRef.current, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION };
+          const localHash = computeProjectHash(localSnap);
           if (incomingHash !== localHash && incomingHash !== lastWrittenDraftHashRef.current) {
             setTabConflictRaw(e.newValue);
           }
@@ -654,7 +677,19 @@ export const App: React.FC = () => {
           // ignore malformed external storage payload
         }
       } else if (e.key === 'codock_google_auth') {
-        setGoogleAuth(loadGoogleAuth());
+        const nextAuth = loadGoogleAuth();
+        authGenRef.current += 1;
+        syncGenRef.current += 1;
+        syncInFlightRef.current = false;
+        lastDriveModifiedTimeRef.current = undefined;
+        setDriveConflict(null);
+        setDriveBusy(false);
+        if (!nextAuth) {
+          setDriveFiles([]);
+          setActiveDriveFileId(undefined);
+          setDriveSyncStatus('idle');
+        }
+        setGoogleAuth(nextAuth);
       }
     };
     const updateViewportVars = () => {
@@ -704,6 +739,7 @@ export const App: React.FC = () => {
     if (!api) return;
     return api.onProjectMutated((updated) => {
       const sanitized = migrateAndSanitizeProject(updated, INITIAL_PROJECT).project;
+      projectLoadGenRef.current += 1;
       lastBlockGeneratedTsRef.current = '';
       tsDivergenceGuardRef.current.reset();
       latestProjectRef.current = sanitized;
@@ -790,6 +826,7 @@ export const App: React.FC = () => {
     setHasLocalDraft(false);
     setLastAutoSavedAt(null);
     setAutoSaveStatus('idle');
+    activeProjectSessionIdRef.current += 1;
     setProjectSessionId((n) => n + 1);
     lastBlockGeneratedTsRef.current = '';
     tsDivergenceGuardRef.current.reset();
@@ -816,6 +853,7 @@ export const App: React.FC = () => {
   const applyCreateProject = (opts: CreateProjectOptions) => {
     projectLoadGenRef.current += 1;
     setProjectSessionId((n) => n + 1);
+    activeProjectSessionIdRef.current += 1;
     lastBlockGeneratedTsRef.current = '';
     const nextMeta: CodockProjectMeta = {
       ...INITIAL_PROJECT.meta,
@@ -838,6 +876,8 @@ export const App: React.FC = () => {
       meta: nextMeta,
     };
     latestProjectRef.current = nextProject;
+    lastDriveModifiedTimeRef.current = undefined;
+    setDriveConflict(null);
     setProject(nextProject);
     setMode('visual');
     setScreen('studio');
@@ -860,6 +900,10 @@ export const App: React.FC = () => {
   };
 
   const applySelectTemplate = (template: StarterTemplate) => {
+    projectLoadGenRef.current += 1;
+    lastDriveModifiedTimeRef.current = undefined;
+    setDriveConflict(null);
+    activeProjectSessionIdRef.current += 1;
     setProjectSessionId((n) => n + 1);
     lastBlockGeneratedTsRef.current = '';
     const isFlutter = template.kind === 'bodock-flutter';
@@ -928,6 +972,7 @@ export const App: React.FC = () => {
       latestProjectRef.current = loaded;
       setProject(loaded);
       setProjectSessionId((n) => n + 1);
+      activeProjectSessionIdRef.current += 1;
       projectLoadGenRef.current += 1;
       setScreen('studio');
       setMode('visual');
@@ -2232,6 +2277,8 @@ export const App: React.FC = () => {
                 >
                   <BlocklyWorkspace
                     key={projectSessionId}
+                    projectSessionId={projectSessionId}
+                    activeSessionIdRef={activeProjectSessionIdRef}
                     projectKind={project.meta.projectKind || 'electron-app'}
                     blocksXml={project.blocksXml}
                     compIds={compIds}
@@ -2368,6 +2415,7 @@ export const App: React.FC = () => {
             </div>
             <div className="dock-content">
               <AssetStudioPanel
+                projectId={project.meta.id}
                 assets={project.assets || []}
                 onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
                 onNotify={notify}
@@ -2761,7 +2809,8 @@ export const App: React.FC = () => {
                     tsDivergenceGuardRef.current.reset();
                     latestProjectRef.current = sanitized.project;
                     setProject(sanitized.project);
-                    setProjectSessionId((n) => n + 1);
+                    activeProjectSessionIdRef.current += 1;
+    setProjectSessionId((n) => n + 1);
                     lastBlockGeneratedTsRef.current = '';
                     lastWrittenDraftHashRef.current = computeProjectHash(sanitized.project);
                   } catch {

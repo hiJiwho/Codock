@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useModalA11y } from '../utils/useModalA11y';
 import { X } from 'lucide-react';
 import { canConvertProjectKind, type ConversionProjectKind } from '../../sdk/conversion-rules';
@@ -27,6 +27,10 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
   onClose,
 }) => {
   const [conversionError, setConversionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setConversionError(null);
+  }, [meta.id, meta.projectKind]);
 
   const patch = <K extends keyof CodockProjectMeta>(key: K, val: CodockProjectMeta[K]) => {
     onChange({ ...meta, [key]: val });

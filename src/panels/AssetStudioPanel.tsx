@@ -28,6 +28,7 @@ import {
 export const CODOCK_ASSET_DRAG_MIME = 'application/x-codock-asset';
 
 interface AssetStudioPanelProps {
+  projectId?: string;
   assets: CodockAsset[];
   onChangeAssets: (next: CodockAsset[]) => void;
   /** Apply an image/background asset to the currently selected Image or insert a new Image */
@@ -55,6 +56,7 @@ function makeAssetId(prefix: string): string {
 }
 
 export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
+  projectId,
   assets,
   onChangeAssets,
   onApplyAsset,
@@ -68,6 +70,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
   const latestAssetsRef = useRef<CodockAsset[]>(assets);
   latestAssetsRef.current = assets;
   const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
+  const projectGenRef = useRef<number>(0);
   const presetTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const [filter, setFilter] = useState<AssetFilter>('all');
@@ -83,6 +86,11 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
     100,
     Math.round((usage.totalBytes / ASSET_RECOMMENDED_TOTAL_BYTES) * 100)
   );
+
+  useEffect(() => {
+    projectGenRef.current += 1;
+    setUploadError(null);
+  }, [projectId]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -153,8 +161,10 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
+    const reqProjectGen = projectGenRef.current;
     const run = async () => {
       if (!isMountedRef.current) return;
+      if (projectGenRef.current !== reqProjectGen) return;
       const addedAssets: CodockAsset[] = [];
       const errors: string[] = [];
 
@@ -172,6 +182,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
         try {
           const dataUri = await readFileAsDataUri(file);
           if (!isMountedRef.current) return;
+      if (projectGenRef.current !== reqProjectGen) return;
           if (!isSafeAssetDataUri(dataUri)) {
             errors.push(`${file.name}: 허용되지 않거나 안전하지 않은 data URI 형식입니다.`);
             continue;
@@ -195,6 +206,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
       }
 
       if (!isMountedRef.current) return;
+      if (projectGenRef.current !== reqProjectGen) return;
       if (addedAssets.length > 0) {
         const merged = [...latestAssetsRef.current, ...addedAssets];
         latestAssetsRef.current = merged;

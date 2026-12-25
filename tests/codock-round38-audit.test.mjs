@@ -41,7 +41,9 @@ describe('Codock Round 38 deep audit regressions (CDK-R38-01..12)', () => {
       const rootDir = path.join(tmpBase, 'userData');
       const outsideMissing = path.join(tmpBase, 'outside-nonexistent');
       fs.mkdirSync(rootDir, { recursive: true });
-      const danglingLink = path.join(rootDir, 'link');
+      const appDataDir = path.join(rootDir, 'app-data');
+      fs.mkdirSync(appDataDir, { recursive: true });
+      const danglingLink = path.join(appDataDir, 'link');
       try {
         fs.symlinkSync(outsideMissing, danglingLink, process.platform === 'win32' ? 'junction' : 'dir');
       } catch {
@@ -71,7 +73,7 @@ describe('Codock Round 38 deep audit regressions (CDK-R38-01..12)', () => {
       });
 
       assert.throws(() => mod.exports.safePath('link/secret.txt'), /path not allowed/);
-      assert.equal(mod.exports.safePath('normal/ok.txt'), path.join(fs.realpathSync(rootDir), 'normal', 'ok.txt'));
+      assert.equal(mod.exports.safePath('normal/ok.txt'), path.join(fs.realpathSync(appDataDir), 'normal', 'ok.txt'));
     } finally {
       fs.rmSync(tmpBase, { recursive: true, force: true });
     }

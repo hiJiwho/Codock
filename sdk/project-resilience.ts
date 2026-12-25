@@ -6,6 +6,8 @@
  * never crash Codock Studio into a blank screen.
  */
 
+import { isSafeAssetDataUri } from './asset-utils';
+
 export const CODOCK_PROJECT_SCHEMA_VERSION = 2;
 
 export const DRAFT_STORAGE_KEY = 'codock_draft_project';
@@ -278,7 +280,15 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
   if (raw.assets !== undefined) {
     if (Array.isArray(raw.assets)) {
       const validAssets = raw.assets.filter(
-        (a) => isPlainObject(a) && typeof a.id === 'string' && typeof a.name === 'string' && typeof a.dataUri === 'string',
+        (a) =>
+          isPlainObject(a) &&
+          typeof a.id === 'string' &&
+          a.id.trim().length > 0 &&
+          typeof a.name === 'string' &&
+          typeof a.dataUri === 'string' &&
+          isSafeAssetDataUri(a.dataUri) &&
+          (a.kind === undefined || a.kind === 'image' || a.kind === 'audio' || a.kind === 'background') &&
+          (a.sizeBytes === undefined || (typeof a.sizeBytes === 'number' && Number.isFinite(a.sizeBytes) && a.sizeBytes >= 0)),
       );
       if (validAssets.length !== raw.assets.length) {
         repairedFields.push('assets');
@@ -310,9 +320,18 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     }
   }
 
+  const safeRaw: Record<string, any> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (FORBIDDEN_KEYS.has(k)) {
+      repairedFields.push(k);
+      continue;
+    }
+    safeRaw[k] = v;
+  }
+
   const project: T = {
     ...fallback,
-    ...raw,
+    ...safeRaw,
     schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION,
     meta: sanitizedMeta,
     uiJson,
