@@ -144,7 +144,12 @@ async function fetchGoogleUserEmail(accessToken: string): Promise<string> {
 export async function consumeOAuthRedirectCallback(): Promise<GoogleAuthSession | null> {
   if (typeof window === 'undefined') return null;
 
-  const url = new URL(window.location.href);
+  let url: URL;
+  try {
+    url = new URL(window.location.href);
+  } catch {
+    return null;
+  }
   const searchParams = url.searchParams;
   const hashParams = new URLSearchParams(url.hash.startsWith('#') ? url.hash.slice(1) : url.hash);
 
@@ -429,7 +434,14 @@ export async function loadDriveProject(accessToken: string, fileId: string): Pro
     resp,
     '유효한 .codock.json 프로젝트 형식이 아닙니다.',
   );
-  if (!parsed || typeof parsed !== 'object' || !parsed.meta) {
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    !parsed.meta ||
+    typeof parsed.meta !== 'object' ||
+    Array.isArray(parsed.meta)
+  ) {
     throw new Error('유효한 .codock.json 프로젝트 형식이 아닙니다.');
   }
   return parsed;
@@ -475,7 +487,9 @@ export async function saveDriveProject(
   const safeId = (project.meta.id || 'codock-project')
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9-_]+/g, '-');
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
   const fileName = `${safeId || 'codock-project'}.codock.json`;
 
   let targetFileId = existingFileId;

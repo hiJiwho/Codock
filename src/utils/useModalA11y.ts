@@ -68,7 +68,11 @@ export function useModalA11y(
       const focusables = getVisibleFocusables(dialogRef.current);
       if (focusables.length === 0) {
         e.preventDefault();
-        dialogRef.current.focus();
+        try {
+          dialogRef.current.focus();
+        } catch {
+          // Ignore non-focusable fallback in headless/test environments
+        }
         return;
       }
       const first = focusables[0];

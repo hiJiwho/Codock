@@ -44,11 +44,12 @@ export const TITLEBAR_SPEC = {
 } as const;
 
 function escapeHtmlText(value: string): string {
-  return value
+  return String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export function buildWebTitlebarCss(): string {
