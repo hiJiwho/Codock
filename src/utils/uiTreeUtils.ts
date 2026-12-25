@@ -26,10 +26,16 @@ export function extractCompIdsFromUiJson(uiJson: string): UiComponentEntry[] {
       const compId = typeof node.props?.compId === 'string' ? node.props.compId.trim() : '';
       if (!compId || seen.has(compId)) continue;
       seen.add(compId);
-      const typeName =
+      const rawResolved =
         typeof node.type === 'string'
           ? node.type
-          : node.type?.resolvedName || node.displayName || 'Component';
+          : typeof node.type === 'object' && node.type !== null && typeof node.type.resolvedName === 'string'
+            ? node.type.resolvedName
+            : '';
+      const typeName =
+        rawResolved.trim() ||
+        (typeof node.displayName === 'string' ? node.displayName.trim() : '') ||
+        'Component';
       const rawLabel =
         [node.props?.label, node.props?.title, node.props?.text]
           .map((v) => (typeof v === 'string' ? v.trim() : ''))
