@@ -621,17 +621,21 @@ export function compareSyncVersions(params: {
   } = params;
   if (remoteHash && localHash === remoteHash) return 'in_sync';
   const localChanged = Boolean(lastSyncedHash && localHash !== lastSyncedHash);
+  const hasRemoteMod = typeof remoteModifiedAtMs === 'number' && Number.isFinite(remoteModifiedAtMs);
+  const hasLastRemoteMod =
+    typeof lastSyncedRemoteModifiedAtMs === 'number' && Number.isFinite(lastSyncedRemoteModifiedAtMs);
+  const hasLocalSaved = typeof localSavedAtMs === 'number' && Number.isFinite(localSavedAtMs);
   const remoteChanged = Boolean(
-    lastSyncedRemoteModifiedAtMs &&
-      remoteModifiedAtMs &&
-      remoteModifiedAtMs > lastSyncedRemoteModifiedAtMs
+    hasLastRemoteMod &&
+      hasRemoteMod &&
+      remoteModifiedAtMs! > lastSyncedRemoteModifiedAtMs!
   );
   if (localChanged && remoteChanged) return 'conflict';
   if (remoteChanged) return 'remote_newer';
   if (localChanged) return 'local_newer';
-  if (localSavedAtMs && remoteModifiedAtMs) {
-    if (Math.abs(localSavedAtMs - remoteModifiedAtMs) < 1000) return 'in_sync';
-    return remoteModifiedAtMs > localSavedAtMs ? 'remote_newer' : 'local_newer';
+  if (hasLocalSaved && hasRemoteMod) {
+    if (Math.abs(localSavedAtMs! - remoteModifiedAtMs!) < 1000) return 'in_sync';
+    return remoteModifiedAtMs! > localSavedAtMs! ? 'remote_newer' : 'local_newer';
   }
   return 'in_sync';
 }

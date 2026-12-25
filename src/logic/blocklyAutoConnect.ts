@@ -251,22 +251,32 @@ export function canAcceptFurtherConnections(block: ConnectableBlock): boolean {
 export function getBlockBoundingBox(block: ConnectableBlock): BoundingBox {
   if (typeof block.getBoundingRectangle === 'function') {
     const rect = block.getBoundingRectangle();
-    const width = rect.right - rect.left;
-    const height = rect.bottom - rect.top;
-    return {
-      left: rect.left,
-      top: rect.top,
-      right: rect.left + (width > 0 ? width : DEFAULT_BLOCK_WIDTH),
-      bottom: rect.top + (height > 0 ? height : DEFAULT_BLOCK_HEIGHT),
-    };
+    if (
+      rect &&
+      Number.isFinite(rect.left) &&
+      Number.isFinite(rect.top) &&
+      Number.isFinite(rect.right) &&
+      Number.isFinite(rect.bottom)
+    ) {
+      const width = rect.right - rect.left;
+      const height = rect.bottom - rect.top;
+      return {
+        left: rect.left,
+        top: rect.top,
+        right: rect.left + (width > 0 ? width : DEFAULT_BLOCK_WIDTH),
+        bottom: rect.top + (height > 0 ? height : DEFAULT_BLOCK_HEIGHT),
+      };
+    }
   }
 
   const xy = block.getRelativeToSurfaceXY();
+  const x = Number.isFinite(xy.x) ? xy.x : 0;
+  const y = Number.isFinite(xy.y) ? xy.y : 0;
   return {
-    left: xy.x,
-    top: xy.y,
-    right: xy.x + DEFAULT_BLOCK_WIDTH,
-    bottom: xy.y + DEFAULT_BLOCK_HEIGHT,
+    left: x,
+    top: y,
+    right: x + DEFAULT_BLOCK_WIDTH,
+    bottom: y + DEFAULT_BLOCK_HEIGHT,
   };
 }
 
@@ -278,11 +288,12 @@ export function boxesOverlap(
   b: BoundingBox,
   margin: number = DEFAULT_PLACEMENT_MARGIN
 ): boolean {
+  const safeMargin = Number.isFinite(margin) && margin >= 0 ? margin : DEFAULT_PLACEMENT_MARGIN;
   return (
-    a.left < b.right + margin &&
-    a.right + margin > b.left &&
-    a.top < b.bottom + margin &&
-    a.bottom + margin > b.top
+    a.left < b.right + safeMargin &&
+    a.right + safeMargin > b.left &&
+    a.top < b.bottom + safeMargin &&
+    a.bottom + safeMargin > b.top
   );
 }
 

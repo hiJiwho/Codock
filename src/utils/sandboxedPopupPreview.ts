@@ -42,7 +42,7 @@ export function renderSandboxedPopupPreview(
   title: string,
   previewHtml: string
 ): boolean {
-  if (!popup) return false;
+  if (!popup || typeof previewHtml !== 'string') return false;
   try {
     if (popup.closed) return false;
     const wrapperHtml = buildSandboxedPopupWrapperHtml(title);

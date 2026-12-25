@@ -16,7 +16,10 @@ export interface PaletteScrollGeometry {
 }
 
 export function computePaletteScrollTop(geo: PaletteScrollGeometry): number {
-  const pad = Math.max(0, geo.padding ?? 6);
+  const pad =
+    typeof geo.padding === 'number' && Number.isFinite(geo.padding)
+      ? Math.max(0, geo.padding)
+      : 6;
   const maxScroll = Math.max(0, geo.listScrollHeight - geo.listClientHeight);
   let next = geo.listScrollTop;
 
