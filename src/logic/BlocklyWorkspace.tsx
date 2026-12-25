@@ -69,6 +69,8 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   const [isWorkspaceEmpty, setIsWorkspaceEmpty] = useState(true);
   const [copiedCompId, setCopiedCompId] = useState<string | null>(null);
   const [xmlRecoveryNotice, setXmlRecoveryNotice] = useState<string | null>(null);
+  const [failedRawXml, setFailedRawXml] = useState<string | null>(null);
+  const [rawXmlCopied, setRawXmlCopied] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [extModalOpen, setExtModalOpen] = useState(false);
@@ -234,8 +236,16 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         ws.clearUndo();
         lastEmittedXmlRef.current = Blockly.Xml.domToText(Blockly.Xml.workspaceToDom(ws));
         setXmlRecoveryNotice(null);
-      } catch {
-        setXmlRecoveryNotice('손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.');
+        setFailedRawXml(null);
+      } catch (err) {
+        const isSizeError = err instanceof Error && /size limit/i.test(err.message);
+        setFailedRawXml(initialXml);
+        setRawXmlCopied(false);
+        setXmlRecoveryNotice(
+          isSizeError
+            ? '블록 XML 크기가 안전 한도(1 MB)를 초과해 기본 블록 워크스페이스로 복구했습니다.'
+            : '손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.'
+        );
         try {
           ws.clear();
           const fallbackDom = Blockly.utils.xml.textToDom(resolveInitialBlocksXml(''));
@@ -461,8 +471,16 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       ws.clearUndo();
       lastEmittedXmlRef.current = Blockly.Xml.domToText(Blockly.Xml.workspaceToDom(ws));
       setXmlRecoveryNotice(null);
-    } catch {
-      setXmlRecoveryNotice('손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.');
+      setFailedRawXml(null);
+    } catch (err) {
+      const isSizeError = err instanceof Error && /size limit/i.test(err.message);
+      setFailedRawXml(nextXml);
+      setRawXmlCopied(false);
+      setXmlRecoveryNotice(
+        isSizeError
+          ? '블록 XML 크기가 안전 한도(1 MB)를 초과해 기본 블록 워크스페이스로 복구했습니다.'
+          : '손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.'
+      );
       try {
         ws.clear();
         const fallbackDom = Blockly.utils.xml.textToDom(resolveInitialBlocksXml(''));
@@ -555,13 +573,57 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
           }}
         >
           <span>{xmlRecoveryNotice}</span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setXmlRecoveryNotice(null)}
-          >
-            닫기
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            {failedRawXml && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="codock-blockly-copy-raw-xml-btn"
+                onClick={async () => {
+                  let copied = false;
+                  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                    try {
+                      await navigator.clipboard.writeText(failedRawXml);
+                      copied = true;
+                    } catch {
+                      // fallback below
+                    }
+                  }
+                  if (!copied && typeof document !== 'undefined') {
+                    const ta = document.createElement('textarea');
+                    ta.value = failedRawXml;
+                    ta.setAttribute('readonly', '');
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    try {
+                      copied = document.execCommand('copy');
+                    } catch {
+                      copied = false;
+                    } finally {
+                      document.body.removeChild(ta);
+                    }
+                  }
+                  if (copied) {
+                    setRawXmlCopied(true);
+                  }
+                }}
+              >
+                {rawXmlCopied ? '원본 XML 복사됨' : '원본 XML 복사'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setXmlRecoveryNotice(null);
+                setFailedRawXml(null);
+              }}
+            >
+              닫기
+            </button>
+          </div>
         </div>
       )}
       <div className="codock-blockly-header">

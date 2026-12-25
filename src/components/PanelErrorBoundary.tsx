@@ -1,6 +1,8 @@
-import React, { useEffect } from 'react';
-import { isChunkLoadError } from '../utils/lazyWithRetry';
-import { isEscapeKey } from '../utils/useModalA11y';
+import React, { useEffect, useId, useRef } from 'react';
+import { isChunkLoadError, resetFailedLazyModules } from '../utils/lazyWithRetry';
+import { useModalA11y } from '../utils/useModalA11y';
+
+export const MAX_PANEL_MANUAL_RETRIES = 3;
 
 export interface PanelErrorBoundaryProps {
   panelName: string;
@@ -14,6 +16,218 @@ export interface PanelErrorBoundaryProps {
 interface PanelErrorBoundaryState {
   error: Error | null;
   retryNonce: number;
+  retryCount: number;
+}
+
+function ModalErrorBackdrop({
+  panelName,
+  titleId,
+  descId,
+  onClose,
+  children,
+}: {
+  panelName: string;
+  titleId: string;
+  descId: string;
+  onClose?: () => void;
+  children: React.ReactNode;
+}): React.ReactElement {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalA11y(dialogRef, () => {
+    onClose?.();
+  }, true);
+
+  return (
+    <div
+      className="modal-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onClose) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
+        data-testid={`panel-error-boundary-${panelName}`}
+        style={{ outline: 'none', maxWidth: 440, width: '100%' }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function InlineErrorAlert({
+  panelName,
+  titleId,
+  descId,
+  children,
+}: {
+  panelName: string;
+  titleId: string;
+  descId: string;
+  children: React.ReactNode;
+}): React.ReactElement {
+  const alertRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    try {
+      alertRef.current?.focus();
+    } catch {
+      // Ignore focus errors in headless environments
+    }
+  }, []);
+
+  return (
+    <div
+      ref={alertRef}
+      tabIndex={-1}
+      role="alert"
+      aria-labelledby={titleId}
+      aria-describedby={descId}
+      data-testid={`panel-error-boundary-${panelName}`}
+      style={{
+        flex: 1,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 24,
+        minHeight: 0,
+        outline: 'none',
+        background: 'var(--bg-root, #F8FAFC)',
+        color: 'var(--text-primary, #0F172A)',
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function PanelErrorFallbackView({
+  panelName,
+  error,
+  retryCount,
+  asModal,
+  fallbackActionLabel,
+  onRetry,
+  onReload,
+  onFallbackAction,
+}: {
+  panelName: string;
+  error: Error;
+  retryCount: number;
+  asModal?: boolean;
+  fallbackActionLabel?: string;
+  onRetry: () => void;
+  onReload: () => void;
+  onFallbackAction?: () => void;
+}): React.ReactElement {
+  const titleId = useId();
+  const descId = useId();
+  const chunkErr = isChunkLoadError(error);
+  const retryExhausted = retryCount >= MAX_PANEL_MANUAL_RETRIES;
+  const showReload = chunkErr || retryCount >= 1;
+
+  const card = (
+    <div
+      style={{
+        maxWidth: 440,
+        width: '100%',
+        background: 'var(--bg-panel, #FFFFFF)',
+        border: '1px solid var(--border, #E2E8F0)',
+        borderRadius: 14,
+        padding: 20,
+        boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
+      }}
+    >
+      <div id={titleId} style={{ fontSize: 15, fontWeight: 800, marginBottom: 6, color: '#DC2626' }}>
+        {chunkErr
+          ? `${panelName} 모듈을 불러오지 못했습니다`
+          : `${panelName} 패널에서 오류가 발생했습니다`}
+      </div>
+      <p
+        id={descId}
+        style={{
+          fontSize: 12.5,
+          color: 'var(--text-secondary, #475569)',
+          marginBottom: 10,
+          lineHeight: 1.5,
+        }}
+      >
+        {chunkErr
+          ? '네트워크 연결이 불안정하거나 새 버전이 배포되어 필요한 화면 파일(청크)을 불러올 수 없습니다. 다시 시도하거나 페이지를 새로고침해 주세요.'
+          : error.message || '예기치 않은 렌더링 오류가 발생했습니다.'}
+      </p>
+      {retryExhausted && (
+        <p
+          style={{
+            fontSize: 11.5,
+            color: '#B45309',
+            marginBottom: 10,
+            lineHeight: 1.45,
+          }}
+        >
+          최대 재시도 횟수({MAX_PANEL_MANUAL_RETRIES}회)에 도달했습니다. 페이지를 새로고침하거나 다른 패널로 이동해 주세요.
+        </p>
+      )}
+      {showReload && (
+        <p
+          style={{
+            fontSize: 11.5,
+            color: 'var(--text-muted, #64748B)',
+            marginBottom: 12,
+            lineHeight: 1.45,
+          }}
+        >
+          새로고침 전 자동 저장 상태를 확인해 주세요. 저장되지 않은 편집 내용은 유실될 수 있습니다.
+        </p>
+      )}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={retryExhausted}
+          title={retryExhausted ? '재시도 횟수 한도에 도달했습니다. 페이지를 새로고침해 주세요.' : '패널을 다시 불러옵니다.'}
+          onClick={onRetry}
+        >
+          {retryCount > 0 ? `다시 시도 (${retryCount}/${MAX_PANEL_MANUAL_RETRIES})` : '다시 시도'}
+        </button>
+        {showReload && (
+          <button type="button" className="btn btn-cyan" onClick={onReload}>
+            페이지 새로고침
+          </button>
+        )}
+        {fallbackActionLabel && onFallbackAction && (
+          <button type="button" className="btn" onClick={onFallbackAction}>
+            {fallbackActionLabel}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  if (asModal) {
+    return (
+      <ModalErrorBackdrop
+        panelName={panelName}
+        titleId={titleId}
+        descId={descId}
+        onClose={onFallbackAction}
+      >
+        {card}
+      </ModalErrorBackdrop>
+    );
+  }
+
+  return (
+    <InlineErrorAlert panelName={panelName} titleId={titleId} descId={descId}>
+      {card}
+    </InlineErrorAlert>
+  );
 }
 
 /**
@@ -24,7 +238,7 @@ export class PanelErrorBoundary extends React.Component<
   PanelErrorBoundaryProps,
   PanelErrorBoundaryState
 > {
-  state: PanelErrorBoundaryState = { error: null, retryNonce: 0 };
+  state: PanelErrorBoundaryState = { error: null, retryNonce: 0, retryCount: 0 };
 
   static getDerivedStateFromError(error: Error): Partial<PanelErrorBoundaryState> {
     return { error };
@@ -36,12 +250,25 @@ export class PanelErrorBoundary extends React.Component<
 
   componentDidUpdate(prevProps: PanelErrorBoundaryProps): void {
     if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ error: null });
+      resetFailedLazyModules();
+      this.setState((prev) => ({
+        error: null,
+        retryCount: 0,
+        retryNonce: prev.retryNonce + 1,
+      }));
     }
   }
 
   private handleRetry = (): void => {
-    this.setState((prev) => ({ error: null, retryNonce: prev.retryNonce + 1 }));
+    resetFailedLazyModules();
+    this.setState((prev) => {
+      if (prev.retryCount >= MAX_PANEL_MANUAL_RETRIES) return prev;
+      return {
+        error: null,
+        retryNonce: prev.retryNonce + 1,
+        retryCount: prev.retryCount + 1,
+      };
+    });
   };
 
   private handleReload = (): void => {
@@ -50,101 +277,29 @@ export class PanelErrorBoundary extends React.Component<
     }
   };
 
+  private handleFallbackAction = (): void => {
+    this.setState((prev) => ({
+      error: null,
+      retryCount: 0,
+      retryNonce: prev.retryNonce + 1,
+    }));
+    this.props.onFallbackAction?.();
+  };
+
   render(): React.ReactNode {
     if (this.state.error) {
       const { panelName, fallbackActionLabel, onFallbackAction, asModal } = this.props;
-      const chunkErr = isChunkLoadError(this.state.error);
-      const card = (
-        <div
-          style={{
-            maxWidth: 440,
-            width: '100%',
-            background: 'var(--bg-panel, #FFFFFF)',
-            border: '1px solid var(--border, #E2E8F0)',
-            borderRadius: 14,
-            padding: 20,
-            boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
-          }}
-        >
-          <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 6, color: '#DC2626' }}>
-            {chunkErr
-              ? `${panelName} 모듈을 불러오지 못했습니다`
-              : `${panelName} 패널에서 오류가 발생했습니다`}
-          </div>
-          <p
-            style={{
-              fontSize: 12.5,
-              color: 'var(--text-secondary, #475569)',
-              marginBottom: 14,
-              lineHeight: 1.5,
-            }}
-          >
-            {chunkErr
-              ? '네트워크 연결이 불안정하거나 새 버전이 배포되어 이전 청크를 불러올 수 없습니다. 다시 시도하거나 페이지를 새로고침해 주세요.'
-              : this.state.error.message || '예기치 않은 렌더링 오류가 발생했습니다.'}
-          </p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary" onClick={this.handleRetry}>
-              패널 다시 시도
-            </button>
-            {chunkErr && (
-              <button type="button" className="btn btn-cyan" onClick={this.handleReload}>
-                페이지 새로고침
-              </button>
-            )}
-            {fallbackActionLabel && onFallbackAction && (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  this.setState({ error: null });
-                  onFallbackAction();
-                }}
-              >
-                {fallbackActionLabel}
-              </button>
-            )}
-          </div>
-        </div>
-      );
-
-      if (asModal) {
-        return (
-          <div
-            className="modal-backdrop"
-            role="alertdialog"
-            aria-modal="true"
-            aria-label={`${panelName} 오류`}
-            data-testid={`panel-error-boundary-${panelName}`}
-            onClick={(e) => {
-              if (e.target === e.currentTarget && onFallbackAction) {
-                this.setState({ error: null });
-                onFallbackAction();
-              }
-            }}
-          >
-            {card}
-          </div>
-        );
-      }
-
       return (
-        <div
-          role="alert"
-          data-testid={`panel-error-boundary-${panelName}`}
-          style={{
-            flex: 1,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 24,
-            minHeight: 0,
-            background: 'var(--bg-root, #F8FAFC)',
-            color: 'var(--text-primary, #0F172A)',
-          }}
-        >
-          {card}
-        </div>
+        <PanelErrorFallbackView
+          panelName={panelName}
+          error={this.state.error}
+          retryCount={this.state.retryCount}
+          asModal={asModal}
+          fallbackActionLabel={fallbackActionLabel}
+          onRetry={this.handleRetry}
+          onReload={this.handleReload}
+          onFallbackAction={onFallbackAction ? this.handleFallbackAction : undefined}
+        />
       );
     }
     return <React.Fragment key={this.state.retryNonce}>{this.props.children}</React.Fragment>;
@@ -164,6 +319,7 @@ export function PanelLoadingFallback({ label }: { label: string }): React.ReactE
         justifyContent: 'center',
         padding: 20,
         minHeight: 120,
+        height: '100%',
         fontSize: 12.5,
         color: 'var(--text-muted, #64748B)',
       }}
@@ -180,31 +336,25 @@ export function ModalLoadingFallback({
   label: string;
   onClose?: () => void;
 }): React.ReactElement {
-  useEffect(() => {
-    if (!onClose) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (isEscapeKey(e)) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose]);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalA11y(dialogRef, () => {
+    onClose?.();
+  }, true);
 
   return (
     <div
       className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-busy="true"
-      aria-label={label}
       onClick={(e) => {
         if (e.target === e.currentTarget && onClose) onClose();
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-busy="true"
+        aria-label={label}
         style={{
           background: 'var(--bg-panel, #FFFFFF)',
           border: '1px solid var(--border, #E2E8F0)',
@@ -216,6 +366,7 @@ export function ModalLoadingFallback({
           fontSize: 13,
           color: 'var(--text-secondary, #475569)',
           boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)',
+          outline: 'none',
         }}
       >
         <span role="status" aria-live="polite">{label}</span>

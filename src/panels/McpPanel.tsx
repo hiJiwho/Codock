@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
   Cloud,
   Copy,
   Link2,
   Play,
+  QrCode,
   RefreshCw,
   ShieldCheck,
   Square,
+  Unplug,
 } from 'lucide-react';
 import type { CodockProject, McpStatus } from '../types/project';
 import {
@@ -23,6 +27,11 @@ import {
   inspectP2pSignalingCode,
   type P2pConnectionState,
 } from '../../sdk/p2p-mcp-transport';
+import {
+  P2P_QR_MAX_BYTES,
+  encodeP2pQrMatrix,
+  renderP2pQrSvgPath,
+} from '../../sdk/p2p-qr-code';
 import { isEscapeKey } from '../utils/useModalA11y';
 
 interface McpPanelProps {
@@ -65,6 +74,24 @@ function getP2pStateBadge(state: P2pConnectionState): { label: string; tone: Bad
   }
 }
 
+function localizeNamedTunnelError(err: string): string {
+  if (!err) return err;
+  if (/[\uAC00-\uD7A3]/.test(err)) return err;
+  if (err.includes('whitespace or control')) return '공백이나 제어 문자를 포함할 수 없습니다.';
+  if (err.includes('ASCII characters')) return 'ASCII 도메인만 입력할 수 있습니다 (한글 도메인은 punycode xn-- 형식 사용).';
+  if (err.includes('wildcards')) return '와일드카드(*), 인증 정보(@), 역슬래시 등은 사용할 수 없습니다.';
+  if (err.includes('must use https://')) return 'Named Tunnel 주소는 반드시 https:// 프로토콜을 사용해야 합니다.';
+  if (err.includes('non-443 port')) return 'Named Tunnel 주소에는 기본 포트(443) 외의 포트를 지정할 수 없습니다.';
+  if (err.includes('IP literals')) return 'IP 주소가 아닌 고정 도메인(FQDN)을 입력해 주세요.';
+  if (err.includes('trycloudflare.com')) return 'localhost·내부 도메인·trycloudflare.com 주소는 Named Tunnel로 사용할 수 없습니다.';
+  if (err.includes('valid FQDN')) return '최소 두 단계 이상의 유효한 도메인(예: mcp.example.com)을 입력해 주세요.';
+  if (err.includes('DNS label') || err.includes('punycode TLD')) return '도메인 형식이 올바르지 않습니다.';
+  if (err.includes('token length')) return 'Tunnel 토큰은 32자 이상 4,096자 이하로 입력해 주세요.';
+  if (err.includes('start with a hyphen')) return 'Tunnel 토큰은 하이픈(-)으로 시작할 수 없습니다.';
+  if (err.includes('disallowed characters')) return 'Tunnel 토큰에 허용되지 않은 문자가 포함되어 있습니다.';
+  return `입력 형식 오류: ${err}`;
+}
+
 export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNotify }) => {
   const isElectronMcpAvailable =
     typeof window !== 'undefined' && Boolean(window.codockElectron?.mcp);
@@ -79,10 +106,14 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const [p2pDetail, setP2pDetail] = useState<string>('');
   const [p2pLocalCode, setP2pLocalCode] = useState<string>('');
   const [p2pLocalRole, setP2pLocalRole] = useState<'offer' | 'answer' | null>(null);
+  const [p2pSessionId, setP2pSessionId] = useState<string | null>(null);
   const [p2pRemoteCode, setP2pRemoteCode] = useState<string>('');
   const [p2pError, setP2pError] = useState<string | null>(null);
   const [p2pBusy, setP2pBusy] = useState(false);
+  const [p2pRpcBusy, setP2pRpcBusy] = useState(false);
   const [p2pRpcResult, setP2pRpcResult] = useState<string>('');
+  const [p2pShowQr, setP2pShowQr] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // 고급 설정: Cloudflare 직접 로그인 Named Tunnel (스키마 검증·마스킹 UI 전용, 실행/로그인 미수행)
   const [namedTunnelOpen, setNamedTunnelOpen] = useState(false);
@@ -104,6 +135,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const projectRef = useRef<CodockProject>(project);
   projectRef.current = project;
   const p2pRef = useRef<P2pMcpTransport | null>(null);
+  const p2pLocalCodeRef = useRef<HTMLDivElement | null>(null);
+  const p2pSectionRef = useRef<HTMLDivElement | null>(null);
+  const namedAccordionBtnRef = useRef<HTMLButtonElement | null>(null);
+  const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const appendLogLine = (line: string) => {
     const MAX_MCP_LOG_LINE_CHARS = 8_192;
@@ -118,6 +153,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+        copyFeedbackTimerRef.current = null;
+      }
       p2pRef.current?.close();
       p2pRef.current = null;
     };
@@ -216,6 +255,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     setP2pBusy(true);
     setP2pError(null);
     setP2pRpcResult('');
+    setP2pShowQr(false);
     try {
       const transport = ensureP2pTransport();
       const res = await transport.createOffer();
@@ -227,7 +267,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       }
       setP2pLocalCode(res.code);
       setP2pLocalRole('offer');
-      onNotify(`P2P Offer 코드 생성 완료 (ICE ${res.iceCandidateCount}건)`);
+      setP2pSessionId(res.sessionId);
+      onNotify(`P2P Offer 코드 생성 완료 (ICE ${res.iceCandidateCount}건) — 코드를 복사해 상대방에게 전달하세요.`);
     } finally {
       if (isMountedRef.current) setP2pBusy(false);
     }
@@ -245,6 +286,14 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       setP2pError(`시그널링 코드 검증 실패: ${inspected.error}`);
       return;
     }
+    if (inspected.role === 'answer' && (p2pLocalRole !== 'offer' || p2pState !== 'awaiting-answer')) {
+      setP2pError('Answer 코드를 적용하려면 먼저 [세션 시작 (Offer 생성)]으로 Offer를 생성해 주세요.');
+      return;
+    }
+    if (inspected.role === 'answer' && p2pSessionId && inspected.payload.sessionId !== p2pSessionId) {
+      setP2pError('입력한 Answer 코드의 세션 ID가 현재 Offer와 일치하지 않습니다.');
+      return;
+    }
 
     setP2pBusy(true);
     setP2pError(null);
@@ -260,7 +309,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         }
         setP2pLocalCode(res.code);
         setP2pLocalRole('answer');
-        onNotify('P2P Answer 코드 생성 완료 — 상대방에게 전달해 주세요.');
+        setP2pSessionId(res.sessionId);
+        setP2pShowQr(false);
+        onNotify('P2P Answer 코드 생성 완료 — 복사해 상대방에게 전달하세요.');
       } else {
         const res = await transport.acceptAnswer(raw);
         if (!isMountedRef.current) return;
@@ -269,11 +320,22 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
           onNotify(`P2P Answer 적용 실패: ${res.error}`);
           return;
         }
-        onNotify('P2P Answer 적용 완료 — DataChannel 연결을 대기 중입니다.');
+        onNotify('P2P Answer 적용 완료 — DataChannel 연결을 수립 중입니다.');
       }
     } finally {
       if (isMountedRef.current) setP2pBusy(false);
     }
+  };
+
+  const handleDisconnectP2p = () => {
+    p2pRef.current?.close();
+    setP2pState('closed');
+    setP2pDetail('사용자가 P2P 연결을 해제했습니다.');
+    setP2pRpcResult('');
+    setP2pBusy(false);
+    setP2pRpcBusy(false);
+    appendLogLine('[P2P] 연결 해제됨');
+    onNotify('P2P 연결을 해제했습니다.');
   };
 
   const handleResetP2p = () => {
@@ -282,14 +344,19 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     setP2pDetail('');
     setP2pLocalCode('');
     setP2pLocalRole(null);
+    setP2pSessionId(null);
     setP2pRemoteCode('');
     setP2pError(null);
     setP2pRpcResult('');
+    setP2pShowQr(false);
+    setP2pBusy(false);
+    setP2pRpcBusy(false);
     appendLogLine('[P2P] 세션 초기화됨');
   };
 
   const handlePingP2pMcp = async () => {
-    if (!p2pRef.current || p2pState !== 'connected') return;
+    if (!p2pRef.current || p2pState !== 'connected' || p2pRpcBusy) return;
+    setP2pRpcBusy(true);
     setP2pError(null);
     try {
       const initRes = await p2pRef.current.sendRequest('initialize', {});
@@ -304,6 +371,31 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       const msg = err instanceof Error ? err.message : String(err);
       setP2pError(`P2P JSON-RPC 오류: ${msg}`);
       appendLogLine(`[P2P] JSON-RPC 오류: ${msg}`);
+    } finally {
+      if (isMountedRef.current) setP2pRpcBusy(false);
+    }
+  };
+
+  const handlePasteRemoteP2pCode = async () => {
+    if (p2pBusy) return;
+    if (!navigator.clipboard?.readText) {
+      setP2pError('이 브라우저에서는 자동 붙여넣기를 지원하지 않습니다. 입력란에서 Ctrl+V / Cmd+V로 붙여넣어 주세요.');
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!isMountedRef.current) return;
+      if (!text.trim()) {
+        onNotify('클립보드가 비어 있습니다.');
+        return;
+      }
+      setP2pRemoteCode(text.trim());
+      setP2pError(null);
+      onNotify('클립보드에서 시그널링 코드를 불러왔습니다.');
+    } catch {
+      if (isMountedRef.current) {
+        setP2pError('클립보드 읽기 권한이 거부되었습니다. 입력란에서 직접 Ctrl+V / Cmd+V로 붙여넣어 주세요.');
+      }
     }
   };
 
@@ -311,7 +403,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     if (busyRef.current) return;
     const api = window.codockElectron?.mcp;
     if (!api) {
-      onNotify('MCP 서버와 Cloudflare 터널은 Electron 데스크톱 앱에서 실행됩니다.');
+      onNotify('MCP 서버와 Cloudflare 터널은 Electron 데스크톱 앱에서 실행됩니다. 웹에서는 위의 WebRTC P2P 게스트 모드를 이용해 주세요.');
       return;
     }
     busyRef.current = true;
@@ -350,21 +442,64 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     }
   };
 
-  const copyText = async (text: string, label: string) => {
+  const markCopied = (key: string) => {
+    setCopiedKey(key);
+    if (copyFeedbackTimerRef.current) clearTimeout(copyFeedbackTimerRef.current);
+    copyFeedbackTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) setCopiedKey(null);
+    }, 1_800);
+  };
+
+  const copyText = async (text: string, label: string, feedbackKey?: string, selectEl?: HTMLElement | null) => {
     if (!text) {
       onNotify(`복사할 ${label} 값이 없습니다.`);
       return;
     }
+    let copied = false;
     if (!navigator.clipboard?.writeText) {
-      onNotify(`${label} 복사에 실패했습니다.`);
+      copied = false;
+    } else {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'true');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        ta.style.pointerEvents = 'none';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (!isMountedRef.current) return;
+    if (copied) {
+      if (feedbackKey) markCopied(feedbackKey);
+      if (isMountedRef.current) onNotify(`${label} 복사됨`);
       return;
     }
-    try {
-      await navigator.clipboard.writeText(text);
-      if (isMountedRef.current) onNotify(`${label} 복사됨`);
-    } catch {
-      if (isMountedRef.current) onNotify(`${label} 복사에 실패했습니다.`);
+    if (selectEl && typeof window !== 'undefined' && window.getSelection) {
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(selectEl);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      } catch {
+        // Ignore selection failure
+      }
     }
+    onNotify(`${label} 자동 복사에 실패했습니다. 선택된 텍스트를 Ctrl+C / Cmd+C로 복사해 주세요.`);
   };
 
   const activeEndpoint = status.tunnelUrl || status.localUrl || '';
@@ -448,7 +583,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         status: 'error' as const,
         badgeLabel: '오류',
         badgeTone: 'err' as BadgeTone,
-        hostError: fullRes.error,
+        hostError: localizeNamedTunnelError(fullRes.error),
         tokenError: null,
         endpointUrl: null,
         maskedToken: null,
@@ -458,8 +593,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       status: 'error' as const,
       badgeLabel: '오류',
       badgeTone: 'err' as BadgeTone,
-      hostError: hostRes.ok ? null : hostRes.error,
-      tokenError: tokenRes.ok ? null : tokenRes.error,
+      hostError: hostRes.ok ? null : localizeNamedTunnelError(hostRes.error),
+      tokenError: tokenRes.ok ? null : localizeNamedTunnelError(tokenRes.error),
       endpointUrl: hostRes.ok ? hostRes.endpointUrl : null,
       maskedToken: hasTok ? maskNamedTunnelToken(namedToken) : null,
     };
@@ -467,22 +602,65 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
 
   const p2pBadge = getP2pStateBadge(p2pState);
   const quickTunnelActive = Boolean(status.tunnelRunning || status.tunnelUrl);
+  const quickTunnelDegraded = Boolean(status.running && withTunnel && !quickTunnelActive && status.lastError);
   const quickTunnelBadge: { label: string; tone: BadgeTone } = !isElectronMcpAvailable
     ? { label: '데스크톱 전용', tone: 'muted' }
     : quickTunnelActive
       ? { label: '실행 중', tone: 'ok' }
-      : { label: '중지', tone: 'muted' };
+      : quickTunnelDegraded
+        ? { label: '터널 오류', tone: 'err' }
+        : { label: '중지됨', tone: 'muted' };
   const localMcpBadge: { label: string; tone: BadgeTone } = !isElectronMcpAvailable
     ? { label: '데스크톱 전용', tone: 'muted' }
     : status.running
       ? { label: status.port ? `실행 중 :${status.port}` : '실행 중', tone: 'ok' }
-      : { label: '중지', tone: 'muted' };
+      : { label: '중지됨', tone: 'muted' };
 
   const remotePreview = useMemo(() => {
     const trimmed = p2pRemoteCode.trim();
     if (!trimmed) return null;
     return inspectP2pSignalingCode(trimmed);
   }, [p2pRemoteCode]);
+
+  const remoteApplyDisabledReason = useMemo(() => {
+    if (p2pBusy) return '시그널링 코드를 처리 중입니다.';
+    if (!p2pRemoteCode.trim()) return '상대방 시그널링 코드를 먼저 붙여넣어 주세요.';
+    if (!remotePreview || !remotePreview.ok) return '유효한 codock-p2p:v1:... 코드를 입력해 주세요.';
+    if (remotePreview.role === 'answer' && (p2pLocalRole !== 'offer' || p2pState !== 'awaiting-answer')) {
+      return 'Answer 코드는 먼저 [세션 시작 (Offer 생성)] 후 적용할 수 있습니다.';
+    }
+    if (remotePreview.role === 'answer' && p2pSessionId && remotePreview.payload.sessionId !== p2pSessionId) {
+      return 'Answer 코드의 세션 ID가 현재 Offer와 다릅니다.';
+    }
+    return null;
+  }, [p2pBusy, p2pRemoteCode, remotePreview, p2pLocalRole, p2pState, p2pSessionId]);
+
+  const p2pQrData = useMemo(() => {
+    if (!p2pShowQr || !p2pLocalCode) return null;
+    const matrix = encodeP2pQrMatrix(p2pLocalCode);
+    if (!matrix) return { overflow: true as const, byteLength: new TextEncoder().encode(p2pLocalCode).byteLength };
+    return {
+      overflow: false as const,
+      matrix,
+      svg: renderP2pQrSvgPath(matrix, 4),
+    };
+  }, [p2pShowQr, p2pLocalCode]);
+
+  const p2pNextStepHint = useMemo(() => {
+    if (p2pState === 'connected') {
+      return '연결 완료 — [JSON-RPC 확인]으로 읽기 전용 게스트 MCP(4종) 응답을 확인하거나 [연결 해제]로 종료할 수 있습니다.';
+    }
+    if (p2pState === 'awaiting-answer') {
+      return '다음 단계: 위 Offer 코드를 복사해 상대방에게 전달하고, 상대방이 보낸 Answer 코드를 아래에 붙여넣어 연결하세요.';
+    }
+    if (p2pLocalRole === 'answer' && p2pState === 'connecting') {
+      return '다음 단계: 위 Answer 코드를 복사해 Offer 생성자에게 전달하면 자동으로 연결됩니다.';
+    }
+    if (p2pState === 'failed') {
+      return '연결에 실패했습니다. [재시도]로 새 Offer를 생성하거나 네트워크/방화벽 상태를 확인해 주세요.';
+    }
+    return '1단계: 한쪽이 [세션 시작 (Offer 생성)]을 누르고 코드를 복사합니다 → 2단계: 상대방이 붙여넣어 Answer를 생성·전달합니다 → 3단계: Answer를 붙여넣으면 연결됩니다.';
+  }, [p2pState, p2pLocalRole]);
 
   return (
     <div
@@ -492,6 +670,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         if (isEscapeKey(e) && namedTunnelOpen) {
           e.stopPropagation();
           setNamedTunnelOpen(false);
+          namedAccordionBtnRef.current?.focus();
         }
       }}
     >
@@ -530,51 +709,80 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       </div>
 
       {/* Track E: WebRTC P2P (무로그인·게스트, 웹+데스크톱) */}
-      <div className="status-card" data-testid="mcp-p2p-section">
+      <div className="status-card" ref={p2pSectionRef} data-testid="mcp-p2p-section">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5 }}>
             <Link2 size={14} color="var(--cyan)" aria-hidden="true" />
             <span>WebRTC P2P (무로그인 · 게스트)</span>
           </div>
-          <span className={`mcp-status-badge mcp-status-badge--${p2pBadge.tone}`}>
+          <span role="status" aria-live="polite" className={`mcp-status-badge mcp-status-badge--${p2pBadge.tone}`}>
             {p2pBadge.label}
           </span>
         </div>
 
         <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-          서버·로그인 없이 브라우저/데스크톱 간 <code>codock-p2p:v1:...</code> 코드를 교환해 DataChannel로 MCP JSON-RPC를 직접 주고받습니다.
+          서버·로그인 없이 브라우저/데스크톱 간 <code>codock-p2p:v1:...</code> 코드를 교환해 DataChannel로 읽기 전용 게스트 MCP(4종) JSON-RPC를 직접 주고받습니다.
+        </div>
+
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.45 }} data-testid="p2p-next-step-hint">
+          {p2pNextStepHint}
         </div>
 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            disabled={p2pBusy}
-            aria-busy={p2pBusy}
-            onClick={() => void handleCreateP2pOffer()}
-            data-testid="p2p-create-offer-btn"
-          >
-            <Play size={12} /> 세션 시작 (Offer 생성)
-          </button>
-          {(p2pState !== 'idle' || p2pLocalCode || p2pRemoteCode || p2pError) && (
+          {p2pState === 'failed' ? (
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-sm btn-primary"
               disabled={p2pBusy}
-              onClick={handleResetP2p}
-              data-testid="p2p-reset-btn"
+              aria-busy={p2pBusy}
+              onClick={() => void handleCreateP2pOffer()}
+              data-testid="p2p-retry-btn"
             >
-              <RefreshCw size={12} /> 초기화
+              <RefreshCw size={12} /> 재시도 (Offer 재생성)
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={p2pBusy || p2pState === 'connected'}
+              aria-busy={p2pBusy}
+              title={p2pState === 'connected' ? '이미 연결되어 있습니다. 새 세션을 시작하려면 먼저 연결 해제 또는 초기화를 눌러 주세요.' : '새 P2P Offer 시그널링 코드를 생성합니다.'}
+              onClick={() => void handleCreateP2pOffer()}
+              data-testid="p2p-create-offer-btn"
+            >
+              <Play size={12} /> 세션 시작 (Offer 생성)
             </button>
           )}
           {p2pState === 'connected' && (
+            <>
+              <button
+                type="button"
+                className="btn btn-sm btn-cyan"
+                disabled={p2pRpcBusy}
+                aria-busy={p2pRpcBusy}
+                onClick={() => void handlePingP2pMcp()}
+                data-testid="p2p-rpc-ping-btn"
+              >
+                {p2pRpcBusy ? '확인 중...' : 'JSON-RPC 확인'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                onClick={handleDisconnectP2p}
+                data-testid="p2p-disconnect-btn"
+              >
+                <Unplug size={12} /> 연결 해제
+              </button>
+            </>
+          )}
+          {(p2pBusy || p2pState !== 'idle' || p2pLocalCode || p2pRemoteCode || p2pError) && (
             <button
               type="button"
-              className="btn btn-sm btn-cyan"
-              onClick={() => void handlePingP2pMcp()}
-              data-testid="p2p-rpc-ping-btn"
+              className="btn btn-sm"
+              onClick={handleResetP2p}
+              data-testid="p2p-reset-btn"
             >
-              JSON-RPC 확인
+              <RefreshCw size={12} /> {p2pBusy ? '취소' : '초기화'}
             </button>
           )}
         </div>
@@ -587,20 +795,41 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
 
         {p2pLocalCode && (
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <span className="field-label">
-                내 {p2pLocalRole === 'answer' ? 'Answer' : 'Offer'} 코드 (상대방에게 복사 전달)
+                내 {p2pLocalRole === 'answer' ? 'Answer' : 'Offer'} 코드 ({p2pLocalCode.length}자 · 유효 5분)
               </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void copyText(p2pLocalCode, p2pLocalRole === 'answer' ? 'P2P Answer 코드' : 'P2P Offer 코드')}
-                aria-label="내 P2P 시그널링 코드 복사"
-              >
-                <Copy size={11} /> 복사
-              </button>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-pressed={p2pShowQr}
+                  onClick={() => setP2pShowQr((prev) => !prev)}
+                  data-testid="p2p-qr-toggle-btn"
+                >
+                  <QrCode size={11} /> {p2pShowQr ? 'QR 숨기기' : 'QR 표시'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    void copyText(
+                      p2pLocalCode,
+                      p2pLocalRole === 'answer' ? 'P2P Answer 코드' : 'P2P Offer 코드',
+                      'p2p-local',
+                      p2pLocalCodeRef.current,
+                    )
+                  }
+                  aria-label="내 P2P 시그널링 코드 복사"
+                  data-testid="p2p-copy-local-btn"
+                >
+                  {copiedKey === 'p2p-local' ? <Check size={11} /> : <Copy size={11} />}{' '}
+                  {copiedKey === 'p2p-local' ? '복사됨' : '복사'}
+                </button>
+              </div>
             </div>
             <div
+              ref={p2pLocalCodeRef}
               className="mono-box mcp-p2p-code"
               tabIndex={0}
               aria-label="생성된 P2P 시그널링 코드"
@@ -608,17 +837,53 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
             >
               {p2pLocalCode}
             </div>
+            {p2pShowQr && p2pQrData && (
+              <div className="mcp-p2p-qr-box" data-testid="p2p-qr-box">
+                {p2pQrData.overflow ? (
+                  <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    시그널링 코드 길이({p2pQrData.byteLength}바이트)가 QR 최대 용량({P2P_QR_MAX_BYTES}바이트)을 초과했습니다. 위의 <strong>복사</strong> 버튼을 사용해 텍스트로 전달해 주세요.
+                  </div>
+                ) : (
+                  <>
+                    <svg
+                      viewBox={p2pQrData.svg.viewBox}
+                      role="img"
+                      aria-label={`P2P ${p2pLocalRole === 'answer' ? 'Answer' : 'Offer'} QR 코드`}
+                      style={{ width: '100%', maxWidth: 200, height: 'auto', display: 'block', background: '#FFFFFF', borderRadius: 6 }}
+                    >
+                      <rect width="100%" height="100%" fill="#FFFFFF" />
+                      <path d={p2pQrData.svg.pathD} fill="#0F172A" />
+                    </svg>
+                    <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                      QR v{p2pQrData.matrix.version} ({p2pQrData.matrix.size}×{p2pQrData.matrix.size})
+                      {p2pQrData.matrix.denseWarning ? ' · 코드가 밀집되어 스캔이 어려우면 텍스트 복사를 권장합니다.' : ''}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         )}
 
         <div>
-          <label htmlFor="mcp-p2p-remote-code" className="field-label">
-            상대 시그널링 코드 붙여넣기 (Offer → Answer 생성, 또는 Answer → 연결)
-          </label>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <label htmlFor="mcp-p2p-remote-code" className="field-label">
+              상대방 시그널링 코드 붙여넣기 (Offer → Answer 생성, 또는 Answer → 연결)
+            </label>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={p2pBusy}
+              onClick={() => void handlePasteRemoteP2pCode()}
+              data-testid="p2p-paste-remote-btn"
+            >
+              <ClipboardPaste size={11} /> 붙여넣기
+            </button>
+          </div>
           <textarea
             id="mcp-p2p-remote-code"
             className="field-input mcp-p2p-textarea"
-            rows={2}
+            rows={3}
             value={p2pRemoteCode}
             onChange={(e) => {
               setP2pRemoteCode(e.target.value);
@@ -627,19 +892,35 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
             placeholder="codock-p2p:v1:..."
             spellCheck={false}
             autoComplete="off"
+            aria-describedby="mcp-p2p-remote-status"
           />
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 11, color: remotePreview ? (remotePreview.ok ? 'var(--green)' : 'var(--red)') : 'var(--text-muted)' }}>
+            <span
+              id="mcp-p2p-remote-status"
+              role="status"
+              aria-live="polite"
+              style={{
+                fontSize: 11,
+                color: remoteApplyDisabledReason && p2pRemoteCode.trim()
+                  ? 'var(--red)'
+                  : remotePreview?.ok
+                    ? 'var(--green)'
+                    : 'var(--text-muted)',
+              }}
+            >
               {remotePreview
                 ? remotePreview.ok
-                  ? `검증 통과: ${remotePreview.role.toUpperCase()} (${remotePreview.payload.sessionId})`
+                  ? remoteApplyDisabledReason
+                    ? remoteApplyDisabledReason
+                    : `검증 통과: ${remotePreview.role.toUpperCase()} (${remotePreview.payload.sessionId})`
                   : `코드 오류: ${remotePreview.error}`
-                : 'sdk/p2p-mcp-protocol.ts 검증 통과 코드만 수용'}
+                : '검증을 통과한 P2P 시그널링 코드만 입력할 수 있습니다.'}
             </span>
             <button
               type="button"
               className="btn btn-sm btn-cyan"
-              disabled={p2pBusy || !p2pRemoteCode.trim()}
+              disabled={Boolean(remoteApplyDisabledReason)}
+              title={remoteApplyDisabledReason ?? '검증된 시그널링 코드를 적용합니다.'}
               onClick={() => void handleApplyRemoteP2pCode()}
               data-testid="p2p-apply-remote-btn"
             >
@@ -669,45 +950,95 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       </div>
 
       {/* 데스크톱 로컬 MCP + Quick Tunnel */}
-      <div className="status-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+      <div className="status-card" data-testid="mcp-desktop-server-section">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <div role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
             <span className={`status-dot ${status.running ? 'on' : 'off'}`} aria-hidden="true" />
-            <span>MCP 서버 {status.running ? '실행 중' : '정지됨'}</span>
+            <span>로컬 MCP 서버 {status.running ? '실행 중' : '중지됨'}</span>
           </div>
-          <button
-            type="button"
-            className={`btn btn-sm ${status.running ? 'btn-danger' : 'btn-primary'}`}
-            disabled={busy}
-            aria-busy={busy}
-            onClick={toggleServer}
-            aria-label={status.running ? 'MCP 서버 중지' : 'MCP 서버 시작'}
-          >
-            {status.running ? (
-              <>
-                <Square size={12} /> 중지
-              </>
-            ) : (
-              <>
-                <Play size={12} /> 시작
-              </>
-            )}
-          </button>
+          {isElectronMcpAvailable ? (
+            <button
+              type="button"
+              className={`btn btn-sm ${status.running ? 'btn-danger' : 'btn-primary'}`}
+              disabled={busy}
+              aria-busy={busy}
+              onClick={toggleServer}
+              aria-label={status.running ? 'MCP 서버 중지' : 'MCP 서버 시작'}
+              data-testid="mcp-server-toggle-btn"
+            >
+              {status.running ? (
+                <>
+                  <Square size={12} /> 중지
+                </>
+              ) : (
+                <>
+                  <Play size={12} /> 시작
+                </>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled
+              aria-describedby="mcp-desktop-only-reason"
+              title="로컬 MCP 서버와 Quick Tunnel은 Electron 데스크톱 앱에서만 실행할 수 있습니다."
+              aria-label="MCP 서버 시작 (데스크톱 앱 전용)"
+              data-testid="mcp-server-toggle-btn"
+            >
+              <Play size={12} /> 데스크톱 전용
+            </button>
+          )}
         </div>
 
+        {!isElectronMcpAvailable && (
+          <div
+            id="mcp-desktop-only-reason"
+            style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.45 }}
+            data-testid="mcp-web-unavailable-notice"
+          >
+            브라우저 환경에서는 로컬 MCP 서버와 <code>cloudflared</code> Quick Tunnel을 실행할 수 없습니다. Electron 데스크톱 앱을 사용하거나, 위의{' '}
+            <button
+              type="button"
+              className="btn-link"
+              style={{ fontSize: 11, padding: 0, textDecoration: 'underline', background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer' }}
+              onClick={() => p2pSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })}
+            >
+              WebRTC P2P 게스트 모드
+            </button>
+            를 이용해 주세요.
+          </div>
+        )}
+
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-          <label className="checkbox-pill" style={{ width: 'fit-content' }}>
-            <input
-              id="mcp-with-tunnel"
-              name="withTunnel"
-              type="checkbox"
-              checked={withTunnel}
-              disabled={status.running || busy}
-              onChange={(e) => setWithTunnel(e.target.checked)}
-            />
-            <Cloud size={13} color="#22D3EE" />
-            <span>내장 Cloudflare Quick Tunnel 함께 열기</span>
-          </label>
+          {isElectronMcpAvailable ? (
+            <label className="checkbox-pill" style={{ width: 'fit-content' }}>
+              <input
+                id="mcp-with-tunnel"
+                name="withTunnel"
+                type="checkbox"
+                checked={withTunnel}
+                disabled={status.running || busy}
+                onChange={(e) => setWithTunnel(e.target.checked)}
+              />
+              <Cloud size={13} color="#22D3EE" />
+              <span>Quick Tunnel (*.trycloudflare.com) 함께 열기</span>
+            </label>
+          ) : (
+            <label className="checkbox-pill" style={{ width: 'fit-content', opacity: 0.65, cursor: 'not-allowed' }}>
+              <input
+                id="mcp-with-tunnel"
+                name="withTunnel"
+                type="checkbox"
+                checked={false}
+                disabled
+                aria-describedby="mcp-desktop-only-reason"
+                readOnly
+              />
+              <Cloud size={13} color="#94A3B8" />
+              <span>Quick Tunnel (*.trycloudflare.com · 데스크톱 전용)</span>
+            </label>
+          )}
           <span className={`mcp-status-badge mcp-status-badge--${quickTunnelBadge.tone}`}>
             Quick Tunnel: {quickTunnelBadge.label}
           </span>
@@ -721,16 +1052,17 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       {/* Track F: 고급 설정 — Cloudflare 직접 로그인 Named Tunnel (고정 도메인, 검증/마스킹/상태 전용) */}
       <div className="status-card" data-testid="mcp-named-tunnel-section">
         <button
+          ref={namedAccordionBtnRef}
           type="button"
           className="mcp-accordion-btn"
           aria-expanded={namedTunnelOpen}
           aria-controls="mcp-named-tunnel-body"
           onClick={() => setNamedTunnelOpen((prev) => !prev)}
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12 }}>
-            {namedTunnelOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            <ShieldCheck size={14} color="var(--accent)" aria-hidden="true" />
-            고급: Cloudflare 직접 로그인 Named Tunnel
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12, minWidth: 0 }}>
+            {namedTunnelOpen ? <ChevronDown size={14} style={{ flexShrink: 0 }} /> : <ChevronRight size={14} style={{ flexShrink: 0 }} />}
+            <ShieldCheck size={14} color="var(--accent)" aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span>고급: Cloudflare 직접 로그인 Named Tunnel</span>
           </span>
           <span className={`mcp-status-badge mcp-status-badge--${namedTunnelEvaluation.badgeTone}`}>
             {namedTunnelEvaluation.badgeLabel}
@@ -757,9 +1089,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                 spellCheck={false}
                 autoComplete="off"
                 aria-invalid={Boolean(namedTunnelEvaluation.hostError)}
+                aria-describedby={namedTunnelEvaluation.hostError ? 'named-tunnel-hostname-error' : undefined}
               />
               {namedTunnelEvaluation.hostError && (
-                <div role="alert" style={{ fontSize: 11, color: 'var(--red)', marginTop: 3 }}>
+                <div id="named-tunnel-hostname-error" role="alert" style={{ fontSize: 11, color: 'var(--red)', marginTop: 3 }}>
                   {namedTunnelEvaluation.hostError}
                 </div>
               )}
@@ -779,9 +1112,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                 spellCheck={false}
                 autoComplete="off"
                 aria-invalid={Boolean(namedTunnelEvaluation.tokenError)}
+                aria-describedby={namedTunnelEvaluation.tokenError ? 'named-tunnel-token-error' : undefined}
               />
               {namedTunnelEvaluation.tokenError && (
-                <div role="alert" style={{ fontSize: 11, color: 'var(--red)', marginTop: 3 }}>
+                <div id="named-tunnel-token-error" role="alert" style={{ fontSize: 11, color: 'var(--red)', marginTop: 3 }}>
                   {namedTunnelEvaluation.tokenError}
                 </div>
               )}
@@ -818,7 +1152,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       </div>
 
       <div className="status-card">
-        <div className="panel-heading">연동 시 사용 가능한 MCP API (14종)</div>
+        <div className="panel-heading">연동 시 사용 가능한 MCP API (데스크톱 14종 · P2P 게스트 읽기 전용 4종)</div>
         <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
           <code>get_project_info</code> · <code>get_cloud_status</code> · <code>list_components</code> ·{' '}
           <code>read_ui_tree</code> · <code>update_ui_tree</code> · <code>read_widget_ui_tree</code> ·{' '}
@@ -833,27 +1167,27 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
           <div className="panel-heading">외부 AI 연결 정보</div>
           <div>
             <div className="field-label">엔드포인트 URL</div>
-            <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-              <div className="mono-box" style={{ flex: 1 }}>
+            <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+              <div className="mono-box" style={{ flex: '1 1 180px', minWidth: 0 }}>
                 {activeEndpoint}
               </div>
               <button
                 type="button"
                 className="btn btn-sm"
                 disabled={!activeEndpoint}
-                onClick={() => copyText(activeEndpoint, 'MCP URL')}
+                onClick={() => void copyText(activeEndpoint, 'MCP URL', 'mcp-url')}
                 title="MCP URL 복사"
                 aria-label="MCP URL 복사"
               >
-                <Copy size={12} />
+                {copiedKey === 'mcp-url' ? <Check size={12} /> : <Copy size={12} />}
               </button>
             </div>
           </div>
 
           <div>
             <div className="field-label">세션 Bearer Token</div>
-            <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-              <div className="mono-box" style={{ flex: 1 }}>
+            <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+              <div className="mono-box" style={{ flex: '1 1 160px', minWidth: 0 }}>
                 {showToken ? status.token : maskedToken}
               </div>
               <button
@@ -871,27 +1205,28 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                 type="button"
                 className="btn btn-sm"
                 disabled={!status.token}
-                onClick={() => copyText(status.token || '', 'Bearer Token')}
+                onClick={() => void copyText(status.token || '', 'Bearer Token', 'mcp-token')}
                 title="Bearer Token 복사"
                 aria-label="Bearer Token 복사"
               >
-                <Copy size={12} />
+                {copiedKey === 'mcp-token' ? <Check size={12} /> : <Copy size={12} />}
               </button>
             </div>
           </div>
 
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <span className="field-label">MCP 설정 JSON</span>
               <button
                 type="button"
                 className="btn btn-sm"
                 disabled={!clientConfigSnippet}
-                onClick={() => copyText(clientConfigSnippet, 'MCP 설정 JSON')}
+                onClick={() => void copyText(clientConfigSnippet, 'MCP 설정 JSON', 'mcp-json')}
                 title="MCP 설정 JSON 복사"
                 aria-label="MCP 설정 JSON 복사"
               >
-                <Copy size={11} /> 복사
+                {copiedKey === 'mcp-json' ? <Check size={11} /> : <Copy size={11} />}{' '}
+                {copiedKey === 'mcp-json' ? '복사됨' : '복사'}
               </button>
             </div>
             <pre className="mono-box" style={{ marginTop: 4, maxHeight: 120, overflow: 'auto' }}>

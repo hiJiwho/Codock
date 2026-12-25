@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Blocks,
@@ -26,7 +26,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { retryDynamicImport } from './utils/lazyWithRetry';
+import { createReloadableLazy as lazy, retryDynamicImport } from './utils/lazyWithRetry';
 const CraftCanvas = lazy(() => retryDynamicImport(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas }))));
 import { STARTER_UI_JSON } from './builder/starterUiJson';
 const BlocklyWorkspace = lazy(() => retryDynamicImport(() => import('./logic/BlocklyWorkspace').then((m) => ({ default: m.BlocklyWorkspace }))));
@@ -2501,7 +2501,7 @@ export const App: React.FC = () => {
 
         <main className="studio-main">
           <div className="workspace-pane">
-            <Suspense fallback={<div style={{ padding: 24, color: "#64748B", fontSize: 13 }}>작업 공간을 불러오는 중...</div>}>
+            <Suspense fallback={<PanelLoadingFallback label="작업 공간을 불러오는 중..." />}>
             {mode === 'visual' && (
               <PanelErrorBoundary
                 panelName="디자인 캔버스"
@@ -2697,6 +2697,7 @@ export const App: React.FC = () => {
                         onFallbackAction={() => setSplitLogicPane('blocks')}
                       >
                         <CodeEditor
+                          isActive={mode === 'split' && splitLogicPane === 'code'}
                           projectId={project.meta.id}
                           projectSessionId={projectSessionId}
                           projectKind={project.meta.projectKind || 'electron-app'}
