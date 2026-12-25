@@ -52,8 +52,11 @@ function getDefaultWorkspaceDir(): string {
 }
 
 function resolveSafeWorkspaceDir(dir?: string): string {
-  if (!dir || dir === '.' || dir.trim() === '') {
+  if (!dir || dir === '.' || (typeof dir === 'string' && dir.trim() === '')) {
     return getDefaultWorkspaceDir();
+  }
+  if (typeof dir !== 'string' || dir.includes('\0')) {
+    throw new Error('허용되지 않은 작업 폴더 경로입니다.');
   }
   const resolved = path.resolve(dir);
   if (!isPathWithinAllowedRoots(resolved, allowedWorkspaceRoots)) {
@@ -228,6 +231,7 @@ function attachMainDownloadHandler(win: BrowserWindow): void {
         }
       });
     } catch (err) {
+      event.preventDefault();
       console.error('[Codock] will-download setup failed:', err);
     }
   });

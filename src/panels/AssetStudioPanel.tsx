@@ -170,6 +170,10 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
       try {
         const dataUri = await readFileAsDataUri(file);
         if (!isMountedRef.current) return;
+        if (!isSafeAssetDataUri(dataUri)) {
+          errors.push(`${file.name}: 허용되지 않거나 안전하지 않은 data URI 형식입니다.`);
+          continue;
+        }
         const created: CodockAsset = {
           id: makeAssetId(check.kind === 'audio' ? 'sfx' : 'img'),
           name: file.name,
@@ -526,12 +530,22 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
               >
                 <div className="asset-card-top">
                   {isVisual ? (
-                    <img
-                      src={asset.dataUri}
-                      alt={asset.name}
-                      className="asset-card-thumb"
-                      onClick={() => onApplyAsset?.(asset, asset.kind === 'background' ? 'page-bg' : 'image')}
-                    />
+                    isSafeAssetDataUri(asset.dataUri) ? (
+                      <img
+                        src={asset.dataUri}
+                        alt={asset.name}
+                        className="asset-card-thumb"
+                        onClick={() => onApplyAsset?.(asset, asset.kind === 'background' ? 'page-bg' : 'image')}
+                      />
+                    ) : (
+                      <div
+                        className="asset-card-thumb"
+                        aria-label={`${asset.name} (안전하지 않은 이미지 URI 차단됨)`}
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94A3B8' }}
+                      >
+                        <ImageIcon size={16} aria-hidden="true" />
+                      </div>
+                    )
                   ) : (
                     <button
                       type="button"

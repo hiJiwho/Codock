@@ -88,7 +88,11 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         const next = await api.start(workspaceDir, withTunnel, project);
         if (!isMountedRef.current) return;
         setStatus(next);
-        onNotify(next.tunnelUrl ? 'MCP + Cloudflare 터널 연결 완료' : '로컬 MCP 서버 시작 완료');
+        if (!next.running) {
+          onNotify(next.lastError ? `MCP 서버 시작 실패: ${next.lastError}` : 'MCP 서버를 시작하지 못했습니다.');
+        } else {
+          onNotify(next.tunnelUrl ? 'MCP + Cloudflare 터널 연결 완료' : '로컬 MCP 서버 시작 완료');
+        }
       }
     } catch (err) {
       if (!isMountedRef.current) return;
