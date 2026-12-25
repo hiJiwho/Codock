@@ -68,13 +68,18 @@ function sanitizeUpdaterFeedUrl(raw?: string): string | null {
   }
 }
 
+function sanitizeUpdaterChannel(raw?: string): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  return /^[a-zA-Z0-9._-]{1,64}$/.test(trimmed) ? trimmed : 'latest';
+}
+
 export function resolveUpdaterConfig(
   env: Record<string, string | undefined> = process.env,
   isPackaged = false
 ): UpdaterConfig {
   const flagEnabled = isTruthy(env[AUTO_UPDATE_FLAG_ENV]);
   const feedUrl = sanitizeUpdaterFeedUrl(env[AUTO_UPDATE_URL_ENV]);
-  const channel = env[AUTO_UPDATE_CHANNEL_ENV]?.trim() || 'latest';
+  const channel = sanitizeUpdaterChannel(env[AUTO_UPDATE_CHANNEL_ENV]);
   const decisionRequired =
     '업데이트 서버·서명 인증서 확보 후 활성화 필요 (docs/SIGNING_AND_UPDATES.md 참고)';
 

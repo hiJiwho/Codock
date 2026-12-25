@@ -845,7 +845,12 @@ if (require.main === module) {
   const workspaceDir = wsIdx >= 0 && argv[wsIdx + 1] ? argv[wsIdx + 1] : process.cwd();
   const withTunnel = argv.includes('--tunnel');
   const portIdx = argv.indexOf('--port');
-  const port = portIdx >= 0 && argv[portIdx + 1] ? Number(argv[portIdx + 1]) : 47821;
+  const rawPort = portIdx >= 0 && argv[portIdx + 1] ? argv[portIdx + 1] : '47821';
+  const port = Number(rawPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error(`[MCP] 잘못된 포트 번호입니다: ${rawPort} (1~65535 정수 필요)`);
+    process.exit(1);
+  }
 
   const mcp = new CodockMcpServer();
   mcp.setCallbacks({ onLog: (msg) => console.log(msg) });

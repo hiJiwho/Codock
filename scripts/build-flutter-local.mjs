@@ -45,11 +45,35 @@ function parseArgs(argv) {
       opts.help = true;
     } else if (arg === '--check-only' || arg === '--dry-run') {
       opts.checkOnly = true;
-    } else if (arg === '--project' && argv[i + 1]) {
-      opts.projectDir = path.resolve(argv[i + 1]);
+    } else if (arg.startsWith('--project=')) {
+      const val = arg.slice('--project='.length).trim();
+      if (!val) {
+        console.error('[오류] --project 값이 비어 있습니다.');
+        process.exit(1);
+      }
+      opts.projectDir = path.resolve(val);
+    } else if (arg === '--project') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('-')) {
+        console.error('[오류] --project 뒤에 프로젝트 디렉터리 경로를 지정하세요.');
+        process.exit(1);
+      }
+      opts.projectDir = path.resolve(next);
       i += 1;
-    } else if (arg === '--target' && argv[i + 1]) {
-      opts.target = argv[i + 1].trim().toLowerCase();
+    } else if (arg.startsWith('--target=')) {
+      const val = arg.slice('--target='.length).trim().toLowerCase();
+      if (!val) {
+        console.error('[오류] --target 값이 비어 있습니다.');
+        process.exit(1);
+      }
+      opts.target = val;
+    } else if (arg === '--target') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('-')) {
+        console.error('[오류] --target 뒤에 빌드 타깃(windows|macos|linux|apk|web)을 지정하세요.');
+        process.exit(1);
+      }
+      opts.target = next.trim().toLowerCase();
       i += 1;
     }
   }
@@ -66,6 +90,7 @@ function commandExists(cmd, args = ['--version']) {
     stdio: 'pipe',
     shell: process.platform === 'win32',
     encoding: 'utf8',
+    timeout: 10000,
   });
   return res.status === 0;
 }

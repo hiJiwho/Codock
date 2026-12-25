@@ -115,8 +115,20 @@ export class AntigravityCliBridge {
   }
 
   startSession(command: string, args: string[], cwd: string): { sessionId: string } {
+    if (typeof command !== 'string' || !command.trim() || /[\r\n\0]/.test(command)) {
+      throw new Error('실행할 CLI 명령어는 제어 문자가 없는 비어 있지 않은 문자열이어야 합니다.');
+    }
     const sessionId = `cli_${crypto.randomBytes(6).toString('hex')}`;
-    const safeCwd = cwd && fs.existsSync(cwd) ? cwd : process.cwd();
+    let safeCwd = process.cwd();
+    if (typeof cwd === 'string' && cwd.trim() && !cwd.includes('\0')) {
+      try {
+        if (fs.statSync(cwd).isDirectory()) {
+          safeCwd = cwd;
+        }
+      } catch {
+        // fall back to process.cwd() when target directory is missing/inaccessible
+      }
+    }
     const isWin = process.platform === 'win32';
     const safeRawArgs =
       command === 'shell'
@@ -245,6 +257,10 @@ export class AntigravityCliBridge {
   }
 
   sendInput(sessionId: string, input: string): void {
+    if (typeof input !== 'string' || input.includes('\0')) {
+      this.emit(sessionId, 'stderr', '[입력 값은 NUL 문자가 없는 문자열이어야 합니다.]\n');
+      return;
+    }
     const child = this.sessions.get(sessionId);
     if (!child || !child.stdin || child.killed || !child.stdin.writable) {
       this.emit(sessionId, 'stderr', '[실행 중인 세션이 없습니다. 먼저 Antigravity CLI 또는 Shell을 시작하세요.]\n');
