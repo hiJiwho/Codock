@@ -309,7 +309,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     cancelActiveElectronRequest();
     if (isMountedRef.current) {
       setBusy(false);
-      const msg = '내보내기가 사용자에 의해 취소되었습니다.';
+      const msg = '내보내기가 취소되었습니다.';
       setResults([{ ok: false, target: activeTargetRef.current, canceled: true, errorCode: 'EXPORT_ABORTED', message: msg }]);
       onNotify(msg);
     }
@@ -400,6 +400,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     busy || !webBdmCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason);
   const isWebDeployDisabled =
     busy || !webDeployCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason);
+  const electronDesktopOnlyReason = !isElectronEnv
+    ? '크로스 플랫폼 Electron 빌드는 Codock 데스크톱 앱에서 이용할 수 있습니다.'
+    : undefined;
+  const electronPlatformEmptyReason =
+    isElectronEnv && electronCheck.allowed && selectedPlatforms.length === 0
+      ? '빌드할 운영체제(OS)를 하나 이상 선택하세요.'
+      : undefined;
+  const electronBlockedReason = !electronCheck.allowed
+    ? electronCheck.reason
+    : electronDesktopOnlyReason || dualRuntimeBlockedReason || electronPlatformEmptyReason;
+  const isElectronDisabled =
+    busy || !isElectronEnv || selectedPlatforms.length === 0 || !electronCheck.allowed || Boolean(dualRuntimeBlockedReason);
+  const flutterAppBlockedReason = !flutterAppCheck.allowed
+    ? flutterAppCheck.reason
+    : dualRuntimeBlockedReason;
 
   const copyTextToClipboard = async (text: string): Promise<boolean> => {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -955,7 +970,13 @@ jobs:
     }
     const targetPlatforms = override?.platforms?.length ? override.platforms : selectedPlatforms;
     const useAutoDownload = override?.autoDownload ?? autoDownloadRuntime;
-    if (targetPlatforms.length === 0) return;
+    if (targetPlatforms.length === 0) {
+      lastActionRef.current = null;
+      const msg = '빌드할 운영체제(OS)를 하나 이상 선택하세요.';
+      setResults([{ ok: false, target: 'electron', message: msg }]);
+      onNotify(msg);
+      return;
+    }
     lastActionRef.current = { kind: 'electron', override };
     const signal = beginExportSignal('electron');
     const gen = runGenerationRef.current;
@@ -1197,7 +1218,7 @@ jobs:
                     : `2갈래 분기 필요 (${dualReport.violations.length}건)`}
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <label htmlFor="export-enforce-dual-runtime" className="checkbox-pill" style={{ fontSize: 11 }}>
                 <input
                   id="export-enforce-dual-runtime"
@@ -1237,10 +1258,10 @@ jobs:
         </div>
 
         <div className="export-option-card" style={!webBdmCheck.allowed || !webCompat.compatible ? { opacity: 0.68 } : undefined}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Globe size={16} color="#0284C7" />
-              <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' }}>
+              <Globe size={16} color="#0284C7" style={{ flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
                 <strong>Bo-dock Web 모듈 (*.web.BDM)</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                   tier: third · schemaVersion: 3 · webview.sys.BDM 호환
@@ -1252,6 +1273,7 @@ jobs:
               className="btn btn-primary btn-sm"
               disabled={isWebBdmDisabled}
               aria-busy={busy}
+              aria-describedby={webBdmBlockedReason ? 'codock-export-web-bdm-blocked-msg' : undefined}
               title={webBdmBlockedReason || 'Bo-dock Web 모듈 (.web.BDM) 빌드'}
               aria-label="Bo-dock Web 모듈 (.web.BDM) 빌드"
               style={isWebBdmDisabled ? { cursor: 'not-allowed' } : undefined}
@@ -1262,6 +1284,7 @@ jobs:
           </div>
           {Boolean(webBdmBlockedReason) && (
             <div
+              id="codock-export-web-bdm-blocked-msg"
               data-testid="codock-export-web-bdm-blocked"
               style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}
             >
@@ -1282,7 +1305,8 @@ jobs:
               color: '#1E3A8A',
             }}
           >
-            <strong>웹 스튜디오 안내:</strong> 브라우저에서는 <strong>.web.BDM만 생성 가능</strong>합니다.
+            <strong>웹 스튜디오 안내:</strong> 브라우저에서는 BDM 모듈 중 <strong>.web.BDM만 생성 가능</strong>하며,
+            웹 배포 ZIP·Store PR 번들 ZIP·Flutter 소스 ZIP도 다운로드할 수 있습니다.
             .flutter.BDM 컴파일 및 크로스 플랫폼 Electron 빌드는 <strong>Codock 데스크톱 앱</strong>에서 이용할 수 있습니다.
           </div>
         )}
@@ -1296,10 +1320,10 @@ jobs:
               : undefined
           }
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Layers size={16} color={flutterBdmComingSoon ? '#94A3B8' : '#3B82F6'} />
-              <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' }}>
+              <Layers size={16} color={flutterBdmComingSoon ? '#94A3B8' : '#3B82F6'} style={{ flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <strong>Bo-dock Flutter 모듈 (*.flutter.BDM)</strong>
                   {flutterBdmAvailability.badgeLabel && (
@@ -1335,10 +1359,11 @@ jobs:
               className="btn btn-primary btn-sm"
               disabled={flutterBdmDisabled}
               aria-disabled={flutterBdmDisabled}
-              aria-busy={busy}
+              aria-describedby={flutterBdmUnavailableReason ? 'codock-export-flutter-bdm-notice-msg' : undefined}
               aria-label={flutterBdmComingSoon ? 'Flutter BDM (.flutter.BDM) 준비 중' : 'Flutter BDM (.flutter.BDM) 빌드'}
-              title={flutterBdmUnavailableReason}
+              title={flutterBdmUnavailableReason || 'Flutter BDM (.flutter.BDM) 빌드'}
               style={flutterBdmDisabled ? { cursor: 'not-allowed', opacity: 0.7 } : undefined}
+              aria-busy={busy}
               onClick={runFlutterBdm}
             >
               <Download size={13} /> {flutterBdmComingSoon ? '준비 중' : '빌드'}
@@ -1346,6 +1371,7 @@ jobs:
           </div>
           {flutterBdmUnavailableReason && (
             <div
+              id="codock-export-flutter-bdm-notice-msg"
               data-testid="codock-export-flutter-bdm-notice"
               style={{
                 fontSize: 11.5,
@@ -1359,12 +1385,34 @@ jobs:
           )}
         </div>
 
-        <div className="export-option-card" style={!electronCheck.allowed ? { opacity: 0.6 } : undefined}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Monitor size={16} color="#10B981" />
-              <div>
-                <strong>Electron 독립 앱 (Win / Mac / Linux)</strong>
+        <div
+          className="export-option-card"
+          data-testid="codock-export-electron-card"
+          style={!electronCheck.allowed || !isElectronEnv ? { opacity: 0.68 } : undefined}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' }}>
+              <Monitor size={16} color={!isElectronEnv ? '#94A3B8' : '#10B981'} style={{ flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <strong>Electron 독립 앱 (Win / Mac / Linux)</strong>
+                  {!isElectronEnv && (
+                    <span
+                      data-testid="codock-export-electron-desktop-badge"
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 800,
+                        padding: '1px 7px',
+                        borderRadius: 999,
+                        background: 'rgba(100, 116, 139, 0.14)',
+                        color: '#475569',
+                        border: '1px solid rgba(100, 116, 139, 0.35)',
+                      }}
+                    >
+                      데스크톱 앱 전용
+                    </span>
+                  )}
+                </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                   {busy ? '빌드 / 런타임 다운로드 중...' : '원하는 OS를 선택해 즉시 패키징'}
                 </div>
@@ -1372,53 +1420,70 @@ jobs:
             </div>
             <button
               type="button"
+              data-testid="codock-export-electron-btn"
               className="btn btn-cyan btn-sm"
-              disabled={busy || selectedPlatforms.length === 0 || !electronCheck.allowed || Boolean(dualRuntimeBlockedReason)}
+              disabled={isElectronDisabled}
+              aria-disabled={isElectronDisabled}
               aria-busy={busy}
-              title={electronCheck.reason || dualRuntimeBlockedReason || 'Electron 멀티 OS 빌드'}
+              aria-describedby={electronBlockedReason ? 'codock-export-electron-blocked-msg' : undefined}
+              title={electronBlockedReason || 'Electron 멀티 OS 빌드'}
               aria-label="Electron 멀티 OS 빌드"
+              style={isElectronDisabled ? { cursor: 'not-allowed', opacity: 0.7 } : undefined}
               onClick={() => void runElectronExport()}
             >
               <Download size={13} /> 멀티 OS 빌드
             </button>
           </div>
 
-          <div className="pill-row">
-            {ALL_PLATFORMS.map((p) => (
-              <label key={p.id} className="checkbox-pill">
-                <input
-                  name={`export-platform-${p.id}`}
-                  type="checkbox"
-                  disabled={busy || !electronCheck.allowed}
-                  checked={selectedPlatforms.includes(p.id)}
-                  onChange={() => togglePlatform(p.id)}
-                />
-                <span>{p.label}</span>
-              </label>
-            ))}
-          </div>
+          <fieldset disabled={!isElectronEnv} style={{ border: 'none', margin: 0, padding: 0, display: 'contents' }}>
+            <div className="pill-row">
+              {ALL_PLATFORMS.map((p) => (
+                <label key={p.id} className="checkbox-pill">
+                  <input
+                    name={`export-platform-${p.id}`}
+                    type="checkbox"
+                    disabled={busy || !electronCheck.allowed}
+                    checked={selectedPlatforms.includes(p.id)}
+                    onChange={() => togglePlatform(p.id)}
+                  />
+                  <span>{p.label}</span>
+                </label>
+              ))}
+            </div>
 
-          <label className="checkbox-pill" style={{ width: 'fit-content' }}>
-            <input
-              id="export-auto-download-runtime"
-              name="autoDownloadRuntime"
-              type="checkbox"
-              disabled={busy || !electronCheck.allowed}
-              checked={autoDownloadRuntime}
-              onChange={(e) => setAutoDownloadRuntime(e.target.checked)}
-            />
-            <span>Electron 런타임 자동 다운로드 (체크 시 바로 실행 가능한 앱 폴더 생성)</span>
-          </label>
-          {!electronCheck.allowed && (
-            <div style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}>✕ {electronCheck.reason}</div>
+            <label className="checkbox-pill" style={{ width: 'fit-content' }}>
+              <input
+                id="export-auto-download-runtime"
+                name="autoDownloadRuntime"
+                type="checkbox"
+                disabled={busy || !electronCheck.allowed}
+                checked={autoDownloadRuntime}
+                onChange={(e) => setAutoDownloadRuntime(e.target.checked)}
+              />
+              <span>Electron 런타임 자동 다운로드 (체크 시 바로 실행 가능한 앱 폴더 생성)</span>
+            </label>
+          </fieldset>
+          {Boolean(electronBlockedReason) && (
+            <div
+              id="codock-export-electron-blocked-msg"
+              data-testid="codock-export-electron-blocked"
+              style={{
+                fontSize: 11.5,
+                color: !electronCheck.allowed || Boolean(dualRuntimeBlockedReason) || Boolean(electronPlatformEmptyReason) ? '#DC2626' : '#475569',
+                marginTop: 6,
+                fontWeight: 600,
+              }}
+            >
+              {!isElectronEnv && electronCheck.allowed ? 'ℹ' : '✕'} {electronBlockedReason}
+            </div>
           )}
         </div>
 
         <div className="export-option-card" style={!flutterAppCheck.allowed ? { opacity: 0.6 } : undefined}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Layers size={16} color="#8B5CF6" />
-              <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' }}>
+              <Layers size={16} color="#8B5CF6" style={{ flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
                 <strong>Flutter 외부 독립 앱 (*-flutter-app.zip)</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                   pubspec.yaml + lib/main.dart + build-local 스크립트 · 독립 Flutter 프로젝트(Android/Windows/macOS 빌드용)
@@ -1430,23 +1495,30 @@ jobs:
               className="btn btn-primary btn-sm"
               disabled={busy || !flutterAppCheck.allowed || Boolean(dualRuntimeBlockedReason)}
               aria-busy={busy}
-              title={flutterAppCheck.reason || dualRuntimeBlockedReason || 'Flutter 독립 앱 패키지 빌드'}
+              aria-describedby={flutterAppBlockedReason ? 'codock-export-flutter-app-blocked-msg' : undefined}
+              title={flutterAppBlockedReason || 'Flutter 독립 앱 패키지 빌드'}
               aria-label="Flutter 독립 앱 패키지 빌드"
               onClick={runFlutterStandaloneApp}
             >
               <Download size={13} /> 패키지 빌드
             </button>
           </div>
-          {!flutterAppCheck.allowed && (
-            <div style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}>✕ {flutterAppCheck.reason}</div>
+          {Boolean(flutterAppBlockedReason) && (
+            <div
+              id="codock-export-flutter-app-blocked-msg"
+              data-testid="codock-export-flutter-app-blocked"
+              style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}
+            >
+              ✕ {flutterAppBlockedReason}
+            </div>
           )}
         </div>
 
         <div className="export-option-card" style={!webDeployCheck.allowed || !webCompat.compatible ? { opacity: 0.68 } : undefined}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Globe size={16} color="#F59E0B" />
-              <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' }}>
+              <Globe size={16} color="#F59E0B" style={{ flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
                 <strong>웹 배포 번들 (HTML / JS 분리 ZIP)</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                   index.html + app.js + wrangler.toml · Cloudflare Workers/Pages 즉시 배포용
@@ -1458,6 +1530,7 @@ jobs:
               className="btn btn-primary btn-sm"
               disabled={isWebDeployDisabled}
               aria-busy={busy}
+              aria-describedby={webDeployBlockedReason ? 'codock-export-web-deploy-blocked-msg' : undefined}
               title={webDeployBlockedReason || '웹 배포 번들 빌드'}
               aria-label="웹 배포 번들 빌드"
               style={isWebDeployDisabled ? { cursor: 'not-allowed' } : undefined}
@@ -1468,6 +1541,7 @@ jobs:
           </div>
           {Boolean(webDeployBlockedReason) && (
             <div
+              id="codock-export-web-deploy-blocked-msg"
               data-testid="codock-export-web-deploy-blocked"
               style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}
             >
@@ -1494,6 +1568,7 @@ jobs:
               className="btn btn-sm"
               disabled={!storeValidation.result.valid || busy || !webBdmCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason)}
               aria-busy={busy}
+              aria-describedby={storePrBlockedReason ? 'codock-export-store-pr-blocked-msg' : undefined}
               onClick={runStorePrFolder}
               aria-label={
                 isElectronEnv
@@ -1501,9 +1576,10 @@ jobs:
                   : 'Store PR 번들 ZIP 다운로드'
               }
               title={
-                isElectronEnv
+                storePrBlockedReason ||
+                (isElectronEnv
                   ? 'store-pr/<id>/ 폴더로 내보내기'
-                  : 'third/<id>/manifest.json + index.html Store PR 번들 ZIP 다운로드'
+                  : 'third/<id>/manifest.json + index.html Store PR 번들 ZIP 다운로드')
               }
             >
               {isElectronEnv ? (
@@ -1519,13 +1595,23 @@ jobs:
               data-testid="codock-export-store-pr-cmd-btn"
               className="btn btn-sm"
               disabled={!storeValidation.result.valid || !webBdmCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason)}
+              aria-describedby={storePrBlockedReason ? 'codock-export-store-pr-blocked-msg' : undefined}
               onClick={() => void copyStorePrCmd()}
-              title="hiJiwho/Bodock-store PR 생성 명령어 복사"
+              title={storePrBlockedReason || 'hiJiwho/Bodock-store PR 생성 명령어 복사'}
               aria-label="Store PR 생성 명령어 복사"
             >
               <Copy size={12} /> Store PR 명령어
             </button>
           </div>
+          {Boolean(storePrBlockedReason) && (
+            <div
+              id="codock-export-store-pr-blocked-msg"
+              data-testid="codock-export-store-pr-blocked"
+              style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4 }}
+            >
+              ✕ {storePrBlockedReason}
+            </div>
+          )}
           {storeValidation.result.errors.map((err, idx) => (
             <div key={idx} role="alert" style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4 }}>
               ✕ {err}

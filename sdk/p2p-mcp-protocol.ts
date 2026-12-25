@@ -19,6 +19,7 @@ export const P2P_MIN_TTL_MS = 10_000;
 export const P2P_DEFAULT_TTL_MS = 5 * 60_000;
 export const P2P_MAX_TTL_MS = 30 * 60_000;
 export const P2P_MAX_CLOCK_SKEW_MS = 60_000;
+export const P2P_MAX_JSON_DEPTH = 16;
 
 export const P2P_SESSION_ID_RE = /^[a-z0-9][a-z0-9_-]{7,63}$/;
 export const P2P_NONCE_RE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -35,7 +36,7 @@ const ICE_CANDIDATE_SYNTAX_RE =
   /^candidate:[A-Za-z0-9+/]{1,32} [12] (?:udp|tcp|UDP|TCP) \d{1,10} [A-Za-z0-9.:_-]{1,255} \d{1,5} typ (?:host|srflx|prflx|relay)(?: .*)?$/;
 const ICE_SDP_MID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-const P2P_FORBIDDEN_KEYS = new Set([
+export const P2P_FORBIDDEN_KEYS = new Set([
   '__proto__',
   'constructor',
   'prototype',
@@ -85,10 +86,13 @@ export interface P2pSignalingPayload {
   iceCandidates: P2pIceCandidate[];
 }
 
+export type P2pIceCandidateType = 'host' | 'srflx' | 'prflx' | 'relay';
+
 export interface P2pCodecOptions {
   nowMs?: number;
   maxClockSkewMs?: number;
   allowedOrigins?: readonly string[];
+  allowedCandidateTypes?: readonly P2pIceCandidateType[];
 }
 
 export type P2pValidationResult =
@@ -113,7 +117,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function hasForbiddenOwnKey(obj: Record<string, unknown>): boolean {
-  for (const key of Object.keys(obj)) {
+  for (const key of Object.getOwnPropertyNames(obj)) {
     if (P2P_FORBIDDEN_KEYS.has(key)) return true;
   }
   return false;
@@ -123,7 +127,10 @@ function hasForbiddenOwnKey(obj: Record<string, unknown>): boolean {
  * Linear-time RFC 8259 JSON key scanner that rejects duplicate object keys
  * (including Unicode-escaped duplicates like "\u006f" vs "o") at any nesting depth.
  */
-function hasDuplicateJsonKeys(jsonText: string): boolean {
+export function scanJsonDuplicateOrTooDeep(
+  jsonText: string,
+  maxDepth = P2P_MAX_JSON_DEPTH,
+): 'ok' | 'duplicate-key' | 'too-deep' {
   type Container = { kind: 'object'; keys: Set<string>; expectKey: boolean } | { kind: 'array' };
   const stack: Container[] = [];
   let i = 0;
@@ -146,11 +153,17 @@ function hasDuplicateJsonKeys(jsonText: string): boolean {
     const ch = jsonText[i];
 
     if (ch === '{') {
+      if (stack.length >= maxDepth) {
+        return 'too-deep';
+      }
       stack.push({ kind: 'object', keys: new Set<string>(), expectKey: true });
       i += 1;
       continue;
     }
     if (ch === '[') {
+      if (stack.length >= maxDepth) {
+        return 'too-deep';
+      }
       stack.push({ kind: 'array' });
       i += 1;
       continue;
@@ -197,10 +210,10 @@ function hasDuplicateJsonKeys(jsonText: string): boolean {
         try {
           decodedKey = JSON.parse(jsonText.slice(start, i)) as string;
         } catch {
-          return false;
+          return 'ok';
         }
         if (top.keys.has(decodedKey)) {
-          return true;
+          return 'duplicate-key';
         }
         top.keys.add(decodedKey);
         top.expectKey = false;
@@ -217,7 +230,11 @@ function hasDuplicateJsonKeys(jsonText: string): boolean {
       i += 1;
     }
   }
-  return false;
+  return 'ok';
+}
+
+export function hasDuplicateJsonKeys(jsonText: string): boolean {
+  return scanJsonDuplicateOrTooDeep(jsonText) !== 'ok';
 }
 
 function encodeBase64UrlBytes(bytes: Uint8Array): string {
@@ -313,6 +330,12 @@ export function canonicalizeP2pOrigin(
   if (trimmed.includes('?') || trimmed.includes('#')) {
     return { ok: false, error: 'origin must not include query or fragment' };
   }
+  if (trimmed.includes('\\') || trimmed.includes('*')) {
+    return { ok: false, error: 'origin must not include backslashes or wildcards' };
+  }
+  if (!/^[\x20-\x7e]+$/.test(trimmed)) {
+    return { ok: false, error: 'origin must contain only ASCII characters (IDN not allowed)' };
+  }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
@@ -329,12 +352,15 @@ export function canonicalizeP2pOrigin(
     return { ok: false, error: 'origin must not include a path' };
   }
   const host = parsed.hostname.toLowerCase();
-  if (host.endsWith('.')) {
-    return { ok: false, error: 'origin hostname must not end with a trailing dot' };
+  if (host.startsWith('.') || host.endsWith('.') || host.includes('..')) {
+    return { ok: false, error: 'origin hostname must not have leading, trailing, or consecutive dots' };
   }
   const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
     return { ok: false, error: 'origin must use https: (or loopback http:)' };
+  }
+  if (!isLoopback && parsed.port !== '') {
+    return { ok: false, error: 'origin must not specify a non-standard port' };
   }
   if (!parsed.origin || parsed.origin === 'null') {
     return { ok: false, error: 'origin cannot be opaque/null' };
@@ -342,9 +368,51 @@ export function canonicalizeP2pOrigin(
   return { ok: true, origin: parsed.origin };
 }
 
+const FINGERPRINT_DIGEST_BYTES: Record<string, number> = {
+  'sha-256': 32,
+  'sha-384': 48,
+  'sha-512': 64,
+};
+
+export function validateIceCandidateLine(
+  candidate: string,
+  allowedCandidateTypes?: readonly P2pIceCandidateType[],
+): { ok: true; typ: P2pIceCandidateType } | { ok: false; error: string } {
+  if (
+    typeof candidate !== 'string' ||
+    candidate.length === 0 ||
+    candidate.length > P2P_MAX_ICE_CANDIDATE_LENGTH ||
+    candidate !== candidate.trim() ||
+    !PRINTABLE_ASCII_RE.test(candidate) ||
+    LONE_SURROGATE_RE.test(candidate) ||
+    !ICE_CANDIDATE_SYNTAX_RE.test(candidate)
+  ) {
+    return { ok: false, error: 'iceCandidate.candidate is invalid' };
+  }
+  const parts = candidate.split(' ');
+  // candidate:<foundation> <component> <protocol> <priority> <address> <port> typ <type> ...
+  if (parts.length < 8 || parts[6] !== 'typ') {
+    return { ok: false, error: 'iceCandidate.candidate is invalid' };
+  }
+  const priority = Number(parts[3]);
+  if (!Number.isInteger(priority) || priority < 0 || priority > 0xffffffff) {
+    return { ok: false, error: 'iceCandidate priority out of uint32 range' };
+  }
+  const port = Number(parts[5]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { ok: false, error: 'iceCandidate port out of valid range (1-65535)' };
+  }
+  const typ = parts[7] as P2pIceCandidateType;
+  if (allowedCandidateTypes && allowedCandidateTypes.length > 0 && !allowedCandidateTypes.includes(typ)) {
+    return { ok: false, error: `iceCandidate type "${typ}" is not permitted` };
+  }
+  return { ok: true, typ };
+}
+
 export function validateSdpStructure(
   sdp: string,
   role: P2pSignalRole,
+  allowedCandidateTypes?: readonly P2pIceCandidateType[],
 ): { ok: true } | { ok: false; error: string } {
   if (typeof sdp !== 'string' || !sdp.trim()) {
     return { ok: false, error: 'sdp must be a non-empty string' };
@@ -377,9 +445,10 @@ export function validateSdpStructure(
   let timingCount = 0;
   let mediaCount = 0;
   let setupCount = 0;
-  let hasIceUfrag = false;
-  let hasIcePwd = false;
-  let hasFingerprint = false;
+  let iceUfragCount = 0;
+  let icePwdCount = 0;
+  let fingerprintCount = 0;
+  let inlineCandidateCount = 0;
 
   for (const line of lines) {
     if (line.length === 0) {
@@ -412,22 +481,41 @@ export function validateSdpStructure(
       if (!SDP_DATACHANNEL_MEDIA_RE.test(line)) {
         return { ok: false, error: 'sdp must declare a single webrtc-datachannel application media section' };
       }
+      const mPort = Number(line.split(' ')[1]);
+      if (!Number.isInteger(mPort) || mPort < 1 || mPort > 65535) {
+        return { ok: false, error: 'sdp m=application port out of valid range (1-65535)' };
+      }
       mediaCount += 1;
     } else if (line.startsWith('a=ice-ufrag:')) {
       if (!SDP_ICE_UFRAG_RE.test(line)) {
         return { ok: false, error: 'sdp contains invalid a=ice-ufrag attribute' };
       }
-      hasIceUfrag = true;
+      iceUfragCount += 1;
     } else if (line.startsWith('a=ice-pwd:')) {
       if (!SDP_ICE_PWD_RE.test(line)) {
         return { ok: false, error: 'sdp contains invalid a=ice-pwd attribute' };
       }
-      hasIcePwd = true;
+      icePwdCount += 1;
     } else if (line.startsWith('a=fingerprint:')) {
       if (!SDP_FINGERPRINT_RE.test(line)) {
         return { ok: false, error: 'sdp contains invalid a=fingerprint attribute' };
       }
-      hasFingerprint = true;
+      const fpParts = line.slice('a=fingerprint:'.length).split(' ');
+      const expectedBytes = FINGERPRINT_DIGEST_BYTES[fpParts[0]];
+      const actualBytes = fpParts[1] ? fpParts[1].split(':').length : 0;
+      if (!expectedBytes || actualBytes !== expectedBytes) {
+        return { ok: false, error: 'sdp a=fingerprint digest length does not match hash algorithm' };
+      }
+      fingerprintCount += 1;
+    } else if (line.startsWith('a=candidate:')) {
+      inlineCandidateCount += 1;
+      if (inlineCandidateCount > P2P_MAX_ICE_CANDIDATES) {
+        return { ok: false, error: `sdp inline a=candidate lines exceed max ${P2P_MAX_ICE_CANDIDATES}` };
+      }
+      const candCheck = validateIceCandidateLine(line.slice(2), allowedCandidateTypes);
+      if (!candCheck.ok) {
+        return { ok: false, error: `sdp contains invalid inline a=candidate: ${candCheck.error}` };
+      }
     } else if (line.startsWith('a=setup:')) {
       const setupVal = line.slice('a=setup:'.length);
       if (setupVal !== 'actpass' && setupVal !== 'active' && setupVal !== 'passive') {
@@ -446,8 +534,11 @@ export function validateSdpStructure(
   if (setupCount !== 1) {
     return { ok: false, error: 'sdp must contain exactly one a=setup attribute' };
   }
-  if (!hasIceUfrag || !hasIcePwd || !hasFingerprint) {
-    return { ok: false, error: 'sdp missing required ICE/DTLS attributes (ice-ufrag, ice-pwd, fingerprint)' };
+  if (iceUfragCount !== 1 || icePwdCount !== 1 || fingerprintCount !== 1) {
+    return {
+      ok: false,
+      error: 'sdp must contain exactly one each of ICE/DTLS attributes (ice-ufrag, ice-pwd, fingerprint)',
+    };
   }
 
   return { ok: true };
@@ -508,7 +599,10 @@ export function validateP2pSignalingPayload(
   const nowMs = safeOpts.nowMs ?? Date.now();
   const maxSkewMs = safeOpts.maxClockSkewMs ?? P2P_MAX_CLOCK_SKEW_MS;
   if (
-    !Number.isFinite(nowMs) ||
+    typeof nowMs !== 'number' ||
+    !Number.isSafeInteger(nowMs) ||
+    nowMs <= 0 ||
+    typeof maxSkewMs !== 'number' ||
     !Number.isFinite(maxSkewMs) ||
     maxSkewMs < 0 ||
     maxSkewMs > P2P_MAX_CLOCK_SKEW_MS
@@ -551,7 +645,7 @@ export function validateP2pSignalingPayload(
   if (typeof input.sdp !== 'string') {
     return { ok: false, error: 'sdp must be a string' };
   }
-  const sdpCheck = validateSdpStructure(input.sdp, input.role);
+  const sdpCheck = validateSdpStructure(input.sdp, input.role, safeOpts.allowedCandidateTypes);
   if (!sdpCheck.ok) {
     return { ok: false, error: sdpCheck.error };
   }
@@ -573,14 +667,12 @@ export function validateP2pSignalingPayload(
         return { ok: false, error: `iceCandidate contains unsupported field: ${k}` };
       }
     }
-    if (
-      typeof rawIce.candidate !== 'string' ||
-      rawIce.candidate.length > P2P_MAX_ICE_CANDIDATE_LENGTH ||
-      !PRINTABLE_ASCII_RE.test(rawIce.candidate) ||
-      LONE_SURROGATE_RE.test(rawIce.candidate) ||
-      !ICE_CANDIDATE_SYNTAX_RE.test(rawIce.candidate)
-    ) {
-      return { ok: false, error: 'iceCandidate.candidate is invalid' };
+    const candCheck = validateIceCandidateLine(
+      rawIce.candidate as string,
+      safeOpts.allowedCandidateTypes,
+    );
+    if (!candCheck.ok) {
+      return { ok: false, error: candCheck.error };
     }
     let sdpMid: string | null | undefined;
     if (rawIce.sdpMid !== undefined && rawIce.sdpMid !== null) {
@@ -600,16 +692,15 @@ export function validateP2pSignalingPayload(
       if (
         typeof rawIce.sdpMLineIndex !== 'number' ||
         !Number.isInteger(rawIce.sdpMLineIndex) ||
-        rawIce.sdpMLineIndex < 0 ||
-        rawIce.sdpMLineIndex > 64
+        rawIce.sdpMLineIndex !== 0
       ) {
         return { ok: false, error: 'iceCandidate.sdpMLineIndex is invalid' };
       }
-      sdpMLineIndex = rawIce.sdpMLineIndex;
+      sdpMLineIndex = 0;
     } else if (rawIce.sdpMLineIndex === null) {
       sdpMLineIndex = null;
     }
-    const entry: P2pIceCandidate = { candidate: rawIce.candidate };
+    const entry: P2pIceCandidate = { candidate: rawIce.candidate as string };
     if (sdpMid !== undefined) entry.sdpMid = sdpMid;
     if (sdpMLineIndex !== undefined) entry.sdpMLineIndex = sdpMLineIndex;
     normalizedIce.push(entry);
@@ -689,7 +780,11 @@ export function decodeP2pSignalingCode(
   } catch {
     return { ok: false, error: 'signaling code payload is not valid UTF-8' };
   }
-  if (hasDuplicateJsonKeys(jsonText)) {
+  const jsonScan = scanJsonDuplicateOrTooDeep(jsonText);
+  if (jsonScan === 'too-deep') {
+    return { ok: false, error: `signaling code JSON exceeds max nesting depth (${P2P_MAX_JSON_DEPTH})` };
+  }
+  if (jsonScan === 'duplicate-key') {
     return { ok: false, error: 'signaling code JSON contains duplicate keys' };
   }
   let parsed: unknown;

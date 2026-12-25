@@ -2294,11 +2294,6 @@ textarea:focus-visible,
     max-width: 160px;
   }
 
-  .studio-body {
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-
   .workspace-pane {
     overflow: auto;
     -webkit-overflow-scrolling: touch;
@@ -2592,7 +2587,8 @@ textarea:focus-visible,
   .export-option-card:hover,
   .home-branch-card:hover,
   .home-template-card:hover,
-  .modal-card {
+  .modal-card,
+  .codock-spin {
     transform: none !important;
     animation: none !important;
     transition: none !important;
@@ -2600,8 +2596,9 @@ textarea:focus-visible,
 }
 
 /* Support 200% browser text zoom without vertical clipping */
-.topbar,
-.statusbar {
+.codock-titlebar,
+.studio-topbar,
+.ide-status-bar {
   min-height: 36px;
   height: auto;
 }
@@ -2716,6 +2713,16 @@ textarea:focus-visible,
 
   .preview-log-msg {
     grid-column: 1 / -1;
+  }
+
+  .mcp-mode-name {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .code-tab-group {
+    flex-shrink: 0;
   }
 }
 
@@ -2906,4 +2913,24 @@ textarea:focus-visible,
   .mcp-accordion-btn {
     min-height: 44px;
   }
+}
+
+/* ── CDK-R49-04: P2P QR Code & Next-Step Guidance ───────────────────────── */
+.mcp-p2p-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #FFFFFF;
+}
+
+.mcp-p2p-qr-svg {
+  width: min(192px, 100%);
+  height: auto;
+  display: block;
+  shape-rendering: crispEdges;
 }

@@ -8,10 +8,13 @@
 
 import {
   P2P_DEFAULT_TTL_MS,
+  P2P_FORBIDDEN_KEYS,
   P2P_MAX_ICE_CANDIDATES,
   P2P_PROTOCOL_VERSION,
+  canonicalizeP2pOrigin,
   decodeP2pSignalingCode,
   encodeP2pSignalingCode,
+  scanJsonDuplicateOrTooDeep,
   type P2pCodecOptions,
   type P2pIceCandidate,
   type P2pSignalRole,
@@ -21,12 +24,24 @@ import {
 export const P2P_DATACHANNEL_LABEL = 'codock-mcp';
 export const P2P_DEFAULT_ICE_GATHER_TIMEOUT_MS = 3_000;
 export const P2P_DEFAULT_RPC_TIMEOUT_MS = 15_000;
+export const P2P_MAX_RPC_TIMEOUT_MS = 60_000;
 export const P2P_MAX_RPC_MESSAGE_BYTES = 64 * 1024;
 export const P2P_MAX_PENDING_REQUESTS = 32;
+export const P2P_MAX_BUFFERED_AMOUNT = 1024 * 1024;
+export const P2P_MAX_RPC_ID_LENGTH = 128;
+export const P2P_MAX_RPC_NUMERIC_ID = Number.MAX_SAFE_INTEGER;
+export const P2P_MAX_RPC_METHOD_LENGTH = 128;
+export const P2P_MAX_MESSAGES_PER_SEC = 30;
+export const P2P_MAX_INVALID_MESSAGES_PER_SEC = 10;
+export const P2P_MAX_CONCURRENT_INBOUND_REQUESTS = 8;
+export const P2P_MAX_SEEN_NONCES = 256;
+export const P2P_MAX_GUEST_SNAPSHOT_BYTES = 56 * 1024;
 
 export const P2P_DEFAULT_ICE_SERVERS: ReadonlyArray<{ urls: string | string[] }> = [
   { urls: 'stun:stun.l.google.com:19302' },
 ];
+
+const ALLOWED_ICE_URL_SCHEME_RE = /^(?:stuns?|turns?):/i;
 
 export type P2pConnectionState =
   | 'idle'
@@ -52,6 +67,7 @@ export interface P2pRtcIceCandidateLike {
 export interface P2pDataChannelLike {
   label: string;
   readyState: string;
+  bufferedAmount?: number;
   onopen: ((ev?: unknown) => void) | null;
   onclose: ((ev?: unknown) => void) | null;
   onerror: ((ev?: unknown) => void) | null;
@@ -119,6 +135,9 @@ export interface P2pMcpSessionOptions {
   origin?: string;
   codecOptions?: P2pCodecOptions;
   now?: () => number;
+  maxMessagesPerSecond?: number;
+  maxInvalidMessagesPerSecond?: number;
+  maxConcurrentInboundRequests?: number;
   onStateChange?: (state: P2pConnectionState, detail?: string) => void;
   onLog?: (message: string) => void;
   requestHandler?: P2pMcpRequestHandler;
@@ -159,7 +178,21 @@ export interface GuestProjectSnapshot {
   customCss?: string;
 }
 
+export class P2pGuestMcpError extends Error {
+  public readonly code: number;
+  constructor(message: string, code = -32000) {
+    super(message);
+    this.name = 'P2pGuestMcpError';
+    this.code = code;
+  }
+}
+
 const utf8Encoder = new TextEncoder();
+
+function exceedsUtf8ByteCap(str: string, maxBytes: number): boolean {
+  if (str.length > maxBytes) return true;
+  return utf8Encoder.encode(str).byteLength > maxBytes;
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -167,16 +200,18 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function randomBase64Url(byteLen: number): string {
-  const bytes = new Uint8Array(byteLen);
+function getCryptoRandomBytes(byteLen: number): Uint8Array {
   const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }).crypto;
-  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
-    cryptoObj.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < byteLen; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+  if (!cryptoObj || typeof cryptoObj.getRandomValues !== 'function') {
+    throw new Error('안전한 난수 생성기(crypto.getRandomValues)를 사용할 수 없습니다.');
   }
+  const bytes = new Uint8Array(byteLen);
+  cryptoObj.getRandomValues(bytes);
+  return bytes;
+}
+
+function randomBase64Url(charLen: number): string {
+  const bytes = getCryptoRandomBytes(charLen);
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   let out = '';
   for (let i = 0; i < bytes.length; i += 1) {
@@ -187,24 +222,35 @@ function randomBase64Url(byteLen: number): string {
 
 export function generateP2pSessionId(): string {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  const bytes = new Uint8Array(12);
-  const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }).crypto;
-  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
-    cryptoObj.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
+  // Rejection sampling (252 = 36 * 7) eliminates modulo bias
   let suffix = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    suffix += chars[bytes[i] % chars.length];
+  while (suffix.length < 12) {
+    const bytes = getCryptoRandomBytes(16);
+    for (let i = 0; i < bytes.length && suffix.length < 12; i += 1) {
+      if (bytes[i] < 252) {
+        suffix += chars[bytes[i] % 36];
+      }
+    }
   }
   return `sess_${suffix}`;
 }
 
 export function generateP2pNonce(): string {
   return randomBase64Url(24);
+}
+
+function validateIceServers(iceServers: ReadonlyArray<{ urls: string | string[] }>): void {
+  for (const server of iceServers) {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+    if (urls.length === 0) {
+      throw new Error('ICE server entry must include at least one URL');
+    }
+    for (const url of urls) {
+      if (typeof url !== 'string' || !ALLOWED_ICE_URL_SCHEME_RE.test(url.trim())) {
+        throw new Error(`Unsupported ICE server URL scheme: ${String(url)}`);
+      }
+    }
+  }
 }
 
 export function defaultCreatePeerConnection(
@@ -234,11 +280,26 @@ export type ParsedRpcMessage =
   | { kind: 'response'; response: JsonRpcResponse }
   | { kind: 'error'; id: JsonRpcId; code: number; message: string };
 
+function hasForbiddenKeyDeep(value: unknown, depth = 0): boolean {
+  if (depth > 32 || value === null || typeof value !== 'object') return false;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (hasForbiddenKeyDeep(item, depth + 1)) return true;
+    }
+    return false;
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (P2P_FORBIDDEN_KEYS.has(key)) return true;
+    if (hasForbiddenKeyDeep((value as Record<string, unknown>)[key], depth + 1)) return true;
+  }
+  return false;
+}
+
 export function parseP2pJsonRpcMessage(raw: string): ParsedRpcMessage {
   if (typeof raw !== 'string') {
     return { kind: 'error', id: null, code: -32700, message: 'Parse error' };
   }
-  if (utf8Encoder.encode(raw).byteLength > P2P_MAX_RPC_MESSAGE_BYTES) {
+  if (exceedsUtf8ByteCap(raw, P2P_MAX_RPC_MESSAGE_BYTES)) {
     return {
       kind: 'error',
       id: null,
@@ -246,9 +307,25 @@ export function parseP2pJsonRpcMessage(raw: string): ParsedRpcMessage {
       message: `Message exceeds max ${P2P_MAX_RPC_MESSAGE_BYTES} bytes`,
     };
   }
+  const scan = scanJsonDuplicateOrTooDeep(raw);
+  if (scan === 'too-deep') {
+    return { kind: 'error', id: null, code: -32600, message: 'Invalid Request: JSON nesting too deep' };
+  }
+  if (scan === 'duplicate-key') {
+    return { kind: 'error', id: null, code: -32600, message: 'Invalid Request: duplicate JSON keys' };
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    let sawForbiddenKey = false;
+    parsed = JSON.parse(raw, (key, value) => {
+      if (key && P2P_FORBIDDEN_KEYS.has(key)) {
+        sawForbiddenKey = true;
+      }
+      return value;
+    });
+    if (sawForbiddenKey || hasForbiddenKeyDeep(parsed)) {
+      return { kind: 'error', id: null, code: -32600, message: 'Invalid Request: forbidden prototype key' };
+    }
   } catch {
     return { kind: 'error', id: null, code: -32700, message: 'Parse error' };
   }
@@ -257,19 +334,42 @@ export function parseP2pJsonRpcMessage(raw: string): ParsedRpcMessage {
   }
 
   const hasId = Object.prototype.hasOwnProperty.call(parsed, 'id') && parsed.id !== undefined;
-  const rawId = parsed.id;
-  const normalizedId: JsonRpcId =
-    typeof rawId === 'string' || (typeof rawId === 'number' && Number.isFinite(rawId))
-      ? rawId
-      : null;
+  let normalizedId: JsonRpcId = null;
+  if (hasId) {
+    const rawId = parsed.id;
+    if (rawId === null) {
+      normalizedId = null;
+    } else if (typeof rawId === 'string') {
+      if (rawId.length > P2P_MAX_RPC_ID_LENGTH) {
+        return { kind: 'error', id: null, code: -32600, message: 'Invalid Request: id too long' };
+      }
+      normalizedId = rawId;
+    } else if (
+      typeof rawId === 'number' &&
+      Number.isSafeInteger(rawId) &&
+      Math.abs(rawId) <= P2P_MAX_RPC_NUMERIC_ID
+    ) {
+      normalizedId = rawId;
+    } else {
+      return { kind: 'error', id: null, code: -32600, message: 'Invalid Request: invalid id type' };
+    }
+  }
 
   // Response envelope (no method, has result or error)
-  if (parsed.method === undefined && ('result' in parsed || 'error' in parsed)) {
+  const hasResult = Object.prototype.hasOwnProperty.call(parsed, 'result');
+  const hasError = Object.prototype.hasOwnProperty.call(parsed, 'error');
+  if (parsed.method === undefined && (hasResult || hasError)) {
+    if (!hasId || (hasResult && hasError)) {
+      return { kind: 'error', id: normalizedId, code: -32600, message: 'Invalid Response' };
+    }
     const response: JsonRpcResponse = {
       jsonrpc: '2.0',
       id: normalizedId,
     };
-    if ('error' in parsed && isPlainRecord(parsed.error)) {
+    if (hasError) {
+      if (!isPlainRecord(parsed.error)) {
+        return { kind: 'error', id: normalizedId, code: -32600, message: 'Invalid Response: malformed error' };
+      }
       const code =
         typeof parsed.error.code === 'number' && Number.isFinite(parsed.error.code)
           ? parsed.error.code
@@ -284,7 +384,12 @@ export function parseP2pJsonRpcMessage(raw: string): ParsedRpcMessage {
   }
 
   // Request envelope
-  if (typeof parsed.method !== 'string' || !parsed.method.trim()) {
+  if (
+    typeof parsed.method !== 'string' ||
+    parsed.method.length === 0 ||
+    parsed.method.length > P2P_MAX_RPC_METHOD_LENGTH ||
+    parsed.method !== parsed.method.trim()
+  ) {
     return { kind: 'error', id: normalizedId, code: -32600, message: 'Invalid Request' };
   }
   let params: Record<string, unknown> = {};
@@ -302,7 +407,7 @@ export function parseP2pJsonRpcMessage(raw: string): ParsedRpcMessage {
     request: {
       jsonrpc: '2.0',
       ...(hasId ? { id: normalizedId } : {}),
-      method: parsed.method.trim(),
+      method: parsed.method,
       params,
     },
   };
@@ -337,6 +442,24 @@ export const GUEST_P2P_MCP_TOOLS = [
   },
 ] as const;
 
+function assertAllowedArgKeys(args: Record<string, unknown>, allowed: readonly string[]): void {
+  for (const key of Object.getOwnPropertyNames(args)) {
+    if (P2P_FORBIDDEN_KEYS.has(key) || !allowed.includes(key)) {
+      throw new P2pGuestMcpError(`Unexpected argument key: ${key}`, -32602);
+    }
+  }
+}
+
+function assertSnapshotTextCap(text: string): string {
+  if (exceedsUtf8ByteCap(text, P2P_MAX_GUEST_SNAPSHOT_BYTES)) {
+    throw new P2pGuestMcpError(
+      `Snapshot payload exceeds guest P2P limit (${P2P_MAX_GUEST_SNAPSHOT_BYTES} bytes)`,
+      -32000,
+    );
+  }
+  return text;
+}
+
 export function createGuestMcpRequestHandler(
   getSnapshot: () => GuestProjectSnapshot,
 ): P2pMcpRequestHandler {
@@ -355,53 +478,20 @@ export function createGuestMcpRequestHandler(
       return { tools: GUEST_P2P_MCP_TOOLS };
     }
     if (method === 'tools/call') {
-      const toolName = typeof params.name === 'string' ? params.name.trim() : '';
-      const args = isPlainRecord(params.arguments) ? params.arguments : {};
-      if (!toolName) {
-        throw new Error('tools/call requires params.name');
+      if (typeof params.name !== 'string' || !params.name || params.name !== params.name.trim()) {
+        throw new P2pGuestMcpError('tools/call requires a valid params.name', -32602);
       }
-      const snap = getSnapshot();
-      if (toolName === 'get_project_info') {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(
-                {
-                  id: snap.id,
-                  name: snap.name,
-                  version: snap.version ?? '1.0.0',
-                  projectKind: snap.projectKind ?? 'bodock-web',
-                  mode: 'p2p-guest-readonly',
-                },
-                null,
-                2,
-              ),
-            },
-          ],
-        };
-      }
-      if (toolName === 'read_ui_tree') {
-        return {
-          content: [{ type: 'text', text: snap.uiJson ?? '{}' }],
-        };
-      }
-      if (toolName === 'read_code') {
-        const lang = typeof args.language === 'string' ? args.language : 'ts';
-        const codeMap: Record<string, string> = {
-          ts: snap.tsCode ?? '',
-          dart: snap.dartCode ?? '',
-          html: snap.customHtml ?? '',
-          css: snap.customCss ?? '',
-        };
-        if (!(lang in codeMap)) {
-          throw new Error(`Unsupported language: ${lang}`);
+      const toolName = params.name;
+      let args: Record<string, unknown> = {};
+      if (params.arguments !== undefined) {
+        if (!isPlainRecord(params.arguments)) {
+          throw new P2pGuestMcpError('tools/call params.arguments must be a plain object', -32602);
         }
-        return {
-          content: [{ type: 'text', text: codeMap[lang] }],
-        };
+        args = params.arguments;
       }
+
       if (toolName === 'list_components') {
+        assertAllowedArgKeys(args, []);
         return {
           content: [
             {
@@ -415,9 +505,64 @@ export function createGuestMcpRequestHandler(
           ],
         };
       }
-      throw new Error(`Unsupported guest P2P tool: ${toolName}`);
+
+      if (toolName === 'get_project_info') {
+        assertAllowedArgKeys(args, []);
+        const snap = getSnapshot();
+        return {
+          content: [
+            {
+              type: 'text',
+              text: assertSnapshotTextCap(
+                JSON.stringify(
+                  {
+                    id: snap.id,
+                    name: snap.name,
+                    version: snap.version ?? '1.0.0',
+                    projectKind: snap.projectKind ?? 'bodock-web',
+                    mode: 'p2p-guest-readonly',
+                  },
+                  null,
+                  2,
+                ),
+              ),
+            },
+          ],
+        };
+      }
+
+      if (toolName === 'read_ui_tree') {
+        assertAllowedArgKeys(args, []);
+        const snap = getSnapshot();
+        return {
+          content: [{ type: 'text', text: assertSnapshotTextCap(snap.uiJson ?? '{}') }],
+        };
+      }
+
+      if (toolName === 'read_code') {
+        assertAllowedArgKeys(args, ['language']);
+        if (args.language !== undefined && typeof args.language !== 'string') {
+          throw new P2pGuestMcpError('read_code language must be a string', -32602);
+        }
+        const lang = args.language ?? 'ts';
+        const snap = getSnapshot();
+        const codeMap: Record<string, string> = {
+          ts: snap.tsCode ?? '',
+          dart: snap.dartCode ?? '',
+          html: snap.customHtml ?? '',
+          css: snap.customCss ?? '',
+        };
+        if (!Object.prototype.hasOwnProperty.call(codeMap, lang)) {
+          throw new P2pGuestMcpError(`Unsupported language: ${lang}`, -32602);
+        }
+        return {
+          content: [{ type: 'text', text: assertSnapshotTextCap(codeMap[lang]) }],
+        };
+      }
+
+      throw new P2pGuestMcpError(`Unsupported guest P2P tool: ${toolName}`, -32000);
     }
-    throw new Error(`Unsupported MCP method: ${method}`);
+    throw new P2pGuestMcpError(`Unsupported MCP method: ${method}`, -32601);
   };
 }
 
@@ -425,6 +570,19 @@ interface PendingRpcEntry {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+}
+
+function deduplicateIceAgainstSdp(sdp: string, candidates: P2pIceCandidate[]): P2pIceCandidate[] {
+  const sdpLines = new Set(sdp.replace(/\r\n/g, '\n').split('\n'));
+  const seen = new Set<string>();
+  const out: P2pIceCandidate[] = [];
+  for (const c of candidates) {
+    if (!c.candidate || seen.has(c.candidate)) continue;
+    if (sdpLines.has(`a=${c.candidate}`)) continue;
+    seen.add(c.candidate);
+    out.push(c);
+  }
+  return out;
 }
 
 export class P2pMcpTransport {
@@ -435,6 +593,9 @@ export class P2pMcpTransport {
   private readonly origin?: string;
   private readonly codecOptions?: P2pCodecOptions;
   private readonly now: () => number;
+  private readonly maxMessagesPerSec: number;
+  private readonly maxInvalidMessagesPerSec: number;
+  private readonly maxConcurrentInboundRequests: number;
   private readonly onStateChange?: (state: P2pConnectionState, detail?: string) => void;
   private readonly onLog?: (message: string) => void;
   private requestHandler?: P2pMcpRequestHandler;
@@ -444,17 +605,36 @@ export class P2pMcpTransport {
   private state: P2pConnectionState = 'idle';
   private sessionId: string | null = null;
   private role: P2pSignalRole | null = null;
+  private lastOfferNonce: string | null = null;
+  private opGen = 0;
+  private cancelIceGather: (() => void) | null = null;
   private nextRpcId = 1;
   private pending = new Map<JsonRpcId, PendingRpcEntry>();
+  private seenNonces = new Set<string>();
+  private inboundMsgTimestamps: number[] = [];
+  private invalidMsgTimestamps: number[] = [];
+  private activeInboundRequests = 0;
 
   constructor(options: P2pMcpSessionOptions = {}) {
+    const iceServers = options.iceServers ?? P2P_DEFAULT_ICE_SERVERS;
+    validateIceServers(iceServers);
+    if (options.origin !== undefined) {
+      const canonical = canonicalizeP2pOrigin(options.origin);
+      if (!canonical.ok) {
+        throw new Error(`Invalid P2P origin option: ${canonical.error}`);
+      }
+      this.origin = canonical.origin;
+    }
     this.createPc = options.createPeerConnection ?? defaultCreatePeerConnection;
-    this.iceServers = options.iceServers ?? P2P_DEFAULT_ICE_SERVERS;
+    this.iceServers = iceServers;
     this.iceGatherTimeoutMs = options.iceGatherTimeoutMs ?? P2P_DEFAULT_ICE_GATHER_TIMEOUT_MS;
     this.ttlMs = options.ttlMs ?? P2P_DEFAULT_TTL_MS;
-    this.origin = options.origin;
     this.codecOptions = options.codecOptions;
     this.now = options.now ?? (() => Date.now());
+    this.maxMessagesPerSec = options.maxMessagesPerSecond ?? P2P_MAX_MESSAGES_PER_SEC;
+    this.maxInvalidMessagesPerSec = options.maxInvalidMessagesPerSecond ?? P2P_MAX_INVALID_MESSAGES_PER_SEC;
+    this.maxConcurrentInboundRequests =
+      options.maxConcurrentInboundRequests ?? P2P_MAX_CONCURRENT_INBOUND_REQUESTS;
     this.onStateChange = options.onStateChange;
     this.onLog = options.onLog;
     this.requestHandler = options.requestHandler;
@@ -489,7 +669,37 @@ export class P2pMcpTransport {
     return {
       ...this.codecOptions,
       nowMs: this.codecOptions?.nowMs ?? this.now(),
+      ...(this.origin && !this.codecOptions?.allowedOrigins
+        ? { allowedOrigins: [this.origin] }
+        : {}),
     };
+  }
+
+  private recordNonceOrReject(nonce: string): boolean {
+    if (this.seenNonces.has(nonce)) {
+      return false;
+    }
+    if (this.seenNonces.size >= P2P_MAX_SEEN_NONCES) {
+      const oldest = this.seenNonces.values().next().value;
+      if (oldest !== undefined) {
+        this.seenNonces.delete(oldest);
+      }
+    }
+    this.seenNonces.add(nonce);
+    return true;
+  }
+
+  private checkSlidingWindow(timestamps: number[], limit: number): boolean {
+    const now = this.now();
+    const cutoff = now - 1_000;
+    while (timestamps.length > 0 && timestamps[0] <= cutoff) {
+      timestamps.shift();
+    }
+    if (timestamps.length >= limit) {
+      return false;
+    }
+    timestamps.push(now);
+    return true;
   }
 
   private setupPeerConnection(): P2pPeerConnectionLike {
@@ -501,10 +711,12 @@ export class P2pMcpTransport {
       const cs = pc.connectionState;
       if (cs === 'failed') {
         this.failPending('WebRTC 연결이 실패했습니다.');
+        this.teardownPeerOnly();
         this.transition('failed', 'ICE/DTLS 연결 실패');
       } else if (cs === 'disconnected' || cs === 'closed') {
         if (this.state !== 'closed' && this.state !== 'failed') {
           this.failPending('WebRTC 연결이 종료되었습니다.');
+          this.teardownPeerOnly();
           this.transition('closed', '상대 피어 연결 종료');
         }
       }
@@ -513,11 +725,29 @@ export class P2pMcpTransport {
       if (this.pc !== pc) return;
       if (pc.iceConnectionState === 'failed') {
         this.failPending('ICE 연결에 실패했습니다.');
+        this.teardownPeerOnly();
         this.transition('failed', 'ICE 연결 실패');
       }
     };
     pc.ondatachannel = (ev) => {
       if (this.pc !== pc || !ev?.channel) return;
+      if (ev.channel.label !== P2P_DATACHANNEL_LABEL) {
+        try {
+          ev.channel.close();
+        } catch {
+          // Ignore
+        }
+        this.log(`허용되지 않은 DataChannel(${ev.channel.label}) 차단`);
+        return;
+      }
+      if (this.dc && this.dc !== ev.channel && this.dc.readyState !== 'closed') {
+        try {
+          ev.channel.close();
+        } catch {
+          // Ignore
+        }
+        return;
+      }
       this.attachDataChannel(ev.channel);
     };
     return pc;
@@ -527,6 +757,7 @@ export class P2pMcpTransport {
     this.dc = channel;
     channel.onopen = () => {
       if (this.dc !== channel) return;
+      if (this.state === 'closed' || this.state === 'failed') return;
       this.log(`DataChannel(${channel.label}) 연결됨`);
       this.transition('connected', 'DataChannel 연결 완료');
     };
@@ -535,20 +766,23 @@ export class P2pMcpTransport {
       this.log(`DataChannel(${channel.label}) 종료됨`);
       this.failPending('DataChannel이 닫혔습니다.');
       if (this.state !== 'failed' && this.state !== 'closed') {
+        this.teardownPeerOnly();
         this.transition('closed', 'DataChannel 종료');
       }
     };
     channel.onerror = () => {
       if (this.dc !== channel) return;
+      if (this.state === 'closed') return;
       this.log(`DataChannel(${channel.label}) 오류`);
       this.failPending('DataChannel 오류가 발생했습니다.');
+      this.teardownPeerOnly();
       this.transition('failed', 'DataChannel 오류');
     };
     channel.onmessage = (ev) => {
       if (this.dc !== channel) return;
       void this.handleChannelMessage(ev?.data);
     };
-    if (channel.readyState === 'open') {
+    if (channel.readyState === 'open' && this.state !== 'closed' && this.state !== 'failed') {
       this.transition('connected', 'DataChannel 연결 완료');
     }
   }
@@ -558,22 +792,30 @@ export class P2pMcpTransport {
       const collected: P2pIceCandidate[] = [];
       let settled = false;
 
-      const finish = () => {
+      const finish = (result: P2pIceCandidate[] = collected) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (this.cancelIceGather === cancel) {
+          this.cancelIceGather = null;
+        }
         if (this.pc === pc) {
           pc.onicecandidate = null;
           pc.onicegatheringstatechange = null;
         }
-        resolve(collected);
+        resolve(result);
       };
 
-      const timer = setTimeout(finish, this.iceGatherTimeoutMs);
+      const cancel = () => {
+        finish([]);
+      };
+      this.cancelIceGather = cancel;
+
+      const timer = setTimeout(() => finish(collected), this.iceGatherTimeoutMs);
 
       pc.onicecandidate = (ev) => {
         if (!ev || !ev.candidate || !ev.candidate.candidate) {
-          finish();
+          finish(collected);
           return;
         }
         if (collected.length < P2P_MAX_ICE_CANDIDATES) {
@@ -585,46 +827,66 @@ export class P2pMcpTransport {
           collected.push(entry);
         }
         if (collected.length >= P2P_MAX_ICE_CANDIDATES) {
-          finish();
+          finish(collected);
         }
       };
 
       pc.onicegatheringstatechange = () => {
         if (pc.iceGatheringState === 'complete') {
-          finish();
+          finish(collected);
         }
       };
 
       if (pc.iceGatheringState === 'complete') {
-        finish();
+        finish(collected);
       }
     });
   }
 
   public async createOffer(): Promise<P2pSessionActionResult<P2pOfferResult>> {
+    if (this.state === 'creating-offer' || this.state === 'creating-answer') {
+      return { ok: false, error: '이미 시그널링 코드를 생성 중입니다. 잠시 후 다시 시도해 주세요.' };
+    }
+    const gen = ++this.opGen;
     try {
       this.transition('creating-offer', 'Offer 및 ICE 후보 수집 중...');
       const pc = this.setupPeerConnection();
+      // setupPeerConnection calls teardownPeerOnly which bumps opGen; re-capture active generation
+      const activeGen = this.opGen;
       const channel = pc.createDataChannel(P2P_DATACHANNEL_LABEL, { ordered: true });
       this.attachDataChannel(channel);
 
       const icePromise = this.gatherIceCandidates(pc);
       const offer = await pc.createOffer();
+      if (this.opGen !== activeGen || this.pc !== pc) {
+        this.cancelIceGather?.();
+        return { ok: false, error: 'Offer 생성이 취소되었습니다.' };
+      }
       if (!offer?.sdp) {
+        this.teardownPeerOnly();
         this.transition('failed', 'Offer SDP 생성 실패');
         return { ok: false, error: 'Offer SDP를 생성하지 못했습니다.' };
       }
       await pc.setLocalDescription(offer);
-      const iceCandidates = await icePromise;
+      if (this.opGen !== activeGen || this.pc !== pc) {
+        this.cancelIceGather?.();
+        return { ok: false, error: 'Offer 생성이 취소되었습니다.' };
+      }
+      const gatheredIce = await icePromise;
+      if (this.opGen !== activeGen || this.pc !== pc) {
+        return { ok: false, error: 'Offer 생성이 취소되었습니다.' };
+      }
 
       const sdp = pc.localDescription?.sdp || offer.sdp;
+      const iceCandidates = deduplicateIceAgainstSdp(sdp, gatheredIce);
       const nowMs = this.now();
       const sessionId = generateP2pSessionId();
+      const nonce = generateP2pNonce();
       const payload: P2pSignalingPayload = {
         v: P2P_PROTOCOL_VERSION,
         role: 'offer',
         sessionId,
-        nonce: generateP2pNonce(),
+        nonce,
         createdAt: nowMs,
         expiresAt: nowMs + this.ttlMs,
         ...(this.origin ? { origin: this.origin } : {}),
@@ -634,13 +896,15 @@ export class P2pMcpTransport {
 
       const encoded = encodeP2pSignalingCode(payload, this.getEffectiveCodecOptions());
       if (!encoded.ok) {
+        this.teardownPeerOnly();
         this.transition('failed', encoded.error);
         return { ok: false, error: encoded.error };
       }
 
       this.sessionId = sessionId;
       this.role = 'offer';
-      this.transition('awaiting-answer', '상대 Answer 코드 입력 대기');
+      this.lastOfferNonce = nonce;
+      this.transition('awaiting-answer', '상대방 Answer 코드 입력 대기');
       this.log(`Offer 코드 생성 완료 (sessionId=${sessionId}, ice=${iceCandidates.length})`);
       return {
         ok: true,
@@ -650,7 +914,11 @@ export class P2pMcpTransport {
         iceCandidateCount: iceCandidates.length,
       };
     } catch (err) {
+      if (this.opGen < gen) {
+        return { ok: false, error: 'Offer 생성이 취소되었습니다.' };
+      }
       const msg = err instanceof Error ? err.message : String(err);
+      this.teardownPeerOnly();
       this.transition('failed', msg);
       return { ok: false, error: msg };
     }
@@ -659,6 +927,9 @@ export class P2pMcpTransport {
   public async acceptOfferAndCreateAnswer(
     offerCode: string,
   ): Promise<P2pSessionActionResult<P2pAnswerResult>> {
+    if (this.state === 'creating-offer' || this.state === 'creating-answer') {
+      return { ok: false, error: '이미 시그널링 코드를 처리 중입니다. 잠시 후 다시 시도해 주세요.' };
+    }
     const decoded = decodeP2pSignalingCode(offerCode, this.getEffectiveCodecOptions());
     if (!decoded.ok) {
       return { ok: false, error: decoded.error };
@@ -666,12 +937,23 @@ export class P2pMcpTransport {
     if (decoded.payload.role !== 'offer') {
       return { ok: false, error: 'Offer 코드가 아닙니다. role="offer" 코드를 입력해 주세요.' };
     }
+    if (!this.recordNonceOrReject(decoded.payload.nonce)) {
+      return { ok: false, error: '이미 사용된 Offer 코드입니다. 상대방에게 새 Offer 코드를 요청해 주세요.' };
+    }
 
+    const gen = ++this.opGen;
     try {
       this.transition('creating-answer', 'Offer 수락 및 Answer 생성 중...');
       const pc = this.setupPeerConnection();
+      const activeGen = this.opGen;
       await pc.setRemoteDescription({ type: 'offer', sdp: decoded.payload.sdp });
+      if (this.opGen !== activeGen || this.pc !== pc) {
+        return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
+      }
       for (const ice of decoded.payload.iceCandidates) {
+        if (this.opGen !== activeGen || this.pc !== pc) {
+          return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
+        }
         try {
           await pc.addIceCandidate(ice);
         } catch {
@@ -681,14 +963,27 @@ export class P2pMcpTransport {
 
       const icePromise = this.gatherIceCandidates(pc);
       const answer = await pc.createAnswer();
+      if (this.opGen !== activeGen || this.pc !== pc) {
+        this.cancelIceGather?.();
+        return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
+      }
       if (!answer?.sdp) {
+        this.teardownPeerOnly();
         this.transition('failed', 'Answer SDP 생성 실패');
         return { ok: false, error: 'Answer SDP를 생성하지 못했습니다.' };
       }
       await pc.setLocalDescription(answer);
-      const iceCandidates = await icePromise;
+      if (this.opGen !== activeGen || this.pc !== pc) {
+        this.cancelIceGather?.();
+        return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
+      }
+      const gatheredIce = await icePromise;
+      if (this.opGen !== activeGen || this.pc !== pc) {
+        return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
+      }
 
       const sdp = pc.localDescription?.sdp || answer.sdp;
+      const iceCandidates = deduplicateIceAgainstSdp(sdp, gatheredIce);
       const nowMs = this.now();
       const payload: P2pSignalingPayload = {
         v: P2P_PROTOCOL_VERSION,
@@ -704,6 +999,7 @@ export class P2pMcpTransport {
 
       const encoded = encodeP2pSignalingCode(payload, this.getEffectiveCodecOptions());
       if (!encoded.ok) {
+        this.teardownPeerOnly();
         this.transition('failed', encoded.error);
         return { ok: false, error: encoded.error };
       }
@@ -711,7 +1007,7 @@ export class P2pMcpTransport {
       this.sessionId = decoded.payload.sessionId;
       this.role = 'answer';
       if (this.state !== 'connected') {
-        this.transition('connecting', 'Answer 코드를 상대에게 전달하면 연결됩니다.');
+        this.transition('connecting', '생성된 Answer 코드를 상대방에게 전달하면 연결됩니다.');
       }
       this.log(`Answer 코드 생성 완료 (sessionId=${this.sessionId}, ice=${iceCandidates.length})`);
       return {
@@ -722,7 +1018,11 @@ export class P2pMcpTransport {
         iceCandidateCount: iceCandidates.length,
       };
     } catch (err) {
+      if (this.opGen < gen) {
+        return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
+      }
       const msg = err instanceof Error ? err.message : String(err);
+      this.teardownPeerOnly();
       this.transition('failed', msg);
       return { ok: false, error: msg };
     }
@@ -734,6 +1034,12 @@ export class P2pMcpTransport {
     if (!this.pc || this.role !== 'offer' || !this.sessionId) {
       return { ok: false, error: '먼저 Offer 코드를 생성한 뒤 Answer 코드를 입력해 주세요.' };
     }
+    if (this.state !== 'awaiting-answer') {
+      return {
+        ok: false,
+        error: '현재 세션이 Answer 대기 상태가 아닙니다. 새 연결을 시작하려면 초기화 후 Offer를 다시 생성해 주세요.',
+      };
+    }
     const decoded = decodeP2pSignalingCode(answerCode, this.getEffectiveCodecOptions());
     if (!decoded.ok) {
       return { ok: false, error: decoded.error };
@@ -744,13 +1050,24 @@ export class P2pMcpTransport {
     if (decoded.payload.sessionId !== this.sessionId) {
       return { ok: false, error: '세션 ID가 현재 Offer와 일치하지 않습니다.' };
     }
+    if (decoded.payload.nonce === this.lastOfferNonce || !this.recordNonceOrReject(decoded.payload.nonce)) {
+      return { ok: false, error: '이미 적용된 Answer 코드(중복 nonce)입니다.' };
+    }
 
+    const activeGen = this.opGen;
+    const pc = this.pc;
     try {
       this.transition('connecting', 'Answer 적용 및 P2P 연결 수립 중...');
-      await this.pc.setRemoteDescription({ type: 'answer', sdp: decoded.payload.sdp });
+      await pc.setRemoteDescription({ type: 'answer', sdp: decoded.payload.sdp });
+      if (this.opGen !== activeGen || this.pc !== pc) {
+        return { ok: false, error: 'Answer 적용이 취소되었습니다.' };
+      }
       for (const ice of decoded.payload.iceCandidates) {
+        if (this.opGen !== activeGen || this.pc !== pc) {
+          return { ok: false, error: 'Answer 적용이 취소되었습니다.' };
+        }
         try {
-          await this.pc.addIceCandidate(ice);
+          await pc.addIceCandidate(ice);
         } catch {
           // Best-effort ICE addition
         }
@@ -759,6 +1076,7 @@ export class P2pMcpTransport {
       return { ok: true, sessionId: this.sessionId };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      this.teardownPeerOnly();
       this.transition('failed', msg);
       return { ok: false, error: msg };
     }
@@ -772,22 +1090,35 @@ export class P2pMcpTransport {
     if (!this.dc || this.dc.readyState !== 'open') {
       return Promise.reject(new Error('P2P DataChannel이 아직 연결되지 않았습니다.'));
     }
-    if (!method || typeof method !== 'string' || !method.trim()) {
+    if (
+      !method ||
+      typeof method !== 'string' ||
+      method !== method.trim() ||
+      method.length > P2P_MAX_RPC_METHOD_LENGTH
+    ) {
       return Promise.reject(new Error('유효한 MCP JSON-RPC method가 필요합니다.'));
     }
     if (this.pending.size >= P2P_MAX_PENDING_REQUESTS) {
       return Promise.reject(new Error('동시 P2P JSON-RPC 요청 한도를 초과했습니다.'));
     }
+    if ((this.dc.bufferedAmount ?? 0) > P2P_MAX_BUFFERED_AMOUNT) {
+      return Promise.reject(new Error('P2P DataChannel 전송 버퍼가 가득 찼습니다. 잠시 후 다시 시도해 주세요.'));
+    }
+
+    const safeTimeoutMs =
+      typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? Math.min(timeoutMs, P2P_MAX_RPC_TIMEOUT_MS)
+        : P2P_DEFAULT_RPC_TIMEOUT_MS;
 
     const id = this.nextRpcId++;
     const payload: JsonRpcRequest = {
       jsonrpc: '2.0',
       id,
-      method: method.trim(),
+      method,
       params,
     };
     const serialized = JSON.stringify(payload);
-    if (utf8Encoder.encode(serialized).byteLength > P2P_MAX_RPC_MESSAGE_BYTES) {
+    if (exceedsUtf8ByteCap(serialized, P2P_MAX_RPC_MESSAGE_BYTES)) {
       return Promise.reject(
         new Error(`요청 크기가 최대 ${P2P_MAX_RPC_MESSAGE_BYTES} 바이트를 초과했습니다.`),
       );
@@ -797,7 +1128,7 @@ export class P2pMcpTransport {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`P2P JSON-RPC 요청 시간 초과 (${method})`));
-      }, timeoutMs);
+      }, safeTimeoutMs);
 
       this.pending.set(id, { resolve, reject, timer });
       try {
@@ -812,20 +1143,31 @@ export class P2pMcpTransport {
 
   private sendRawResponse(response: JsonRpcResponse): void {
     if (!this.dc || this.dc.readyState !== 'open') return;
+    if ((this.dc.bufferedAmount ?? 0) > P2P_MAX_BUFFERED_AMOUNT) {
+      this.log('전송 버퍼 상한 초과로 응답 프레임 생략');
+      return;
+    }
     const serialized = JSON.stringify(response);
-    if (utf8Encoder.encode(serialized).byteLength > P2P_MAX_RPC_MESSAGE_BYTES) {
+    if (exceedsUtf8ByteCap(serialized, P2P_MAX_RPC_MESSAGE_BYTES)) {
+      const safeId =
+        typeof response.id === 'string' && response.id.length > P2P_MAX_RPC_ID_LENGTH
+          ? null
+          : response.id;
       const fallback: JsonRpcResponse = {
         jsonrpc: '2.0',
-        id: response.id,
+        id: safeId,
         error: {
           code: -32000,
           message: `Response exceeds max ${P2P_MAX_RPC_MESSAGE_BYTES} bytes`,
         },
       };
-      try {
-        this.dc.send(JSON.stringify(fallback));
-      } catch {
-        // Ignore send failure on closing channel
+      const fallbackJson = JSON.stringify(fallback);
+      if (!exceedsUtf8ByteCap(fallbackJson, P2P_MAX_RPC_MESSAGE_BYTES)) {
+        try {
+          this.dc.send(fallbackJson);
+        } catch {
+          // Ignore send failure on closing channel
+        }
       }
       return;
     }
@@ -837,17 +1179,21 @@ export class P2pMcpTransport {
   }
 
   private async handleChannelMessage(rawData: unknown): Promise<void> {
+    if (!this.checkSlidingWindow(this.inboundMsgTimestamps, this.maxMessagesPerSec)) {
+      this.log('초당 수신 메시지 한도 초과로 프레임 무시');
+      return;
+    }
+    // Drop binary / non-string frames silently (avoid -32700 amplification loops)
     if (typeof rawData !== 'string') {
-      this.sendRawResponse({
-        jsonrpc: '2.0',
-        id: null,
-        error: { code: -32700, message: 'Parse error: expected UTF-8 text frame' },
-      });
+      this.checkSlidingWindow(this.invalidMsgTimestamps, this.maxInvalidMessagesPerSec);
       return;
     }
 
     const parsed = parseP2pJsonRpcMessage(rawData);
     if (parsed.kind === 'error') {
+      if (!this.checkSlidingWindow(this.invalidMsgTimestamps, this.maxInvalidMessagesPerSec)) {
+        return;
+      }
       this.sendRawResponse({
         jsonrpc: '2.0',
         id: parsed.id,
@@ -883,7 +1229,18 @@ export class P2pMcpTransport {
       }
       return;
     }
+    if (this.activeInboundRequests >= this.maxConcurrentInboundRequests) {
+      if (hasId) {
+        this.sendRawResponse({
+          jsonrpc: '2.0',
+          id: normalizedId,
+          error: { code: -32000, message: 'Too many concurrent inbound requests' },
+        });
+      }
+      return;
+    }
 
+    this.activeInboundRequests += 1;
     try {
       const result = await this.requestHandler(request.method, request.params ?? {});
       if (hasId) {
@@ -891,13 +1248,17 @@ export class P2pMcpTransport {
       }
     } catch (err) {
       if (hasId) {
-        const message = err instanceof Error ? err.message : String(err);
+        const isKnownGuestErr = err instanceof P2pGuestMcpError;
+        const code = isKnownGuestErr ? err.code : -32603;
+        const message = isKnownGuestErr ? err.message : 'Internal error';
         this.sendRawResponse({
           jsonrpc: '2.0',
           id: normalizedId,
-          error: { code: -32000, message },
+          error: { code, message },
         });
       }
+    } finally {
+      this.activeInboundRequests = Math.max(0, this.activeInboundRequests - 1);
     }
   }
 
@@ -910,6 +1271,12 @@ export class P2pMcpTransport {
   }
 
   private teardownPeerOnly(): void {
+    this.opGen += 1;
+    if (this.cancelIceGather) {
+      const cancel = this.cancelIceGather;
+      this.cancelIceGather = null;
+      cancel();
+    }
     this.failPending('P2P 세션이 초기화되었습니다.');
     if (this.dc) {
       this.dc.onopen = null;
@@ -942,6 +1309,7 @@ export class P2pMcpTransport {
     this.teardownPeerOnly();
     this.sessionId = null;
     this.role = null;
+    this.lastOfferNonce = null;
     if (this.state !== 'closed') {
       this.transition('closed', 'P2P 세션 종료');
     }
@@ -951,6 +1319,7 @@ export class P2pMcpTransport {
     this.teardownPeerOnly();
     this.sessionId = null;
     this.role = null;
+    this.lastOfferNonce = null;
     this.transition('idle');
   }
 }

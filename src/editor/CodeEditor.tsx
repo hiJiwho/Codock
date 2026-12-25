@@ -85,6 +85,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   const [monacoRetryKey, setMonacoRetryKey] = useState(0);
   const [uiJsonDraft, setUiJsonDraft] = useState<string>(uiJson);
   const [uiJsonError, setUiJsonError] = useState<string | null>(null);
+  const uiJsonErrorRef = useRef<string | null>(null);
+  uiJsonErrorRef.current = uiJsonError;
+  const lastUiJsonSessionRef = useRef<number | undefined>(projectSessionId);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const tabRefs = useRef<Partial<Record<CodeLanguage, HTMLButtonElement | null>>>({});
@@ -115,11 +118,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
     }
   }, [projectSessionId]);
 
-  // Sync local ui.json draft when uiJson changes externally (e.g. visual builder edit or project switch)
+  // CDK-R49-08: Sync local ui.json draft on project switch or clean external edit,
+  // but preserve unsaved invalid draft within the same project session until user fixes or reverts it.
   useEffect(() => {
+    const sessionChanged = lastUiJsonSessionRef.current !== projectSessionId;
+    lastUiJsonSessionRef.current = projectSessionId;
+    if (!sessionChanged && uiJsonErrorRef.current !== null) {
+      return;
+    }
     setUiJsonDraft(uiJson);
     setUiJsonError(null);
-  }, [uiJson]);
+  }, [uiJson, projectSessionId]);
 
   // Automatically switch primary language when projectKind changes
   useEffect(() => {
@@ -441,10 +450,23 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
       </div>
 
       {lang === 'json' && uiJsonError && (
-        <div className="monaco-fallback-banner" role="alert" aria-live="polite">
+        <div className="monaco-fallback-banner" role="alert" aria-live="polite" data-testid="codock-uijson-error-banner">
           <div className="monaco-fallback-banner-text">
             <AlertCircle size={14} aria-hidden="true" />
             <span>{uiJsonError}</span>
+          </div>
+          <div className="monaco-fallback-banner-actions">
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="codock-uijson-revert-btn"
+              onClick={() => {
+                setUiJsonDraft(uiJson);
+                setUiJsonError(null);
+              }}
+            >
+              유효한 ui.json으로 되돌리기
+            </button>
           </div>
         </div>
       )}

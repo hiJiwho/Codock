@@ -12,7 +12,7 @@ export const NAMED_TUNNEL_MAX_HOSTNAME_LEN = 253;
 
 const NAMED_TUNNEL_TOKEN_RE = /^[A-Za-z0-9._~+/=-]+$/;
 const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const TLD_LABEL_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59}[a-z0-9])$/;
+const TLD_LABEL_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9]|-(?!-)){0,57}[a-z0-9])$/;
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const CONTROL_OR_WS_RE = /[\s\u0000-\u001f\u007f-\u009f]/;
 const PRINTABLE_ASCII_RE = /^[\x20-\x7e]+$/;
@@ -29,6 +29,13 @@ const FORBIDDEN_HOST_SUFFIXES = [
   '.lan',
   '.corp',
   '.intranet',
+  '.test',
+  '.invalid',
+  '.onion',
+  '.nip.io',
+  '.sslip.io',
+  '.xip.io',
+  '.lvh.me',
 ];
 
 const FORBIDDEN_EXACT_HOSTS = new Set([
@@ -176,7 +183,8 @@ export function validateNamedTunnelToken(raw: string): NamedTunnelTokenResult {
   if (raw.startsWith('-')) {
     return { ok: false, error: 'token must not start with a hyphen' };
   }
-  if (!NAMED_TUNNEL_TOKEN_RE.test(raw) || !/[A-Za-z0-9]/.test(raw)) {
+  const alnumCount = (raw.match(/[A-Za-z0-9]/g) || []).length;
+  if (!NAMED_TUNNEL_TOKEN_RE.test(raw) || alnumCount < 8) {
     return { ok: false, error: 'token contains disallowed characters' };
   }
   return { ok: true, token: raw };
@@ -192,10 +200,36 @@ export function maskNamedTunnelToken(token: string): string {
 export function redactNamedTunnelTokenInText(text: string, token: string): string {
   if (typeof text !== 'string' || !text) return '';
   if (typeof token !== 'string' || token.length < 8) return text;
-  let redacted = text.split(token).join('[REDACTED_TUNNEL_TOKEN]');
-  const encoded = encodeURIComponent(token);
-  if (encoded !== token && encoded.length >= 8) {
-    redacted = redacted.split(encoded).join('[REDACTED_TUNNEL_TOKEN]');
+
+  const variants = new Set<string>();
+  const addEncodedVariants = (raw: string) => {
+    if (raw.length < 8) return;
+    variants.add(raw);
+    const encUpper = encodeURIComponent(raw);
+    const encLower = encUpper.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase());
+    variants.add(encUpper);
+    variants.add(encLower);
+    const dblUpper = encodeURIComponent(encUpper);
+    const dblLower = dblUpper.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase());
+    const dblMixed = encodeURIComponent(encLower);
+    variants.add(dblUpper);
+    variants.add(dblLower);
+    variants.add(dblMixed);
+  };
+
+  addEncodedVariants(token);
+  const lowerToken = token.toLowerCase();
+  if (lowerToken !== token) {
+    addEncodedVariants(lowerToken);
+  }
+
+  // Replace longest variants first so double-encoded forms (e.g. %252B / %252b) are masked cleanly
+  const ordered = Array.from(variants).sort((a, b) => b.length - a.length);
+  let redacted = text;
+  for (const needle of ordered) {
+    if (redacted.includes(needle)) {
+      redacted = redacted.split(needle).join('[REDACTED_TUNNEL_TOKEN]');
+    }
   }
   return redacted;
 }

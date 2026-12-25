@@ -25,7 +25,7 @@ export function isEscapeKey(
 function pruneDisconnectedModals(): void {
   for (let i = activeModalStack.length - 1; i >= 0; i -= 1) {
     const el = activeModalStack[i]?.current;
-    if (el && !el.isConnected) {
+    if (!el || !el.isConnected) {
       activeModalStack.splice(i, 1);
     }
   }
@@ -131,10 +131,12 @@ export function useModalA11y(
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => {
-      pruneDisconnectedModals();
+      // CDK-R49-07: evaluate top-modal status BEFORE pruning disconnected DOM nodes
+      // (in React 18+, the modal node is detached before passive useEffect cleanup runs).
       const wasTopModal = activeModalStack[activeModalStack.length - 1] === dialogRef;
       const idx = activeModalStack.lastIndexOf(dialogRef);
       if (idx >= 0) activeModalStack.splice(idx, 1);
+      pruneDisconnectedModals();
       window.removeEventListener('keydown', handleKeyDown, true);
       if (wasTopModal && prevFocus && prevFocus.isConnected) {
         try {
