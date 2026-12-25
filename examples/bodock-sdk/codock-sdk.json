@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "id": "bodock-sdk",
+  "name": "Bo-dock 공식 SDK",
+  "version": "1.0.0",
+  "description": "Bo-dock 공개 API(학교 프로필·NEIS 급식·학사일정·테마·홈 위젯)를 블록과 AI 컨텍스트로 확장하는 선언적 Codock SDK 샘플",
+  "author": "hiJiwho",
+  "color": "#0FBD8C",
+  "blocks": [
+    {
+      "type": "ext_bodock_sdk_get_meal",
+      "label": "[Bo-dock] 급식 메뉴 조회 (기준일 %1)",
+      "category": "Bo-dock 공식 SDK",
+      "color": "#0FBD8C",
+      "tooltip": "오늘(0), 내일(+1), 어제(-1) 급식 메뉴 문자열을 조회합니다.",
+      "shape": "value",
+      "output": "String",
+      "args": [
+        {
+          "name": "OFFSET",
+          "type": "dropdown",
+          "label": "기준일",
+          "default": "0",
+          "options": [
+            ["오늘 (0)", "0"],
+            ["내일 (+1)", "1"],
+            ["어제 (-1)", "-1"]
+          ]
+        }
+      ],
+      "codeTemplate": "(((await codock.neis.getMeal({ offsetDays: Number({{OFFSET}}) }))?.dishes ?? []).join(', '))",
+      "irHint": {
+        "targetApi": "codock.neis.getMeal",
+        "dartEquivalent": "bodock.neis.getMeal(offsetDays: {{OFFSET}})",
+        "summary": "NEIS 급식 메뉴 문자열 반환",
+        "requiresPermission": ["neis"]
+      }
+    },
+    {
+      "type": "ext_bodock_sdk_get_timetable",
+      "label": "[Bo-dock] 시간표 조회 (요일 %1)",
+      "category": "Bo-dock 공식 SDK",
+      "color": "#0FBD8C",
+      "tooltip": "지정한 요일의 학급 시간표 목록을 문자열로 반환합니다.",
+      "shape": "value",
+      "output": "String",
+      "args": [
+        {
+          "name": "DAY",
+          "type": "dropdown",
+          "label": "요일",
+          "default": "today",
+          "options": [
+            ["오늘", "today"],
+            ["월요일", "mon"],
+            ["화요일", "tue"],
+            ["수요일", "wed"],
+            ["목요일", "thu"],
+            ["금요일", "fri"]
+          ]
+        }
+      ],
+      "codeTemplate": "(((await codock.neis.getTimetable({ day: {{DAY}} }))?.subjects ?? []).join(', '))",
+      "irHint": {
+        "targetApi": "codock.neis.getTimetable",
+        "dartEquivalent": "bodock.neis.getTimetable(day: {{DAY}})",
+        "summary": "학급 시간표 과목 문자열 반환",
+        "requiresPermission": ["neis"]
+      }
+    },
+    {
+      "type": "ext_bodock_sdk_toast_theme",
+      "label": "[Bo-dock] 현재 테마 %1 알림 표시",
+      "category": "Bo-dock 공식 SDK",
+      "color": "#0FBD8C",
+      "tooltip": "현재 Bo-dock 테마 모드(dark/light)를 토스트 알림으로 표시합니다.",
+      "shape": "statement",
+      "args": [
+        {
+          "name": "PREFIX",
+          "type": "string",
+          "label": "접두어",
+          "default": "현재 테마:"
+        }
+      ],
+      "codeTemplate": "codock.toast({{PREFIX}} + ' ' + (await codock.theme.get()).mode, 'info');\n",
+      "irHint": {
+        "targetApi": "codock.theme.get",
+        "dartEquivalent": "bodock.toast('${{PREFIX}} ${bodock.theme.mode}')",
+        "summary": "현재 테마 모드를 토스트로 안내",
+        "requiresPermission": ["theme", "toast"]
+      }
+    }
+  ],
+  "widgetSettings": {
+    "enabled": true,
+    "defaultSpanX": 2,
+    "defaultSpanY": 2,
+    "minSpanX": 1,
+    "minSpanY": 1,
+    "maxSpanX": 6,
+    "maxSpanY": 6,
+    "refreshSec": 300,
+    "fields": [
+      {
+        "key": "showCalories",
+        "label": "칼로리 표시",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "accentColor",
+        "label": "강조 색상",
+        "type": "color",
+        "default": "#0FBD8C"
+      },
+      {
+        "key": "compactMode",
+        "label": "컴팩트 레이아웃",
+        "type": "select",
+        "default": "auto",
+        "options": [
+          ["자동", "auto"],
+          ["간략히", "compact"],
+          ["자세히", "detailed"]
+        ]
+      }
+    ]
+  },
+  "exportTarget": {
+    "targets": ["web-bdm", "flutter-bdm"],
+    "bdmTier": "third",
+    "requiredPermissions": ["neis", "theme", "toast"],
+    "minCodockVersion": "0.9.7",
+    "minKernelVersion": "0.8.0.0",
+    "bridgeProtocol": "bodock-ipc-v2"
+  }
+}

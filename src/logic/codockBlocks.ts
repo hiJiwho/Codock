@@ -1,6 +1,7 @@
 import * as Blockly from 'blockly';
 import { javascriptGenerator, Order } from 'blockly/javascript';
-import type { ProjectKind } from '../types/project';
+import type { InstalledCodockSdkExtension, ProjectKind } from '../types/project';
+import type { CodockSdkBlockDef } from '../../sdk/codock-sdk-extension';
 
 let registered = false;
 
@@ -837,7 +838,172 @@ export function registerCodockBlocks(): void {
   }
 }
 
-export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
+const registeredDynamicSdkBlocks = new Map<string, string>(); // blockType -> extId
+
+function buildBlocklyJsonFromSdkDef(def: CodockSdkBlockDef): Record<string, unknown> {
+  const args0 = def.args.map((arg) => {
+    switch (arg.type) {
+      case 'number':
+        return {
+          type: 'field_number',
+          name: arg.name,
+          value: typeof arg.default === 'number' ? arg.default : 0,
+          ...(typeof arg.min === 'number' ? { min: arg.min } : {}),
+          ...(typeof arg.max === 'number' ? { max: arg.max } : {}),
+        };
+      case 'boolean':
+        return {
+          type: 'field_checkbox',
+          name: arg.name,
+          checked: Boolean(arg.default),
+        };
+      case 'dropdown':
+        return {
+          type: 'field_dropdown',
+          name: arg.name,
+          options: arg.options && arg.options.length > 0 ? arg.options : [['기본값', 'default']],
+        };
+      case 'value':
+        return {
+          type: 'input_value',
+          name: arg.name,
+          ...(arg.valueCheck ? { check: arg.valueCheck } : {}),
+        };
+      case 'statement':
+        return {
+          type: 'input_statement',
+          name: arg.name,
+        };
+      case 'comp_id':
+      case 'string':
+      default:
+        return {
+          type: 'field_input',
+          name: arg.name,
+          text: typeof arg.default === 'string' ? arg.default : arg.type === 'comp_id' ? 'comp_1' : '',
+        };
+    }
+  });
+
+  const blockJson: Record<string, unknown> = {
+    type: def.type,
+    message0: def.label,
+    args0,
+    colour: def.color,
+    tooltip: def.tooltip ?? def.label,
+    inputsInline: true,
+  };
+  if (def.shape === 'statement') {
+    blockJson.previousStatement = null;
+    blockJson.nextStatement = null;
+  } else if (def.shape === 'value') {
+    blockJson.output = def.output ?? null;
+  }
+  return blockJson;
+}
+
+export function registerDynamicSdkExtension(ext: InstalledCodockSdkExtension): void {
+  const extId = ext.manifest.id;
+  for (const def of ext.manifest.blocks) {
+    const existingOwner = registeredDynamicSdkBlocks.get(def.type);
+    if (Blockly.Blocks[def.type] && existingOwner !== extId) {
+      // Protect built-in Blockly/Codock blocks and other extensions from collision
+      continue;
+    }
+    Blockly.defineBlocksWithJsonArray([buildBlocklyJsonFromSdkDef(def)]);
+    registeredDynamicSdkBlocks.set(def.type, extId);
+
+    // Upgrade comp_id fields to live Craft.js component dropdowns
+    const compIdArgs = def.args.filter((a) => a.type === 'comp_id');
+    if (compIdArgs.length > 0) {
+      const blockDef = Blockly.Blocks[def.type];
+      if (blockDef && typeof blockDef.init === 'function') {
+        const origInit = blockDef.init;
+        blockDef.init = function (this: Blockly.Block) {
+          origInit.call(this);
+          for (const arg of compIdArgs) {
+            const field = this.getField(arg.name);
+            if (!field) continue;
+            const defaultVal = String(field.getValue() || 'comp_1');
+            for (const input of this.inputList) {
+              const idx = input.fieldRow.indexOf(field);
+              if (idx >= 0) {
+                input.removeField(arg.name);
+                const dropdown = new Blockly.FieldDropdown(function (this: Blockly.FieldDropdown) {
+                  const currentVal = typeof this?.getValue === 'function' ? String(this.getValue() || '') : '';
+                  return getDynamicCompIdMenu(currentVal || defaultVal);
+                });
+                input.insertFieldAt(idx, dropdown, arg.name);
+                break;
+              }
+            }
+          }
+        };
+      }
+    }
+
+    // Pure declarative template interpolation — zero eval/Function
+    javascriptGenerator.forBlock[def.type] = (block, gen) => {
+      const template = def.codeTemplate;
+      if (!template) {
+        const comment = `// @codock-sdk ${extId}.${def.type}\n`;
+        return def.shape === 'value' ? ['undefined', Order.ATOMIC] : comment;
+      }
+      const argMap = new Map(def.args.map((a) => [a.name, a]));
+      const rendered = template.replace(/\{\{([A-Z][A-Z0-9_]{0,31})\}\}/g, (_m, argName: string) => {
+        const spec = argMap.get(argName);
+        if (!spec) return 'undefined';
+        switch (spec.type) {
+          case 'number': {
+            const n = Number(block.getFieldValue(argName));
+            return Number.isFinite(n) ? String(n) : '0';
+          }
+          case 'boolean':
+            return String(block.getFieldValue(argName)) === 'TRUE' ? 'true' : 'false';
+          case 'value':
+            return gen.valueToCode(block, argName, Order.NONE) || "''";
+          case 'statement':
+            return gen.statementToCode(block, argName);
+          case 'string':
+          case 'dropdown':
+          case 'comp_id':
+          default:
+            return JSON.stringify(String(block.getFieldValue(argName) ?? ''));
+        }
+      });
+      if (def.shape === 'value') {
+        return [rendered, Order.NONE];
+      }
+      return rendered.endsWith('\n') ? rendered : `${rendered}\n`;
+    };
+  }
+}
+
+export function unregisterDynamicSdkExtension(extId: string): void {
+  for (const [blockType, ownerId] of Array.from(registeredDynamicSdkBlocks.entries())) {
+    if (ownerId !== extId) continue;
+    delete Blockly.Blocks[blockType];
+    delete javascriptGenerator.forBlock[blockType];
+    registeredDynamicSdkBlocks.delete(blockType);
+  }
+}
+
+export function syncDynamicSdkExtensions(extensions: InstalledCodockSdkExtension[] = []): void {
+  const activeIds = new Set(extensions.map((e) => e.manifest.id));
+  for (const ownerId of new Set(registeredDynamicSdkBlocks.values())) {
+    if (!activeIds.has(ownerId)) {
+      unregisterDynamicSdkExtension(ownerId);
+    }
+  }
+  for (const ext of extensions) {
+    registerDynamicSdkExtension(ext);
+  }
+}
+
+export function getCodockToolbox(
+  projectKind: ProjectKind = 'electron-app',
+  sdkExtensions: InstalledCodockSdkExtension[] = [],
+) {
   const isBodock = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
 
   return {
@@ -1004,6 +1170,16 @@ export function getCodockToolbox(projectKind: ProjectKind = 'electron-app') {
         colour: CODOCK_ENTRY_PALETTE.procedures.primary,
         cssconfig: makeCategoryCssConfig('procedures'),
       },
+      ...sdkExtensions.map((ext) => ({
+        kind: 'category',
+        name: ext.manifest.name,
+        colour: ext.manifest.color || '#6366F1',
+        cssconfig: makeCategoryCssConfig('system'),
+        contents: ext.manifest.blocks.map((blk) => ({
+          kind: 'block',
+          type: blk.type,
+        })),
+      })),
     ],
   };
 }

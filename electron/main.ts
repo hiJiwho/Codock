@@ -77,7 +77,7 @@ function resolveSafeWorkspaceDir(dir?: string): string {
   return realResolved;
 }
 
-const WINDOWS_RESERVED_PROJECT_ID_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+const WINDOWS_RESERVED_PROJECT_ID_RE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
 
 function sanitizeProjectId(raw?: string): string {
   const input = typeof raw === 'string' ? raw : '';
@@ -260,7 +260,7 @@ function createMainWindow(): void {
     }
   });
   mainWindow.webContents.on('will-frame-navigate', (details) => {
-    if (details.url === 'about:blank' || details.url === 'about:srcdoc') return;
+    if (!details.isMainFrame && (details.url === 'about:blank' || details.url === 'about:srcdoc')) return;
     if (!isAppUrl(details.url)) {
       details.preventDefault();
     }
@@ -314,6 +314,18 @@ function splitSafeArchiveFilename(rawName: string): { base: string; ext: string 
   };
 }
 
+const activeMainDownloadPaths = new Set<string>();
+
+function claimMainDownloadPath(downloadsDir: string, base: string, ext: string): { savePath: string; existedBefore: boolean } {
+  let { filePath: savePath } = resolveCollisionSafePath(downloadsDir, base, ext, { avoidCollision: true });
+  if (activeMainDownloadPaths.has(savePath)) {
+    savePath = path.join(downloadsDir, `${base}-${Date.now()}-${Math.random().toString(16).slice(2, 6)}${ext}`);
+  }
+  const existedBefore = fs.existsSync(savePath);
+  activeMainDownloadPaths.add(savePath);
+  return { savePath, existedBefore };
+}
+
 function attachMainDownloadHandler(win: BrowserWindow): void {
   const sess = win.webContents.session;
   const onWillDownload = (event: Electron.Event, item: Electron.DownloadItem, webContents: Electron.WebContents) => {
@@ -325,17 +337,18 @@ function attachMainDownloadHandler(win: BrowserWindow): void {
       const downloadsDir = app.getPath('downloads');
       fs.mkdirSync(downloadsDir, { recursive: true });
       const { base, ext } = splitSafeArchiveFilename(item.getFilename() || 'codock-export.zip');
-      const { filePath: savePath } = resolveCollisionSafePath(downloadsDir, base, ext, { avoidCollision: true });
+      const { savePath, existedBefore } = claimMainDownloadPath(downloadsDir, base, ext);
       item.setSavePath(savePath);
       item.once('done', (_doneEvent, state) => {
+        activeMainDownloadPaths.delete(savePath);
         if (state !== 'completed') {
           console.warn(`[Codock] Download did not complete (${state}): ${savePath}`);
-          try {
-            if (fs.existsSync(savePath)) {
-              fs.unlinkSync(savePath);
+          if (!existedBefore) {
+            try {
+              if (fs.existsSync(savePath)) fs.unlinkSync(savePath);
+            } catch {
+              // ignore cleanup failure on cancelled/locked downloads
             }
-          } catch {
-            // ignore cleanup failure on cancelled/locked downloads
           }
         }
       });

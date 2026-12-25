@@ -26,6 +26,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const [withTunnel, setWithTunnel] = useState(true);
   const [busy, setBusy] = useState(false);
   const [showToken, setShowToken] = useState(false);
+
+  useEffect(() => {
+    setShowToken(false);
+  }, [status.running, status.token]);
   const [logs, setLogs] = useState<string[]>([
     '[MCP] 대기 중 — 내장된 cloudflared로 클릭 한 번에 외부 AI(Gemini/Claude/Cursor)를 연결할 수 있습니다.',
   ]);

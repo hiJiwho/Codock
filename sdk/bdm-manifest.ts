@@ -145,6 +145,7 @@ export interface BodockModuleManifest {
   hasWidget?: boolean;
   widget?: BodockWidgetManifest;
   widgets?: BodockWidgetItem[];
+  sdkExtensions?: Array<{ id: string; name?: string; version: string; sourceUrl: string }>;
   minKernelVersion?: string;
   compat?: BodockCompatManifest;
 }
@@ -215,9 +216,10 @@ export function isForbiddenPermission(perm: string): boolean {
 
 function hasUnsafeRelativeEntryPath(entry: string): boolean {
   let current = entry;
+  let stabilized = false;
   for (let pass = 0; pass < 5; pass += 1) {
     if (
-      current.includes('\0') ||
+      /[\u0000-\u001f\u007f]/.test(current) ||
       /^[a-zA-Z]:/.test(current) ||
       current.includes('..') ||
       current.startsWith('/') ||
@@ -227,14 +229,24 @@ function hasUnsafeRelativeEntryPath(entry: string): boolean {
     }
     try {
       const decoded = decodeURIComponent(current);
-      if (decoded === current) break;
+      if (decoded === current) {
+        stabilized = true;
+        break;
+      }
       current = decoded;
     } catch {
       return true;
     }
   }
+  if (!stabilized) {
+    try {
+      if (decodeURIComponent(current) !== current) return true;
+    } catch {
+      return true;
+    }
+  }
   return (
-    current.includes('\0') ||
+    /[\u0000-\u001f\u007f]/.test(current) ||
     /^[a-zA-Z]:/.test(current) ||
     current.includes('..') ||
     current.startsWith('/') ||
@@ -1123,6 +1135,7 @@ export interface BuildBdmManifestOptions {
   modes?: BodockMode[];
   minKernelVersion?: string;
   compat?: Partial<BodockCompatManifest>;
+  sdkExtensions?: Array<{ id: string; name?: string; version: string; sourceUrl: string }>;
 }
 
 const BDM_META_LABELS_KO: Record<string, string> = {
@@ -1245,6 +1258,18 @@ export function buildBdmManifest(
       maxSpanY: 6,
       refreshSec: 300,
     };
+  }
+
+  if (Array.isArray(options.sdkExtensions) && options.sdkExtensions.length > 0) {
+    manifest.sdkExtensions = options.sdkExtensions
+      .filter((ext) => ext && typeof ext.id === 'string' && typeof ext.version === 'string' && isSafeHttpsUrlNoCredentials(ext.sourceUrl))
+      .slice(0, 8)
+      .map((ext) => ({
+        id: ext.id.trim(),
+        ...(typeof ext.name === 'string' && ext.name.trim() ? { name: ext.name.trim() } : {}),
+        version: ext.version.trim(),
+        sourceUrl: ext.sourceUrl.trim(),
+      }));
   }
 
   return manifest;

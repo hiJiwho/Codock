@@ -37,7 +37,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
   };
 
   const handleProjectKindChange = (nextKind: ConversionProjectKind) => {
-    const check = canConvertProjectKind(meta.projectKind, nextKind);
+    const check = canConvertProjectKind(meta.projectKind, nextKind, { useNodeJs: Boolean(meta.useNodeJs) });
     if (!check.allowed) {
       setConversionError(
         check.reason ??
@@ -46,7 +46,49 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
       return;
     }
     setConversionError(null);
-    patch('projectKind', nextKind);
+    if (nextKind === 'electron-app') {
+      onChange({
+        ...meta,
+        projectKind: 'electron-app',
+        runtimeEngine: 'web',
+        distributionMode: 'standalone-app',
+        packagingMode: 'app',
+        permissionScope: 'standalone-full',
+      });
+    } else if (nextKind === 'bodock-web') {
+      onChange({
+        ...meta,
+        projectKind: 'bodock-web',
+        runtimeEngine: 'web',
+        distributionMode: 'bodock-bdm',
+        packagingMode: 'bdm',
+        permissionScope: 'bdm-sandbox',
+        useNodeJs: false,
+      });
+    } else {
+      patch('projectKind', nextKind);
+    }
+  };
+
+  const handleUseNodeJsToggle = (enabled: boolean) => {
+    if (currentProjectKind === 'bodock-flutter') return;
+    setConversionError(null);
+    if (enabled) {
+      onChange({
+        ...meta,
+        useNodeJs: true,
+        projectKind: 'electron-app',
+        runtimeEngine: 'web',
+        distributionMode: 'standalone-app',
+        packagingMode: 'app',
+        permissionScope: 'standalone-full',
+      });
+    } else {
+      onChange({
+        ...meta,
+        useNodeJs: false,
+      });
+    }
   };
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -162,7 +204,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
             onChange={(e) => handleProjectKindChange(e.target.value as ConversionProjectKind)}
           >
             {PROJECT_KIND_OPTIONS.map((opt) => {
-              const check = canConvertProjectKind(meta.projectKind, opt.value);
+              const check = canConvertProjectKind(meta.projectKind, opt.value, { useNodeJs: Boolean(meta.useNodeJs) });
               return (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
@@ -181,6 +223,25 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4, fontWeight: 600 }}
             >
               ✕ {conversionError}
+            </div>
+          )}
+          {currentProjectKind !== 'bodock-flutter' && (
+            <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle, #F8FAFC)', border: '1px solid var(--border-subtle, #E2E8F0)' }}>
+              <label htmlFor="settings-use-nodejs" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
+                <input
+                  id="settings-use-nodejs"
+                  type="checkbox"
+                  data-testid="settings-use-nodejs-toggle"
+                  checked={Boolean(meta.useNodeJs)}
+                  onChange={(e) => handleUseNodeJsToggle(e.target.checked)}
+                />
+                <span>Node.js 사용 (Electron 전용)</span>
+              </label>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>
+                {meta.useNodeJs
+                  ? 'ON: Electron 독립 앱 전용입니다. 웹/모듈(.web.BDM) 내보내기가 비활성화됩니다.'
+                  : 'OFF: 웹 배포 · 보독 모듈(.web.BDM) · Electron 독립 앱 모두 내보내기 가능합니다.'}
+              </div>
             </div>
           )}
         </div>

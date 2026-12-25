@@ -8,12 +8,19 @@ import {
   registerCodockBlocks,
   resolveInitialBlocksXml,
   setCodockCompIdOptions,
+  syncDynamicSdkExtensions,
 } from './codockBlocks';
+import {
+  fetchCodockSdkExtensionFromUrl,
+  MAX_EXTENSIONS_PER_PROJECT,
+  normalizeGitHubSdkUrl,
+} from '../../sdk/codock-sdk-extension';
+import { useModalA11y } from '../utils/useModalA11y';
 import {
   createClickAutoConnectController,
   type BlocklyEventLike,
 } from './blocklyAutoConnect';
-import type { ProjectKind } from '../types/project';
+import type { InstalledCodockSdkExtension, ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
 import '../styles/blockly-entry.css';
 
@@ -25,6 +32,9 @@ interface BlocklyWorkspaceProps {
   activeSessionIdRef?: React.MutableRefObject<number>;
   onSyncFromBlocks: (xml: string, generatedTs: string) => void;
   tsDivergedFromBlocks?: boolean;
+  sdkExtensions?: InstalledCodockSdkExtension[];
+  onAddSdkExtension?: (ext: InstalledCodockSdkExtension) => void;
+  onRemoveSdkExtension?: (extId: string) => void;
 }
 
 export const BLOCKLY_LOCAL_MEDIA_PATH = './blockly/media/';
@@ -39,6 +49,9 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   activeSessionIdRef,
   onSyncFromBlocks,
   tsDivergedFromBlocks = false,
+  sdkExtensions = [],
+  onAddSdkExtension,
+  onRemoveSdkExtension,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
@@ -57,10 +70,55 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   const [xmlRecoveryNotice, setXmlRecoveryNotice] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
+  const [extModalOpen, setExtModalOpen] = useState(false);
+  const [extUrlInput, setExtUrlInput] = useState('');
+  const [extLoading, setExtLoading] = useState(false);
+  const [extError, setExtError] = useState<string | null>(null);
+  const extModalRef = useRef<HTMLDivElement | null>(null);
+  useModalA11y(
+    extModalRef,
+    () => {
+      if (!extLoading) setExtModalOpen(false);
+    },
+    extModalOpen,
+  );
+
+  const normalizedExtPreview = extUrlInput.trim() ? normalizeGitHubSdkUrl(extUrlInput) : null;
+
+  const handleImportSdkExtension = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddSdkExtension || extLoading) return;
+    if (sdkExtensions.length >= MAX_EXTENSIONS_PER_PROJECT) {
+      setExtError(`프로젝트당 최대 ${MAX_EXTENSIONS_PER_PROJECT}개의 확장(SDK)만 추가할 수 있습니다.`);
+      return;
+    }
+    setExtError(null);
+    setExtLoading(true);
+    try {
+      const res = await fetchCodockSdkExtensionFromUrl(extUrlInput);
+      if (!res.ok) {
+        setExtError(res.error);
+        return;
+      }
+      onAddSdkExtension(res.extension);
+      setExtUrlInput('');
+      setExtModalOpen(false);
+    } finally {
+      setExtLoading(false);
+    }
+  };
 
   useEffect(() => {
     setCodockCompIdOptions(compIds);
   }, [compIds]);
+
+  useEffect(() => {
+    syncDynamicSdkExtensions(sdkExtensions);
+    const ws = workspaceRef.current;
+    if (ws) {
+      ws.updateToolbox(getCodockToolbox(projectKind, sdkExtensions));
+    }
+  }, [projectKind, sdkExtensions]);
 
   const isMountedRef = useRef(true);
 
@@ -82,7 +140,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     const ws = Blockly.inject(containerRef.current, {
       renderer: 'zelos',
       media: BLOCKLY_LOCAL_MEDIA_PATH,
-      toolbox: getCodockToolbox(projectKind),
+      toolbox: getCodockToolbox(projectKind, sdkExtensions),
       theme: CODOCK_BLOCKLY_THEME,
       grid: { spacing: 24, length: 2, colour: '#CBD5E1', snap: true },
       zoom: {
@@ -624,7 +682,138 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
             </div>
           </div>
         )}
+        {onAddSdkExtension && (
+          <button
+            type="button"
+            className="codock-blockly-add-ext-btn"
+            data-testid="codock-add-sdk-ext-btn"
+            onClick={() => {
+              setExtError(null);
+              setExtModalOpen(true);
+            }}
+            title="GitHub URL에서 선언적 codock-sdk.json 확장 불러오기"
+          >
+            + 확장(SDK) 추가{sdkExtensions.length > 0 ? ` (${sdkExtensions.length})` : ''}
+          </button>
+        )}
       </div>
+
+      {extModalOpen && (
+        <div
+          className="codock-sdk-modal-backdrop"
+          role="presentation"
+          onClick={(ev) => {
+            if (ev.target === ev.currentTarget && !extLoading) setExtModalOpen(false);
+          }}
+        >
+          <div
+            ref={extModalRef}
+            className="codock-sdk-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="codock-sdk-modal-title"
+            data-testid="codock-sdk-import-modal"
+          >
+            <div className="codock-sdk-modal-header">
+              <h3 id="codock-sdk-modal-title">확장(SDK) 추가 — GitHub URL</h3>
+              <button
+                type="button"
+                className="codock-sdk-modal-close"
+                onClick={() => !extLoading && setExtModalOpen(false)}
+                aria-label="닫기"
+              >
+                ×
+              </button>
+            </div>
+            <p className="codock-sdk-modal-desc">
+              GitHub 저장소 또는 <code>raw.githubusercontent.com</code>의 선언적{' '}
+              <code>codock-sdk.json</code> URL을 입력하세요. 임의 JS 실행 없이 스키마 검증 후 블록함에 추가됩니다.
+            </p>
+            <form onSubmit={handleImportSdkExtension} className="codock-sdk-modal-form">
+              <label htmlFor="codock-sdk-url-input" className="codock-sdk-modal-label">
+                GitHub URL (https://github.com/owner/repo 또는 raw URL)
+              </label>
+              <input
+                id="codock-sdk-url-input"
+                type="url"
+                className="codock-sdk-modal-input"
+                data-testid="codock-sdk-url-input"
+                value={extUrlInput}
+                onChange={(e) => {
+                  setExtUrlInput(e.target.value);
+                  setExtError(null);
+                }}
+                placeholder="https://github.com/hiJiwho/bodock-sdk"
+                disabled={extLoading}
+                autoFocus
+              />
+              {normalizedExtPreview && (
+                <div
+                  className={
+                    normalizedExtPreview.valid
+                      ? 'codock-sdk-url-preview'
+                      : 'codock-sdk-url-error'
+                  }
+                >
+                  {normalizedExtPreview.valid
+                    ? `로드 대상: ${normalizedExtPreview.rawUrl}`
+                    : normalizedExtPreview.error}
+                </div>
+              )}
+              {extError && (
+                <div role="alert" className="codock-sdk-url-error" data-testid="codock-sdk-error">
+                  {extError}
+                </div>
+              )}
+              <div className="codock-sdk-modal-actions">
+                <button
+                  type="button"
+                  className="codock-sdk-btn-secondary"
+                  onClick={() => setExtModalOpen(false)}
+                  disabled={extLoading}
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  className="codock-sdk-btn-primary"
+                  data-testid="codock-sdk-submit-btn"
+                  disabled={extLoading || !extUrlInput.trim()}
+                >
+                  {extLoading ? '검증 및 불러오는 중…' : '불러오기'}
+                </button>
+              </div>
+            </form>
+
+            {sdkExtensions.length > 0 && (
+              <div className="codock-sdk-installed-list">
+                <div className="codock-sdk-installed-title">
+                  추가된 확장 ({sdkExtensions.length}/{MAX_EXTENSIONS_PER_PROJECT})
+                </div>
+                {sdkExtensions.map((ext) => (
+                  <div key={ext.manifest.id} className="codock-sdk-installed-item">
+                    <div>
+                      <strong>{ext.manifest.name}</strong>{' '}
+                      <span className="codock-sdk-installed-ver">
+                        ({ext.manifest.id}@{ext.manifest.version} · 블록 {ext.manifest.blocks.length}개)
+                      </span>
+                    </div>
+                    {onRemoveSdkExtension && (
+                      <button
+                        type="button"
+                        className="codock-sdk-remove-btn"
+                        onClick={() => onRemoveSdkExtension(ext.manifest.id)}
+                      >
+                        제거
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 });

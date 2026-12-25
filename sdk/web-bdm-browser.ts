@@ -135,7 +135,7 @@ export async function buildBrowserWebBdmPackage(
     };
   }
 
-  const targetCheck = canExportTarget(project.meta.projectKind, 'web-bdm');
+  const targetCheck = canExportTarget(project.meta.projectKind, 'web-bdm', { useNodeJs: Boolean((project.meta as { useNodeJs?: boolean }).useNodeJs) });
   if (!targetCheck.allowed) {
     return {
       ok: false,
@@ -358,7 +358,7 @@ export async function buildBrowserStorePrBundle(
     };
   }
 
-  const targetCheck = canExportTarget(project.meta.projectKind, 'web-bdm');
+  const targetCheck = canExportTarget(project.meta.projectKind, 'web-bdm', { useNodeJs: Boolean((project.meta as { useNodeJs?: boolean }).useNodeJs) });
   if (!targetCheck.allowed) {
     return {
       ok: false,
@@ -459,7 +459,7 @@ export async function buildWebDeployBundleFiles(
   project: WebBdmPackageProjectInput,
   options?: WebDeployBundleOptions
 ): Promise<WebDeployBundleResult> {
-  const targetCheck = canExportTarget(project.meta.projectKind, 'web-deploy');
+  const targetCheck = canExportTarget(project.meta.projectKind, 'web-deploy', { useNodeJs: Boolean((project.meta as { useNodeJs?: boolean }).useNodeJs) });
   if (!targetCheck.allowed) {
     const err = new Error(
       targetCheck.reason ?? '현재 프로젝트 유형에서는 웹 배포 번들을 생성할 수 없습니다.'
@@ -512,6 +512,11 @@ export async function buildWebDeployBundleFiles(
     project.customCss?.trim() ? project.customCss : bundle.css,
     project.assets
   );
+  if (!project.meta.id?.trim() || /[\u0000-\u001f\u007f]/.test(project.meta.id)) {
+    const err = new Error('유효하지 않은 프로젝트 ID입니다 (제어 문자 또는 빈 ID 불가).') as Error & { errorCode?: string };
+    err.errorCode = 'INVALID_MANIFEST';
+    throw err;
+  }
   const wranglerToml =
     `name = ${JSON.stringify(project.meta.id)}\n` +
     `compatibility_date = "2026-01-01"\n\n` +

@@ -152,7 +152,7 @@ function buildAugmentedEnv(): NodeJS.ProcessEnv {
 }
 
 function commandExists(cmd: string): Promise<boolean> {
-  const lookup = process.platform === 'win32' ? 'where' : 'which';
+  const lookup = process.platform === 'win32' ? resolveWindowsSystem32Exe('where.exe') : 'which';
   return new Promise((resolve) => {
     execFile(lookup, [cmd], { timeout: 2500, env: buildAugmentedEnv() }, (err) => resolve(!err));
   });
@@ -180,7 +180,7 @@ function resolveAntigravityBinary(): string | null {
   for (const c of candidates) {
     if (!c) continue;
     try {
-      if (fs.statSync(c).isFile()) return c;
+      if (!fs.lstatSync(c).isSymbolicLink() && fs.statSync(c).isFile()) return c;
     } catch {
       // ignore missing/inaccessible candidate
     }

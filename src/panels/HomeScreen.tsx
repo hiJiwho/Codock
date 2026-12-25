@@ -70,6 +70,7 @@ export interface CreateProjectOptions {
   distributionMode: DistributionMode;
   packagingMode: PackagingMode;
   permissionScope: PermissionScope;
+  useNodeJs?: boolean;
 }
 
 export interface LocalDraftSummary {
@@ -1095,6 +1096,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const [coding, setCoding] = useState<CodingPreference>('blocks');
   const [name, setName] = useState('새 학급 앱');
+  const [useNodeJs, setUseNodeJs] = useState(false);
   const isElectronEnv = typeof window !== 'undefined' && Boolean(window.codockElectron);
   const [evcCompilerConfigured, setEvcCompilerConfigured] = useState<boolean>(false);
   const [evcCompilerReason, setEvcCompilerReason] = useState<string | undefined>(undefined);
@@ -1148,7 +1150,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     if (card.id === 'flutter-bdm' && !flutterBdmAvailability.available) {
       return;
     }
-    const resolved = resolveProjectBranch(card.runtimeEngine, card.distributionMode);
+    if (card.id === 'web-bdm' && useNodeJs) {
+      return;
+    }
+    const effectiveNodeJs = card.runtimeEngine === 'web' && useNodeJs;
+    const resolved = resolveProjectBranch(card.runtimeEngine, card.distributionMode, effectiveNodeJs);
     onCreateProject({
       name: name.trim() || card.title,
       id: safeId,
@@ -1158,6 +1164,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       distributionMode: resolved.distributionMode,
       packagingMode: resolved.packagingMode,
       permissionScope: resolved.permissionScope,
+      useNodeJs: resolved.useNodeJs,
     });
   };
 
@@ -1392,30 +1399,89 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
 
           <div className="field-group">
-            <span className="panel-heading">🎮 코딩 방법 (언제든 바꿀 수 있어요)</span>
-            <div role="group" aria-label="코딩 방법 선택" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
+            <span className="panel-heading">🎮 코딩 방법 (AI 없이도 독립 동작 · 언제든 전환 가능)</span>
+            <div role="group" aria-label="코딩 방법 선택" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 4 }}>
               <button
                 type="button"
                 className={`btn ${coding === 'blocks' ? 'btn-primary' : ''}`}
-                style={{ padding: '9px 12px' }}
+                style={{ padding: '9px 10px' }}
                 onClick={() => setCoding('blocks')}
                 aria-pressed={coding === 'blocks'}
-                title="블록 코딩 방식으로 시작"
+                title="AI 없이 블록 코딩만으로 시작"
                 aria-label="블록 코딩 방식으로 시작"
+                data-testid="codock-home-coding-blocks"
               >
                 <Blocks size={15} aria-hidden="true" /> 블록 코딩
               </button>
               <button
                 type="button"
                 className={`btn ${coding === 'typescript' ? 'btn-primary' : ''}`}
-                style={{ padding: '9px 12px' }}
+                style={{ padding: '9px 10px' }}
                 onClick={() => setCoding('typescript')}
                 aria-pressed={coding === 'typescript'}
-                title="TypeScript 코드 방식으로 시작"
+                title="AI 없이 직접 타이핑 코드만으로 시작"
                 aria-label="TypeScript 코드 방식으로 시작"
+                data-testid="codock-home-coding-typescript"
               >
-                <Code2 size={15} aria-hidden="true" /> TypeScript 코드
+                <Code2 size={15} aria-hidden="true" /> 직접 코드
               </button>
+              <button
+                type="button"
+                className={`btn ${coding === 'ai' ? 'btn-primary' : ''}`}
+                style={{ padding: '9px 10px' }}
+                onClick={() => setCoding('ai')}
+                aria-pressed={coding === 'ai'}
+                title="AI 바이브 코딩 패널과 함께 시작 (선택)"
+                aria-label="AI 바이브 코딩 방식으로 시작"
+                data-testid="codock-home-coding-ai"
+              >
+                <Sparkles size={15} aria-hidden="true" /> 바이브 코딩(AI)
+              </button>
+            </div>
+          </div>
+
+          <div
+            className="field-group"
+            style={{
+              gridColumn: '1 / -1',
+              padding: '10px 12px',
+              borderRadius: 10,
+              background: useNodeJs ? '#EEF2FF' : '#F8FAFC',
+              border: `1px solid ${useNodeJs ? '#818CF8' : '#E2E8F0'}`,
+            }}
+          >
+            <label
+              htmlFor="codock-home-nodejs-toggle"
+              style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', fontSize: 13, fontWeight: 700, color: '#0F172A' }}
+            >
+              <input
+                id="codock-home-nodejs-toggle"
+                type="checkbox"
+                data-testid="codock-home-nodejs-toggle"
+                checked={useNodeJs}
+                onChange={(e) => setUseNodeJs(e.target.checked)}
+              />
+              <span>JS/TS: Node.js 사용 (Electron 전용)</span>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 600,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  background: useNodeJs ? '#4F46E5' : '#E2E8F0',
+                  color: useNodeJs ? '#FFFFFF' : '#475569',
+                }}
+              >
+                {useNodeJs ? 'Electron 전용' : '웹 · 모듈 · Electron 모두 가능'}
+              </span>
+            </label>
+            <div
+              data-testid="codock-home-nodejs-hint"
+              style={{ fontSize: 11.5, color: '#475569', marginTop: 4, lineHeight: 1.45 }}
+            >
+              {useNodeJs
+                ? 'Node.js API 사용이 켜져 있어 Electron 독립 앱 전용으로 생성됩니다. 웹/모듈(.web.BDM) 타깃은 비활성화됩니다. (Flutter는 코드 생성이 동일하며 내보내기 단계에서 모듈 vs 앱 빌드를 선택합니다.)'
+                : 'OFF 상태에서는 웹 배포 · 보독 모듈(.web.BDM) · Electron 독립 앱으로 모두 내보낼 수 있습니다. (Flutter는 내보내기 단계에서 모듈(.BDM/소스) vs 앱 빌드로 분기합니다.)'}
             </div>
           </div>
         </div>
@@ -1428,8 +1494,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <div className="home-branch-grid" style={{ gap: 14 }}>
             {BRANCH_CARDS.map((card) => {
-              const isFlutterBdmDisabled = card.id === 'flutter-bdm' && !flutterBdmAvailability.available;
-              const disabledReason = isFlutterBdmDisabled ? flutterBdmAvailability.reason : undefined;
+              const isFlutterBdmUnavailable = card.id === 'flutter-bdm' && !flutterBdmAvailability.available;
+              const isNodeJsWebBdmDisabled = card.id === 'web-bdm' && useNodeJs;
+              const isFlutterBdmDisabled = isFlutterBdmUnavailable || isNodeJsWebBdmDisabled;
+              const disabledReason = isFlutterBdmUnavailable
+                ? flutterBdmAvailability.reason
+                : isNodeJsWebBdmDisabled
+                  ? 'Node.js 사용(Electron 전용)이 켜져 있어 보독 웹 모듈(.web.BDM)은 비활성화됩니다.'
+                  : undefined;
               return (
                 <button
                   key={card.id}
@@ -1438,7 +1510,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className="home-branch-card"
                   disabled={isFlutterBdmDisabled}
                   aria-disabled={isFlutterBdmDisabled}
-                  aria-label={isFlutterBdmDisabled ? `${card.title} (준비 중)` : `${card.title} 시작하기`}
+                  aria-label={isFlutterBdmDisabled ? (isNodeJsWebBdmDisabled ? `${card.title} (Node.js Electron 전용으로 비활성화됨)` : `${card.title} (준비 중)`) : `${card.title} 시작하기`}
                   aria-describedby={disabledReason ? `codock-home-branch-${card.id}-notice` : undefined}
                   title={disabledReason}
                   onClick={() => handleBranchPick(card)}
@@ -1466,7 +1538,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       {card.icon}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                      {isFlutterBdmDisabled && flutterBdmAvailability.badgeLabel && (
+                      {isFlutterBdmUnavailable && flutterBdmAvailability.badgeLabel && (
                         <span
                           data-testid="codock-home-branch-flutter-bdm-badge"
                           style={{
