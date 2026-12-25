@@ -550,7 +550,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .codock-blockly-comp-chip:hover {
+  .codock-blockly-comp-chip,
+  .codock-blockly-comp-chip:hover,
+  .codock-blockly-history-btn,
+  .codock-blockly-canvas .codock-entry-cat-row,
+  .codock-blockly-canvas .codock-entry-cat-dot,
+  .codock-blockly-canvas .blocklyZoom > image,
+  .codock-blockly-canvas .blocklyZoom > svg {
     transform: none !important;
     transition: none !important;
   }
