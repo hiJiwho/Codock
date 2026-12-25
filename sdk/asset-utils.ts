@@ -161,7 +161,7 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     return false;
   }
   const UNSAFE_SVG_MARKUP_RE =
-    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<\s*(?:[a-z0-9_.-]+:)?image\b(?:[^>"']|"[^"]*"|'[^']*')*\b(?:xlink:)?href\s*=\s*(?:['"]\s*(?!#|data:image\/(?:png|jpe?g|webp|gif)\b)|(?![\s'"])(?!#|data:image\/(?:png|jpe?g|webp|gif)\b))|<\s*(?:[a-z0-9_.-]+:)?(?:a|mpath|textpath)\b(?:[^>"']|"[^"]*"|'[^']*')*\b(?:xlink:)?href\s*=\s*['"]?\s*(?:https?:|\/\/|ftp:|file:|blob:|javascript:|vbscript:)|<!(?:doctype|entity)\b|<\?xml-stylesheet\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)\b)|@import\b|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i;
+    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<\s*(?:[a-z0-9_.-]+:)?image\b(?:[^>"']|"[^"]*"|'[^']*')*\b(?:xlink:)?href\s*=\s*(?:['"]\s*(?!#|data:image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|(?![\s'"])(?!#|data:image\/(?:png|jpe?g|webp|gif)(?:;base64)?,))|<\s*(?:[a-z0-9_.-]+:)?(?:a|mpath|textpath)\b(?:[^>"']|"[^"]*"|'[^']*')*\b(?:xlink:)?href\s*=\s*['"]?\s*(?:https?:|\/\/|ftp:|file:|blob:|javascript:|vbscript:)|<!(?:doctype|entity)\b|<\?xml-stylesheet\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\b|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i;
   const decodeXmlEntities = (input: string): string => {
     let cur = input;
     for (let pass = 0; pass < 3; pass += 1) {
@@ -190,12 +190,12 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
   const decodeCssForSvgScan = (input: string): string =>
     input
       .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/\\\r?\n/g, '')
-      .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_, hex) => {
+      .replace(/\\(?:\r\n|[\r\n\f])/g, '')
+      .replace(/\\([0-9a-fA-F]{1,6})(?:\r\n|[\t\n\f\r ])?/g, (_, hex) => {
         const cp = parseInt(hex, 16);
         return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
       })
-      .replace(/\\([^0-9a-fA-F\r\n])/g, '$1');
+      .replace(/\\([^0-9a-fA-F\r\n\f])/g, '$1');
   const hasUnsafeSvgContent = (svgText: string): boolean => {
     const noNul = svgText.replace(/\u0000+/g, '');
     const entityDecoded = decodeXmlEntities(noNul).replace(/\u0000+/g, '');

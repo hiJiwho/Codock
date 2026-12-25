@@ -189,6 +189,10 @@ Commands:
       platFlagEq || (platFlagIdx >= 0 && rest[platFlagIdx + 1] && !rest[platFlagIdx + 1].startsWith('-')),
     );
     if (platFlagEq) {
+      if (!platFlagEq.slice('--platforms='.length).trim()) {
+        console.error('❌ --platforms= 옵션에 하나 이상의 대상 플랫폼을 지정해 주세요.');
+        process.exit(1);
+      }
       platArg = platFlagEq.slice('--platforms='.length);
     } else if (platFlagIdx >= 0 && rest[platFlagIdx + 1] && !rest[platFlagIdx + 1].startsWith('-')) {
       platArg = rest[platFlagIdx + 1];

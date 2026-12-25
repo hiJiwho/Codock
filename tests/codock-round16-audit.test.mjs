@@ -85,7 +85,7 @@ describe('Codock Round 16 audit regressions', () => {
     const src = fs.readFileSync(path.join(ROOT, 'electron/exporters/electronExporter.ts'), 'utf8');
     assert.ok(src.includes('const MAX_KV_BYTES = 1024 * 1024;'));
     assert.ok(src.includes('const MAX_NODE_FILE_BYTES = 5 * 1024 * 1024;'));
-    assert.ok(src.includes('function writeFileAtomic(targetPath, data)'));
+    assert.match(src, /function writeFileAtomic\(targetPath, data(?:, allowedRoot)?\)/);
     assert.ok(src.includes('fs.renameSync(tmpPath, targetPath);'));
     assert.ok(src.includes('writeFileAtomic(kvPath, serialized);'));
     assert.ok(src.includes('Buffer.byteLength(data, \'utf8\') > MAX_NODE_FILE_BYTES'));

@@ -267,11 +267,32 @@ export async function exportWebBdm(
             throw unsafeErr;
           }
           fs.mkdirSync(path.dirname(target), { recursive: true });
-          fs.writeFileSync(target, await entry.async('nodebuffer'));
+          fs.writeFileSync(target, await entry.async('nodebuffer'), { flag: 'wx' });
         }
         checkExportAbort(opts?.signal);
-        fs.mkdirSync(path.dirname(storePrDir), { recursive: true });
-        if (fs.existsSync(storePrDir)) {
+        const storePrRootCheck = path.dirname(storePrDir);
+        fs.mkdirSync(storePrRootCheck, { recursive: true });
+        for (const pCheck of [storePrRootCheck, storePrDir]) {
+          try {
+            if (fs.lstatSync(pCheck).isSymbolicLink()) {
+              const err = new Error(`심볼릭 링크 출력 경로는 허용되지 않습니다: ${pCheck}`) as NodeJS.ErrnoException;
+              err.code = 'UNSAFE_PATH';
+              throw err;
+            }
+          } catch (lstatErr) {
+            if ((lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+              throw lstatErr;
+            }
+          }
+        }
+        let existingStorePrDir = false;
+        try {
+          fs.lstatSync(storePrDir);
+          existingStorePrDir = true;
+        } catch (lstatErr) {
+          if ((lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT') throw lstatErr;
+        }
+        if (existingStorePrDir) {
           fs.renameSync(storePrDir, backupDir);
           movedExistingToBackup = true;
         }

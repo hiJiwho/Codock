@@ -449,8 +449,10 @@ export const App: React.FC = () => {
       if (!googleAuth?.accessToken) return;
       const reqAuthGen = authGenRef.current;
       const reqLoadGen = ++projectLoadGenRef.current;
+      popupRunGenRef.current += 1;
       syncGenRef.current += 1;
       syncInFlightRef.current = false;
+      setTabConflictRaw(null);
       setDriveBusy(true);
       setDriveSyncStatus('syncing');
       try {
@@ -1041,6 +1043,7 @@ export const App: React.FC = () => {
   };
   const handleSave = useCallback(async () => {
     const reqLoadGen = projectLoadGenRef.current;
+    const reqAuthGen = authGenRef.current;
     const ws = window.codockElectron?.workspace;
     if (!ws) {
       const writeRes = safeWriteLocalDraft(window.localStorage, project);
@@ -1056,13 +1059,15 @@ export const App: React.FC = () => {
           : { ...project, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION }
       );
       const now = Date.now();
+      const savedAtIso = writeRes.savedAt ?? new Date(now).toISOString();
+      const parsedSavedMs = Date.parse(savedAtIso);
       try {
-        localStorage.setItem('codock_draft_saved_at', writeRes.savedAt ?? new Date(now).toISOString());
+        localStorage.setItem('codock_draft_saved_at', savedAtIso);
       } catch {
         // ignore
       }
       setHasLocalDraft(true);
-      setLastAutoSavedAt(now);
+      setLastAutoSavedAt(Number.isFinite(parsedSavedMs) ? parsedSavedMs : now);
       setAutoSaveError(null);
       setAutoSaveStatus('saved');
       if (googleAuth?.accessToken) {
@@ -1104,7 +1109,7 @@ export const App: React.FC = () => {
         latestProjectRef.current = { ...latestProjectRef.current, workspaceDir: res.dir };
         setProject((prev) => ({ ...prev, workspaceDir: res.dir }));
       }
-      if (googleAuth?.accessToken) {
+      if (authGenRef.current === reqAuthGen && googleAuthRef.current?.accessToken) {
         const synced = await handleSyncToDrive({ ...project, workspaceDir: res?.dir || dir });
         if (synced && isMountedRef.current && projectLoadGenRef.current === reqLoadGen) {
           setJustSaved(true);

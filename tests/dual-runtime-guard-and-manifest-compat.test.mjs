@@ -203,7 +203,7 @@ describe('E_HOST_API_UNAVAILABLE response parsing consistency', () => {
     );
     assert.ok(bundle.js.includes('const parseHostIpcResponse = (raw, featureLabel) =>'), 'Web shim must define parseHostIpcResponse');
     assert.ok(bundle.js.includes("return parseHostIpcResponse(raw, '클라우드 저장소')"), 'Web cloud.get must use parseHostIpcResponse');
-    assert.ok(bundle.js.includes("return parseHostIpcResponse(raw, 'TBP (' + String(action) + ')')"), 'Web tbp.call must use parseHostIpcResponse');
+    assert.match(bundle.js, /return parseHostIpcResponse\(raw, 'TBP \(' \+ (?:String\(action\)|cleanAction) \+ '\)'\)/, 'Web tbp.call must use parseHostIpcResponse');
 
     const dart = buildFlutterDartSource({
       name: 'Ipc Flutter',

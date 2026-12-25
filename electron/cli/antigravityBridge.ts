@@ -31,21 +31,47 @@ function cleanAnsi(text: string): string {
 const BLOCKED_CLI_ENV_EXACT = new Set([
   'NODE_OPTIONS',
   'NODE_PATH',
+  'NODE_REPL_EXTERNAL_MODULE',
+  'NODE_EXTRA_CA_CERTS',
   'ELECTRON_RUN_AS_NODE',
   'CLOUDFLARED_BIN',
   'LD_PRELOAD',
   'LD_LIBRARY_PATH',
+  'LD_AUDIT',
+  'LD_CONFIG',
   'DYLD_INSERT_LIBRARIES',
   'DYLD_LIBRARY_PATH',
+  'DYLD_FORCE_FLAT_NAMESPACE',
+  'DYLD_FRAMEWORK_PATH',
+  'DYLD_FALLBACK_LIBRARY_PATH',
   'PYTHONPATH',
   'PYTHONSTARTUP',
+  'PYTHONHOME',
+  'PYTHONINSPECT',
+  'PYTHONUSERBASE',
+  'PERL5OPT',
+  'PERL5LIB',
+  'PERLOPT',
+  'RUBYOPT',
+  'RUBYLIB',
   'BASH_ENV',
   'ENV',
   'ZDOTDIR',
+  'PROMPT_COMMAND',
+  'SHELLOPTS',
+  'BASHOPTS',
+  'PS4',
+  'CDPATH',
   'NPM_TOKEN',
   'GITHUB_TOKEN',
   'OPENAI_API_KEY',
   'ANTHROPIC_API_KEY',
+  'GOOGLE_APPLICATION_CREDENTIALS',
+  'DATABASE_URL',
+  'REDIS_URL',
+  'SSH_AUTH_SOCK',
+  'KUBECONFIG',
+  'DOCKER_AUTH_CONFIG',
 ]);
 
 function buildAugmentedEnv(): NodeJS.ProcessEnv {
@@ -53,15 +79,21 @@ function buildAugmentedEnv(): NodeJS.ProcessEnv {
   for (const key of Object.keys(env)) {
     const upper = key.toUpperCase();
     if (
-      key.startsWith('CODOCK_') ||
+      upper.startsWith('CODOCK_') ||
       BLOCKED_CLI_ENV_EXACT.has(key) ||
       BLOCKED_CLI_ENV_EXACT.has(upper) ||
       upper.startsWith('AWS_') ||
       upper.startsWith('FIREBASE_') ||
+      upper.startsWith('LD_') ||
+      upper.startsWith('DYLD_') ||
+      upper.startsWith('NPM_CONFIG_') ||
+      upper.startsWith('GIT_') ||
       upper.endsWith('_SECRET') ||
       upper.endsWith('_SECRET_KEY') ||
       upper.endsWith('_API_KEY') ||
-      upper.endsWith('_TOKEN')
+      upper.endsWith('_TOKEN') ||
+      upper.endsWith('_PASSWORD') ||
+      upper.endsWith('_PRIVATE_KEY')
     ) {
       delete env[key];
     }

@@ -134,10 +134,21 @@ function injectPreviewCspMeta(docHtml: string): string {
   return injectCspMetaSafe(docHtml, PREVIEW_CSP);
 }
 
+const LOOPBACK_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
 function getTrustedDevServerUrl(): string | null {
   if (app.isPackaged) return null;
   const raw = process.env.VITE_DEV_SERVER_URL;
-  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (!LOOPBACK_DEV_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
 }
 
 const PROD_DIST_DIR = path.resolve(__dirname, '..', '..', 'dist');

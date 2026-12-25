@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import { spawn } from 'child_process';
-import { buildWindowsCmdCommandLine, terminateProcessTree } from '../securityGuards';
+import { buildWindowsCmdCommandLine, resolveWindowsSystem32Exe, terminateProcessTree } from '../securityGuards';
 import JSZip from 'jszip';
 import {
   buildBdmManifest,
@@ -50,6 +50,53 @@ function createExportAbortedError(): NodeJS.ErrnoException {
   return err;
 }
 
+const BASE_SAFE_COMPILER_ENV_KEYS = new Set([
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+  'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SYSTEMROOT',
+  'WINDIR', 'COMSPEC', 'FLUTTER_ROOT', 'PUB_CACHE', 'DART_SUPPRESS_ANALYTICS',
+  'CI', 'NO_COLOR', 'TERM',
+]);
+const NETWORK_SAFE_COMPILER_ENV_KEYS = new Set([
+  'PUB_HOSTED_URL', 'FLUTTER_STORAGE_BASE_URL', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
+]);
+
+export function buildSafeCompilerEnv(
+  extra?: Record<string, string>,
+  includeNetworkVars = true,
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  const seenUpper = new Map<string, string>();
+  for (const [k, v] of Object.entries(sourceEnv)) {
+    if (v === undefined) continue;
+    const upper = k.toUpperCase();
+    if (
+      BASE_SAFE_COMPILER_ENV_KEYS.has(upper) ||
+      (includeNetworkVars && NETWORK_SAFE_COMPILER_ENV_KEYS.has(upper)) ||
+      upper.startsWith('LC_')
+    ) {
+      const prevKey = seenUpper.get(upper);
+      if (prevKey && prevKey !== k) {
+        delete out[prevKey];
+      }
+      seenUpper.set(upper, k);
+      out[k] = v;
+    }
+  }
+  if (extra) {
+    for (const [k, v] of Object.entries(extra)) {
+      const upper = k.toUpperCase();
+      const prevKey = seenUpper.get(upper);
+      if (prevKey && prevKey !== k) {
+        delete out[prevKey];
+      }
+      seenUpper.set(upper, k);
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 function appendCapped(chunks: Buffer[], totalBytes: number, chunk: Buffer): number {
   if (totalBytes >= MAX_CAPTURED_OUTPUT_BYTES) return totalBytes;
   const remaining = MAX_CAPTURED_OUTPUT_BYTES - totalBytes;
@@ -62,7 +109,7 @@ export function runCompilerProcessAsync(opts: RunCompilerOptions): Promise<void>
   checkExportAbort(opts.signal);
 
   const isWinCmd = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(opts.bin);
-  const spawnBin = isWinCmd ? process.env.ComSpec || 'cmd.exe' : opts.bin;
+  const spawnBin = isWinCmd ? resolveWindowsSystem32Exe('cmd.exe') : opts.bin;
   const spawnArgs = isWinCmd
     ? ['/d', '/s', '/c', buildWindowsCmdCommandLine(opts.bin, opts.args)]
     : [...opts.args];
@@ -569,28 +616,14 @@ export async function exportFlutterBdm(
         const flutterArgs = pkgConfigExists
           ? ['test', '--no-pub', 'test/compile_evc_test.dart']
           : ['test', 'test/compile_evc_test.dart'];
-        const buildSafeCompilerEnv = (extra?: Record<string, string>): NodeJS.ProcessEnv => {
-          const allowKeys = new Set([
-            'PATH', 'Path', 'HOME', 'USER', 'LOGNAME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
-            'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SystemRoot', 'SYSTEMROOT',
-            'WINDIR', 'ComSpec', 'COMSPEC', 'FLUTTER_ROOT', 'PUB_CACHE', 'PUB_HOSTED_URL',
-            'FLUTTER_STORAGE_BASE_URL', 'DART_SUPPRESS_ANALYTICS', 'CI', 'NO_COLOR', 'TERM',
-            'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
-          ]);
-          const out: NodeJS.ProcessEnv = {};
-          for (const [k, v] of Object.entries(process.env)) {
-            if (v !== undefined && (allowKeys.has(k) || k.startsWith('LC_'))) {
-              out[k] = v;
-            }
-          }
-          if (extra) Object.assign(out, extra);
-          return out;
-        };
-        const childEnv = buildSafeCompilerEnv({
-          CODOCK_EVC_SRC: srcFile,
-          CODOCK_EVC_OUT: outEvc,
-          CODOCK_EVC_PKG: buildEvcPkgName(manifest.id),
-        });
+        const childEnv = buildSafeCompilerEnv(
+          {
+            CODOCK_EVC_SRC: srcFile,
+            CODOCK_EVC_OUT: outEvc,
+            CODOCK_EVC_PKG: buildEvcPkgName(manifest.id),
+          },
+          true
+        );
         await runCompilerProcessAsync({
           bin: compilerBin,
           args: flutterArgs,
@@ -602,18 +635,7 @@ export async function exportFlutterBdm(
           maxErrorChars: 1200,
         });
       } else {
-        const allowKeys = new Set([
-          'PATH', 'Path', 'HOME', 'USER', 'LOGNAME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
-          'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SystemRoot', 'SYSTEMROOT',
-          'WINDIR', 'ComSpec', 'COMSPEC', 'FLUTTER_ROOT', 'PUB_CACHE', 'DART_SUPPRESS_ANALYTICS',
-          'CI', 'NO_COLOR', 'TERM',
-        ]);
-        const extEnv: NodeJS.ProcessEnv = {};
-        for (const [k, v] of Object.entries(process.env)) {
-          if (v !== undefined && (allowKeys.has(k) || k.startsWith('LC_'))) {
-            extEnv[k] = v;
-          }
-        }
+        const extEnv = buildSafeCompilerEnv(undefined, false);
         await runCompilerProcessAsync({
           bin: compilerBin,
           args: [srcFile, outEvc],

@@ -626,7 +626,12 @@ export function createCodockSDK(): CodockRuntimeAPI {
       },
       async set<T = unknown>(key: string, value: T): Promise<void> {
         if (hasBodockBridge && window.BodockSDK?.kv) return window.BodockSDK.kv.set(key, value);
-        const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+        let serialized: string;
+        try {
+          serialized = typeof value === 'string' ? value : (JSON.stringify(value) ?? 'null');
+        } catch {
+          return;
+        }
         if (hasElectron && window.codockDesktop?.kvSet) {
           return window.codockDesktop.kvSet(key, serialized);
         }
@@ -651,7 +656,11 @@ export function createCodockSDK(): CodockRuntimeAPI {
       },
       async set<T = unknown>(key: string, value: T): Promise<void> {
         if (hasBodock && window.BodockSDK?.storage) return window.BodockSDK.storage.set(key, value);
-        safeStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+        try {
+          safeStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value) ?? 'null');
+        } catch {
+          // ignore non-serializable values
+        }
       },
       async remove(key: string): Promise<void> {
         if (hasBodock && window.BodockSDK?.storage) return window.BodockSDK.storage.remove(key);
@@ -706,7 +715,16 @@ export function createCodockSDK(): CodockRuntimeAPI {
       },
       setBg(id, color) {
         const el = document.getElementById(id);
-        if (el) el.style.backgroundColor = color;
+        const v = String(color ?? '').trim();
+        if (
+          !el ||
+          !v ||
+          /[;{}\\\u0000-\u001f\u007f]/.test(v) ||
+          /(?:url|image-set|-webkit-image-set|src|expression|@import)\s*\(?/i.test(v)
+        ) {
+          return;
+        }
+        el.style.backgroundColor = v;
       },
       setImage(id, url) {
         const el = document.getElementById(id);
@@ -729,7 +747,18 @@ export function createCodockSDK(): CodockRuntimeAPI {
       },
       setStyle(id, prop, value) {
         const el = document.getElementById(id);
-        if (el) el.style.setProperty(prop, value);
+        const p = String(prop ?? '').trim().toLowerCase();
+        const v = String(value ?? '').trim();
+        if (
+          !el ||
+          !/^[a-z-]+$/.test(p) ||
+          !v ||
+          /[;{}\\\u0000-\u001f\u007f]/.test(v) ||
+          /(?:url|image-set|-webkit-image-set|src|expression|@import)\s*\(?/i.test(v)
+        ) {
+          return;
+        }
+        el.style.setProperty(p, v);
       },
       addClass(id, className) {
         document.getElementById(id)?.classList.add(className);
@@ -1050,18 +1079,24 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (sysModId === 'store') return 'https://store.753210.xyz';
         const clean = String(sysModId ?? '').trim().toLowerCase();
         if (clean === 'store') return 'https://store.753210.xyz';
-        if (!/^[a-z0-9-]+$/.test(clean)) {
+        if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(clean)) {
           throw new Error(`유효하지 않은 sysModId입니다: ${sysModId}`);
         }
         return `https://${clean}.sys.mod.bodock.753210.xyz`;
       },
       async call<T = unknown>(sysModId: string, action: string, payload?: Record<string, unknown>): Promise<T> {
         const cleanModId = String(sysModId ?? '').trim().toLowerCase();
-        if (!cleanModId || !/^[a-z0-9-]+$/.test(cleanModId)) {
+        if (!cleanModId || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(cleanModId)) {
           throw new Error(`유효하지 않은 sysModId입니다: ${sysModId}`);
         }
         const cleanAction = String(action ?? '').trim();
-        if (!cleanAction || cleanAction === '.' || cleanAction === '..' || /[\/\\\u0000-\u001f\u007f]/.test(cleanAction)) {
+        if (
+          !cleanAction ||
+          !/^[a-zA-Z0-9_-]+$/.test(cleanAction) ||
+          cleanAction === '__proto__' ||
+          cleanAction === 'constructor' ||
+          cleanAction === 'prototype'
+        ) {
           throw new Error(`유효하지 않은 sysApi action입니다: ${action}`);
         }
         const channel = `${cleanModId}.${cleanAction}`;

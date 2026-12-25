@@ -126,18 +126,21 @@ export function writeBufferAtomic(
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+  let createdTmp = false;
   try {
     checkExportAbort(signal);
     fs.writeFileSync(tmpPath, data, { flag: 'wx' });
+    createdTmp = true;
     checkExportAbort(signal);
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
-    try {
-      if (fs.existsSync(tmpPath)) {
+    const errCode = (err as NodeJS.ErrnoException)?.code;
+    if (createdTmp || (errCode && errCode !== 'EEXIST' && errCode !== 'EXPORT_ABORTED')) {
+      try {
         fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup error
       }
-    } catch {
-      // ignore cleanup error
     }
     throw err;
   }
