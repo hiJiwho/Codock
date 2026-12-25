@@ -58,9 +58,15 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         const msg = err instanceof Error ? err.message : String(err);
         setStatus((prev) => ({ ...prev, lastError: `MCP 상태 조회 실패: ${msg}` }));
       });
+    const MAX_MCP_LOG_LINE_CHARS = 8_192;
     const unsubscribe = api.onLog((msg) => {
       if (cancelled) return;
-      setLogs((prev) => [...prev.slice(-80), msg]);
+      const raw = typeof msg === 'string' ? msg : String(msg ?? '');
+      const safeLine =
+        raw.length > MAX_MCP_LOG_LINE_CHARS
+          ? `${raw.slice(0, MAX_MCP_LOG_LINE_CHARS)}...[생략됨]`
+          : raw;
+      setLogs((prev) => [...prev.slice(-80), safeLine]);
     });
     return () => {
       cancelled = true;

@@ -197,7 +197,7 @@ describe('Codock Round 8 Deep Audit Regressions', () => {
         });
       `,
     });
-    assert.ok(dart.includes('radix: _toNum(16).toInt()'), 'expected parseInt radix to be preserved');
+    assert.ok(dart.includes('radix: _toSafeInt(16, 10, 2, 36)'), 'expected parseInt radix to be preserved safely');
     assert.ok(dart.includes("_toText('val') + ' ' + _toText(hex)"), 'expected console.log to join all arguments');
   });
 

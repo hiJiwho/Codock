@@ -2009,14 +2009,17 @@ const StageAssetDropWrapper: React.FC<{
         const raw = e.dataTransfer.getData(CODOCK_ASSET_DRAG_MIME);
         if (!raw) return;
         try {
-          const parsed = JSON.parse(raw) as { id?: string; kind?: string; name?: string };
-          if (!parsed?.id || parsed.kind === 'audio') return;
+          const parsed = JSON.parse(raw) as { id?: unknown; kind?: unknown; name?: unknown };
+          const assetId = typeof parsed?.id === 'string' ? parsed.id.trim() : '';
+          if (!assetId || parsed.kind === 'audio') return;
+          const altText =
+            typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : 'asset';
           e.preventDefault();
           const nodes = query.getNodes();
           const nextId = makeUniqueCompId('img', nodes);
           const tree = query
             .parseReactElement(
-              <CodockImage compId={nextId} src={makeAssetRef(parsed.id)} alt={parsed.name || 'asset'} />
+              <CodockImage compId={nextId} src={makeAssetRef(assetId)} alt={altText} />
             )
             .toNodeTree();
           actions.addNodeTree(tree, 'ROOT');
@@ -2056,7 +2059,13 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
   const artboardFrameRef = useRef<HTMLDivElement | null>(null);
 
   const activeSurface = showWidgetTab ? surface : 'main';
-  const activeJson = activeSurface === 'widget' ? (widgetUiJson || STARTER_WIDGET_UI_JSON) : uiJson;
+  const rawActiveJson = activeSurface === 'widget' ? (widgetUiJson || STARTER_WIDGET_UI_JSON) : uiJson;
+  const activeJson = useMemo(() => {
+    const fallback = activeSurface === 'widget' ? STARTER_WIDGET_UI_JSON : EMPTY_CANVAS_JSON;
+    if (typeof rawActiveJson !== 'string' || !rawActiveJson) return fallback;
+    if (rawActiveJson.length > MAX_CRAFT_UI_JSON_BYTES) return fallback;
+    return isValidCraftUiJson(rawActiveJson) ? rawActiveJson : fallback;
+  }, [activeSurface, rawActiveJson]);
   const lastEmittedRef = useRef<string>(activeJson);
   const prevSurfaceRef = useRef<'main' | 'widget'>(activeSurface);
   if (prevSurfaceRef.current !== activeSurface) {

@@ -283,10 +283,26 @@ type Expr =
   | { type: 'MemberExpr'; object: Expr; property: string; computed: boolean; indexExpr?: Expr }
   | { type: 'NewExpr'; callee: Expr; args: Expr[] };
 
+const MAX_PARSE_DEPTH = 128;
+
 class Parser {
   private pos = 0;
+  private depth: number;
 
-  constructor(private readonly tokens: Token[]) {}
+  constructor(private readonly tokens: Token[], initialDepth = 0) {
+    this.depth = initialDepth;
+  }
+
+  private enterDepth(): void {
+    this.depth += 1;
+    if (this.depth > MAX_PARSE_DEPTH) {
+      throw new Error(`표현식/블록 중첩 깊이가 허용 한도(${MAX_PARSE_DEPTH})를 초과했습니다.`);
+    }
+  }
+
+  private leaveDepth(): void {
+    this.depth -= 1;
+  }
 
   private peek(offset = 0): Token {
     return this.tokens[this.pos + offset] || { kind: 'eof', value: '' };
@@ -384,19 +400,24 @@ class Parser {
   }
 
   private parseBlock(): Stmt[] {
-    if (this.match('punc', '{')) {
-      const body: Stmt[] = [];
-      while (!this.is('eof') && !this.is('punc', '}')) {
-        if (this.match('punc', ';')) continue;
-        const before = this.pos;
-        body.push(...this.parseStatementListItem());
-        if (this.pos === before) this.next();
+    this.enterDepth();
+    try {
+      if (this.match('punc', '{')) {
+        const body: Stmt[] = [];
+        while (!this.is('eof') && !this.is('punc', '}')) {
+          if (this.match('punc', ';')) continue;
+          const before = this.pos;
+          body.push(...this.parseStatementListItem());
+          if (this.pos === before) this.next();
+        }
+        this.match('punc', '}');
+        return body;
       }
-      this.match('punc', '}');
-      return body;
+      const single = this.parseStatementListItem();
+      return single;
+    } finally {
+      this.leaveDepth();
     }
-    const single = this.parseStatementListItem();
-    return single;
   }
 
   private parseVarDecl(consumeSemi: boolean): Stmt[] {
@@ -646,7 +667,12 @@ class Parser {
   /* --- Expressions --- */
 
   parseExpression(): Expr {
-    return this.parseAssignment();
+    this.enterDepth();
+    try {
+      return this.parseAssignment();
+    } finally {
+      this.leaveDepth();
+    }
   }
 
   private parseAssignment(): Expr {
@@ -823,29 +849,34 @@ class Parser {
   }
 
   private parseUnary(): Expr {
-    if (this.match('ident', 'await')) {
-      return { type: 'AwaitExpr', arg: this.parseUnary() };
-    }
-    if (this.match('ident', 'typeof')) {
-      return { type: 'UnaryExpr', op: 'typeof', arg: this.parseUnary() };
-    }
-    if (this.is('op', '++') || this.is('op', '--')) {
-      const op = this.next().value as '++' | '--';
-      return { type: 'UpdateExpr', op, arg: this.parseUnary(), prefix: true };
-    }
-    if (this.is('op', '!') || this.is('op', '-') || this.is('op', '+')) {
-      const op = this.next().value;
-      return { type: 'UnaryExpr', op, arg: this.parseUnary() };
-    }
-    if (this.match('ident', 'new')) {
-      const callee = this.parsePrimary();
-      let args: Expr[] = [];
-      if (this.is('punc', '(')) {
-        args = this.parseCallArgs();
+    this.enterDepth();
+    try {
+      if (this.match('ident', 'await')) {
+        return { type: 'AwaitExpr', arg: this.parseUnary() };
       }
-      return { type: 'NewExpr', callee, args };
+      if (this.match('ident', 'typeof')) {
+        return { type: 'UnaryExpr', op: 'typeof', arg: this.parseUnary() };
+      }
+      if (this.is('op', '++') || this.is('op', '--')) {
+        const op = this.next().value as '++' | '--';
+        return { type: 'UpdateExpr', op, arg: this.parseUnary(), prefix: true };
+      }
+      if (this.is('op', '!') || this.is('op', '-') || this.is('op', '+')) {
+        const op = this.next().value;
+        return { type: 'UnaryExpr', op, arg: this.parseUnary() };
+      }
+      if (this.match('ident', 'new')) {
+        const callee = this.parsePrimary();
+        let args: Expr[] = [];
+        if (this.is('punc', '(')) {
+          args = this.parseCallArgs();
+        }
+        return { type: 'NewExpr', callee, args };
+      }
+      return this.parsePostfix();
+    } finally {
+      this.leaveDepth();
     }
-    return this.parsePostfix();
   }
 
   private parsePostfix(): Expr {
@@ -902,7 +933,7 @@ class Parser {
         if (part.type === 'text') {
           return { type: 'text' as const, value: part.value };
         }
-        const subParser = new Parser(tokenize(part.value));
+        const subParser = new Parser(tokenize(part.value), this.depth);
         return { type: 'expr' as const, expr: subParser.parseExpression() };
       });
       return { type: 'Template', parts };
@@ -1171,6 +1202,7 @@ interface EmitFlags {
   usesAsyncTimer: boolean;
   usesToText: boolean;
   usesToNum: boolean;
+  usesToSafeInt: boolean;
   usesIsTruthy: boolean;
   usesTypeof: boolean;
   usesAdd: boolean;
@@ -1197,6 +1229,7 @@ class DartEmitter {
     usesAsyncTimer: false,
     usesToText: false,
     usesToNum: false,
+    usesToSafeInt: false,
     usesIsTruthy: false,
     usesTypeof: false,
     usesAdd: false,
@@ -1492,7 +1525,8 @@ class DartEmitter {
         this.flags.usesToText = true;
         if (args[1]) {
           this.flags.usesToNum = true;
-          return `(int.tryParse(_toText(${this.emitExpr(args[0])}).trim(), radix: _toNum(${this.emitExpr(args[1])}).toInt()) ?? 0)`;
+          this.flags.usesToSafeInt = true;
+          return `(int.tryParse(_toText(${this.emitExpr(args[0])}).trim(), radix: _toSafeInt(${this.emitExpr(args[1])}, 10, 2, 36)) ?? 0)`;
         }
         return `(int.tryParse(_toText(${args[0] ? this.emitExpr(args[0]) : "'0'"}).trim()) ?? 0)`;
       }
@@ -1609,8 +1643,9 @@ class DartEmitter {
       }
       if (joined === 'codock.delay') {
         this.flags.usesToNum = true;
+        this.flags.usesToSafeInt = true;
         const ms = args[0] ? this.emitExpr(args[0]) : '0';
-        return `Future<void>.delayed(Duration(milliseconds: _toNum(${ms}).toInt()))`;
+        return `Future<void>.delayed(Duration(milliseconds: _toSafeInt(${ms}, 0, 0)))`;
       }
 
       // codock.kv.* / codock.storage.*
@@ -2032,12 +2067,13 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   if (intervals.length > 0) {
     emitter.flags.usesAsyncTimer = true;
     emitter.flags.usesToNum = true;
+    emitter.flags.usesToSafeInt = true;
     intervals.forEach((iv, idx) => {
       const msCode = emitter.emitExpr(iv.ms);
       const body = emitter.emitStmts(iv.body, 6);
       const asyncKw = iv.isAsync ? ' async' : '';
       intervalInits.push(
-        `    _timers.add(Timer.periodic(Duration(milliseconds: _toNum(${msCode}).toInt()), (_)${asyncKw} {\n` +
+        `    _timers.add(Timer.periodic(Duration(milliseconds: _toSafeInt(${msCode}, 0, 0)), (_)${asyncKw} {\n` +
           `      if (!mounted) return;\n` +
           `${body}\n` +
           `    }));`
@@ -2128,9 +2164,11 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   helpers.push('  bool _isVisible(String id) => _visibleMap[id] ?? true;');
 
   if (emitter.flags.usesAsyncTimer) {
+    emitter.flags.usesToNum = true;
+    emitter.flags.usesToSafeInt = true;
     helpers.push(
       `  Timer _startInterval(dynamic ms, void Function(Timer) cb) {\n` +
-        `    final t = Timer.periodic(Duration(milliseconds: _toNum(ms).toInt()), (timer) {\n` +
+        `    final t = Timer.periodic(Duration(milliseconds: _toSafeInt(ms, 0, 0)), (timer) {\n` +
         `      if (!mounted) {\n` +
         `        timer.cancel();\n` +
         `        return;\n` +
@@ -2153,6 +2191,18 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `    if (v is bool) return v ? 1 : 0;\n` +
         `    if (v is String) return num.tryParse(v.trim()) ?? 0;\n` +
         `    return 0;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesToSafeInt) {
+    helpers.push(
+      `  int _toSafeInt(dynamic v, [int fallback = 0, int? min, int? max]) {\n` +
+        `    final n = _toNum(v);\n` +
+        `    if (!n.isFinite) return fallback;\n` +
+        `    var i = n.toInt();\n` +
+        `    if (min != null && i < min) i = min;\n` +
+        `    if (max != null && i > max) i = max;\n` +
+        `    return i;\n` +
         `  }`
     );
   }
@@ -2237,7 +2287,9 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
     helpers.push(
       `  void _setProgress(String id, dynamic pct) {\n` +
         `    if (!mounted) return;\n` +
-        `    setState(() => _progressValues[id] = (_toNum(pct).clamp(0, 100)) / 100.0);\n` +
+        `    final n = _toNum(pct);\n` +
+        `    final normalized = n.isFinite ? (n.clamp(0, 100) / 100.0) : 0.0;\n` +
+        `    setState(() => _progressValues[id] = normalized);\n` +
         `  }`
     );
   }

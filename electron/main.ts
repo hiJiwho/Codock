@@ -125,7 +125,9 @@ function requireMainSender(event: Electron.IpcMainInvokeEvent, channel: string):
     !mainWindow ||
     mainWindow.isDestroyed() ||
     event.sender !== mainWindow.webContents ||
-    (event.senderFrame && event.sender.mainFrame && event.senderFrame !== event.sender.mainFrame)
+    !event.senderFrame ||
+    !event.sender.mainFrame ||
+    event.senderFrame !== event.sender.mainFrame
   ) {
     throw new Error(`허용되지 않은 IPC 호출 출처입니다 (${channel}).`);
   }
@@ -449,8 +451,9 @@ function registerIpcHandlers(): void {
     async (event, action: 'toggleMaximize' | 'isMaximized' | 'close') => {
       const isMain = Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents);
       const isPreview = Boolean(previewWindow && !previewWindow.isDestroyed() && event.sender === previewWindow.webContents);
-      const isMainFrame =
-        !event.senderFrame || !event.sender.mainFrame || event.senderFrame === event.sender.mainFrame;
+      const isMainFrame = Boolean(
+        event.senderFrame && event.sender.mainFrame && event.senderFrame === event.sender.mainFrame
+      );
       if ((!isMain && !isPreview) || !isMainFrame) {
         throw new Error('허용되지 않은 IPC 호출 출처입니다 (window-controls).');
       }

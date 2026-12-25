@@ -73,6 +73,7 @@ export function runCompilerProcessAsync(opts: RunCompilerOptions): Promise<void>
     let aborted = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let abortFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let timeoutFallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
@@ -81,7 +82,7 @@ export function runCompilerProcessAsync(opts: RunCompilerOptions): Promise<void>
     const child = spawn(spawnBin, spawnArgs, {
       cwd: opts.cwd,
       env: opts.env,
-      stdio: 'pipe',
+      stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
       windowsVerbatimArguments: isWinCmd ? true : undefined,
@@ -95,6 +96,10 @@ export function runCompilerProcessAsync(opts: RunCompilerOptions): Promise<void>
       if (abortFallbackTimer !== null) {
         clearTimeout(abortFallbackTimer);
         abortFallbackTimer = null;
+      }
+      if (timeoutFallbackTimer !== null) {
+        clearTimeout(timeoutFallbackTimer);
+        timeoutFallbackTimer = null;
       }
       opts.signal?.removeEventListener('abort', onAbort);
     };
@@ -133,6 +138,10 @@ export function runCompilerProcessAsync(opts: RunCompilerOptions): Promise<void>
       if (settled || aborted) return;
       timedOut = true;
       terminateProcessTree(child, 500);
+      timeoutFallbackTimer = setTimeout(() => {
+        finish(() => reject(new Error(`ETIMEDOUT: 컴파일러 실행 시간 초과 (${opts.timeoutMs}ms)`)));
+      }, 1500);
+      timeoutFallbackTimer.unref?.();
     }, opts.timeoutMs);
     timer.unref?.();
 

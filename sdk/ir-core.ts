@@ -361,19 +361,25 @@ const codock = (() => {
   const hostMode = !rawBodock ? 'standalone' : (rawBodock.hostMode === 'standalone' ? 'standalone' : 'full');
   const hasBodock = hostMode === 'full';
   const hostCapabilities = (() => {
+    const forbidden = new Set(['__proto__', 'constructor', 'prototype']);
     const caps = rawBodock && rawBodock.capabilities;
-    if (!caps) return {};
+    if (!caps) return Object.create(null);
     if (Array.isArray(caps)) {
-      const out = {};
-      for (const item of caps) if (typeof item === 'string' && item.trim()) out[item.trim()] = true;
+      const out = Object.create(null);
+      for (const item of caps) {
+        const trimmed = typeof item === 'string' ? item.trim() : '';
+        if (trimmed && !forbidden.has(trimmed)) out[trimmed] = true;
+      }
       return out;
     }
     if (typeof caps === 'object') {
-      const out = {};
-      for (const k of Object.keys(caps)) out[k] = Boolean(caps[k]);
+      const out = Object.create(null);
+      for (const k of Object.keys(caps)) {
+        if (!forbidden.has(k)) out[k] = Boolean(caps[k]);
+      }
       return out;
     }
-    return {};
+    return Object.create(null);
   })();
   const canHostFeature = (feature) => {
     if (!rawBodock) return false;
@@ -500,7 +506,7 @@ const codock = (() => {
       emitPreviewLog('system', 'warn', 'console.warn', args.map((a) => String(a)).join(' '));
     };
     window.addEventListener('message', (ev) => {
-      if ((ev.source !== undefined && ev.source !== window.parent) || !ev.data || typeof ev.data !== 'object') return;
+      if (window.parent === window || (ev.source !== undefined && ev.source !== window.parent) || !ev.data || typeof ev.data !== 'object') return;
       if (ev.data.type === 'codock-preview-control') {
         if (ev.data.action === 'pause') {
           __codockPaused = true;

@@ -45,16 +45,16 @@ export function validateCliArgs(args: unknown): string[] {
  * Quotes a single Windows command/argument safely for `cmd.exe /d /s /c "..."`
  * executed with `windowsVerbatimArguments: true`.
  */
-export const WINDOWS_CMD_UNSAFE_EXPANSION_RE = /[\r\n\0%!&|<>^]/;
+export const WINDOWS_CMD_UNSAFE_EXPANSION_RE = /[\r\n\0"%!&|<>^]/;
 
 export function quoteWindowsCmdArg(value: string): string {
   if (/[\r\n\0]/.test(value)) {
     throw new Error('Windows 명령 인자에 제어 문자를 포함할 수 없습니다.');
   }
   if (WINDOWS_CMD_UNSAFE_EXPANSION_RE.test(value)) {
-    throw new Error('Windows 명령 인자에 환경변수 확장(%) 또는 셸 메타문자를 포함할 수 없습니다.');
+    throw new Error('Windows 명령 인자에 따옴표("), 환경변수 확장(%) 또는 셸 메타문자를 포함할 수 없습니다.');
   }
-  return `"${value.replace(/"/g, '""')}"`;
+  return `"${value}"`;
 }
 
 /**

@@ -330,25 +330,28 @@ const DEFAULT_DARK_THEME: BodockTheme = {
   borderColor: '#334155',
 };
 
+const FORBIDDEN_CAPABILITY_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function normalizeCapabilities(
   caps: NativeBodockSDK['capabilities']
 ): Record<string, boolean> {
-  if (!caps) return {};
+  if (!caps) return Object.create(null) as Record<string, boolean>;
   if (Array.isArray(caps)) {
-    const out: Record<string, boolean> = {};
+    const out = Object.create(null) as Record<string, boolean>;
     for (const item of caps) {
-      if (typeof item === 'string' && item.trim()) out[item.trim()] = true;
+      const trimmed = typeof item === 'string' ? item.trim() : '';
+      if (trimmed && !FORBIDDEN_CAPABILITY_KEYS.has(trimmed)) out[trimmed] = true;
     }
     return out;
   }
   if (typeof caps === 'object') {
-    const out: Record<string, boolean> = {};
+    const out = Object.create(null) as Record<string, boolean>;
     for (const [k, v] of Object.entries(caps)) {
-      out[k] = Boolean(v);
+      if (!FORBIDDEN_CAPABILITY_KEYS.has(k)) out[k] = Boolean(v);
     }
     return out;
   }
-  return {};
+  return Object.create(null) as Record<string, boolean>;
 }
 
 export function resolveBodockHostMode(

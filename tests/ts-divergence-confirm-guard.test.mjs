@@ -475,7 +475,8 @@ describe('PR #54: no false confirm on consecutive onSyncFromBlocks calls before 
     const mcpSlice = APP_SRC.slice(mcpStart, mcpStart + 350);
     assert.ok(
       mcpSlice.includes('tsDivergenceGuardRef.current.reset();') &&
-        mcpSlice.includes('latestProjectRef.current = updated;'),
+        (mcpSlice.includes('latestProjectRef.current = updated;') ||
+          mcpSlice.includes('latestProjectRef.current = sanitized;')),
       'onProjectMutated must reset tsDivergenceGuardRef and synchronously update latestProjectRef.current'
     );
 
@@ -520,7 +521,7 @@ describe('PR #54: no false confirm on consecutive onSyncFromBlocks calls before 
       }
     };
 
-    checkSlice('handleOpenDriveProject', 'const handleOpenDriveProject = useCallback(', 700, [
+    checkSlice('handleOpenDriveProject', 'const handleOpenDriveProject = useCallback(', 900, [
       "lastBlockGeneratedTsRef.current = '';",
       'tsDivergenceGuardRef.current.reset();',
       'latestProjectRef.current = sanitized.project;',

@@ -1511,7 +1511,15 @@ jobs:
                         <button
                           type="button"
                           className="btn btn-sm"
-                          onClick={() => void window.codockElectron?.workspace.openPath(r.outputPath!)}
+                          onClick={() => {
+                            void window.codockElectron?.workspace
+                              .openPath(r.outputPath!)
+                              .catch((err) => {
+                                if (isMountedRef.current) {
+                                  onNotify(`출력 폴더를 열지 못했습니다: ${err instanceof Error ? err.message : String(err)}`);
+                                }
+                              });
+                          }}
                           title="출력 폴더 열기"
                           aria-label="출력 폴더 열기"
                         >

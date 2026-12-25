@@ -243,6 +243,15 @@ export const App: React.FC = () => {
   }, [projectSessionId]);
   const lastDriveModifiedTimeRef = useRef<string | undefined>(undefined);
   const syncInFlightRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  const authGenRef = useRef<number>(0);
+  const projectLoadGenRef = useRef<number>(0);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const lastWrittenDraftHashRef = useRef<string | null>(null);
   const autosaveBackupTrackerRef = useRef<AutosaveBackupTracker>({ lastBackupAt: 0 });
   const latestProjectRef = useRef<CodockProject>(project);
@@ -318,14 +327,18 @@ export const App: React.FC = () => {
     async (sessionOverride?: GoogleAuthSession | null) => {
       const auth = sessionOverride ?? googleAuth;
       if (!auth?.accessToken) return;
+      const reqAuthGen = authGenRef.current;
       setDriveBusy(true);
       setDriveSyncStatus('syncing');
       try {
         const files = await listDriveProjects(auth.accessToken);
+        if (!isMountedRef.current || authGenRef.current !== reqAuthGen) return;
         setDriveFiles(files);
         setDriveSyncStatus('synced');
       } catch (err) {
+        if (!isMountedRef.current || authGenRef.current !== reqAuthGen) return;
         if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
+          authGenRef.current += 1;
           clearGoogleAuth();
           setGoogleAuth(null);
           setDriveFiles([]);
@@ -336,7 +349,9 @@ export const App: React.FC = () => {
           notify(err instanceof Error ? err.message : 'Google Drive 동기화 실패');
         }
       } finally {
-        setDriveBusy(false);
+        if (isMountedRef.current && authGenRef.current === reqAuthGen) {
+          setDriveBusy(false);
+        }
       }
     },
     [googleAuth, notify]
@@ -394,10 +409,12 @@ export const App: React.FC = () => {
   }, [maybeOfferDraftMigration, notify, refreshDriveFiles]);
 
   const handleGoogleLogout = useCallback(() => {
+    authGenRef.current += 1;
     clearGoogleAuth();
     setGoogleAuth(null);
     setDriveFiles([]);
     setActiveDriveFileId(undefined);
+    setDriveBusy(false);
     setDriveSyncStatus('idle');
     notify('Google 계정에서 로그아웃했습니다.');
   }, [notify]);
@@ -405,10 +422,13 @@ export const App: React.FC = () => {
   const handleOpenDriveProject = useCallback(
     async (file: DriveProjectFile) => {
       if (!googleAuth?.accessToken) return;
+      const reqAuthGen = authGenRef.current;
+      const reqLoadGen = ++projectLoadGenRef.current;
       setDriveBusy(true);
       setDriveSyncStatus('syncing');
       try {
         const loaded = await loadDriveProject(googleAuth.accessToken, file.id);
+        if (!isMountedRef.current || authGenRef.current !== reqAuthGen || projectLoadGenRef.current !== reqLoadGen) return;
         const sanitized = migrateAndSanitizeProject(loaded, INITIAL_PROJECT);
         lastBlockGeneratedTsRef.current = '';
         tsDivergenceGuardRef.current.reset();
@@ -422,7 +442,9 @@ export const App: React.FC = () => {
         setDriveSyncStatus('synced');
         notify(`Google Drive에서 '${file.name}' 불러오기 완료`);
       } catch (err) {
+        if (!isMountedRef.current || authGenRef.current !== reqAuthGen) return;
         if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
+          authGenRef.current += 1;
           clearGoogleAuth();
           setGoogleAuth(null);
           notify('Google 세션이 만료되었습니다. 다시 로그인해주세요.');
@@ -431,7 +453,9 @@ export const App: React.FC = () => {
           notify(err instanceof Error ? err.message : 'Drive 프로젝트 불러오기 실패');
         }
       } finally {
-        setDriveBusy(false);
+        if (isMountedRef.current && authGenRef.current === reqAuthGen && projectLoadGenRef.current === reqLoadGen) {
+          setDriveBusy(false);
+        }
       }
     },
     [googleAuth, notify]
@@ -448,6 +472,8 @@ export const App: React.FC = () => {
         return false;
       }
       syncInFlightRef.current = true;
+      const reqAuthGen = authGenRef.current;
+      const reqLoadGen = projectLoadGenRef.current;
       const target = opts?.asNewCopy
         ? {
             ...(projToSave ?? project),
@@ -469,9 +495,12 @@ export const App: React.FC = () => {
             forceOverwrite: opts?.forceOverwrite,
           }
         );
-        setActiveDriveFileId(saved.id);
-        lastDriveModifiedTimeRef.current = saved.modifiedTime;
-        setDriveConflict(null);
+        if (!isMountedRef.current || authGenRef.current !== reqAuthGen) return false;
+        if (projectLoadGenRef.current === reqLoadGen) {
+          setActiveDriveFileId(saved.id);
+          lastDriveModifiedTimeRef.current = saved.modifiedTime;
+          setDriveConflict(null);
+        }
         setDriveSyncStatus('synced');
         setDriveFiles((prev) => {
           const rest = prev.filter((f) => f.id !== saved.id);
@@ -480,15 +509,19 @@ export const App: React.FC = () => {
         notify(`Google Drive 저장 완료: ${saved.name}`);
         return true;
       } catch (err) {
+        if (!isMountedRef.current || authGenRef.current !== reqAuthGen) return false;
         if (err instanceof DriveConflictError) {
-          setDriveConflict({
-            fileId: err.fileId,
-            remoteModifiedTime: err.remoteModifiedTime,
-            targetProject: target,
-          });
+          if (projectLoadGenRef.current === reqLoadGen) {
+            setDriveConflict({
+              fileId: err.fileId,
+              remoteModifiedTime: err.remoteModifiedTime,
+              targetProject: target,
+            });
+          }
           setDriveSyncStatus('error');
           notify('Google Drive 원격 버전과 충돌이 감지되었습니다. 해결 방식을 선택해 주세요.');
         } else if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
+          authGenRef.current += 1;
           clearGoogleAuth();
           setGoogleAuth(null);
           setDriveFiles([]);
@@ -650,9 +683,19 @@ export const App: React.FC = () => {
   useEffect(() => {
     const ws = window.codockElectron?.workspace;
     if (!ws) return;
-    void ws.getDefaultDir().then((dir) => {
-      setProject((prev) => (prev.workspaceDir ? prev : { ...prev, workspaceDir: dir }));
-    });
+    let active = true;
+    void ws
+      .getDefaultDir()
+      .then((dir) => {
+        if (!active || typeof dir !== 'string' || !dir) return;
+        setProject((prev) => (prev.workspaceDir ? prev : { ...prev, workspaceDir: dir }));
+      })
+      .catch(() => {
+        // ignore default workspace resolution errors
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Live-sync changes mutated by external AI over MCP
@@ -660,10 +703,11 @@ export const App: React.FC = () => {
     const api = window.codockElectron?.mcp;
     if (!api) return;
     return api.onProjectMutated((updated) => {
+      const sanitized = migrateAndSanitizeProject(updated, INITIAL_PROJECT).project;
       lastBlockGeneratedTsRef.current = '';
       tsDivergenceGuardRef.current.reset();
-      latestProjectRef.current = updated;
-      setProject(updated);
+      latestProjectRef.current = sanitized;
+      setProject(sanitized);
       notify('외부 MCP AI가 프로젝트를 업데이트했습니다.');
     });
   }, [notify]);
@@ -770,6 +814,7 @@ export const App: React.FC = () => {
   }, [clearLocalDraft, notify]);
 
   const applyCreateProject = (opts: CreateProjectOptions) => {
+    projectLoadGenRef.current += 1;
     setProjectSessionId((n) => n + 1);
     lastBlockGeneratedTsRef.current = '';
     const nextMeta: CodockProjectMeta = {
@@ -883,6 +928,7 @@ export const App: React.FC = () => {
       latestProjectRef.current = loaded;
       setProject(loaded);
       setProjectSessionId((n) => n + 1);
+      projectLoadGenRef.current += 1;
       setScreen('studio');
       setMode('visual');
       notify(`워크스페이스 열림: ${dir}`);
@@ -912,15 +958,17 @@ export const App: React.FC = () => {
       setAutoSaveError(null);
       setAutoSaveStatus('saved');
       if (googleAuth?.accessToken) {
-        await handleSyncToDrive(project);
-        setJustSaved(true);
-        if (saveFeedbackTimerRef.current !== null) {
-          window.clearTimeout(saveFeedbackTimerRef.current);
+        const synced = await handleSyncToDrive(project);
+        if (synced && isMountedRef.current) {
+          setJustSaved(true);
+          if (saveFeedbackTimerRef.current !== null) {
+            window.clearTimeout(saveFeedbackTimerRef.current);
+          }
+          saveFeedbackTimerRef.current = window.setTimeout(() => {
+            saveFeedbackTimerRef.current = null;
+            setJustSaved(false);
+          }, SAVE_BUTTON_FEEDBACK_MS);
         }
-        saveFeedbackTimerRef.current = window.setTimeout(() => {
-          saveFeedbackTimerRef.current = null;
-          setJustSaved(false);
-        }, SAVE_BUTTON_FEEDBACK_MS);
       } else {
         triggerSaveFeedback(formatLocalSaveToastMessage(writeRes.retriedAfterCleanup));
       }
@@ -946,15 +994,17 @@ export const App: React.FC = () => {
         setProject((prev) => ({ ...prev, workspaceDir: res.dir }));
       }
       if (googleAuth?.accessToken) {
-        await handleSyncToDrive({ ...project, workspaceDir: res?.dir || dir });
-        setJustSaved(true);
-        if (saveFeedbackTimerRef.current !== null) {
-          window.clearTimeout(saveFeedbackTimerRef.current);
+        const synced = await handleSyncToDrive({ ...project, workspaceDir: res?.dir || dir });
+        if (synced && isMountedRef.current) {
+          setJustSaved(true);
+          if (saveFeedbackTimerRef.current !== null) {
+            window.clearTimeout(saveFeedbackTimerRef.current);
+          }
+          saveFeedbackTimerRef.current = window.setTimeout(() => {
+            saveFeedbackTimerRef.current = null;
+            setJustSaved(false);
+          }, SAVE_BUTTON_FEEDBACK_MS);
         }
-        saveFeedbackTimerRef.current = window.setTimeout(() => {
-          saveFeedbackTimerRef.current = null;
-          setJustSaved(false);
-        }, SAVE_BUTTON_FEEDBACK_MS);
       } else {
         triggerSaveFeedback(`저장 완료: ${res?.path || dir}`);
       }
@@ -2236,38 +2286,52 @@ export const App: React.FC = () => {
             {mode === 'split' && (
               <div className="split-grid split-grid--docked" data-testid="codock-split-docked">
                 <div className="split-pane">
-                  <CraftCanvas
-                    key={projectSessionId}
-                    compact
-                    uiJson={project.uiJson}
-                    widgetUiJson={project.widgetUiJson}
-                    projectKind={project.meta.projectKind || 'electron-app'}
-                    assets={project.assets || []}
-                    onChangeAssets={handleChangeAssets}
-                    onNotify={notify}
-                    onChangeUiJson={handleChangeUiJson}
-                    onChangeWidgetUiJson={handleChangeWidgetUiJson}
-                    onJumpToCode={handleJumpToCode}
-                  />
+                  <PanelErrorBoundary
+                    panelName="디자인"
+                    resetKey={projectSessionId}
+                    fallbackActionLabel="코드 탭으로 이동"
+                    onFallbackAction={() => setMode('code')}
+                  >
+                    <CraftCanvas
+                      key={projectSessionId}
+                      compact
+                      uiJson={project.uiJson}
+                      widgetUiJson={project.widgetUiJson}
+                      projectKind={project.meta.projectKind || 'electron-app'}
+                      assets={project.assets || []}
+                      onChangeAssets={handleChangeAssets}
+                      onNotify={notify}
+                      onChangeUiJson={handleChangeUiJson}
+                      onChangeWidgetUiJson={handleChangeWidgetUiJson}
+                      onJumpToCode={handleJumpToCode}
+                    />
+                  </PanelErrorBoundary>
                 </div>
                 <div className="split-pane">
-                  <CodeEditor
-                    projectId={project.meta.id}
-                    projectSessionId={projectSessionId}
-                    projectKind={project.meta.projectKind || 'electron-app'}
-                    projectName={project.meta.name}
-                    tsCode={project.tsCode}
-                    dartCode={project.dartCode}
-                    uiJson={project.uiJson}
-                    customHtml={project.customHtml}
-                    customCss={project.customCss}
-                    compIds={compIds}
-                    onChangeTs={handleChangeTs}
-                    onChangeDart={handleChangeDart}
-                    onChangeUiJson={handleChangeUiJson}
-                    onChangeHtml={handleChangeHtml}
-                    onChangeCss={handleChangeCss}
-                  />
+                  <PanelErrorBoundary
+                    panelName="코드"
+                    resetKey={projectSessionId}
+                    fallbackActionLabel="디자인 탭으로 이동"
+                    onFallbackAction={() => setMode('visual')}
+                  >
+                    <CodeEditor
+                      projectId={project.meta.id}
+                      projectSessionId={projectSessionId}
+                      projectKind={project.meta.projectKind || 'electron-app'}
+                      projectName={project.meta.name}
+                      tsCode={project.tsCode}
+                      dartCode={project.dartCode}
+                      uiJson={project.uiJson}
+                      customHtml={project.customHtml}
+                      customCss={project.customCss}
+                      compIds={compIds}
+                      onChangeTs={handleChangeTs}
+                      onChangeDart={handleChangeDart}
+                      onChangeUiJson={handleChangeUiJson}
+                      onChangeHtml={handleChangeHtml}
+                      onChangeCss={handleChangeCss}
+                    />
+                  </PanelErrorBoundary>
                 </div>
                 <div className="split-pane split-pane--preview" style={{ borderRight: 'none' }}>
                   <PanelErrorBoundary panelName="미리보기" resetKey={projectSessionId}>
