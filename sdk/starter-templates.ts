@@ -492,19 +492,36 @@ async function generateGroups(): Promise<void> {
 }
 
 async function restoreGroups(): Promise<void> {
-  const saved = await codock.storage.get<SavedGroupState>(GROUP_STORAGE_KEY);
-  if (saved && Array.isArray(saved.groups) && saved.groups.length > 0) {
-    if (saved.roster) codock.ui.setValue('input_students', saved.roster);
-    if (saved.groupCount) codock.ui.setValue('input_group_count', String(saved.groupCount));
-    renderGroups(saved.groups);
+  let saved: SavedGroupState | null = null;
+  try {
+    saved = await codock.storage.get<SavedGroupState>(GROUP_STORAGE_KEY);
+  } catch {
+    saved = null;
   }
+  if (!saved || !Array.isArray(saved.groups) || saved.groups.length === 0) return;
+  const safeGroups = saved.groups
+    .filter((g): g is string[] => Array.isArray(g))
+    .map((g) => g.filter((m): m is string => typeof m === 'string' && m.trim().length > 0))
+    .filter((g) => g.length > 0);
+  if (safeGroups.length === 0) return;
+  if (typeof saved.roster === 'string' && saved.roster.trim()) {
+    codock.ui.setValue('input_students', saved.roster);
+  }
+  if (typeof saved.groupCount === 'number' && Number.isFinite(saved.groupCount) && saved.groupCount >= 2) {
+    codock.ui.setValue('input_group_count', String(Math.floor(saved.groupCount)));
+  }
+  renderGroups(safeGroups);
 }
 
 codock.ui.onClick('btn_make_groups', generateGroups);
 codock.ui.onClick('btn_shuffle_again', generateGroups);
 codock.ui.onClick('widget_reshuffle_btn', generateGroups);
 codock.ui.onClick('btn_reset_groups', async () => {
-  await codock.storage.remove(GROUP_STORAGE_KEY);
+  try {
+    await codock.storage.remove(GROUP_STORAGE_KEY);
+  } catch {
+    codock.toast('저장된 모둠 편성 결과를 삭제하지 못했습니다.', 'warn');
+  }
   renderGroups([]);
   codock.toast('모둠 편성 결과를 초기화했습니다.', 'info');
 });
@@ -740,7 +757,11 @@ function renderSupplies(): void {
 }
 
 async function saveSupplies(): Promise<void> {
-  await codock.storage.set(SUPPLIES_STORAGE_KEY, supplyItems);
+  try {
+    await codock.storage.set(SUPPLIES_STORAGE_KEY, supplyItems);
+  } catch {
+    codock.toast('준비물 목록을 저장하지 못했습니다.', 'warn');
+  }
   renderSupplies();
 }
 
@@ -756,9 +777,18 @@ async function checkNextSupply(): Promise<void> {
 }
 
 async function initSupplies(): Promise<void> {
-  const saved = await codock.storage.get<SupplyItem[]>(SUPPLIES_STORAGE_KEY);
-  if (Array.isArray(saved) && saved.length > 0) {
-    supplyItems = saved;
+  try {
+    const saved = await codock.storage.get<SupplyItem[]>(SUPPLIES_STORAGE_KEY);
+    if (Array.isArray(saved) && saved.length > 0) {
+      const valid = saved
+        .filter((item): item is SupplyItem => Boolean(item) && typeof item.name === 'string' && item.name.trim().length > 0)
+        .map((item) => ({ name: item.name.trim(), done: Boolean(item.done) }));
+      if (valid.length > 0) {
+        supplyItems = valid;
+      }
+    }
+  } catch {
+    // Keep default supplies when storage is unavailable
   }
   renderSupplies();
 }
@@ -1052,7 +1082,11 @@ function renderQuiz(): void {
 }
 
 async function saveQuiz(): Promise<void> {
-  await codock.storage.set(QUIZ_STORAGE_KEY, quizState);
+  try {
+    await codock.storage.set(QUIZ_STORAGE_KEY, quizState);
+  } catch {
+    codock.toast('퀴즈 점수를 저장하지 못했습니다.', 'warn');
+  }
   renderQuiz();
 }
 
@@ -1075,14 +1109,24 @@ async function unlockNextRound(): Promise<void> {
 }
 
 async function initQuiz(): Promise<void> {
-  const saved = await codock.storage.get<QuizState>(QUIZ_STORAGE_KEY);
-  if (saved && typeof saved.scoreA === 'number' && typeof saved.scoreB === 'number') {
-    quizState = {
-      scoreA: saved.scoreA,
-      scoreB: saved.scoreB,
-      winner: saved.winner === 'A' || saved.winner === 'B' ? saved.winner : null,
-      buzzedAt: typeof saved.buzzedAt === 'string' ? saved.buzzedAt : '',
-    };
+  try {
+    const saved = await codock.storage.get<QuizState>(QUIZ_STORAGE_KEY);
+    if (
+      saved &&
+      typeof saved.scoreA === 'number' &&
+      Number.isFinite(saved.scoreA) &&
+      typeof saved.scoreB === 'number' &&
+      Number.isFinite(saved.scoreB)
+    ) {
+      quizState = {
+        scoreA: Math.max(0, saved.scoreA),
+        scoreB: Math.max(0, saved.scoreB),
+        winner: saved.winner === 'A' || saved.winner === 'B' ? saved.winner : null,
+        buzzedAt: typeof saved.buzzedAt === 'string' ? saved.buzzedAt : '',
+      };
+    }
+  } catch {
+    // Keep default quiz state when storage is unavailable
   }
   renderQuiz();
 }
@@ -1307,7 +1351,7 @@ async function loadTodayTimetable(): Promise<void> {
       return;
     }
 
-    const periods = tt?.periods ?? [];
+    const periods = Array.isArray(tt?.periods) ? tt.periods : [];
     if (periods.length === 0) {
       codock.ui.setText('txt_tt_next', '등록된 시간표가 없습니다.');
       codock.ui.setText('txt_tt_list', '학교 설정에서 학년·반 정보를 확인해 주세요.');
