@@ -8,9 +8,12 @@ contextBridge.exposeInMainWorld('codockElectron', {
     isMaximized: () => ipcRenderer.invoke('window-controls', 'isMaximized'),
     close: () => ipcRenderer.invoke('window-controls', 'close'),
     onMaximizedChanged: (cb: (maximized: boolean) => void) => {
+      if (typeof cb !== 'function') return () => {};
       const listener = (_: unknown, maximized: boolean) => cb(Boolean(maximized));
       ipcRenderer.on('window-controls:maximized-changed', listener);
-      return () => ipcRenderer.removeListener('window-controls:maximized-changed', listener);
+      return () => {
+        ipcRenderer.removeListener('window-controls:maximized-changed', listener);
+      };
     },
   },
   preview: {
@@ -71,14 +74,20 @@ contextBridge.exposeInMainWorld('codockElectron', {
     stop: () => ipcRenderer.invoke('mcp:stop'),
     status: () => ipcRenderer.invoke('mcp:status'),
     onLog: (cb: (msg: string) => void) => {
+      if (typeof cb !== 'function') return () => {};
       const listener = (_: unknown, msg: string) => cb(msg);
       ipcRenderer.on('mcp:log', listener);
-      return () => ipcRenderer.removeListener('mcp:log', listener);
+      return () => {
+        ipcRenderer.removeListener('mcp:log', listener);
+      };
     },
     onProjectMutated: (cb: (project: unknown) => void) => {
+      if (typeof cb !== 'function') return () => {};
       const listener = (_: unknown, project: unknown) => cb(project);
       ipcRenderer.on('mcp:projectMutated', listener);
-      return () => ipcRenderer.removeListener('mcp:projectMutated', listener);
+      return () => {
+        ipcRenderer.removeListener('mcp:projectMutated', listener);
+      };
     },
   },
   cli: {
@@ -89,9 +98,12 @@ contextBridge.exposeInMainWorld('codockElectron', {
     kill: (sessionId: string) => ipcRenderer.invoke('cli:kill', sessionId),
     detectTools: () => ipcRenderer.invoke('cli:detectTools'),
     onOutput: (cb: (ev: unknown) => void) => {
+      if (typeof cb !== 'function') return () => {};
       const listener = (_: unknown, ev: unknown) => cb(ev);
       ipcRenderer.on('cli:output', listener);
-      return () => ipcRenderer.removeListener('cli:output', listener);
+      return () => {
+        ipcRenderer.removeListener('cli:output', listener);
+      };
     },
   },
 });

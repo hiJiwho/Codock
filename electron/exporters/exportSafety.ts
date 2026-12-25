@@ -49,26 +49,37 @@ export function resolveCollisionSafePath(
     throw err;
   }
   const safeExt = String(ext ?? '');
-  if (/[\\/:*?"<>|\r\n\0]/.test(safeExt) || safeExt.includes('..')) {
+  if (/[\\/:*?"<>|\x00-\x1f\x7f]/.test(safeExt) || safeExt.includes('..') || /[ .]$/.test(safeExt)) {
     const err = new Error(`안전하지 않은 출력 확장자입니다: ${safeExt}`) as NodeJS.ErrnoException;
     err.code = 'UNSAFE_PATH';
     throw err;
   }
+  const pathExistsNoFollow = (target: string): boolean => {
+    try {
+      fs.lstatSync(target);
+      return true;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException)?.code !== 'ENOENT';
+    }
+  };
   const safeBase = sanitizeExportFilename(baseName);
   const resolvedDir = path.resolve(dir);
   const initial = path.resolve(resolvedDir, `${safeBase}${safeExt}`);
   assertContainedInDir(resolvedDir, initial);
-  if (!options?.avoidCollision || !fs.existsSync(initial)) {
+  if (!options?.avoidCollision || !pathExistsNoFollow(initial)) {
     return { filePath: initial, renamed: false };
   }
   for (let i = 2; i <= 999; i += 1) {
     const candidate = path.resolve(resolvedDir, `${safeBase}-${i}${safeExt}`);
     assertContainedInDir(resolvedDir, candidate);
-    if (!fs.existsSync(candidate)) {
+    if (!pathExistsNoFollow(candidate)) {
       return { filePath: candidate, renamed: true };
     }
   }
-  const tsCandidate = path.resolve(resolvedDir, `${safeBase}-${Date.now()}${safeExt}`);
+  const tsCandidate = path.resolve(
+    resolvedDir,
+    `${safeBase}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${safeExt}`
+  );
   assertContainedInDir(resolvedDir, tsCandidate);
   return { filePath: tsCandidate, renamed: true };
 }

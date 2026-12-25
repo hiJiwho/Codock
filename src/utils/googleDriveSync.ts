@@ -205,6 +205,7 @@ export async function consumeOAuthRedirectCallback(): Promise<GoogleAuthSession 
 }
 
 export function isAllowedOAuthOrigin(origin: string): boolean {
+  if (!origin || origin === 'null') return false;
   if (typeof window !== 'undefined' && origin === window.location.origin) return true;
   try {
     const parsed = new URL(origin);

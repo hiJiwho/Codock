@@ -156,7 +156,11 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
   const commaIdx = trimmed.indexOf(',');
   const header = trimmed.slice(0, commaIdx).toLowerCase();
   const payload = trimmed.slice(commaIdx + 1);
-  if (!header.includes(';base64') && /["')]/.test(payload)) {
+  if (header.includes(';base64')) {
+    if (!/^[A-Za-z0-9+/=\s]*$/.test(payload)) {
+      return false;
+    }
+  } else if (/["')]/.test(payload)) {
     return false;
   }
   return true;

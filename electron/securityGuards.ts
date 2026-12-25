@@ -65,7 +65,10 @@ function normalizeForPlatform(targetPath: string, platform: NodeJS.Platform): st
   return platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-function resolveExistingRealPath(targetPath: string): string {
+const MAX_SYMLINK_HOPS = 40;
+
+function resolveExistingRealPath(targetPath: string, depth = 0): string | null {
+  if (depth > MAX_SYMLINK_HOPS) return null;
   const resolved = path.resolve(targetPath);
   let cursor = resolved;
   const suffix: string[] = [];
@@ -74,6 +77,20 @@ function resolveExistingRealPath(targetPath: string): string {
       const real = fs.realpathSync(cursor);
       return suffix.length > 0 ? path.join(real, ...suffix.reverse()) : real;
     } catch {
+      try {
+        const lstat = fs.lstatSync(cursor);
+        if (lstat.isSymbolicLink()) {
+          const linkTarget = fs.readlinkSync(cursor);
+          const resolvedLink = path.resolve(path.dirname(cursor), linkTarget);
+          const nextPath = suffix.length > 0 ? path.join(resolvedLink, ...suffix.reverse()) : resolvedLink;
+          return resolveExistingRealPath(nextPath, depth + 1);
+        }
+      } catch (lstatErr) {
+        const code = (lstatErr as NodeJS.ErrnoException)?.code;
+        if (code && code !== 'ENOENT' && code !== 'ENOTDIR') {
+          return null;
+        }
+      }
       const parent = path.dirname(cursor);
       if (parent === cursor) return resolved;
       suffix.push(path.basename(cursor));
@@ -84,7 +101,7 @@ function resolveExistingRealPath(targetPath: string): string {
 
 /**
  * Checks whether `candidatePath` is equal to or strictly inside one of `allowedRoots`.
- * Resolves symlinks on existing path prefixes to prevent symlink escapes (CDK-R2-03).
+ * Resolves symlinks (including dangling symlinks) on path prefixes to prevent symlink escapes (CDK-R2-03, CDK-R35-02).
  */
 export function isPathWithinAllowedRoots(
   candidatePath: string,
@@ -94,12 +111,19 @@ export function isPathWithinAllowedRoots(
   if (typeof candidatePath !== 'string' || !candidatePath.trim() || candidatePath.includes('\0')) {
     return false;
   }
+  if (allowedRoots == null || typeof (allowedRoots as Iterable<string>)[Symbol.iterator] !== 'function') {
+    return false;
+  }
   const sep = platform === 'win32' ? '\\' : path.sep;
-  const normalizedCandidate = normalizeForPlatform(resolveExistingRealPath(candidatePath), platform);
+  const resolvedCandidate = resolveExistingRealPath(candidatePath);
+  if (!resolvedCandidate) return false;
+  const normalizedCandidate = normalizeForPlatform(resolvedCandidate, platform);
 
   for (const rawRoot of allowedRoots) {
     if (typeof rawRoot !== 'string' || !rawRoot.trim() || rawRoot.includes('\0')) continue;
-    const normalizedRoot = normalizeForPlatform(resolveExistingRealPath(rawRoot), platform);
+    const resolvedRoot = resolveExistingRealPath(rawRoot);
+    if (!resolvedRoot) continue;
+    const normalizedRoot = normalizeForPlatform(resolvedRoot, platform);
     const rootWithSep = normalizedRoot.endsWith(sep) ? normalizedRoot : `${normalizedRoot}${sep}`;
     if (normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(rootWithSep)) {
       return true;
@@ -160,11 +184,15 @@ export function extractAllowedArchiveExt(rawName: string): { baseRaw: string; ex
  * or embedded userinfo credentials before passing to `shell.openExternal` (CDK-R5-02).
  */
 export function isSafeExternalHttpUrl(rawUrl: string): boolean {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim() || /[\r\n\0]/.test(rawUrl)) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim() || /[\u0000-\u001f\u007f]/.test(rawUrl)) {
+    return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (/^https?:\/\/[^/?#]*@/i.test(trimmed)) {
     return false;
   }
   try {
-    const parsed = new URL(rawUrl);
+    const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
     if (!parsed.hostname) return false;
     if (parsed.username || parsed.password) return false;

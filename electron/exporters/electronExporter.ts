@@ -1048,27 +1048,53 @@ async function readZipCentralDirectory(
 
   if (cdSize === 0xffffffff || cdOffset === 0xffffffff) {
     const eocdAbsPos = tailOffset + eocdIdx;
-    if (eocdAbsPos >= 20) {
-      const locBuf = Buffer.alloc(20);
-      await fh.read(locBuf, 0, 20, eocdAbsPos - 20);
-      if (locBuf.readUInt32LE(0) === 0x07064b50) {
-        const zip64EocdOffset = Number(locBuf.readBigUInt64LE(8));
-        const z64Buf = Buffer.alloc(56);
-        await fh.read(z64Buf, 0, 56, zip64EocdOffset);
-        if (z64Buf.readUInt32LE(0) === 0x06064b50) {
-          cdSize = Number(z64Buf.readBigUInt64LE(40));
-          cdOffset = Number(z64Buf.readBigUInt64LE(48));
-        }
-      }
+    if (eocdAbsPos < 20) {
+      throw createDownloadError('손상된 ZIP64 아카이브입니다(Locator 범위 초과).');
     }
+    const locBuf = Buffer.alloc(20);
+    const locRead = await fh.read(locBuf, 0, 20, eocdAbsPos - 20);
+    if (locRead.bytesRead < 20 || locBuf.readUInt32LE(0) !== 0x07064b50) {
+      throw createDownloadError('손상된 ZIP64 아카이브입니다(Locator 시그니처 불일치).');
+    }
+    const zip64EocdOffsetBig = locBuf.readBigUInt64LE(8);
+    if (zip64EocdOffsetBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw createDownloadError('손상된 ZIP64 아카이브입니다(EOCD 오프셋 범위 초과).');
+    }
+    const zip64EocdOffset = Number(zip64EocdOffsetBig);
+    if (zip64EocdOffset < 0 || zip64EocdOffset + 56 > eocdAbsPos) {
+      throw createDownloadError('손상된 ZIP64 아카이브입니다(EOCD 오프셋 범위 초과).');
+    }
+    const z64Buf = Buffer.alloc(56);
+    const z64Read = await fh.read(z64Buf, 0, 56, zip64EocdOffset);
+    if (z64Read.bytesRead < 56 || z64Buf.readUInt32LE(0) !== 0x06064b50) {
+      throw createDownloadError('손상된 ZIP64 아카이브입니다(EOCD 시그니처 불일치).');
+    }
+    const cdSizeBig = z64Buf.readBigUInt64LE(40);
+    const cdOffsetBig = z64Buf.readBigUInt64LE(48);
+    if (cdSizeBig > BigInt(Number.MAX_SAFE_INTEGER) || cdOffsetBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw createDownloadError('손상된 ZIP64 아카이브입니다(Central Directory 크기 범위 초과).');
+    }
+    cdSize = Number(cdSizeBig);
+    cdOffset = Number(cdOffsetBig);
   }
 
-  if (cdOffset < 0 || cdSize < 0 || cdOffset + cdSize > fileSize) {
+  const MAX_ZIP_CD_BYTES = 32 * 1024 * 1024;
+  if (
+    !Number.isSafeInteger(cdOffset) ||
+    !Number.isSafeInteger(cdSize) ||
+    cdOffset < 0 ||
+    cdSize < 0 ||
+    cdSize > MAX_ZIP_CD_BYTES ||
+    cdOffset + cdSize > fileSize
+  ) {
     throw createDownloadError('손상된 ZIP 아카이브입니다(Central Directory 범위 초과).');
   }
 
   const cdBuf = Buffer.alloc(cdSize);
-  await fh.read(cdBuf, 0, cdSize, cdOffset);
+  const cdRead = await fh.read(cdBuf, 0, cdSize, cdOffset);
+  if (cdRead.bytesRead < cdSize) {
+    throw createDownloadError('손상된 ZIP 아카이브입니다(Central Directory 읽기 불완전).');
+  }
 
   const entries: ZipCentralEntry[] = [];
   let pos = 0;
@@ -1093,6 +1119,9 @@ async function readZipCentralDirectory(
     }
 
     const fileName = cdBuf.subarray(nameStart, extraStart).toString('utf8');
+    if (fileName.includes('\0')) {
+      throw createDownloadError('손상된 ZIP 아카이브입니다(파일명에 NUL 문자 포함).');
+    }
     if (
       uncompressedSize === 0xffffffff ||
       compressedSize === 0xffffffff ||
@@ -1146,13 +1175,33 @@ async function extractZipFileToDir(
         );
       }
 
-      const normalizedRel = entry.fileName.replace(/\\/g, '/').replace(/^\/+/, '');
-      if (!normalizedRel) {
-        continue;
+      const rawRel = entry.fileName.replace(/\\/g, '/');
+      if (!rawRel || rawRel.includes('\0') || rawRel.startsWith('/') || /^[a-zA-Z]:/.test(rawRel)) {
+        throw createDownloadError(`안전하지 않은 ZIP 엔트리 경로입니다(${entry.fileName}).`, { retryable: false });
       }
+      const normalizedRel = rawRel;
       const dest = path.resolve(stagingDir, normalizedRel);
-      if (!dest.startsWith(stagingDir + path.sep) && dest !== stagingDir) {
-        continue;
+      const resolvedStaging = path.resolve(stagingDir);
+      if (!dest.startsWith(resolvedStaging + path.sep)) {
+        throw createDownloadError(`ZIP 경로 탈출이 감지되었습니다(${entry.fileName}).`, { retryable: false });
+      }
+      // Verify no existing ancestor directory inside stagingDir is a symlink
+      {
+        const relParts = path.relative(resolvedStaging, path.dirname(dest)).split(path.sep).filter(Boolean);
+        let ancestor = resolvedStaging;
+        for (const part of relParts) {
+          ancestor = path.join(ancestor, part);
+          try {
+            if (fs.lstatSync(ancestor).isSymbolicLink()) {
+              throw createDownloadError(`ZIP 심볼릭 링크 상위 경로가 감지되었습니다(${entry.fileName}).`, { retryable: false });
+            }
+          } catch (lstatErr) {
+            if ((lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+              throw lstatErr;
+            }
+            break;
+          }
+        }
       }
 
       const unixFileType = (entry.externalAttr >>> 16) & 0o170000;
@@ -1185,6 +1234,10 @@ async function extractZipFileToDir(
 
       const isSymlink = process.platform !== 'win32' && unixFileType === 0o120000;
       if (isSymlink) {
+        const MAX_SYMLINK_TARGET_BYTES = 4096;
+        if (entry.compressedSize > MAX_SYMLINK_TARGET_BYTES) {
+          throw createDownloadError(`ZIP 심볼릭 링크 크기가 허용 한도를 초과했습니다(${entry.fileName}).`, { retryable: false });
+        }
         const rawBuf = Buffer.alloc(entry.compressedSize);
         if (entry.compressedSize > 0) {
           await fh.read(rawBuf, 0, entry.compressedSize, dataStart);
@@ -1193,7 +1246,7 @@ async function extractZipFileToDir(
           entry.compressionMethod === 0
             ? rawBuf
             : entry.compressionMethod === 8
-              ? zlib.inflateRawSync(rawBuf)
+              ? zlib.inflateRawSync(rawBuf, { maxOutputLength: MAX_SYMLINK_TARGET_BYTES })
               : null;
         if (!targetBuf) {
           throw createDownloadError(
@@ -1201,6 +1254,13 @@ async function extractZipFileToDir(
           );
         }
         const linkTarget = targetBuf.toString('utf8');
+        if (!linkTarget || linkTarget.includes('\0') || path.isAbsolute(linkTarget)) {
+          throw createDownloadError(`안전하지 않은 ZIP 심볼릭 링크 대상입니다(${entry.fileName}).`, { retryable: false });
+        }
+        const resolvedLinkTarget = path.resolve(path.dirname(dest), linkTarget);
+        if (resolvedLinkTarget !== resolvedStaging && !resolvedLinkTarget.startsWith(resolvedStaging + path.sep)) {
+          throw createDownloadError(`ZIP 심볼릭 링크 경로 탈출이 감지되었습니다(${entry.fileName}).`, { retryable: false });
+        }
         try {
           await fs.promises.unlink(dest);
         } catch {
@@ -1356,19 +1416,37 @@ async function ensureCachedRuntime(
  * Supports both instant cached native binary packaging (with optional on-demand runtime download)
  * and lightweight cross-platform app bundle ZIP output.
  */
+const FORBIDDEN_NPM_DEP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const SAFE_NPM_PKG_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+const UNSAFE_NPM_VER_SCHEME_RE = /^(?:file|link|git|git\+|https?|ftp|ssh):/i;
+
+function isSafeNpmDepEntry(pkg: string, ver: string): boolean {
+  if (!pkg || !ver || FORBIDDEN_NPM_DEP_KEYS.has(pkg)) return false;
+  if (!SAFE_NPM_PKG_NAME_RE.test(pkg) || pkg.includes('..')) return false;
+  if (/[\u0000-\u001f\u007f]/.test(ver) || UNSAFE_NPM_VER_SCHEME_RE.test(ver)) return false;
+  return true;
+}
+
 function parseNpmDependencies(
   tsCode: string,
   explicit?: Record<string, string>
 ): Record<string, string> {
-  const deps: Record<string, string> = { ...(explicit || {}) };
+  const deps: Record<string, string> = Object.create(null);
+  if (explicit && typeof explicit === 'object') {
+    for (const [k, v] of Object.entries(explicit)) {
+      const pkg = k.trim();
+      const ver = typeof v === 'string' ? v.trim() : '';
+      if (isSafeNpmDepEntry(pkg, ver)) deps[pkg] = ver;
+    }
+  }
   const regex = /^\s*\/\/\s*@codock-npm:\s*(@?[a-z0-9._\-/]+)@([^\s]+)\s*$/gim;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(tsCode)) !== null) {
     const pkg = match[1].trim();
     const ver = match[2].trim();
-    if (pkg && ver) deps[pkg] = ver;
+    if (isSafeNpmDepEntry(pkg, ver)) deps[pkg] = ver;
   }
-  return deps;
+  return { ...deps };
 }
 
 export async function exportElectronApp(

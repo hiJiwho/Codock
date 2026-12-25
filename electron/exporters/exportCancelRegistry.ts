@@ -17,11 +17,15 @@ export class ExportCancelRegistry {
     const normalized = typeof requestId === 'string' ? requestId.trim() : '';
     const id = normalized || `__anon_export_${++this.anonSeq}`;
     const existing = this.controllers.get(id);
-    if (existing) {
-      existing.abort();
-    }
     const controller = new AbortController();
     this.controllers.set(id, controller);
+    if (existing) {
+      try {
+        existing.abort();
+      } catch {
+        // isolate abort listener errors
+      }
+    }
 
     let cleaned = false;
     const cleanup = () => {
@@ -58,7 +62,11 @@ export class ExportCancelRegistry {
     const entries = Array.from(this.controllers.values());
     this.controllers.clear();
     for (const ctrl of entries) {
-      ctrl.abort();
+      try {
+        ctrl.abort();
+      } catch {
+        // ensure remaining controllers are aborted
+      }
     }
     return entries.length;
   }

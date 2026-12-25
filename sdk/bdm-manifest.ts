@@ -214,17 +214,32 @@ export function isForbiddenPermission(perm: string): boolean {
 }
 
 function hasUnsafeRelativeEntryPath(entry: string): boolean {
-  if (entry.includes('\0') || /^[a-zA-Z]:/.test(entry)) return true;
-  if (entry.includes('..') || entry.startsWith('/') || entry.includes('\\')) return true;
-  try {
-    const decoded = decodeURIComponent(entry);
-    if (decoded.includes('\0') || decoded.includes('..') || decoded.startsWith('/') || decoded.includes('\\')) {
+  let current = entry;
+  for (let pass = 0; pass < 5; pass += 1) {
+    if (
+      current.includes('\0') ||
+      /^[a-zA-Z]:/.test(current) ||
+      current.includes('..') ||
+      current.startsWith('/') ||
+      current.includes('\\')
+    ) {
       return true;
     }
-  } catch {
-    return true;
+    try {
+      const decoded = decodeURIComponent(current);
+      if (decoded === current) break;
+      current = decoded;
+    } catch {
+      return true;
+    }
   }
-  return false;
+  return (
+    current.includes('\0') ||
+    /^[a-zA-Z]:/.test(current) ||
+    current.includes('..') ||
+    current.startsWith('/') ||
+    current.includes('\\')
+  );
 }
 
 const SAFE_IMAGE_DATA_URI_RE = /^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i;
@@ -279,14 +294,22 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   if (manifest.permissions !== undefined && (!Array.isArray(manifest.permissions) || !manifest.permissions.every((p) => typeof p === 'string'))) {
     errors.push('permissions는 문자열 배열이어야 합니다.');
   }
-  if (manifest.icon !== undefined && typeof manifest.icon === 'string' && manifest.icon.trim()) {
-    const ic = manifest.icon.trim();
-    if (!isSafeManifestImageRef(ic)) {
-      errors.push('icon 경로는 안전한 상대 경로, https:// URL(인증정보 없음), 또는 안전한 이미지 data URI(SVG 제외)여야 합니다.');
+  if (manifest.icon !== undefined) {
+    if (typeof manifest.icon !== 'string') {
+      errors.push('icon은 문자열이어야 합니다.');
+    } else if (manifest.icon.trim()) {
+      const ic = manifest.icon.trim();
+      if (!isSafeManifestImageRef(ic)) {
+        errors.push('icon 경로는 안전한 상대 경로, https:// URL(인증정보 없음), 또는 안전한 이미지 data URI(SVG 제외)여야 합니다.');
+      }
     }
   }
-  if (manifest.accentColor !== undefined && typeof manifest.accentColor === 'string' && manifest.accentColor.trim() && !HEX_COLOR_REGEX.test(manifest.accentColor.trim())) {
-    errors.push('accentColor는 유효한 HEX 색상(예: #2563EB)이어야 합니다.');
+  if (manifest.accentColor !== undefined) {
+    if (typeof manifest.accentColor !== 'string') {
+      errors.push('accentColor는 문자열이어야 합니다.');
+    } else if (manifest.accentColor.trim() && !HEX_COLOR_REGEX.test(manifest.accentColor.trim())) {
+      errors.push('accentColor는 유효한 HEX 색상(예: #2563EB)이어야 합니다.');
+    }
   }
   if (manifest.screenshots !== undefined) {
     if (!Array.isArray(manifest.screenshots) || !manifest.screenshots.every((s) => typeof s === 'string')) {
@@ -304,7 +327,9 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   }
   const hasEntry = typeof manifest.entry === 'string' && Boolean(manifest.entry.trim());
   const hasUrl = typeof manifest.url === 'string' && Boolean(manifest.url.trim());
-  if (!hasEntry && !hasUrl) {
+  if (manifest.entry !== undefined && typeof manifest.entry !== 'string') {
+    errors.push('entry는 문자열이어야 합니다.');
+  } else if (!hasEntry && !hasUrl) {
     errors.push('entry 파일 경로 또는 url이 필요합니다.');
   } else if (typeof manifest.entry === 'string' && hasUnsafeRelativeEntryPath(manifest.entry)) {
     errors.push('entry 경로에 상위 디렉터리(..) 또는 절대 경로를 사용할 수 없습니다.');
@@ -489,8 +514,8 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
     errors.push('외부 Store PR에서는 "required": true를 설정할 수 없습니다.');
   }
 
-  if (manifest.tier === 'third' && manifest.url !== undefined && (typeof manifest.url !== 'string' || (manifest.url && !isSafeHttpsUrlNoCredentials(manifest.url.trim())))) {
-    errors.push('Tier-3 모듈의 url은 인증정보와 제어 문자가 없는 유효한 "https://" URL이어야 합니다.');
+  if (manifest.url !== undefined && (typeof manifest.url !== 'string' || (manifest.url && !isSafeHttpsUrlNoCredentials(manifest.url.trim())))) {
+    errors.push('모듈의 url은 인증정보와 제어 문자가 없는 유효한 "https://" URL이어야 합니다.');
   }
 
   const forbidden = perms.filter(isForbiddenPermission);

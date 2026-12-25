@@ -404,7 +404,7 @@ class Parser {
     const decls: Stmt[] = [];
     while (!this.is('eof')) {
       const nameTok = this.expect('ident');
-      const name = nameTok.value || '_tmp';
+      const name = nameTok.kind === 'ident' && nameTok.value ? nameTok.value : '_tmp';
       this.skipTypeAnnotation();
       let init: Expr | null = null;
       if (this.match('op', '=')) {
@@ -954,8 +954,11 @@ class Parser {
       const properties: Array<{ key: string; value: Expr }> = [];
       while (!this.is('eof') && !this.is('punc', '}')) {
         let key = '';
+        let keyIsIdent = false;
         if (this.is('ident') || this.is('string') || this.is('number')) {
-          key = this.next().value;
+          const keyTok = this.next();
+          key = keyTok.value;
+          keyIsIdent = keyTok.kind === 'ident';
         } else {
           this.next();
           continue;
@@ -963,9 +966,11 @@ class Parser {
         let value: Expr;
         if (this.match('op', ':')) {
           value = this.parseExpression();
-        } else {
+        } else if (keyIsIdent) {
           // shorthand `{ x }`
           value = { type: 'Identifier', name: key };
+        } else {
+          value = { type: 'Literal', value: null };
         }
         properties.push({ key, value });
         if (!this.match('punc', ',')) break;
@@ -997,9 +1002,11 @@ const DART_RESERVED = new Set([
 ]);
 
 function safeDartIdent(name: string): string {
-  if (!name) return '_v';
-  if (DART_RESERVED.has(name)) return `_v_${name}`;
-  return name;
+  if (typeof name !== 'string' || !name) return '_v';
+  const clean = name.replace(/[^a-zA-Z0-9_$]/g, '_');
+  if (!clean) return '_v';
+  if (/^[0-9]/.test(clean) || DART_RESERVED.has(clean)) return `_v_${clean}`;
+  return clean;
 }
 
 function escapeDartStr(s: string): string {
@@ -1009,7 +1016,10 @@ function escapeDartStr(s: string): string {
     .replace(/\$/g, '\\$')
     .replace(/\r/g, '\\r')
     .replace(/\n/g, '\\n')
-    .replace(/\t/g, '\\t');
+    .replace(/\t/g, '\\t')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
 function safeMethodSuffix(id: string): string {
