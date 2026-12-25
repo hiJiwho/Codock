@@ -13,9 +13,10 @@ function readDroppedAssetRef(e: React.DragEvent): { ref: string; kind: string } 
   try {
     const raw = e.dataTransfer.getData(ASSET_DRAG_MIME);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { id?: string; kind?: string };
-    if (!parsed?.id) return null;
-    return { ref: makeAssetRef(parsed.id), kind: parsed.kind || 'image' };
+    const parsed = JSON.parse(raw) as { id?: unknown; kind?: unknown };
+    if (typeof parsed?.id !== 'string' || !parsed.id.trim()) return null;
+    const kind = typeof parsed.kind === 'string' && parsed.kind.trim() ? parsed.kind.trim() : 'image';
+    return { ref: makeAssetRef(parsed.id.trim()), kind };
   } catch {
     return null;
   }
@@ -27,9 +28,9 @@ function useResolvedAssetUrl(raw?: string): string {
 }
 
 export function toSafeCssBgUrl(url?: string): string | undefined {
-  if (!url) return undefined;
-  const trimmed = url.trim();
-  if (!trimmed || trimmed.includes('\0')) return undefined;
+  if (typeof url !== 'string') return undefined;
+  const trimmed = url.trim().replace(/[\r\n]/g, '');
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
   if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return undefined;
   if (
     /^data:/i.test(trimmed) &&
@@ -37,8 +38,7 @@ export function toSafeCssBgUrl(url?: string): string | undefined {
   ) {
     return undefined;
   }
-  const escaped = url
-    .replace(/[\r\n]/g, '')
+  const escaped = trimmed
     .replace(/\\/g, '\\\\')
     .replace(/"/g, '\\"');
   return escaped ? `url("${escaped}")` : undefined;
@@ -49,6 +49,19 @@ export function parseSelectOptionItems(options: unknown): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+export function toSafeImgSrc(url?: string): string {
+  if (typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return '';
+  if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return '';
+  if (/^data:/i.test(trimmed)) {
+    if (!/^data:image\/(?:svg\+xml|png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(trimmed)) {
+      return '';
+    }
+  }
+  return trimmed;
 }
 
 export function clampProgressPercent(value: unknown): number {
@@ -660,7 +673,7 @@ export const CodockImage: React.FC<{
     selected: node.events.selected,
     hovered: node.events.hovered,
   }));
-  const resolvedSrc = useResolvedAssetUrl(src) || src;
+  const resolvedSrc = toSafeImgSrc(useResolvedAssetUrl(src)) || toSafeImgSrc(src);
 
   return (
     <img
