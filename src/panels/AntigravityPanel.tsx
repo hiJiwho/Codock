@@ -8,6 +8,28 @@ interface AntigravityPanelProps {
 }
 
 const TERMINAL_AUTOSCROLL_THRESHOLD_PX = 24;
+const MAX_TERMINAL_LINES = 300;
+const MAX_TERMINAL_CHARS = 256_000;
+const MAX_TERMINAL_CHUNK_CHARS = 32_768;
+
+export function appendCappedTerminalLine(prev: CliOutputEvent[], ev: CliOutputEvent): CliOutputEvent[] {
+  const safeData =
+    typeof ev.data === 'string' && ev.data.length > MAX_TERMINAL_CHUNK_CHARS
+      ? `${ev.data.slice(0, MAX_TERMINAL_CHUNK_CHARS)}\n...[출력 길이 초과로 생략됨]\n`
+      : ev.data;
+  const next = [...prev, { ...ev, data: safeData }];
+  while (next.length > MAX_TERMINAL_LINES) {
+    next.shift();
+  }
+  let totalChars = 0;
+  for (let i = next.length - 1; i >= 0; i -= 1) {
+    totalChars += next[i].data.length;
+    if (totalChars > MAX_TERMINAL_CHARS && i > 0) {
+      return next.slice(i);
+    }
+  }
+  return next;
+}
 
 export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir, onNotify }) => {
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -37,6 +59,11 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      const activeId = sessionIdRef.current;
+      sessionIdRef.current = null;
+      if (activeId) {
+        void window.codockElectron?.cli?.kill(activeId).catch(() => {});
+      }
     };
   }, []);
 
@@ -53,7 +80,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     }).catch(() => {});
     const unsubscribe = cli.onOutput((ev) => {
       if (cancelled) return;
-      setLines((prev) => [...prev.slice(-300), ev]);
+      setLines((prev) => appendCappedTerminalLine(prev, ev));
       if (
         ev.sessionId === sessionIdRef.current &&
         ((ev.stream === 'system' && ev.data.includes('[세션 종료:')) ||
@@ -166,10 +193,14 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     const text = stdinInput;
     setStdinInput('');
     autoScrollRef.current = true;
-    setLines((prev) => [
-      ...prev.slice(-300),
-      { sessionId: activeSessionId, stream: 'system', data: `> ${text}\n`, timestamp: Date.now() },
-    ]);
+    setLines((prev) =>
+      appendCappedTerminalLine(prev, {
+        sessionId: activeSessionId,
+        stream: 'system',
+        data: `> ${text}\n`,
+        timestamp: Date.now(),
+      })
+    );
     try {
       await window.codockElectron.cli.sendInput(activeSessionId, text);
     } catch (err) {

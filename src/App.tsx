@@ -39,6 +39,7 @@ const ExportModal = lazy(() => import('./panels/ExportModal').then((m) => ({ def
 import { McpPanel } from './panels/McpPanel';
 import { AntigravityPanel } from './panels/AntigravityPanel';
 import {
+  DRAFT_MIGRATED_KEY,
   DRAFT_STORAGE_KEY,
   computeProjectHash,
   migrateAndSanitizeProject,
@@ -436,10 +437,10 @@ export const App: React.FC = () => {
   );
 
   const handleSyncToDrive = useCallback(
-    async (projToSave?: CodockProject, opts?: { forceOverwrite?: boolean; asNewCopy?: boolean }) => {
+    async (projToSave?: CodockProject, opts?: { forceOverwrite?: boolean; asNewCopy?: boolean }): Promise<boolean> => {
       if (!googleAuth?.accessToken) {
         await handleGoogleLogin();
-        return;
+        return false;
       }
       const target = opts?.asNewCopy
         ? {
@@ -471,6 +472,7 @@ export const App: React.FC = () => {
           return [saved, ...rest];
         });
         notify(`Google Drive 저장 완료: ${saved.name}`);
+        return true;
       } catch (err) {
         if (err instanceof DriveConflictError) {
           setDriveConflict({
@@ -491,6 +493,7 @@ export const App: React.FC = () => {
           setDriveSyncStatus('error');
           notify(err instanceof Error ? err.message : 'Google Drive 저장 실패');
         }
+        return false;
       } finally {
         setDriveBusy(false);
       }
@@ -1314,23 +1317,33 @@ export const App: React.FC = () => {
   ) : null;
 
   const handleMigrateDraftToDrive = useCallback(async () => {
-    setShowDraftMigrationPrompt(false);
-    let draftToSync = project;
+    let draftToSync = migrateAndSanitizeProject(project, INITIAL_PROJECT).project;
     try {
-      const raw = window.localStorage.getItem('codock_draft_project');
-      if (raw) {
-        const parsed = JSON.parse(raw) as CodockProject;
-        if (parsed && typeof parsed === 'object' && parsed.meta) {
-          draftToSync = { ...INITIAL_PROJECT, ...parsed };
+      const readRes = safeReadLocalDraft(window.localStorage, INITIAL_PROJECT);
+      if (readRes.project && !readRes.wasCorrupt) {
+        draftToSync = migrateAndSanitizeProject(readRes.project, INITIAL_PROJECT).project;
+      } else {
+        const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<CodockProject>;
+          if (parsed && typeof parsed === 'object') {
+            draftToSync = migrateAndSanitizeProject(parsed, INITIAL_PROJECT).project;
+          }
         }
       }
-      window.localStorage.setItem('codock_draft_migrated', '1');
+    } catch {
+      // fall back to sanitized in-memory project
+    }
+    const synced = await handleSyncToDrive(draftToSync);
+    if (!synced) return;
+    setShowDraftMigrationPrompt(false);
+    try {
+      window.localStorage.setItem(DRAFT_MIGRATED_KEY, '1');
       window.localStorage.setItem('codock_storage_mode', 'cloud');
     } catch {
       // ignore storage errors
     }
     setStorageMode('cloud');
-    await handleSyncToDrive(draftToSync);
   }, [handleSyncToDrive, project]);
 
   const draftMigrationBanner =

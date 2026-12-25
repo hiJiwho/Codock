@@ -85,6 +85,45 @@ function writeFileAtomicSync(targetPath: string, content: string): void {
   }
 }
 
+export const MAX_CORRUPT_QUARANTINE_FILES = 10;
+const CORRUPT_QUARANTINE_PREFIX = 'codock.project.json.corrupt.';
+
+export function pruneCorruptQuarantineFiles(
+  workspaceDir: string,
+  maxFiles = MAX_CORRUPT_QUARANTINE_FILES
+): void {
+  const cap = Number.isInteger(maxFiles) && maxFiles > 0 ? maxFiles : MAX_CORRUPT_QUARANTINE_FILES;
+  let names: string[];
+  try {
+    names = fs.readdirSync(workspaceDir).filter((name) => name.startsWith(CORRUPT_QUARANTINE_PREFIX));
+  } catch {
+    return;
+  }
+  if (names.length <= cap) return;
+  const entries = names
+    .map((name) => {
+      const fullPath = path.join(workspaceDir, name);
+      let mtimeMs = 0;
+      try {
+        mtimeMs = fs.lstatSync(fullPath).mtimeMs;
+      } catch {
+        // evict unreadable entries first
+      }
+      return { name, fullPath, mtimeMs };
+    })
+    .sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name));
+
+  while (entries.length > cap) {
+    const oldest = entries.shift();
+    if (!oldest) break;
+    try {
+      fs.unlinkSync(oldest.fullPath);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+}
+
 export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
   const filePath = path.join(workspaceDir, PROJECT_FILE);
   const backupPath = path.join(workspaceDir, PROJECT_BACKUP_FILE);
@@ -112,6 +151,7 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
       try {
         const quarantinePath = path.join(workspaceDir, `codock.project.json.corrupt.${Date.now()}`);
         fs.copyFileSync(filePath, quarantinePath);
+        pruneCorruptQuarantineFiles(workspaceDir);
       } catch {
         // ignore quarantine error
       }
@@ -356,6 +396,26 @@ const MCP_TOOLS = [
  * Codock Built-in MCP Server (Streamable HTTP / JSON-RPC 2.0) + Cloudflare Tunnel bridge.
  * Protected with per-session Bearer Token and strictly scoped to the active workspace directory.
  */
+export const LOOPBACK_HOST_RE = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+
+export function isAllowedHostHeader(
+  hostHeader: string | undefined,
+  tunnelUrl: string | null = null
+): boolean {
+  const raw = typeof hostHeader === 'string' ? hostHeader.trim() : '';
+  if (!raw || /[\s,@/\\]/.test(raw)) return false;
+  if (LOOPBACK_HOST_RE.test(raw)) return true;
+  if (tunnelUrl) {
+    try {
+      const tunnelHost = new URL(tunnelUrl).host.toLowerCase();
+      if (tunnelHost && raw.toLowerCase() === tunnelHost) return true;
+    } catch {
+      // ignore invalid tunnel url
+    }
+  }
+  return false;
+}
+
 export function isAuthorizedBearer(authHeader: string, token: string): boolean {
   if (!token || !authHeader) return false;
   const expected = `Bearer ${token}`;
@@ -537,6 +597,13 @@ export class CodockMcpServer {
       return;
     }
 
+    const tunnelBaseUrl = this.tunnel.getState().url;
+    if (!isAllowedHostHeader(req.headers.host, tunnelBaseUrl)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Host not allowed' }));
+      return;
+    }
+
     let pathname = '/';
     try {
       pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
@@ -556,6 +623,12 @@ export class CodockMcpServer {
       return;
     }
 
+    if (requestOrigin && !allowedOrigin) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Origin not allowed' }));
+      return;
+    }
+
     const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
     if (!this.token || !isAuthorizedBearer(authHeader, this.token)) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
@@ -566,6 +639,14 @@ export class CodockMcpServer {
     if (req.method !== 'POST') {
       res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST, OPTIONS' });
       res.end(JSON.stringify({ error: 'Use POST for MCP JSON-RPC requests' }));
+      return;
+    }
+
+    const rawContentType = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : '';
+    const mediaType = rawContentType.split(';', 1)[0].trim().toLowerCase();
+    if (mediaType !== 'application/json') {
+      res.writeHead(415, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unsupported Media Type: application/json required' }));
       return;
     }
 
@@ -638,6 +719,11 @@ export class CodockMcpServer {
       params?: Record<string, unknown>;
     };
     const id = typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isFinite(rpc.id)) ? rpc.id : null;
+    if (rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string' || rpc.method.trim().length === 0) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid Request' } }));
+      return;
+    }
     const rpcParams =
       rpc.params && typeof rpc.params === 'object' && !Array.isArray(rpc.params)
         ? rpc.params

@@ -30,6 +30,13 @@ import { extractAllowedArchiveExt, isFileUrlWithinDir, isPathWithinAllowedRoots,
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
 let activePreviewDir: string | null = null;
+let isQuitting = false;
+
+function assertNotQuitting(channel: string): void {
+  if (isQuitting) {
+    throw new Error(`애플리케이션 종료 중에는 새 작업을 시작할 수 없습니다 (${channel}).`);
+  }
+}
 
 function cleanupPreviewDir(dir: string | null): void {
   if (!dir) return;
@@ -182,6 +189,20 @@ function createMainWindow(): void {
       if (isSafeExternalHttpUrl(url)) void shell.openExternal(url);
     }
   });
+  mainWindow.webContents.on('will-redirect', (details) => {
+    if (!isAppUrl(details.url)) {
+      details.preventDefault();
+      if (details.isMainFrame && isSafeExternalHttpUrl(details.url)) {
+        void shell.openExternal(details.url);
+      }
+    }
+  });
+  mainWindow.webContents.on('will-frame-navigate', (details) => {
+    if (details.url === 'about:blank' || details.url === 'about:srcdoc') return;
+    if (!isAppUrl(details.url)) {
+      details.preventDefault();
+    }
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isSafeExternalHttpUrl(url)) void shell.openExternal(url);
     return { action: 'deny' };
@@ -267,6 +288,9 @@ function escapeHtmlTitle(s: string): string {
 }
 
 function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: string } {
+  if (isQuitting) {
+    return { ok: false, error: '애플리케이션 종료 중에는 미리보기 창을 열 수 없습니다.' };
+  }
   let createdPreviewDir: string | null = null;
   try {
   const previewDir = fs.mkdtempSync(
@@ -325,18 +349,37 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        partition: 'codock-preview-isolated',
       },
     });
     const createdPreviewWin = previewWindow;
+    const previewSession = previewWindow.webContents.session;
+    const denyPreviewDownload = (event: Electron.Event) => {
+      event.preventDefault();
+    };
+    previewSession.on('will-download', denyPreviewDownload);
+    previewSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    previewSession.setPermissionCheckHandler(() => false);
     previewWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     previewWindow.webContents.on('will-navigate', (event, targetUrl) => {
       if (!activePreviewDir || !isFileUrlWithinDir(targetUrl, activePreviewDir)) {
         event.preventDefault();
       }
     });
+    previewWindow.webContents.on('will-redirect', (details) => {
+      if (!activePreviewDir || !isFileUrlWithinDir(details.url, activePreviewDir)) {
+        details.preventDefault();
+      }
+    });
+    previewWindow.webContents.on('will-frame-navigate', (details) => {
+      if (!activePreviewDir || !isFileUrlWithinDir(details.url, activePreviewDir)) {
+        details.preventDefault();
+      }
+    });
     attachMaximizedStateSync(previewWindow);
     previewWindow.maximize();
     previewWindow.on('closed', () => {
+      previewSession.removeListener('will-download', denyPreviewDownload);
       if (previewWindow === createdPreviewWin) {
         previewWindow = null;
         cleanupPreviewDir(activePreviewDir);
@@ -405,7 +448,9 @@ function registerIpcHandlers(): void {
     async (event, action: 'toggleMaximize' | 'isMaximized' | 'close') => {
       const isMain = Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents);
       const isPreview = Boolean(previewWindow && !previewWindow.isDestroyed() && event.sender === previewWindow.webContents);
-      if (!isMain && !isPreview) {
+      const isMainFrame =
+        !event.senderFrame || !event.sender.mainFrame || event.senderFrame === event.sender.mainFrame;
+      if ((!isMain && !isPreview) || !isMainFrame) {
         throw new Error('허용되지 않은 IPC 호출 출처입니다 (window-controls).');
       }
       const win = BrowserWindow.fromWebContents(event.sender);
@@ -432,6 +477,7 @@ function registerIpcHandlers(): void {
   // Native Preview Popup Window
   ipcMain.handle('preview:open', async (event, project: StoredCodockProject) => {
     requireMainSender(event, 'preview:open');
+    assertNotQuitting('preview:open');
     return openPreviewPopup(project);
   });
 
@@ -443,6 +489,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('workspace:pickFolder', async (event) => {
     requireMainSender(event, 'workspace:pickFolder');
+    assertNotQuitting('workspace:pickFolder');
     const opts: Electron.OpenDialogOptions = {
       properties: ['openDirectory', 'createDirectory'],
       title: 'Codock 프로젝트 폴더 선택',
@@ -464,6 +511,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('workspace:saveProject', async (event, dir: string, project: StoredCodockProject) => {
     requireMainSender(event, 'workspace:saveProject');
+    assertNotQuitting('workspace:saveProject');
     try {
       const safeDir = resolveSafeWorkspaceDir(dir);
       const savedPath = saveProjectToDir(safeDir, project);
@@ -481,6 +529,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('workspace:saveRecoverySnapshot', async (event, dir: string, project: StoredCodockProject) => {
     requireMainSender(event, 'workspace:saveRecoverySnapshot');
+    assertNotQuitting('workspace:saveRecoverySnapshot');
     try {
       const safeDir = resolveSafeWorkspaceDir(dir);
       return saveRecoverySnapshotToDir(safeDir, project);
@@ -502,6 +551,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('workspace:clearRecoverySnapshot', async (event, dir: string) => {
     requireMainSender(event, 'workspace:clearRecoverySnapshot');
+    assertNotQuitting('workspace:clearRecoverySnapshot');
     try {
       const safeDir = resolveSafeWorkspaceDir(dir);
       clearRecoverySnapshotFromDir(safeDir);
@@ -513,6 +563,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('shell:openPath', async (event, targetPath: string) => {
     requireMainSender(event, 'shell:openPath');
+    assertNotQuitting('shell:openPath');
     if (typeof targetPath !== 'string' || !targetPath.trim() || targetPath.includes('\0')) return;
     const allowedRoots = [...allowedWorkspaceRoots, path.resolve(os.tmpdir()), path.resolve(app.getPath('downloads'))];
     const resolvedTarget = path.resolve(targetPath);
@@ -563,6 +614,7 @@ function registerIpcHandlers(): void {
       requestId?: string
     ) => {
       requireMainSender(event, 'export:webBdm');
+      assertNotQuitting('export:webBdm');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         const safeOutDir = typeof outDir === 'string' && outDir.trim() ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project);
@@ -587,6 +639,7 @@ function registerIpcHandlers(): void {
       opts?: { enforceDualRuntime?: boolean }
     ) => {
       requireMainSender(event, 'export:flutterBdm');
+      assertNotQuitting('export:flutterBdm');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         const safeOutDir = typeof outDir === 'string' && outDir.trim() ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project);
@@ -612,6 +665,7 @@ function registerIpcHandlers(): void {
       opts?: { enforceDualRuntime?: boolean }
     ) => {
       requireMainSender(event, 'export:electronApp');
+      assertNotQuitting('export:electronApp');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         return await exportElectronApp(
@@ -640,6 +694,9 @@ function registerIpcHandlers(): void {
     'export:saveArchive',
     async (event, filename: string, data: Uint8Array, outDir?: string) => {
       requireMainSender(event, 'export:saveArchive');
+      if (isQuitting) {
+        return { ok: false, message: '애플리케이션 종료 중에는 아카이브를 저장할 수 없습니다.' };
+      }
       try {
         if (!ArrayBuffer.isView(data) && !Buffer.isBuffer(data)) {
           return { ok: false, message: '저장할 아카이브 데이터가 올바르지 않습니다.' };
@@ -678,6 +735,7 @@ function registerIpcHandlers(): void {
     'mcp:start',
     async (event, workspaceDir: string, withTunnel: boolean, currentProject?: StoredCodockProject) => {
       requireMainSender(event, 'mcp:start');
+      assertNotQuitting('mcp:start');
       const safeDir = resolveSafeWorkspaceDir(workspaceDir);
       if (currentProject) {
         saveProjectToDir(safeDir, currentProject);
@@ -699,6 +757,7 @@ function registerIpcHandlers(): void {
   // Embedded Antigravity CLI & Shell
   ipcMain.handle('cli:start', async (event, command: string, args: string[], cwd: string) => {
     requireMainSender(event, 'cli:start');
+    assertNotQuitting('cli:start');
     if (typeof command !== 'string' || !ALLOWED_CLI_COMMANDS.has(command)) {
       throw new Error(`허용되지 않은 CLI 명령입니다: ${String(command)}`);
     }
@@ -708,6 +767,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('cli:sendInput', async (event, sessionId: string, input: string) => {
     requireMainSender(event, 'cli:sendInput');
+    assertNotQuitting('cli:sendInput');
     if (typeof sessionId !== 'string' || !sessionId.trim()) return;
     if (typeof input !== 'string' || input.length > 65536) {
       throw new Error('CLI 입력값이 허용 범위(64KB)를 벗어났습니다.');
@@ -733,11 +793,10 @@ app.whenReady().then(() => {
   // CDX-11: Auto-updater scaffold (disabled by default; no network/download unless opted in after activation)
   initAutoUpdaterScaffold({ isPackaged: app.isPackaged });
   app.on('activate', () => {
+    if (isQuitting) return;
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
   });
 });
-
-let isQuitting = false;
 
 app.on('before-quit', (event) => {
   cleanupPreviewDir(activePreviewDir);

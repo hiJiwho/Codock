@@ -415,7 +415,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onRequireLogin();
       return;
     }
-    const cmd = buildStorePrCommand(project.meta, { isFlutterTarget });
+    let cmd: string;
+    try {
+      cmd = buildStorePrCommand(project.meta, { isFlutterTarget });
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Bo-dock Store PR 명령어를 생성할 수 없습니다.');
+      return;
+    }
     const copied = await copyTextToClipboard(cmd);
     if (!isMountedRef.current) return;
     if (copied) {

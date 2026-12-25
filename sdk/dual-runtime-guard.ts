@@ -132,6 +132,7 @@ function buildMaskedCode(rawCode: string): MaskedCode {
   const chars = stripped.split('');
   const templateBraceStack: number[] = [];
   let inTemplate = false;
+  let canStartRegex = true;
   let i = 0;
 
   while (i < len) {
@@ -186,14 +187,47 @@ function buildMaskedCode(rawCode: string): MaskedCode {
         chars[i] = stripped[i] === '\n' ? '\n' : ' ';
         i += 1;
       }
+      canStartRegex = false;
       continue;
     }
 
     if (ch === '`') {
       chars[i] = ' ';
       inTemplate = true;
+      canStartRegex = false;
       i += 1;
       continue;
+    }
+
+    if (ch === '/' && canStartRegex && i + 1 < len && stripped[i + 1] !== '/' && stripped[i + 1] !== '*') {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < len && stripped[j] !== '\n') {
+        if (stripped[j] === '\\' && j + 1 < len) {
+          j += 2;
+          continue;
+        }
+        if (stripped[j] === '[') {
+          inClass = true;
+        } else if (stripped[j] === ']') {
+          inClass = false;
+        } else if (stripped[j] === '/' && !inClass) {
+          closed = true;
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      if (closed) {
+        while (j < len && /[a-z]/i.test(stripped[j])) j += 1;
+        for (let k = i; k < j; k += 1) {
+          chars[k] = stripped[k] === '\n' ? '\n' : ' ';
+        }
+        i = j;
+        canStartRegex = false;
+        continue;
+      }
     }
 
     if (ch === '{' && templateBraceStack.length > 0) {
@@ -205,6 +239,16 @@ function buildMaskedCode(rawCode: string): MaskedCode {
         inTemplate = true;
       } else {
         templateBraceStack[templateBraceStack.length - 1] = depth - 1;
+      }
+    }
+    if (!/\s/.test(ch)) {
+      if (/[a-zA-Z0-9_$]/.test(ch)) {
+        let endId = i;
+        while (endId < len && /[a-zA-Z0-9_$]/.test(stripped[endId])) endId += 1;
+        const word = stripped.slice(i, endId);
+        canStartRegex = /^(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do)$/.test(word);
+      } else {
+        canStartRegex = /[({\[,;:?=!&|+\-*%^~<>]/.test(ch);
       }
     }
     i += 1;

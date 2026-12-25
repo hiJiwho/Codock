@@ -156,7 +156,8 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
   const commaIdx = trimmed.indexOf(',');
   const header = trimmed.slice(0, commaIdx).toLowerCase();
   const payload = trimmed.slice(commaIdx + 1);
-  if (header.includes(';base64')) {
+  if (header.endsWith(';base64')) {
+    // RFC 2397 / RFC 4648 §4 standard Base64 only (+, /, =); base64url (-, _) is rejected
     if (!/^[A-Za-z0-9+/=\s]*$/.test(payload)) {
       return false;
     }
@@ -169,9 +170,9 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
 export function estimateDataUriBytes(dataUri: string): number {
   const commaIdx = dataUri.indexOf(',');
   if (commaIdx === -1) return dataUri.length;
-  const header = dataUri.slice(0, commaIdx);
+  const header = dataUri.slice(0, commaIdx).toLowerCase();
   const payload = dataUri.slice(commaIdx + 1);
-  if (header.includes(';base64')) {
+  if (header.endsWith(';base64')) {
     const clean = payload.replace(/\s+/g, '');
     const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
     return Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
@@ -219,7 +220,7 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
   if (!src) return '';
   const trimmed = src.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('data:')) return trimmed;
+  if (trimmed.startsWith('data:')) return isSafeAssetDataUri(trimmed) ? trimmed : '';
   if (trimmed.startsWith('asset:')) {
     const id = trimmed.slice('asset:'.length);
     const hit = assets.find((a) => (a.id === id || a.name === id) && isSafeAssetDataUri(a.dataUri));

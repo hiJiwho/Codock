@@ -3,6 +3,7 @@ import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
 import zlib from 'zlib';
+import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import JSZip from 'jszip';
 import { buildWebBundleFiles } from './irTranspiler';
@@ -81,6 +82,16 @@ export interface ElectronRuntimeDownloadOptions {
   fsRetryAttempts?: number;
   /** Delay in ms between fs retries. Default: 150. */
   fsRetryDelayMs?: number;
+  /** Optional pinned SHA-256 hex digest for the downloaded Electron runtime archive. */
+  expectedSha256?: string;
+  /** Explicit opt-out for SHA-256 verification (tests / custom mirrors only). */
+  skipChecksumVerification?: boolean;
+  /** Optional custom fetch used specifically for SHASUMS256.txt integrity lookup. */
+  shasumsFetchFn?: typeof fetch;
+  /** Optional ZIP extraction caps (primarily for testing / custom limits). */
+  maxZipEntries?: number;
+  maxZipEntryBytes?: number;
+  maxZipTotalBytes?: number;
 }
 
 export interface ElectronExportOptions extends ExportCommonOptions {
@@ -498,17 +509,47 @@ ipcMain.handle('codock:toast', (event, msg, level) => {
   requireMainSender(event);
   console.log('[App:' + level + ']', msg);
 });
-const ROOT = path.resolve(app.getPath('userData'));
+const ROOT_RESOLVED = path.resolve(app.getPath('userData'));
+const ROOT = (() => {
+  try { return fs.realpathSync(ROOT_RESOLVED); } catch { return ROOT_RESOLVED; }
+})();
 function safePath(p) {
   const raw = String(p ?? '');
   if (!raw || raw.includes('\\0')) throw new Error('path not allowed');
   const r = path.resolve(ROOT, raw);
   if (!isPathWithinDir(r, ROOT)) throw new Error('path not allowed');
+  let probe = r;
+  while (true) {
+    try {
+      const realProbe = fs.realpathSync(probe);
+      if (!isPathWithinDir(realProbe, ROOT)) throw new Error('path not allowed');
+      break;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        const parent = path.dirname(probe);
+        if (parent === probe) break;
+        probe = parent;
+        continue;
+      }
+      throw err;
+    }
+  }
+  try {
+    if (fs.lstatSync(r).isSymbolicLink()) throw new Error('path not allowed');
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') throw err;
+  }
   return r;
 }
 ipcMain.handle('codock:nodeReadFile', (event, p) => {
   requireMainSender(event);
-  return fs.readFileSync(safePath(p), 'utf8');
+  const f = safePath(p);
+  const st = fs.statSync(f);
+  if (!st.isFile()) throw new Error('path not allowed');
+  if (st.size > MAX_NODE_FILE_BYTES) {
+    throw new Error('File size limit exceeded (5MB)');
+  }
+  return fs.readFileSync(f, 'utf8');
 });
 ipcMain.handle('codock:nodeWriteFile', (event, p, c) => {
   requireMainSender(event);
@@ -805,12 +846,13 @@ async function downloadRuntimeArchiveToFile(
         const rangeInfo = parseContentRange(resp.headers);
         if (rangeInfo) {
           if (rangeInfo.start !== partialBytes) {
+            const localOffset = partialBytes;
             await resp.body?.cancel?.().catch(() => {});
             partialBytes = 0;
             knownTotalBytes = null;
             await removePathWithRetry(tempZipPath, fsRetryOpts).catch(() => {});
             throw createDownloadError(
-              `Electron 런타임 이어받기 오프셋 불일치(서버 ${rangeInfo.start}B / 로컬 ${partialBytes}B)`,
+              `Electron 런타임 이어받기 오프셋 불일치(서버 ${rangeInfo.start}B / 로컬 ${localOffset}B)`,
               { retryable: true }
             );
           }
@@ -1152,19 +1194,158 @@ async function readZipCentralDirectory(
   return entries;
 }
 
-async function extractZipFileToDir(
+const MAX_ZIP_ENTRIES = 20_000;
+const MAX_ZIP_ENTRY_BYTES = 512 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES = 1024 * 1024 * 1024;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
+export async function computeFileSha256(filePath: string): Promise<string> {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath)) {
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
+}
+
+export function parseElectronShasums256(shasumsText: string, archiveFileName: string): string | null {
+  if (typeof shasumsText !== 'string' || !archiveFileName) return null;
+  const lines = shasumsText.split(/\r?\n/);
+  for (const line of lines) {
+    const m = /^([0-9a-f]{64})\s+\*?(.+)$/i.exec(line.trim());
+    if (!m) continue;
+    if (m[2].trim() === archiveFileName) {
+      return m[1].toLowerCase();
+    }
+  }
+  return null;
+}
+
+async function fetchExpectedElectronSha256(
+  version: string,
+  platform: ElectronTargetPlatform,
+  fetchFn: typeof fetch,
+  signal?: AbortSignal,
+  timeoutMs = DEFAULT_RUNTIME_STALL_TIMEOUT_MS
+): Promise<string> {
+  const archiveFileName = `electron-v${version}-${platform}.zip`;
+  const shasumsUrl = `https://github.com/electron/electron/releases/download/v${version}/SHASUMS256.txt`;
+  const abortController = new AbortController();
+  const onParentAbort = () => abortController.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
+  const timer = setTimeout(() => abortController.abort(), Math.max(1000, timeoutMs));
+  try {
+    const resp = await fetchFn(shasumsUrl, { signal: abortController.signal });
+    if (!resp.ok) {
+      throw createDownloadError(
+        `Electron 런타임 SHASUMS256.txt 조회 실패(HTTP ${resp.status})`,
+        { retryable: resp.status >= 500 || resp.status === 429 }
+      );
+    }
+    const text = await resp.text();
+    const expected = parseElectronShasums256(text, archiveFileName);
+    if (!expected) {
+      throw createDownloadError(
+        `SHASUMS256.txt에서 ${archiveFileName} 체크섬을 찾을 수 없습니다.`,
+        { retryable: false }
+      );
+    }
+    return expected;
+  } catch (err) {
+    checkExportAbort(signal);
+    if ((err as DownloadError)?.code === 'RUNTIME_DOWNLOAD_FAILED') throw err;
+    throw createDownloadError(
+      `Electron 런타임 SHA-256 체크섬 조회 중 오류: ${err instanceof Error ? err.message : String(err)}`,
+      { retryable: true, cause: err }
+    );
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onParentAbort);
+  }
+}
+
+export async function verifyRuntimeArchiveSha256(filePath: string, expectedHex: string): Promise<void> {
+  const normalizedExpected = typeof expectedHex === 'string' ? expectedHex.trim().toLowerCase() : '';
+  if (!SHA256_HEX_RE.test(normalizedExpected)) {
+    throw createDownloadError('유효하지 않은 SHA-256 체크섬 형식입니다.', { retryable: false });
+  }
+  const actualHex = await computeFileSha256(filePath);
+  const a = Buffer.from(actualHex, 'hex');
+  const b = Buffer.from(normalizedExpected, 'hex');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    throw createDownloadError(
+      `Electron 런타임 아카이브 SHA-256 무결성 검증 실패(기대 ${normalizedExpected.slice(0, 12)}..., 실제 ${actualHex.slice(0, 12)}...)`,
+      { retryable: false }
+    );
+  }
+}
+
+function createByteLimitTransform(
+  entryLimit: number,
+  remainingTotalLimit: number,
+  entryName: string,
+  onBytes: (n: number) => void
+): Transform {
+  let entryBytes = 0;
+  let totalBytesAdded = 0;
+  return new Transform({
+    transform(chunk, _encoding, callback) {
+      const len = Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(chunk);
+      entryBytes += len;
+      totalBytesAdded += len;
+      if (entryBytes > entryLimit) {
+        callback(
+          createDownloadError(
+            `ZIP 엔트리 압축 해제 크기가 상한(${entryLimit}B)을 초과했습니다(${entryName}).`,
+            { retryable: false }
+          )
+        );
+        return;
+      }
+      if (totalBytesAdded > remainingTotalLimit) {
+        callback(
+          createDownloadError(
+            `ZIP 전체 압축 해제 크기가 상한을 초과했습니다(${entryName}).`,
+            { retryable: false }
+          )
+        );
+        return;
+      }
+      onBytes(len);
+      callback(null, chunk);
+    },
+  });
+}
+
+export async function extractZipFileToDir(
   zipFilePath: string,
   stagingDir: string,
-  options: { signal?: AbortSignal; overallDeadline: number; overallTimeoutMs: number }
+  options: {
+    signal?: AbortSignal;
+    overallDeadline: number;
+    overallTimeoutMs: number;
+    maxEntries?: number;
+    maxEntryBytes?: number;
+    maxTotalBytes?: number;
+  }
 ): Promise<void> {
   const { signal, overallDeadline, overallTimeoutMs } = options;
+  const maxEntries = options.maxEntries ?? MAX_ZIP_ENTRIES;
+  const maxEntryBytes = options.maxEntryBytes ?? MAX_ZIP_ENTRY_BYTES;
+  const maxTotalBytes = options.maxTotalBytes ?? MAX_ZIP_TOTAL_BYTES;
   await fs.promises.mkdir(stagingDir, { recursive: true });
   const fh = await fs.promises.open(zipFilePath, 'r');
 
   try {
     const stat = await fh.stat();
     const entries = await readZipCentralDirectory(fh, stat.size);
+    if (entries.length > maxEntries) {
+      throw createDownloadError(
+        `ZIP 엔트리 개수(${entries.length})가 허용 상한(${maxEntries})을 초과했습니다.`,
+        { retryable: false }
+      );
+    }
     const lfhBuf = Buffer.alloc(30);
+    let totalExtractedBytes = 0;
 
     for (const entry of entries) {
       checkExportAbort(signal);
@@ -1270,6 +1451,14 @@ async function extractZipFileToDir(
         continue;
       }
 
+      try {
+        if (fs.lstatSync(dest).isSymbolicLink()) {
+          await fs.promises.unlink(dest);
+        }
+      } catch (lstatErr) {
+        if ((lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT') throw lstatErr;
+      }
+
       if (entry.compressedSize === 0) {
         await fs.promises.writeFile(dest, Buffer.alloc(0));
       } else {
@@ -1283,10 +1472,18 @@ async function extractZipFileToDir(
           end: dataStart + entry.compressedSize - 1,
         });
         const writeStream = fs.createWriteStream(dest);
+        const limiter = createByteLimitTransform(
+          maxEntryBytes,
+          maxTotalBytes - totalExtractedBytes,
+          entry.fileName,
+          (n) => {
+            totalExtractedBytes += n;
+          }
+        );
         if (entry.compressionMethod === 0) {
-          await pipeline(readStream, writeStream);
+          await pipeline(readStream, limiter, writeStream);
         } else {
-          await pipeline(readStream, zlib.createInflateRaw(), writeStream);
+          await pipeline(readStream, zlib.createInflateRaw(), limiter, writeStream);
         }
       }
 
@@ -1327,7 +1524,7 @@ async function ensureCachedRuntime(
 
   checkExportAbort(signal);
 
-  const uniqueToken = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const uniqueToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   const stagingName = `${platform}.staging-${uniqueToken}`;
   const tempZipName = `${platform}.download-${uniqueToken}.zip`;
   const stagingDir = path.join(cacheParentDir, stagingName);
@@ -1366,10 +1563,29 @@ async function ensureCachedRuntime(
 
     checkExportAbort(signal);
 
+    if (downloadOpts?.expectedSha256) {
+      await verifyRuntimeArchiveSha256(tempZipPath, downloadOpts.expectedSha256);
+    } else if (!downloadOpts?.skipChecksumVerification && (!downloadOpts?.fetchFn || downloadOpts?.shasumsFetchFn)) {
+      const shasumsFetch = downloadOpts?.shasumsFetchFn ?? fetchFn;
+      const expectedHex = await fetchExpectedElectronSha256(
+        DEFAULT_ELECTRON_VERSION,
+        platform,
+        shasumsFetch,
+        signal,
+        stallTimeoutMs
+      );
+      await verifyRuntimeArchiveSha256(tempZipPath, expectedHex);
+    }
+
+    checkExportAbort(signal);
+
     await extractZipFileToDir(tempZipPath, stagingDir, {
       signal,
       overallDeadline,
       overallTimeoutMs,
+      maxEntries: downloadOpts?.maxZipEntries,
+      maxEntryBytes: downloadOpts?.maxZipEntryBytes,
+      maxTotalBytes: downloadOpts?.maxZipTotalBytes,
     });
 
     const stagingCheck = validateElectronRuntimeDir(stagingDir, platform);
@@ -1380,9 +1596,32 @@ async function ensureCachedRuntime(
       );
     }
 
-    await removePathWithRetry(cachePlatformDir, fsRetryOpts);
+    const cacheBackupDir = `${cachePlatformDir}.backup-${uniqueToken}`;
+    let movedCacheToBackup = false;
+    let promotedCache = false;
     await fs.promises.mkdir(path.dirname(cachePlatformDir), { recursive: true });
-    await renamePathWithRetry(stagingDir, cachePlatformDir, fsRetryOpts);
+    try {
+      if (fs.existsSync(cachePlatformDir)) {
+        await renamePathWithRetry(cachePlatformDir, cacheBackupDir, fsRetryOpts);
+        movedCacheToBackup = true;
+      }
+      await renamePathWithRetry(stagingDir, cachePlatformDir, fsRetryOpts);
+      promotedCache = true;
+      if (movedCacheToBackup) {
+        await removePathWithRetry(cacheBackupDir, {
+          attempts: fsRetryOpts.attempts,
+          delayMs: fsRetryOpts.delayMs,
+        }).catch(() => {});
+      }
+    } catch (swapErr) {
+      if (movedCacheToBackup && !promotedCache && !fs.existsSync(cachePlatformDir)) {
+        await renamePathWithRetry(cacheBackupDir, cachePlatformDir, {
+          attempts: fsRetryOpts.attempts,
+          delayMs: fsRetryOpts.delayMs,
+        }).catch(() => {});
+      }
+      throw swapErr;
+    }
   } catch (err) {
     await removePathWithRetry(stagingDir, {
       attempts: fsRetryOpts.attempts,
@@ -1418,16 +1657,19 @@ async function ensureCachedRuntime(
  */
 const FORBIDDEN_NPM_DEP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SAFE_NPM_PKG_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
-const UNSAFE_NPM_VER_SCHEME_RE = /^(?:file|link|git|git\+|https?|ftp|ssh):/i;
+const UNSAFE_NPM_VER_SCHEME_RE =
+  /^(?:file|link|git(?:\+[a-z0-9+.-]+)?|github|gitlab|bitbucket|gist|https?|ftp|ssh|workspace|portal|patch|exec|catalog|npm|jsr):/i;
+const UNSAFE_NPM_VER_PATH_OR_SHORTHAND_RE = /(?:[\/\\:#]|^\.\.?$|^~[\/\\])/;
 
-function isSafeNpmDepEntry(pkg: string, ver: string): boolean {
-  if (!pkg || !ver || FORBIDDEN_NPM_DEP_KEYS.has(pkg)) return false;
+export function isSafeNpmDepEntry(pkg: string, ver: string): boolean {
+  if (!pkg || !ver || ver.length > 64 || FORBIDDEN_NPM_DEP_KEYS.has(pkg)) return false;
   if (!SAFE_NPM_PKG_NAME_RE.test(pkg) || pkg.includes('..')) return false;
   if (/[\u0000-\u001f\u007f]/.test(ver) || UNSAFE_NPM_VER_SCHEME_RE.test(ver)) return false;
+  if (UNSAFE_NPM_VER_PATH_OR_SHORTHAND_RE.test(ver)) return false;
   return true;
 }
 
-function parseNpmDependencies(
+export function parseNpmDependencies(
   tsCode: string,
   explicit?: Record<string, string>
 ): Record<string, string> {
@@ -1622,9 +1864,16 @@ export async function exportElectronApp(
             err.code = 'UNSAFE_PATH';
             throw err;
           }
-          const stagingDir = `${targetDir}.staging-${process.pid}-${Date.now()}`;
+          const swapToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+          const stagingDir = `${targetDir}.staging-${swapToken}`;
+          const backupDir = `${targetDir}.backup-${swapToken}`;
+          let movedExistingToBackup = false;
+          let promotedNew = false;
           try {
-            await fs.promises.cp(cachePlatformDir, stagingDir, { recursive: true });
+            await fs.promises.cp(cachePlatformDir, stagingDir, {
+              recursive: true,
+              verbatimSymlinks: true,
+            });
             const appResDir =
               platform.startsWith('darwin-')
                 ? path.join(stagingDir, 'Electron.app', 'Contents', 'Resources', 'app')
@@ -1640,9 +1889,29 @@ export async function exportElectronApp(
               fs.promises.writeFile(path.join(appResDir, 'app.js'), js),
             ]);
             checkExportAbort(opts?.signal);
-            await removePathWithRetry(targetDir, fsRetryOpts);
+            if (fs.existsSync(targetDir)) {
+              await renamePathWithRetry(targetDir, backupDir, fsRetryOpts);
+              movedExistingToBackup = true;
+            }
             await renamePathWithRetry(stagingDir, targetDir, fsRetryOpts);
+            promotedNew = true;
+            if (movedExistingToBackup) {
+              await removePathWithRetry(backupDir, {
+                attempts: fsRetryOpts.attempts,
+                delayMs: fsRetryOpts.delayMs,
+              }).catch(() => {
+                // best-effort backup cleanup after successful promotion
+              });
+            }
           } catch (err) {
+            if (movedExistingToBackup && !promotedNew && !fs.existsSync(targetDir)) {
+              await renamePathWithRetry(backupDir, targetDir, {
+                attempts: fsRetryOpts.attempts,
+                delayMs: fsRetryOpts.delayMs,
+              }).catch(() => {
+                // best-effort rollback
+              });
+            }
             await removePathWithRetry(stagingDir, {
               attempts: fsRetryOpts.attempts,
               delayMs: fsRetryOpts.delayMs,

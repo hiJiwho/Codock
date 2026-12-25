@@ -377,7 +377,10 @@ export function canHostFeature(
     return sdk.capabilities.includes(feature);
   }
   if (sdk.capabilities && typeof sdk.capabilities === 'object') {
-    return Boolean(sdk.capabilities[feature]);
+    return (
+      Object.prototype.hasOwnProperty.call(sdk.capabilities, feature) &&
+      Boolean(sdk.capabilities[feature])
+    );
   }
   // Legacy kernel without capabilities/can assumes full host capabilities only when hostMode === 'full'
   return resolveBodockHostMode(sdk) === 'full';
@@ -707,6 +710,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (!el || typeof url !== 'string') return;
         const trimmed = url.trim();
         if (!trimmed || /[\r\n\0]/.test(trimmed)) return;
+        if (/[\u0000-\u001f\u007f]/.test(trimmed)) return;
         if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return;
         if (
           /^data:/i.test(trimmed) &&

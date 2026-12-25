@@ -90,12 +90,12 @@ describe('CDX-11: Conditional Electron Signing, Notarization & Auto-Update Scaff
     const winCfg = signingConfig.createElectronBuilderConfig({
       WIN_CSC_LINK: 'base64-pfx',
       WIN_CSC_KEY_PASSWORD: 'pw',
-      WIN_TIMESTAMP_SERVER: 'http://timestamp.sectigo.com',
+      WIN_TIMESTAMP_SERVER: 'https://timestamp.sectigo.com',
       WIN_PUBLISHER_NAME: 'Bo-dock Studio',
     });
     assert.deepEqual(winCfg.win.signtoolOptions, {
       signingHashAlgorithms: ['sha256'],
-      rfc3161TimeStampServer: 'http://timestamp.sectigo.com',
+      rfc3161TimeStampServer: 'https://timestamp.sectigo.com',
       publisherName: ['Bo-dock Studio'],
     });
   });

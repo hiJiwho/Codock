@@ -94,13 +94,25 @@ Commands:
       const { files, warnings } = await buildWebDeployBundleFiles(project, { enforceDualRuntime });
       fs.mkdirSync(outDir, { recursive: true });
       const resolvedOut = path.resolve(outDir);
+      const realOut = fs.realpathSync(resolvedOut);
       for (const [name, content] of Object.entries(files)) {
         const dest = path.resolve(resolvedOut, name);
         const rel = path.relative(resolvedOut, dest);
-        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+        if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
           throw new Error(`Unsafe output path in web deploy bundle: ${name}`);
         }
         fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const realParent = fs.realpathSync(path.dirname(dest));
+        if (realParent !== realOut && !realParent.startsWith(realOut + path.sep)) {
+          throw new Error(`Unsafe symlink parent in web deploy bundle: ${name}`);
+        }
+        try {
+          if (fs.lstatSync(dest).isSymbolicLink()) {
+            throw new Error(`Refusing to overwrite symlink in web deploy bundle: ${name}`);
+          }
+        } catch (lstatErr) {
+          if (lstatErr?.code !== 'ENOENT') throw lstatErr;
+        }
         fs.writeFileSync(dest, content, 'utf8');
       }
       console.log(JSON.stringify({ ok: true, outDir, files: Object.keys(files), warnings }, null, 2));
@@ -186,8 +198,16 @@ Commands:
     }
     const mcp = new CodockMcpServer();
     mcp.setCallbacks({ onLog: (m) => console.log(m) });
+    let shuttingDown = false;
     const shutdown = () => {
-      void mcp.stop().finally(() => process.exit(0));
+      if (shuttingDown) return;
+      shuttingDown = true;
+      mcp.stop()
+        .catch((err) => {
+          console.error('[codock] MCP shutdown error:', err);
+          process.exitCode = 1;
+        })
+        .finally(() => process.exit(process.exitCode ?? 0));
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);

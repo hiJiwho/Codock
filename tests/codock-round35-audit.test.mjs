@@ -11,6 +11,10 @@ import ts from 'typescript';
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
 
+function createDirLink(targetPath, linkPath) {
+  fs.symlinkSync(targetPath, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
 function readTextLf(relPath) {
   return fs.readFileSync(path.join(ROOT, relPath), 'utf8').replace(/\r\n/g, '\n');
 }
@@ -53,11 +57,9 @@ describe('Codock Round 35 deep audit security & stability regressions', () => {
       const outside = path.join(tmpBase, 'outside');
       fs.mkdirSync(allowed, { recursive: true });
       fs.mkdirSync(outside, { recursive: true });
-      if (process.platform !== 'win32') {
-        const dangling = path.join(allowed, 'dangling-escape');
-        fs.symlinkSync(path.join(outside, 'does-not-exist-yet.zip'), dangling);
-        assert.equal(guards.isPathWithinAllowedRoots(dangling, [allowed]), false);
-      }
+      const dangling = path.join(allowed, 'dangling-escape');
+      createDirLink(path.join(outside, 'does-not-exist-yet-dir'), dangling);
+      assert.equal(guards.isPathWithinAllowedRoots(dangling, [allowed]), false);
       assert.equal(guards.isPathWithinAllowedRoots(allowed, null), false);
       assert.equal(guards.isPathWithinAllowedRoots(allowed, 123), false);
     } finally {
@@ -137,14 +139,14 @@ describe('Codock Round 35 deep audit security & stability regressions', () => {
     });
     assert.equal(storePrRes.valid, false);
 
-    if (process.platform !== 'win32') {
+    {
       const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-r35-webbdm-'));
       try {
         const outDir = path.join(tmpBase, 'out');
         const outside = path.join(tmpBase, 'outside');
         fs.mkdirSync(outDir, { recursive: true });
         fs.mkdirSync(outside, { recursive: true });
-        fs.symlinkSync(outside, path.join(outDir, 'store-pr'));
+        createDirLink(outside, path.join(outDir, 'store-pr'));
         const res = await exportWebBdm(
           {
             meta: {
@@ -256,12 +258,10 @@ describe('Codock Round 35 deep audit security & stability regressions', () => {
           (err) => err?.code === 'UNSAFE_PATH'
         );
       }
-      if (process.platform !== 'win32') {
-        fs.symlinkSync(path.join(tmpDir, 'missing-target'), path.join(tmpDir, 'demo.web.BDM'));
-        const res = resolveCollisionSafePath(tmpDir, 'demo', '.web.BDM', { avoidCollision: true });
-        assert.equal(res.renamed, true);
-        assert.ok(res.filePath.endsWith('demo-2.web.BDM'));
-      }
+      createDirLink(path.join(tmpDir, 'missing-target'), path.join(tmpDir, 'demo.web.BDM'));
+      const res = resolveCollisionSafePath(tmpDir, 'demo', '.web.BDM', { avoidCollision: true });
+      assert.equal(res.renamed, true);
+      assert.ok(res.filePath.endsWith('demo-2.web.BDM'));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

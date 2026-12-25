@@ -1,6 +1,7 @@
 import { ChildProcess, spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { buildWindowsCmdCommandLine, terminateProcessTree } from '../securityGuards';
 
 export interface TunnelState {
   running: boolean;
@@ -9,7 +10,34 @@ export interface TunnelState {
   bundled: boolean;
 }
 
-const TRY_CF_REGEX = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
+const TRY_CF_REGEX =
+  /(?:^|[\s"'(|\[<])(https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com)(?=[\s"'|)\]>])/i;
+
+export function extractValidTryCloudflareUrl(text: string): string | null {
+  if (typeof text !== 'string' || !text) return null;
+  const match = text.match(TRY_CF_REGEX);
+  if (!match || !match[1]) return null;
+  try {
+    const parsed = new URL(match[1]);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username ||
+      parsed.password ||
+      parsed.port ||
+      parsed.pathname !== '/' ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null;
+    }
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/i.test(parsed.hostname)) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Resolves the bundled `cloudflared` binary inside the packaged Electron app (`resources/bin/`)
@@ -116,11 +144,7 @@ export class CloudflareTunnelManager {
       let child: ChildProcess;
       try {
         if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin)) {
-          const quoteCmd = (v: string) => {
-            if (/[\r\n\0]/.test(v)) throw new Error('Invalid control character in Windows command argument');
-            return `"${v.replace(/"/g, '""')}"`;
-          };
-          const cmdLine = `"${quoteCmd(bin)} tunnel --no-autoupdate --url ${quoteCmd(targetUrl)}"`;
+          const cmdLine = buildWindowsCmdCommandLine(bin, ['tunnel', '--no-autoupdate', '--url', targetUrl]);
           child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine], {
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,
@@ -130,6 +154,7 @@ export class CloudflareTunnelManager {
           child = spawn(bin, ['tunnel', '--no-autoupdate', '--url', targetUrl], {
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,
+            detached: process.platform !== 'win32',
           });
         }
       } catch (err) {
@@ -158,22 +183,26 @@ export class CloudflareTunnelManager {
           }
         }
         const match = combinedOutput.match(TRY_CF_REGEX);
-        if (match && !this.url && this.proc === child) {
-          this.url = match[0];
+        const validUrl = match ? extractValidTryCloudflareUrl(combinedOutput) : null;
+        if (validUrl && !this.url && this.proc === child) {
+          this.url = validUrl;
           onLog?.(`[Tunnel] Cloudflare 터널 연결 완료: ${this.url}`);
           finish();
         }
       };
 
-      child.stdout?.on('data', (buf: Buffer) => handleChunk(buf, false));
-      child.stderr?.on('data', (buf: Buffer) => handleChunk(buf, true));
+      const onStdoutData = (buf: Buffer) => handleChunk(buf, false);
+      const onStderrData = (buf: Buffer) => handleChunk(buf, true);
+      child.stdout?.on('data', onStdoutData);
+      child.stderr?.on('data', onStderrData);
 
       child.on('error', (err: NodeJS.ErrnoException) => {
-        if (seq !== this.startSeq) {
+        child.stdout?.removeListener('data', onStdoutData);
+        child.stderr?.removeListener('data', onStderrData);
+        if (seq !== this.startSeq || this.proc !== child) {
           finish();
           return;
         }
-        if (this.proc !== child && settled) return;
         if (err.code === 'ENOENT') {
           this.error =
             'cloudflared 바이너리를 찾을 수 없습니다. (Release 앱에 내장되어 있거나 Homebrew/PATH에 설치되어 있어야 합니다.)';
@@ -189,6 +218,8 @@ export class CloudflareTunnelManager {
       });
 
       child.on('exit', (code, signal) => {
+        child.stdout?.removeListener('data', onStdoutData);
+        child.stderr?.removeListener('data', onStderrData);
         if (seq !== this.startSeq) {
           finish();
           return;
@@ -210,11 +241,9 @@ export class CloudflareTunnelManager {
           this.error = 'cloudflared URL 응답 대기 시간(15초) 초과 — 로컬 MCP URL을 사용하세요.';
           onLog?.(`[Tunnel] ${this.error}`);
           if (this.proc === child) {
-            try {
-              child.kill('SIGTERM');
-            } catch {
-              // ignore
-            }
+            child.stdout?.removeListener('data', onStdoutData);
+            child.stderr?.removeListener('data', onStderrData);
+            terminateProcessTree(child);
             this.proc = null;
             this.url = null;
           }
@@ -228,11 +257,9 @@ export class CloudflareTunnelManager {
   stop(onLog?: (msg: string) => void): void {
     this.startSeq += 1;
     if (this.proc) {
-      try {
-        this.proc.kill('SIGTERM');
-      } catch {
-        // ignore
-      }
+      this.proc.stdout?.removeAllListeners('data');
+      this.proc.stderr?.removeAllListeners('data');
+      terminateProcessTree(this.proc);
       this.proc = null;
       this.url = null;
       onLog?.('[Tunnel] Cloudflare 터널을 종료했습니다.');

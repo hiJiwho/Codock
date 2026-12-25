@@ -617,9 +617,9 @@ class Parser {
       let test: Expr | null = null;
       if (this.match('ident', 'case')) {
         test = this.parseExpression();
-        this.expect('punc', ':');
+        this.expect('op', ':');
       } else if (this.match('ident', 'default')) {
-        this.expect('punc', ':');
+        this.expect('op', ':');
       } else {
         this.next();
         continue;
@@ -632,8 +632,10 @@ class Parser {
         !this.is('ident', 'default')
       ) {
         if (this.match('punc', ';')) continue;
-        const st = this.parseStatement();
-        if (st) body.push(st);
+        const before = this.pos;
+        const items = this.parseStatementListItem();
+        if (items.length > 0) body.push(...items);
+        if (this.pos === before) this.next();
       }
       cases.push({ test, body });
     }
@@ -1955,9 +1957,15 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
 
   const clickMethodBlocks: string[] = [];
   const clickCases: string[] = [];
+  const usedClickMethods = new Set<string>();
   let clickIdx = 0;
   for (const [compId, entries] of clickGroups.entries()) {
-    const methodName = `_onClick_${safeMethodSuffix(compId)}${clickIdx > 0 ? `_${clickIdx}` : ''}`;
+    let methodName = `_onClick_${safeMethodSuffix(compId)}${clickIdx > 0 ? `_${clickIdx}` : ''}`;
+    let dedup = 1;
+    while (usedClickMethods.has(methodName)) {
+      methodName = `_onClick_${safeMethodSuffix(compId)}_${clickIdx}_${dedup++}`;
+    }
+    usedClickMethods.add(methodName);
     clickIdx++;
     const anyAsync = entries.some((e) => e.isAsync);
     const mergedBody = entries
@@ -1980,9 +1988,15 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
 
   const changeMethodBlocks: string[] = [];
   const changeCases: string[] = [];
+  const usedChangeMethods = new Set<string>();
   let changeIdx = 0;
   for (const [compId, entries] of changeGroups.entries()) {
-    const methodName = `_onChange_${safeMethodSuffix(compId)}${changeIdx > 0 ? `_${changeIdx}` : ''}`;
+    let methodName = `_onChange_${safeMethodSuffix(compId)}${changeIdx > 0 ? `_${changeIdx}` : ''}`;
+    let dedup = 1;
+    while (usedChangeMethods.has(methodName)) {
+      methodName = `_onChange_${safeMethodSuffix(compId)}_${changeIdx}_${dedup++}`;
+    }
+    usedChangeMethods.add(methodName);
     changeIdx++;
     const anyAsync = entries.some((e) => e.isAsync);
     const paramName = entries.find((e) => e.paramName)?.paramName;

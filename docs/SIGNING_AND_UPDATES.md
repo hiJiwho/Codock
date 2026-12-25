@@ -72,7 +72,7 @@ macOS 코드서명이 활성화된 상태에서 아래 **방식 A(권장)** 또�
 | :--- | :--- | :--- |
 | `WIN_CSC_LINK` | Windows 코드서명 `.pfx` 인증서의 base64 문자열 (또는 파일 경로) | `CSC_LINK`와 분리 관리 권장 |
 | `WIN_CSC_KEY_PASSWORD` | `.pfx` 비밀번호 | `WIN_CSC_LINK`와 함께 설정 필수 |
-| `WIN_TIMESTAMP_SERVER` *(선택)* | RFC 3161 타임스탬프 서버 URL | 기본값: `http://timestamp.digicert.com` |
+| `WIN_TIMESTAMP_SERVER` *(선택)* | RFC 3161 타임스탬프 서버 HTTPS URL | 기본값: `https://timestamp.digicert.com` (`https://` 필수) |
 | `WIN_PUBLISHER_NAME` *(선택)* | 인증서 주체(Publisher) 이름 | 설정 시 `signtoolOptions.publisherName`에 반영 |
 | `WIN_CERTIFICATE_SHA1` *(로컬/하드웨어 토큰 선택)* | Windows 인증서 저장소 SHA-1 지문 | EV 토큰 로컬 서명 시 사용 |
 

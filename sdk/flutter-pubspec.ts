@@ -12,6 +12,8 @@ const FLUTTER_SDK_RESERVED_PACKAGES = new Set<string>([
   'test',
   'dart',
   'http',
+  'integration_test',
+  'flutter_goldens',
 ]);
 
 const DART_RESERVED_WORDS = new Set<string>([
