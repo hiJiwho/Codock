@@ -2415,8 +2415,8 @@ export const App: React.FC = () => {
               type="button"
               className={`ide-activity-btn ${mode === 'visual' ? 'active' : ''}`}
               onClick={() => setMode('visual')}
-              title="UI 설계 (⌘1)"
-              aria-label="UI 설계 (⌘1)"
+              title={`UI 설계 (${formatModShortcut('1', isMac)})`}
+              aria-label={`UI 설계 (${formatModShortcut('1', isMac)})`}
             >
               <Layout size={18} />
             </button>
@@ -2424,8 +2424,8 @@ export const App: React.FC = () => {
               type="button"
               className={`ide-activity-btn ${mode === 'blocks' ? 'active' : ''}`}
               onClick={() => setMode('blocks')}
-              title="블록 코딩 (⌘2)"
-              aria-label="블록 코딩 (⌘2)"
+              title={`블록 코딩 (${formatModShortcut('2', isMac)})`}
+              aria-label={`블록 코딩 (${formatModShortcut('2', isMac)})`}
             >
               <Blocks size={18} />
             </button>
@@ -2433,8 +2433,8 @@ export const App: React.FC = () => {
               type="button"
               className={`ide-activity-btn ${mode === 'code' ? 'active' : ''}`}
               onClick={() => setMode('code')}
-              title="코드 에디터 (⌘3)"
-              aria-label="코드 에디터 (⌘3)"
+              title={`코드 에디터 (${formatModShortcut('3', isMac)})`}
+              aria-label={`코드 에디터 (${formatModShortcut('3', isMac)})`}
             >
               <Code2 size={18} />
             </button>
@@ -2442,8 +2442,8 @@ export const App: React.FC = () => {
               type="button"
               className={`ide-activity-btn ${mode === 'split' ? 'active' : ''}`}
               onClick={() => setMode('split')}
-              title="UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (⌘4)"
-              aria-label="UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (⌘4)"
+              title={`UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (${formatModShortcut('4', isMac)})`}
+              aria-label={`UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (${formatModShortcut('4', isMac)})`}
             >
               <Columns2 size={18} />
             </button>
@@ -2475,7 +2475,7 @@ export const App: React.FC = () => {
               type="button"
               className={`ide-activity-btn ${aiDockOpen ? 'active' : ''}`}
               onClick={() => setAiDockOpen((v) => !v)}
-              title="AI · MCP 패널 토글 (⌘B)"
+              title={`AI · MCP 패널 토글 (${formatModShortcut('B', isMac)})`}
               aria-label="AI · MCP 패널 토글 (⌘B)"
             >
               <Terminal size={18} />

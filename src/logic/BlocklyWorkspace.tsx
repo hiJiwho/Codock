@@ -358,7 +358,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
           const wrappedCode = /(?:^|\n)\s*(?:const\s+|let\s+|var\s+)?await\b/.test(code) ? `(async (): Promise<void> => {\n${code}})();\n` : code;
           emitSync(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${wrappedCode}`);
         } else {
-          if (ev.type === Blockly.Events.BLOCK_DELETE || ev.type === Blockly.Events.BLOCK_MOVE || ev.type === Blockly.Events.BLOCK_CHANGE) {
+          if (ev.type === Blockly.Events.BLOCK_CREATE || ev.type === Blockly.Events.BLOCK_DELETE || ev.type === Blockly.Events.BLOCK_MOVE || ev.type === Blockly.Events.BLOCK_CHANGE) {
             lastEmittedXmlRef.current = xmlText;
           pendingSyncRef.current = true;
           queuedSyncPayload = { xmlText, ts: '' };

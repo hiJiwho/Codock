@@ -288,23 +288,29 @@ export class PanelErrorBoundary extends React.Component<
   }
 
   private handleRetry = (): void => {
-    // CDK-R50-03 / CDK-R51-04: guard rapid double-clicks & cap before chunk-only lazy reset
+    // CDK-R50-03 / CDK-R51-04 / CDK-R52-05: guard rapid double-clicks & cap before chunk-only lazy reset,
+    // and always release retryInFlight if a synchronous error occurs before setState commits.
     if (this.retryInFlight || this.state.retryCount >= MAX_PANEL_MANUAL_RETRIES) return;
     this.retryInFlight = true;
-    if (this.state.error && isChunkLoadError(this.state.error)) {
-      resetFailedLazyModules();
-    }
-    this.setState((prev) => {
-      if (prev.retryCount >= MAX_PANEL_MANUAL_RETRIES) {
-        this.retryInFlight = false;
-        return prev;
+    try {
+      if (this.state.error && isChunkLoadError(this.state.error)) {
+        resetFailedLazyModules();
       }
-      return {
-        error: null,
-        retryNonce: prev.retryNonce + 1,
-        retryCount: prev.retryCount + 1,
-      };
-    });
+      this.setState((prev) => {
+        if (prev.retryCount >= MAX_PANEL_MANUAL_RETRIES) {
+          this.retryInFlight = false;
+          return prev;
+        }
+        return {
+          error: null,
+          retryNonce: prev.retryNonce + 1,
+          retryCount: prev.retryCount + 1,
+        };
+      });
+    } catch (err) {
+      this.retryInFlight = false;
+      throw err;
+    }
   };
 
   private handleReload = (): void => {

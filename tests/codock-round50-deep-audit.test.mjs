@@ -136,7 +136,7 @@ describe('Codock Round 50 Milestone Deep Audit & User Review Readiness (CDK-R50-
     assert.match(src, /generation \+= 1;/);
     assert.match(src, /if \(cacheKey !== undefined\)/);
     assert.match(src, /MAX_FAILED_CHUNK_CACHE_ENTRIES = 64/);
-    assert.match(src, /inFlightImports\.get\(opts\.cacheKey\)/);
+    assert.match(src, /inFlightImports\.get\(normalizedKey\)/);
   });
 
   it('CDK-R50-03: PanelErrorBoundary guards rapid retry double-clicks, checks retry cap before resetFailedLazyModules, resets retryCount on healthy resetKey change, and restores inline focus', () => {

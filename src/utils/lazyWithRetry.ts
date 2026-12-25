@@ -11,6 +11,7 @@ import React from 'react';
 export const MAX_DYNAMIC_IMPORT_RETRIES = 3;
 export const MAX_DYNAMIC_IMPORT_DELAY_MS = 5_000;
 export const DEFAULT_FAILURE_COOLDOWN_MS = 3_000;
+export const MAX_FAILURE_COOLDOWN_MS = 60_000;
 
 const CHUNK_ERROR_PATTERNS = [
   /ChunkLoadError/i,
@@ -29,10 +30,22 @@ const MAX_FAILED_CHUNK_CACHE_ENTRIES = 64;
 const failedChunkCooldown = new Map<string, { failedAt: number; error: unknown }>();
 const inFlightImports = new Map<string, { globalGen: number; keyGen: number; promise: Promise<unknown> }>();
 const keyCacheGenerations = new Map<string, number>();
+const activeBackoffCancels = new Set<{ key?: string; cancel: () => void }>();
 let importCacheGeneration = 0;
 
 function normalizeCacheKey(cacheKey?: string): string | undefined {
-  return typeof cacheKey === 'string' && cacheKey.trim() !== '' ? cacheKey : undefined;
+  if (typeof cacheKey !== 'string') return undefined;
+  const trimmed = cacheKey.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function cancelPendingBackoffs(key?: string): void {
+  for (const entry of Array.from(activeBackoffCancels)) {
+    if (key === undefined || entry.key === key) {
+      activeBackoffCancels.delete(entry);
+      entry.cancel();
+    }
+  }
 }
 
 export function isChunkLoadError(err: unknown): boolean {
@@ -45,19 +58,28 @@ export function isChunkLoadError(err: unknown): boolean {
 }
 
 export function clearDynamicImportFailureCache(cacheKey?: string): void {
-  // CDK-R51-03: empty/whitespace cacheKey is a true no-op; single-key clear only bumps that key's generation
+  // CDK-R51-03 / CDK-R52-02: empty/whitespace cacheKey is a true no-op; single-key clear only bumps
+  // that key's generation and aborts any pending backoff timers for that key immediately.
   if (cacheKey !== undefined) {
     const normalized = normalizeCacheKey(cacheKey);
     if (!normalized) return;
-    keyCacheGenerations.set(normalized, (keyCacheGenerations.get(normalized) ?? 0) + 1);
+    const hasActiveState =
+      failedChunkCooldown.has(normalized) ||
+      inFlightImports.has(normalized) ||
+      Array.from(activeBackoffCancels).some((e) => e.key === normalized);
+    if (hasActiveState || keyCacheGenerations.has(normalized)) {
+      keyCacheGenerations.set(normalized, (keyCacheGenerations.get(normalized) ?? 0) + 1);
+    }
     failedChunkCooldown.delete(normalized);
     inFlightImports.delete(normalized);
+    cancelPendingBackoffs(normalized);
     return;
   }
   importCacheGeneration += 1;
   keyCacheGenerations.clear();
   failedChunkCooldown.clear();
   inFlightImports.clear();
+  cancelPendingBackoffs();
 }
 
 export interface RetryDynamicImportOptions {
@@ -93,7 +115,7 @@ export async function retryDynamicImport<T>(
   const nowFn = opts.now ?? (() => Date.now());
   const cooldownMs =
     typeof opts.cooldownMs === 'number' && Number.isFinite(opts.cooldownMs) && opts.cooldownMs >= 0
-      ? opts.cooldownMs
+      ? Math.min(MAX_FAILURE_COOLDOWN_MS, Math.floor(opts.cooldownMs))
       : DEFAULT_FAILURE_COOLDOWN_MS;
 
   const normalizedKey = normalizeCacheKey(opts.cacheKey);
@@ -103,12 +125,15 @@ export async function retryDynamicImport<T>(
     runGlobalGen === importCacheGeneration &&
     (!normalizedKey || runKeyGen === (keyCacheGenerations.get(normalizedKey) ?? 0));
 
-  if (normalizedKey && opts.cacheKey) {
-    const cached = failedChunkCooldown.get(opts.cacheKey);
+  // CDK-R52-02: unify lookup/store/delete on trimmed normalizedKey & refresh LRU recency on cooldown hit
+  if (normalizedKey) {
+    const cached = failedChunkCooldown.get(normalizedKey);
     if (cached && nowFn() - cached.failedAt < cooldownMs) {
+      failedChunkCooldown.delete(normalizedKey);
+      failedChunkCooldown.set(normalizedKey, cached);
       throw cached.error;
     }
-    const inFlight = inFlightImports.get(opts.cacheKey);
+    const inFlight = inFlightImports.get(normalizedKey);
     if (inFlight && inFlight.globalGen === runGlobalGen && inFlight.keyGen === runKeyGen) {
       return inFlight.promise as Promise<T>;
     }
@@ -126,15 +151,28 @@ export async function retryDynamicImport<T>(
         return mod;
       } catch (err) {
         lastError = err;
-        // Only retry transient chunk/network load failures; fail fast on deterministic runtime errors.
-        if (!isChunkLoadError(err) || attempt + 1 >= maxAttempts) {
+        // Only retry transient chunk/network load failures; fail fast on deterministic runtime errors
+        // or if the cache generation was reset while the attempt was in flight (CDK-R52-02).
+        if (!isChunkLoadError(err) || attempt + 1 >= maxAttempts || !isCurrentGen()) {
           break;
         }
         if (safeDelayMs > 0) {
           const backoff = Math.min(MAX_DYNAMIC_IMPORT_DELAY_MS, safeDelayMs * (attempt + 1));
-          await new Promise((resolve) => setTimeout(resolve, backoff));
-          // CDK-R51-03: abort remaining retries if cache was reset during backoff
-          if (normalizedKey && !isCurrentGen()) {
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              activeBackoffCancels.delete(entry);
+              resolve();
+            };
+            const entry = { key: normalizedKey, cancel: finish };
+            activeBackoffCancels.add(entry);
+            const timer = setTimeout(finish, backoff);
+          });
+          // CDK-R51-03 / CDK-R52-02: abort remaining retries if cache was reset during backoff (keyed or keyless)
+          if (!isCurrentGen()) {
             break;
           }
         }
@@ -195,7 +233,11 @@ export function createReloadableLazy<T extends React.ComponentType<any>>(
   const buildLazy = (myGen: number) =>
     React.lazy(async () => {
       try {
-        return await importer();
+        const mod = await importer();
+        if (myGen === generation) {
+          failedLazyResetters.delete(resetLazy);
+        }
+        return mod;
       } catch (err) {
         if (myGen === generation) {
           failedLazyResetters.add(resetLazy);

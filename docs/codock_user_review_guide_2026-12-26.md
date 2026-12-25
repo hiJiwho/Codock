@@ -1,6 +1,6 @@
 # Codock Studio 사용자 전체 피드백용 릴리스 체크리스트 (2026-12-26)
 
-- **대상 버전 / 기준**: `feat/codock-round51-final-polish` (Round 51 최종 마감, R50 `d48d998` + R51 리뷰 가이드 gap·교차 엣지·UI 폴리시 반영)
+- **대상 버전 / 기준**: `main` (`5f9243be`, PR #193, `package.json` `0.9.7`, 927 tests) 기반 Round 52 리뷰 직전 최종 교차 감사 (`feat/codock-round52-pre-review-audit`)
 - **검증 상태 표기**:
   - `검증됨(테스트/코드 근거)`: 정적 코드 대조 및 `npm test` 단위/회귀 테스트 통과 확인
   - `실기 확인 필요`: 실제 브라우저·Electron 데스크톱 앱에서 클릭·네트워크·카메라·OS 다이얼로그 직접 확인 필요
@@ -26,7 +26,7 @@
 - **사전 조건**: 웹 에디터 및 Electron 데스크톱 공통
 - **단계별 클릭 시나리오**:
   - [ ] 홈 화면 `코딩 방법`에서 `블록 코딩` / `직접 코드` / `바이브 코딩(AI)` 중 하나를 선택해 프로젝트 진입 (`실기 확인 필요`)
-  - [ ] 스튜디오 상단 탭 `1. UI 설계` (`⌘1`) ↔ `2. 블록 코딩` (`⌘2`) ↔ `3. TS 코드` (`⌘3`) ↔ `분할` (`⌘4`)을 클릭·단축키로 전환 (`실기 확인 필요`)
+  - [ ] 스튜디오 상단 탭 `1. UI 설계` (`⌘1` / `Ctrl+1`) ↔ `2. 블록 코딩` (`⌘2` / `Ctrl+2`) ↔ `3. TS 코드` (`⌘3` / `Ctrl+3`) ↔ `분할` (`⌘4` / `Ctrl+4`)을 클릭·단축키로 전환 (`실기 확인 필요`)
   - [ ] `3. TS 코드`에서 코드를 직접 수정한 뒤 `2. 블록 코딩`으로 이동해 블록 편집 시 덮어쓰기 확인창이 표시되는지 확인 (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
   - [ ] `ui.json` 탭에서 의도적으로 잘못된 JSON을 입력한 뒤 탭 전환 후에도 초안이 보존되고 `유효한 ui.json으로 되돌리기` 버튼이 동작하는지 확인 (`검증됨(테스트/코드 근거)`)
   - [ ] 손상되거나 2 MB를 초과한 블록 XML 복구 시 `원본 XML 복사` 버튼으로 원본을 복사할 수 있는지 확인 (`검증됨(테스트/코드 근거)`)
@@ -94,7 +94,7 @@
   - [ ] **웹 모드**: 로컬 MCP `데스크톱 전용` 버튼과 Quick Tunnel 체크박스가 비활성화되어 있고, 안내 문구의 `WebRTC P2P 게스트 모드` 링크 클릭 시 P2P 카드로 스크롤·포커스 이동되는지 확인 (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
   - [ ] **Electron 모드**: `Quick Tunnel (*.trycloudflare.com) 함께 열기` 체크 후 `시작` 클릭 → `실행 중` 배지 및 공개 URL 확인 → `중지` 클릭 (`실기 확인 필요`)
   - [ ] `고급: Cloudflare 직접 로그인 Named Tunnel` 아코디언 열기 → 잘못된 호스트(`mcp.test`, `127.0.0.1.nip.io`, `foo.trycloudflare.com`)와 짧은 토큰 입력 시 한국어 오류 메시지(`role="alert"`) 및 `오류` 배지 확인 (`검증됨(테스트/코드 근거)`)
-  - [ ] 유효한 FQDN(`mcp.example.com`) + 32자 이상 토큰 입력 → 비밀번호 마스킹 입력(`autoComplete="new-password"`), `검증됨` 배지, 마스킹된 토큰(`xxxx...xxxx`)만 표시되고 복사 버튼/DOM/로그에 원문 미노출 확인 (`검증됨(테스트/코드 근거)`)
+  - [ ] 유효한 FQDN(`mcp.example.com`) + 32자 이상 토큰 입력 → 비밀번호 마스킹 입력(`autoComplete="new-password"`), `검증됨` 배지, 마스킹된 토큰(`xxxx...xxxx`)만 표시되고 복사 버튼/DOM/로그(8,192자 로그 절단 전 마스킹 선행)에 원문 미노출 확인 (`검증됨(테스트/코드 근거)`)
   - [ ] `입력 지우기` 클릭 시 포커스가 도메인 입력창으로 복귀하고, `Esc` 입력 시 아코디언이 닫히며 헤더 버튼으로 포커스가 돌아오는지 확인 (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
 - **기대 결과 (성공 기준)**: Named Tunnel은 스키마 검증·마스킹·상태 배지(`미설정`/`검증됨`/`오류`)만 제공하며 원문 토큰 노출 0건입니다.
 - **알려진 제한 · 주의사항**:
@@ -107,7 +107,7 @@
 
 - **사전 조건**: 웹·Electron 공통 (Electron 멀티 OS 빌드 및 `.flutter.BDM`은 데스크톱 전용, Store PR 번들은 Google 로그인 필요)
 - **단계별 클릭 시나리오**:
-  - [ ] 상단 내보내기 버튼(또는 `⌘E`)으로 `ExportModal` 열기 (`실기 확인 필요`)
+  - [ ] 상단 내보내기 버튼(또는 `⌘E` / `Ctrl+E`)으로 `ExportModal` 열기 (`실기 확인 필요`)
   - [ ] **웹 모드**: 상단 웹 전용 안내 카드 표시, `Electron 독립 앱` 카드 비활성(`데스크톱 앱 전용`), `Bo-dock Web 모듈 (*.web.BDM)` / `Flutter 외부 독립 앱` / `웹 배포 번들` / `Store PR 번들 (.zip)` 동작 확인 (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
   - [ ] **Electron 모드**: OS 체크박스(`Windows (x64)`, `macOS (Apple Silicon)`, `Linux (x64)`)를 모두 해제했을 때 안내 문구(`빌드할 운영체제(OS)를 하나 이상 선택하세요.`)와 버튼 비활성 확인 (`검증됨(테스트/코드 근거)`)
   - [ ] 내보내기 진행 중(`busy`)일 때 `Store PR 명령어` 포함 모든 타깃 버튼이 비활성화되고 `취소` 버튼이 표시되는지 확인 (`검증됨(테스트/코드 근거)`)
@@ -125,4 +125,4 @@
   - [ ] `웹 에디터 열기` 클릭 → `https://edit.codock.753210.xyz/` 정상 로딩 확인 (`실기 확인 필요`)
 - **알려진 제한 · 주의사항 (릴리스 점검 메모)**:
   - **Linux 배포 에셋 정합성 (Round 51 조치 완료)**: `scripts/electron-signing-config.cjs` 및 `.github/workflows/build.yml`의 Linux 타깃이 `AppImage` + `tar.gz`이므로, `HomeScreen.tsx` 다운로드 카드와 본 가이드의 `.deb` 표기를 실제 배포 에셋(`.AppImage / .tar.gz`)으로 일치시켰습니다.
-  - **버전·릴리스 절차 (`package.json` `0.9.7` vs GitHub `releases/latest` `v0.5.1`)**: `v0.5.1` 이후 `package.json` 버전만 `0.9.7`까지 올라갔고 `v*` 태그가 발행되지 않았습니다. Round 51 머지 후 새 데스크톱 릴리스를 배포할 때는 `v0.9.7` 태그를 푸시하거나 GitHub Actions **Build Codock Studio**를 수동 `workflow_dispatch`(`publish_release: true`, `release_tag` 빈칸 → 기본값 `v0.9.7`)로 실행하면 Windows(`.exe`/`.zip`), Linux(`.AppImage`/`.tar.gz`), macOS(`.dmg`/`.zip`, best-effort), 웹 BDM(`codock.web.BDM`)이 자동 첨부됩니다.
+  - **버전·릴리스 절차 (`package.json` `0.9.7` vs GitHub `releases/latest` `v0.5.1`)**: `v0.5.1` 이후 `package.json` 버전만 `0.9.7`까지 올라갔고 `v*` 태그가 발행되지 않았습니다. 현재 `main`(`5f9243be`, Round 51 머지 완료) 기준으로 새 데스크톱 릴리스를 배포할 때는 `v0.9.7` 태그를 푸시하거나 GitHub Actions **Build Codock Studio**를 수동 `workflow_dispatch`(`publish_release: true`, `release_tag` 빈칸 → 기본값 `v0.9.7`)로 실행하면 Windows(`.exe`/`.zip`), Linux(`.AppImage`/`.tar.gz`), macOS(`.dmg`/`.zip`, 환경 허용 시 포함), 웹 BDM(`codock.web.BDM`)이 자동 첨부됩니다.
