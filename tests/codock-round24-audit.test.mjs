@@ -8,8 +8,12 @@ import { pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
+function readNormalized(relPath) {
+  return fs.readFileSync(path.join(ROOT, relPath), 'utf8').replace(/\r\n?/g, '\n');
+}
+
 function loadShouldEmitSaveToast() {
-  const src = fs.readFileSync(path.join(ROOT, 'src/utils/saveFeedback.ts'), 'utf8').replace(/\r\n?/g, '\n');
+  const src = readNormalized('src/utils/saveFeedback.ts');
   const start = src.indexOf('export const SAVE_TOAST_COOLDOWN_MS');
   const end = src.indexOf('\nexport function formatLocalSaveToastMessage', start);
   const code = src
@@ -27,41 +31,47 @@ function loadShouldEmitSaveToast() {
 
 describe('Codock Round 24 App, HomeScreen, FreeCanvas, pack-self-bdm & saveFeedback regressions', () => {
   it('CDK-R24-01: App.tsx clearLocalDraft clears backup keys via clearLocalDraftStorage', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+    const src = readNormalized('src/App.tsx');
     const start = src.indexOf('const clearLocalDraft = useCallback(');
-    const body = src.slice(start, start + 600);
+    const end = src.indexOf('}, []);', start);
+    assert.ok(start >= 0 && end > start, 'clearLocalDraft block must exist');
+    const body = src.slice(start, end);
     assert.ok(body.includes('clearLocalDraftStorage(window.localStorage);'));
     assert.ok(body.includes('lastWrittenDraftHashRef.current = null;'));
     assert.ok(!body.includes("localStorage.removeItem('codock_draft_project')"));
   });
 
   it('CDK-R24-02: App.tsx handleOpenFolder catches IPC errors and sanitizes loaded projects', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+    const src = readNormalized('src/App.tsx');
     const start = src.indexOf('const handleOpenFolder = async () =>');
-    const body = src.slice(start, start + 900);
+    const end = src.indexOf('const handleSave =', start);
+    assert.ok(start >= 0 && end > start, 'handleOpenFolder block must exist');
+    const body = src.slice(start, end);
     assert.ok(body.includes('try {'));
     assert.ok(body.includes('migrateAndSanitizeProject(raw, INITIAL_PROJECT)'));
     assert.ok(body.includes('catch (err)'));
   });
 
   it('CDK-R24-03: App.tsx handleRunPopup guards preview errors and escapes </style in customCss', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+    const src = readNormalized('src/App.tsx');
     const start = src.indexOf('const handleRunPopup = async () =>');
-    const body = src.slice(start, start + 1800);
+    const end = src.indexOf('const handleJumpToCode =', start);
+    assert.ok(start >= 0 && end > start, 'handleRunPopup block must exist');
+    const body = src.slice(start, end);
     assert.ok(body.includes("replace(/<\\/style/gi, '<\\\\/style')"));
     assert.ok(body.includes('if (!popup.closed) popup.close();'));
     assert.ok(body.includes('팝업 실행 실패:'));
   });
 
   it('CDK-R24-04: App.tsx and HomeScreen guard draft/autosave age against future clock skew', () => {
-    const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
-    const homeSrc = fs.readFileSync(path.join(ROOT, 'src/panels/HomeScreen.tsx'), 'utf8');
+    const appSrc = readNormalized('src/App.tsx');
+    const homeSrc = readNormalized('src/panels/HomeScreen.tsx');
     assert.ok(appSrc.includes('if (ageMs >= 0 && ageMs < 60_000) return \'방금 자동 저장됨\';'));
     assert.ok(homeSrc.includes('return ageMs >= 0 && ageMs < 60_000'));
   });
 
   it('CDK-R24-05: FreeCanvas and FreeItem sanitize numeric CSS props and avoid Enter+blur double commit', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/builder/components/FreeCanvas.tsx'), 'utf8');
+    const src = readNormalized('src/builder/components/FreeCanvas.tsx');
     assert.ok(src.includes('const safeHeight = Math.max(0, safeFiniteNumber(height, 360));'));
     assert.ok(src.includes('const safeX = Math.max(0, safeFiniteNumber(x, 0));'));
     assert.ok(src.includes('const safeWidth = Math.max(48, safeFiniteNumber(width, 180));'));
