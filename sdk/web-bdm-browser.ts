@@ -44,6 +44,8 @@ export interface WebBdmPackageProjectInput {
     category?: string;
     projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web';
     widgetEnabled?: boolean;
+    useNodeJs?: boolean;
+    permissions?: string[];
     defaultSpanX?: number;
     defaultSpanY?: number;
   };

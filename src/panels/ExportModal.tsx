@@ -441,19 +441,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     );
   };
 
-  const copyStorePrCmd = async () => {
+  const storePrBlockedReason = !webBdmCheck.allowed
+    ? (webBdmCheck.reason ?? 'Bo-dock Store PR 제출이 허용되지 않습니다.')
+    : !webCompat.compatible
+      ? (webCompat.reason ?? '웹/보독 스토어와 호환되지 않는 API가 포함되어 있습니다.')
+      : dualRuntimeBlockedReason;
+
+  const resolveSafeStorePrCmd = (): string | null => {
+    if (storePrBlockedReason) { onNotify(storePrBlockedReason); return null; }
     if (!isSignedIn && onRequireLogin) {
       onNotify('Bo-dock Store PR 제출은 Google 로그인 후 이용할 수 있습니다.');
       onRequireLogin();
-      return;
+      return null;
     }
-    let cmd: string;
     try {
-      cmd = buildStorePrCommand(project.meta, { isFlutterTarget });
+      const cmd = buildStorePrCommand(project.meta, { isFlutterTarget });
+      return cmd;
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Bo-dock Store PR 명령어를 생성할 수 없습니다.');
-      return;
+      return null;
     }
+  };
+
+  const copyStorePrCmd = async () => {
+    const cmd = resolveSafeStorePrCmd();
+    if (!cmd) return;
     const copied = await copyTextToClipboard(cmd);
     if (!isMountedRef.current) return;
     if (copied) {
@@ -1361,9 +1373,9 @@ jobs:
             <button
               type="button"
               className="btn btn-cyan btn-sm"
-              disabled={busy || selectedPlatforms.length === 0 || !electronCheck.allowed}
+              disabled={busy || selectedPlatforms.length === 0 || !electronCheck.allowed || Boolean(dualRuntimeBlockedReason)}
               aria-busy={busy}
-              title={electronCheck.reason || 'Electron 멀티 OS 빌드'}
+              title={electronCheck.reason || dualRuntimeBlockedReason || 'Electron 멀티 OS 빌드'}
               aria-label="Electron 멀티 OS 빌드"
               onClick={() => void runElectronExport()}
             >
@@ -1416,9 +1428,9 @@ jobs:
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={busy || !flutterAppCheck.allowed}
+              disabled={busy || !flutterAppCheck.allowed || Boolean(dualRuntimeBlockedReason)}
               aria-busy={busy}
-              title={flutterAppCheck.reason || 'Flutter 독립 앱 패키지 빌드'}
+              title={flutterAppCheck.reason || dualRuntimeBlockedReason || 'Flutter 독립 앱 패키지 빌드'}
               aria-label="Flutter 독립 앱 패키지 빌드"
               onClick={runFlutterStandaloneApp}
             >
@@ -1506,7 +1518,7 @@ jobs:
               type="button"
               data-testid="codock-export-store-pr-cmd-btn"
               className="btn btn-sm"
-              disabled={!storeValidation.result.valid}
+              disabled={!storeValidation.result.valid || !webBdmCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason)}
               onClick={() => void copyStorePrCmd()}
               title="hiJiwho/Bodock-store PR 생성 명령어 복사"
               aria-label="Store PR 생성 명령어 복사"

@@ -13,6 +13,7 @@ import {
   type ElectronTargetPlatform,
 } from '../exporters/electronExporter';
 import { buildBdmManifest, validateForStorePr } from '../../sdk/bdm-manifest';
+import { canExportTarget } from '../../sdk/conversion-rules';
 import { CODOCK_PROJECT_SCHEMA_VERSION, migrateAndSanitizeProject } from '../../sdk/project-resilience';
 import { isValidCraftUiJson } from '../../sdk/ir-core';
 
@@ -1102,11 +1103,24 @@ export class CodockMcpServer {
       }
 
       case 'validate_store_pr': {
-        const isFlutter = (project.meta as { projectKind?: string }).projectKind === 'bodock-flutter';
+        const projectKind = (project.meta as { projectKind?: 'bodock-web' | 'bodock-flutter' | 'electron-app' }).projectKind;
+        const useNodeJs = Boolean((project.meta as { useNodeJs?: boolean }).useNodeJs);
+        const isFlutter = projectKind === 'bodock-flutter';
+        const targetCheck = canExportTarget(projectKind, isFlutter ? 'flutter-bdm' : 'web-bdm', { useNodeJs });
         const manifest = buildBdmManifest(project, {
           kind: isFlutter ? 'flutter' : 'web',
         });
         const validation = validateForStorePr(manifest);
+        if (!targetCheck.allowed) {
+          const reason = targetCheck.reason ?? '이 프로젝트 설정에서는 보독 스토어 PR 제출이 허용되지 않습니다.';
+          return wrap({
+            permissions: manifest.permissions,
+            ...validation,
+            valid: false,
+            reviewPolicy: 'rejected',
+            errors: [reason, ...validation.errors],
+          });
+        }
         return wrap({ permissions: manifest.permissions, ...validation });
       }
 

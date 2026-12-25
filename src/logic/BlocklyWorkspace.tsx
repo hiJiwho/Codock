@@ -13,6 +13,7 @@ import {
 import {
   fetchCodockSdkExtensionFromUrl,
   MAX_EXTENSIONS_PER_PROJECT,
+  MAX_TOTAL_DYNAMIC_BLOCKS,
   normalizeGitHubSdkUrl,
 } from '../../sdk/codock-sdk-extension';
 import { useModalA11y } from '../utils/useModalA11y';
@@ -98,6 +99,22 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       const res = await fetchCodockSdkExtensionFromUrl(extUrlInput);
       if (!res.ok) {
         setExtError(res.error);
+        return;
+      }
+      const existingUrl = sdkExtensions.some(
+        (item) =>
+          item.manifest.id !== res.extension.manifest.id &&
+          item.sourceUrl.toLowerCase() === res.extension.sourceUrl.toLowerCase(),
+      );
+      if (existingUrl) {
+        setExtError('이미 동일한 GitHub URL의 확장(SDK)이 추가되어 있습니다.');
+        return;
+      }
+      const currentBlocks = sdkExtensions
+        .filter((item) => item.manifest.id !== res.extension.manifest.id)
+        .reduce((sum, item) => sum + item.manifest.blocks.length, 0);
+      if (currentBlocks + res.extension.manifest.blocks.length > MAX_TOTAL_DYNAMIC_BLOCKS) {
+        setExtError(`전체 동적 SDK 블록 수는 최대 ${MAX_TOTAL_DYNAMIC_BLOCKS}개까지 허용됩니다.`);
         return;
       }
       onAddSdkExtension(res.extension);
@@ -214,6 +231,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         const dom = Blockly.utils.xml.textToDom(initialXml);
         Blockly.Xml.domToWorkspace(dom, ws);
         ws.clearUndo();
+        lastEmittedXmlRef.current = Blockly.Xml.domToText(Blockly.Xml.workspaceToDom(ws));
         setXmlRecoveryNotice(null);
       } catch {
         setXmlRecoveryNotice('손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.');
@@ -222,6 +240,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
           const fallbackDom = Blockly.utils.xml.textToDom(resolveInitialBlocksXml(''));
           Blockly.Xml.domToWorkspace(fallbackDom, ws);
           ws.clearUndo();
+          lastEmittedXmlRef.current = Blockly.Xml.domToText(Blockly.Xml.workspaceToDom(ws));
         } catch {
           // leave clean empty workspace
         }
@@ -439,6 +458,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         Blockly.Xml.domToWorkspace(dom, ws);
       }
       ws.clearUndo();
+      lastEmittedXmlRef.current = Blockly.Xml.domToText(Blockly.Xml.workspaceToDom(ws));
       setXmlRecoveryNotice(null);
     } catch {
       setXmlRecoveryNotice('손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.');
@@ -447,6 +467,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         const fallbackDom = Blockly.utils.xml.textToDom(resolveInitialBlocksXml(''));
         Blockly.Xml.domToWorkspace(fallbackDom, ws);
         ws.clearUndo();
+        lastEmittedXmlRef.current = Blockly.Xml.domToText(Blockly.Xml.workspaceToDom(ws));
       } catch {
         // leave clean empty workspace
       }

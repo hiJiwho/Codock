@@ -213,6 +213,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
       setLogs([]);
       setLogFilter('all');
       setPreviewState((prev) => createInitialPreviewState(prev.requestedScenario));
+      setViewportPreset('desktop');
       setBuildError(null);
     }
   }, [project.meta.id]);
@@ -224,7 +225,8 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
     let active = true;
     const docVersion = ++activeBuildVersionRef.current;
     const targetScenario = scenario;
-    const immediateKey = `${project.meta.id}:${targetScenario}:${restartCount}`;
+    const useWidgetUi = viewportPreset === 'widget' && widgetEnabled && Boolean(project.widgetUiJson?.trim());
+    const immediateKey = `${project.meta.id}:${targetScenario}:${restartCount}:${useWidgetUi ? 'widget' : 'main'}`;
     const isImmediate = lastImmediateBuildKeyRef.current !== immediateKey;
     lastImmediateBuildKeyRef.current = immediateKey;
     const delayMs = isImmediate ? 0 : PREVIEW_BUILD_DEBOUNCE_MS;
@@ -237,13 +239,13 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
           let doc = await buildLivePreviewHtml(
             project.meta.id,
             project.meta.name,
-            project.uiJson,
+            useWidgetUi ? (project.widgetUiJson || project.uiJson) : project.uiJson,
             project.tsCode,
             project.meta.projectKind,
             {
               assets: project.assets,
               previewScenario: targetScenario,
-              customHtml: project.customHtml,
+              customHtml: useWidgetUi ? '' : project.customHtml,
               customCss: project.customCss,
             }
           );
@@ -295,10 +297,13 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
     project.meta.name,
     project.meta.projectKind,
     project.uiJson,
+    project.widgetUiJson,
     project.tsCode,
     project.customHtml,
     project.customCss,
     project.assets,
+    viewportPreset,
+    widgetEnabled,
     scenario,
     stopped,
     restartCount,
@@ -311,10 +316,21 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
       if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw);
       return fallback;
     };
+    let logWindowStart = 0;
+    let logWindowCount = 0;
+    const MAX_LOGS_PER_SECOND = 60;
     const onMsg = (ev: MessageEvent) => {
       if (!ev.data || typeof ev.data !== 'object' || ev.data.type !== 'codock-preview-log') return;
       const cw = iframeRef.current?.contentWindow;
       if (stoppedRef.current || !cw || ev.source !== cw) {
+        return;
+      }
+      const now = Date.now();
+      if (now - logWindowStart >= 1000) {
+        logWindowStart = now;
+        logWindowCount = 0;
+      }
+      if (++logWindowCount > MAX_LOGS_PER_SECOND) {
         return;
       }
       const levelRaw = safeText(ev.data.level, 'info');
@@ -523,8 +539,12 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
               </div>
             )}
             {shouldMount && iframeKey ? (
-              viewportPreset === 'widget' ? (
-                <div className="preview-widget-frame-wrap" data-testid="codock-preview-widget-frame">
+              <div
+                className={viewportPreset === 'widget' ? 'preview-widget-frame-wrap' : 'preview-frame-flat'}
+                data-testid={viewportPreset === 'widget' ? 'codock-preview-widget-frame' : undefined}
+                style={viewportPreset === 'widget' ? undefined : { width: '100%', height: '100%', display: 'flex', justifyContent: 'center' }}
+              >
+                {viewportPreset === 'widget' && (
                   <div className="preview-widget-frame-header">
                     <span className={`preview-widget-frame-badge ${widgetEnabled ? 'is-on' : 'is-off'}`}>
                       위젯 {widgetEnabled ? 'ON' : 'OFF'}
@@ -536,35 +556,29 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
                       비율 프레임 프리뷰 · 보독 호스트 위젯 런타임 미포함
                     </span>
                   </div>
-                  <div
-                    className="preview-widget-surface"
-                    style={{
-                      aspectRatio: `${widgetSpanX} / ${widgetSpanY}`,
-                      maxWidth: `min(100%, ${widgetSpanX * 140}px)`,
-                    }}
-                  >
-                    <iframe
-                      ref={iframeRef}
-                      key={iframeKey}
-                      title="Codock Widget Frame Preview"
-                      sandbox="allow-scripts"
-                      srcDoc={srcDoc}
-                      className="preview-iframe vp-widget"
-                      style={{ pointerEvents: paused ? 'none' : 'auto' }}
-                    />
-                  </div>
+                )}
+                <div
+                  className={viewportPreset === 'widget' ? 'preview-widget-surface' : undefined}
+                  style={
+                    viewportPreset === 'widget'
+                      ? {
+                          aspectRatio: `${widgetSpanX} / ${widgetSpanY}`,
+                          maxWidth: `min(100%, ${widgetSpanX * 140}px)`,
+                        }
+                      : { width: '100%', height: '100%', display: 'flex', justifyContent: 'center' }
+                  }
+                >
+                  <iframe
+                    ref={iframeRef}
+                    key={iframeKey}
+                    title={viewportPreset === 'widget' ? 'Codock Widget Frame Preview' : 'Codock Live Preview'}
+                    sandbox="allow-scripts"
+                    srcDoc={srcDoc}
+                    className={`preview-iframe vp-${viewportPreset}`}
+                    style={{ pointerEvents: paused ? 'none' : 'auto' }}
+                  />
                 </div>
-              ) : (
-                <iframe
-                  ref={iframeRef}
-                  key={iframeKey}
-                  title="Codock Live Preview"
-                  sandbox="allow-scripts"
-                  srcDoc={srcDoc}
-                  className={`preview-iframe vp-${viewportPreset}`}
-                  style={{ pointerEvents: paused ? 'none' : 'auto' }}
-                />
-              )
+              </div>
             ) : !buildError ? (
               <div className="preview-stopped-state" data-testid="codock-preview-loading">
                 <span>프리뷰 문서를 준비하고 있습니다...</span>

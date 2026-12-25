@@ -8,11 +8,11 @@
 
 | 배포 형태 | 연결 경로 | 현재 코드 구현 상태 | 로그인 / 서버 필요 여부 | 기본 엔드포인트 / 주소 | 인증 및 핵심 보안 경계 |
 | --- | --- | :---: | --- | --- | --- |
-| **웹 버전** | **WebRTC P2P** | **미구현 (아키텍처 설계 대상)** | 무로그인 · 무서버 (시그널링 최소화 설계) | 해당 없음 (코드 내 `RTCPeerConnection` / P2P 모듈 없음) | 브라우저 샌드박스 내 동작. 현재 웹 버전에서는 로컬/드라이브 편집 및 `.web.BDM` 내보내기만 독립 동작하며 MCP 서버 실행 시 Electron 안내 표시 (`src/panels/McpPanel.tsx:98-102`). |
+| **웹 버전** | **WebRTC P2P** | **시그널링 코덱·검증 코어 구현 (`sdk/p2p-mcp-protocol.ts`) / 실시간 전송 미구현** | 무로그인 · 무서버 (시그널링 최소화 설계) | `codock-p2p:v1:<base64url>` (오프라인/복사-붙여넣기 시그널링 코드; `RTCPeerConnection` 미연동) | 브라우저 샌드박스 내 동작. 시그널링 코드는 16 KiB 상한, SDP 구조(ICE/DTLS) 검증, TTL·클럭 스큐 제한, 정규화 Origin 허용목록, 프로토타입 키 차단을 강제. 현재 웹 버전에서는 로컬/드라이브 편집 및 `.web.BDM` 내보내기만 독립 동작하며 MCP 서버 실행 시 Electron 안내 표시 (`src/panels/McpPanel.tsx:98-102`). |
 | **데스크톱 앱 (Electron)** | **로컬 MCP (Streamable HTTP / JSON-RPC 2.0)** | **구현 완료** | 무로그인 · 로컬 전용 | `http://127.0.0.1:<ephemeral>/mcp` (Electron IPC `preferredPort = 0`, `electron/main.ts:846`) / CLI 단독 실행 시 기본 `47821` (`mcpServer.ts:1258`) | `127.0.0.1` 루프백 전용 바인딩, 세션별 144-bit Bearer 토큰(`cdk_...`, SHA-256 + `timingSafeEqual`), `Host` 헤더 검증(DNS 리바인딩 차단), `Origin` 정규화 CORS 허용목록, 요청 본문 5 MiB / 동시 요청 32개 제한. |
-| **데스크톱 앱 (Electron)** | **WebRTC P2P** | **미구현 (아키텍처 설계 대상)** | 무로그인 · 무서버 | 해당 없음 | 향후 데스크톱↔웹/모바일 직접 연동 시 DTLS-SRTP + 세션 검증 코드(SAS/토큰) 기반 피어 인증 필요. |
+| **데스크톱 앱 (Electron)** | **WebRTC P2P** | **시그널링 코덱·검증 코어 구현 (`sdk/p2p-mcp-protocol.ts`) / 실시간 전송 미구현** | 무로그인 · 무서버 | `codock-p2p:v1:<base64url>` (공유 시그널링 스키마) | 향후 데스크톱↔웹/모바일 직접 연동 시 `sdk/p2p-mcp-protocol.ts` 검증을 통과한 SDP/ICE + DTLS-SRTP + 세션 검증 코드(SAS/토큰) 기반 피어 인증 필요. |
 | **데스크톱 앱 (Electron)** | **`*.trycloudflare.com` Quick Tunnel (게스트 임시 주소)** | **구현 완료** | 무로그인 (Cloudflare 계정 불필요) | `https://<random-label>.trycloudflare.com/mcp` | 내장/설치된 `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port>` 실행 (`tunnelManager.ts:165-178`). 허용목록 최소 `env`만 상속(R46-04), `TRY_CF_REGEX`로 단일 라벨 `https://*.trycloudflare.com`만 수용, `Host` 헤더가 활성 터널 호스트와 정확히 일치해야 통과, 세션 Bearer 토큰 필수. |
-| **데스크톱 앱 (Electron)** | **고급 설정: Cloudflare 직접 로그인 Named Tunnel (고정 도메인 URL)** | **미구현 (아키텍처 설계 대상)** | Cloudflare 계정 로그인 + 사용자 도메인 필요 | 사용자 지정 고정 도메인 (`https://mcp.<user-domain>/mcp`) | 현재 `tunnelManager.ts`는 Quick Tunnel 인자만 하드코딩(`--url http://127.0.0.1:<port>`). 향후 추가 시 자격 증명/토큰을 프로젝트 파일이나 로그에 저장 금지, OS 키체인/안전 저장소 보관, `Host` 허용 목록에 등록된 단일 고정 호스트만 바인딩 필요. |
+| **데스크톱 앱 (Electron)** | **고급 설정: Cloudflare 직접 로그인 Named Tunnel (고정 도메인 URL)** | **설정 스키마·검증/마스킹 가드 구현 (`electron/mcp/namedTunnelConfig.ts`) / 실행 연동 미구현** | Cloudflare 계정 로그인 + 사용자 도메인 필요 | 사용자 지정 고정 도메인 (`https://mcp.<user-domain>/mcp`) | 현재 `tunnelManager.ts`는 Quick Tunnel 인자만 실행하며 Named Tunnel 설정 검증·토큰 마스킹/레드액션 가드만 재노출. 단일 고정 HTTPS FQDN(와일드카드·IP·`localhost`·`*.trycloudflare.com` 차단) 및 토큰 길이/문자 검증 강제. 향후 실행 연동 시 OS 키체인/안전 저장소 보관 및 단일 고정 호스트 바인딩 필수. |
 
 ---
 

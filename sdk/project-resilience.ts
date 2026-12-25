@@ -216,7 +216,14 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
         sanitizedMeta[k] = rawMeta[k];
       } else if (rawMeta[k] !== undefined) {
         repairedFields.push(`meta.${k}`);
+        if (k === 'useNodeJs') {
+          sanitizedMeta.useNodeJs = false;
+        }
       }
+    }
+    if (sanitizedMeta.projectKind === 'bodock-flutter' && sanitizedMeta.useNodeJs === true) {
+      sanitizedMeta.useNodeJs = false;
+      repairedFields.push('meta.useNodeJs');
     }
     const numKeys = ['defaultSpanX', 'defaultSpanY', 'widgetDefaultSpanX', 'widgetDefaultSpanY'];
     for (const k of numKeys) {
@@ -290,10 +297,18 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     if (!rawStr.trim()) return rawStr;
     if (!/"(?:__proto__|constructor|prototype)"\s*:|\\u[0-9a-fA-F]{4}/.test(rawStr)) return rawStr;
     try {
-      const parsed = JSON.parse(rawStr);
-      const beforeCount = repairedFields.length;
+      let foundForbiddenKey = false;
+      const parsed = JSON.parse(rawStr, (key, value) => {
+        if (key && FORBIDDEN_KEYS.has(key)) {
+          foundForbiddenKey = true;
+          return undefined;
+        }
+        return value;
+      });
+      if (!foundForbiddenKey) return rawStr;
+      repairedFields.push(fieldName);
       const sanitized = stripForbiddenKeysDeep(parsed, fieldName);
-      return repairedFields.length > beforeCount ? JSON.stringify(sanitized) : rawStr;
+      return JSON.stringify(sanitized);
     } catch {
       return rawStr;
     }
@@ -382,7 +397,11 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
           repairedFields.push('npmDependencies');
           continue;
         }
-        if (typeof v === 'string') cleanDeps[k] = v;
+        if (typeof v === 'string') {
+          cleanDeps[k] = v;
+        } else {
+          repairedFields.push('npmDependencies');
+        }
       }
       npmDependencies = cleanDeps;
     } else {

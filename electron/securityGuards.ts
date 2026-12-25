@@ -228,7 +228,7 @@ export function isPathWithinAllowedRoots(
   if (
     platform === 'win32' &&
     (/^[\\/]{2}[?.][\\/]/.test(candidatePath) ||
-      /^\\\?\?[\\/]/.test(candidatePath) ||
+      /^[\\/]\?\?[\\/]/.test(candidatePath) ||
       /^[a-zA-Z]:(?![\\/])/.test(candidatePath) ||
       hasUnsafeWin32PathSegment(candidatePath))
   ) {

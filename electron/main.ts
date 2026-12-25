@@ -106,6 +106,10 @@ function assertValidProjectPayload(project: unknown, context: string): StoredCod
   ) {
     throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}).`);
   }
+  const rawUseNodeJs = (project as { meta: { useNodeJs?: unknown } }).meta.useNodeJs;
+  if (rawUseNodeJs !== undefined && typeof rawUseNodeJs !== 'boolean') {
+    throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}: meta.useNodeJs는 boolean이어야 합니다).`);
+  }
   return project as StoredCodockProject;
 }
 
@@ -318,8 +322,10 @@ const activeMainDownloadPaths = new Set<string>();
 
 function claimMainDownloadPath(downloadsDir: string, base: string, ext: string): { savePath: string; existedBefore: boolean } {
   let { filePath: savePath } = resolveCollisionSafePath(downloadsDir, base, ext, { avoidCollision: true });
-  if (activeMainDownloadPaths.has(savePath)) {
-    savePath = path.join(downloadsDir, `${base}-${Date.now()}-${Math.random().toString(16).slice(2, 6)}${ext}`);
+  let attempts = 0;
+  while ((activeMainDownloadPaths.has(savePath) || fs.existsSync(savePath)) && attempts < 16) {
+    attempts += 1;
+    savePath = path.join(downloadsDir, `${base}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}${ext}`);
   }
   const existedBefore = fs.existsSync(savePath);
   activeMainDownloadPaths.add(savePath);
@@ -338,7 +344,12 @@ function attachMainDownloadHandler(win: BrowserWindow): void {
       fs.mkdirSync(downloadsDir, { recursive: true });
       const { base, ext } = splitSafeArchiveFilename(item.getFilename() || 'codock-export.zip');
       const { savePath, existedBefore } = claimMainDownloadPath(downloadsDir, base, ext);
-      item.setSavePath(savePath);
+      try {
+        item.setSavePath(savePath);
+      } catch (setErr) {
+        activeMainDownloadPaths.delete(savePath);
+        throw setErr;
+      }
       item.once('done', (_doneEvent, state) => {
         activeMainDownloadPaths.delete(savePath);
         if (state !== 'completed') {
