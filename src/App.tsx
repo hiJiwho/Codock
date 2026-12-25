@@ -1145,9 +1145,6 @@ export const App: React.FC = () => {
     setDriveSyncStatus('idle');
     setAssetDrawerOpen(false);
     setRequestedCraftLeftTab(null);
-    setShowExport(false);
-    setShowSettings(false);
-    setShowPalette(false);
     tsDivergenceGuardRef.current.reset();
     const nextProject: CodockProject = {
       ...INITIAL_PROJECT,
@@ -1175,6 +1172,9 @@ export const App: React.FC = () => {
     };
     latestProjectRef.current = nextProject;
     setProject(nextProject);
+    setShowExport(false);
+    setShowSettings(false);
+    setShowPalette(false);
     setMode('visual');
     setPendingDraftOverwrite(null);
     setScreen('studio');
