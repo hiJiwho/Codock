@@ -291,77 +291,148 @@ describe('Codock Round 37 deep audit regressions (CDK-R37-01..10)', () => {
     const loginUrl = new URL(mod0.buildGoogleLoginUrl('https://edit.codock.753210.xyz/', s1));
     assert.equal(loginUrl.searchParams.get('state'), s1);
 
-    // Missing state -> rejected, URL still cleaned
-    mod0.persistOAuthState(s1);
-    const modMissing = loadDriveSyncModule({
-      window: makeWin('https://edit.codock.753210.xyz/?accessToken=tok_forged&email=evil@example.com'),
-      document: { title: 'Codock' },
-      fetch: async () => {
-        throw new Error('unexpected fetch');
-      },
-    });
-    assert.equal(await modMissing.consumeOAuthRedirectCallback(), null);
-    assert.equal(store.has('codock_google_auth'), false);
-    assert.equal(replacedUrl, 'https://edit.codock.753210.xyz/');
-
-    // Expired state -> rejected
-    mod0.persistOAuthState(s1, Date.now() - mod0.OAUTH_STATE_TTL_MS - 5000);
-    const modExpired = loadDriveSyncModule({
-      window: makeWin(`https://edit.codock.753210.xyz/?accessToken=tok_exp&email=a@b.com&state=${s1}`),
-      document: { title: 'Codock' },
-      fetch: async () => {
-        throw new Error('unexpected fetch');
-      },
-    });
-    assert.equal(await modExpired.consumeOAuthRedirectCallback(), null);
-
-    // Valid state -> accepted once, replay rejected
-    mod0.persistOAuthState(s1, Date.now());
-    const modOk = loadDriveSyncModule({
-      window: makeWin(`https://edit.codock.753210.xyz/?accessToken=tok_ok&email=ok@example.com&state=${s1}`),
-      document: { title: 'Codock' },
-      fetch: async () => {
-        throw new Error('unexpected fetch');
-      },
-    });
-    const session = await modOk.consumeOAuthRedirectCallback();
-    assert.ok(session);
-    assert.equal(session.accessToken, 'tok_ok');
-    assert.equal(sessionStore.has(mod0.OAUTH_STATE_STORAGE_KEY), false);
-    // Replay must fail
-    assert.equal(await modOk.consumeOAuthRedirectCallback(), null);
-
-    // Popup flow rejects mismatched state
-    let msgHandler = null;
-    let openedUrl = '';
-    const popup = { closed: false, close() { this.closed = true; } };
-    const modPopup = loadDriveSyncModule({
-      window: {
-        ...makeWin('https://edit.codock.753210.xyz/'),
-        open: (u) => {
-          openedUrl = String(u);
-          return popup;
+    const warns = [];
+    const origWarn = console.warn;
+    console.warn = (...args) => {
+      warns.push(args.map(String).join(' '));
+    };
+    try {
+      // Un-echoed (missing) state with pending sessionStorage state -> warns, consumes state, and allows transition
+      mod0.persistOAuthState(s1);
+      const modUnEchoed = loadDriveSyncModule({
+        window: makeWin('https://edit.codock.753210.xyz/?accessToken=tok_transition&email=ok@example.com'),
+        document: { title: 'Codock' },
+        fetch: async () => {
+          throw new Error('unexpected fetch');
         },
-        addEventListener: (ev, fn) => {
-          if (ev === 'message') msgHandler = fn;
+      });
+      const transitionSession = await modUnEchoed.consumeOAuthRedirectCallback();
+      assert.ok(transitionSession);
+      assert.equal(transitionSession.accessToken, 'tok_transition');
+      assert.equal(store.get('codock_google_access_token'), 'tok_transition');
+      assert.equal(sessionStore.has(mod0.OAUTH_STATE_STORAGE_KEY), false);
+      assert.equal(replacedUrl, 'https://edit.codock.753210.xyz/');
+      assert.ok(warns.some((w) => w.includes('did not echo state')), 'expected transition warning on un-echoed redirect state');
+      store.clear();
+
+      // Missing state with NO pending state in sessionStorage -> fail-closed null
+      const modNoPending = loadDriveSyncModule({
+        window: makeWin('https://edit.codock.753210.xyz/?accessToken=tok_nopending&email=evil@example.com'),
+        document: { title: 'Codock' },
+        fetch: async () => {
+          throw new Error('unexpected fetch');
         },
-        removeEventListener: () => {},
-        setInterval: () => 1,
-        clearInterval: () => {},
-      },
-      document: { title: 'Codock' },
-      fetch: async () => {
-        throw new Error('unexpected fetch');
-      },
-    });
-    const loginPromise = modPopup.startGoogleOAuthLogin();
-    assert.ok(new URL(openedUrl).searchParams.get('state'));
-    await msgHandler({
-      origin: 'https://login.bodock.753210.xyz',
-      source: popup,
-      data: { type: 'bodock-oauth-result', accessToken: 'tok_bad', state: 'wrong_state' },
-    });
-    await assert.rejects(loginPromise, /state 검증/);
+      });
+      assert.equal(await modNoPending.consumeOAuthRedirectCallback(), null);
+      assert.equal(store.has('codock_google_auth'), false);
+
+      // Mismatched state -> rejected (fail-closed, nothing stored)
+      mod0.persistOAuthState(s1, Date.now());
+      const modMismatch = loadDriveSyncModule({
+        window: makeWin('https://edit.codock.753210.xyz/?accessToken=tok_forged&email=evil@example.com&state=wrong_state'),
+        document: { title: 'Codock' },
+        fetch: async () => {
+          throw new Error('unexpected fetch');
+        },
+      });
+      assert.equal(await modMismatch.consumeOAuthRedirectCallback(), null);
+      assert.equal(store.has('codock_google_auth'), false);
+      assert.equal(sessionStore.has(mod0.OAUTH_STATE_STORAGE_KEY), false);
+
+      // Expired state -> rejected
+      mod0.persistOAuthState(s1, Date.now() - mod0.OAUTH_STATE_TTL_MS - 5000);
+      const modExpired = loadDriveSyncModule({
+        window: makeWin(`https://edit.codock.753210.xyz/?accessToken=tok_exp&email=a@b.com&state=${s1}`),
+        document: { title: 'Codock' },
+        fetch: async () => {
+          throw new Error('unexpected fetch');
+        },
+      });
+      assert.equal(await modExpired.consumeOAuthRedirectCallback(), null);
+      assert.equal(store.has('codock_google_auth'), false);
+
+      // Valid state -> accepted once, replay rejected
+      mod0.persistOAuthState(s1, Date.now());
+      const modOk = loadDriveSyncModule({
+        window: makeWin(`https://edit.codock.753210.xyz/?accessToken=tok_ok&email=ok@example.com&state=${s1}`),
+        document: { title: 'Codock' },
+        fetch: async () => {
+          throw new Error('unexpected fetch');
+        },
+      });
+      const session = await modOk.consumeOAuthRedirectCallback();
+      assert.ok(session);
+      assert.equal(session.accessToken, 'tok_ok');
+      assert.equal(sessionStore.has(mod0.OAUTH_STATE_STORAGE_KEY), false);
+      // Replay must fail
+      assert.equal(await modOk.consumeOAuthRedirectCallback(), null);
+      store.clear();
+
+      // Popup flow rejects mismatched state
+      let msgHandler = null;
+      let openedUrl = '';
+      const popup = { closed: false, close() { this.closed = true; } };
+      const modPopup = loadDriveSyncModule({
+        window: {
+          ...makeWin('https://edit.codock.753210.xyz/'),
+          open: (u) => {
+            openedUrl = String(u);
+            return popup;
+          },
+          addEventListener: (ev, fn) => {
+            if (ev === 'message') msgHandler = fn;
+          },
+          removeEventListener: () => {},
+          setInterval: () => 1,
+          clearInterval: () => {},
+        },
+        document: { title: 'Codock' },
+        fetch: async () => {
+          throw new Error('unexpected fetch');
+        },
+      });
+      const loginPromise = modPopup.startGoogleOAuthLogin();
+      assert.ok(new URL(openedUrl).searchParams.get('state'));
+      await msgHandler({
+        origin: 'https://login.bodock.753210.xyz',
+        source: popup,
+        data: { type: 'bodock-oauth-result', accessToken: 'tok_bad', state: 'wrong_state' },
+      });
+      await assert.rejects(loginPromise, /state 검증/);
+
+      // Popup flow warns and resolves when broker omits state during transition
+      warns.length = 0;
+      const popup2 = { closed: false, close() { this.closed = true; } };
+      let msgHandler2 = null;
+      const modPopupNoState = loadDriveSyncModule({
+        window: {
+          ...makeWin('https://edit.codock.753210.xyz/'),
+          open: () => popup2,
+          addEventListener: (ev, fn) => {
+            if (ev === 'message') msgHandler2 = fn;
+          },
+          removeEventListener: () => {},
+          setInterval: () => 1,
+          clearInterval: () => {},
+        },
+        document: { title: 'Codock' },
+        fetch: async () => {
+          throw new Error('unexpected fetch');
+        },
+      });
+      const loginPromise2 = modPopupNoState.startGoogleOAuthLogin();
+      await msgHandler2({
+        origin: 'https://login.bodock.753210.xyz',
+        source: popup2,
+        data: { type: 'bodock-oauth-result', accessToken: 'tok_popup_transition', email: 'ok@example.com' },
+      });
+      const popupSession = await loginPromise2;
+      assert.ok(popupSession);
+      assert.equal(popupSession.accessToken, 'tok_popup_transition');
+      assert.ok(warns.some((w) => w.includes('did not echo state')), 'expected transition warning on un-echoed popup state');
+    } finally {
+      console.warn = origWarn;
+    }
   });
 
   it('CDK-R37-04: ExportModal replaces stale closure lastActionRef with descriptor + latestHandlersRef and runGenerationRef', () => {

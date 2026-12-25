@@ -107,7 +107,7 @@ export function consumeAndVerifyOAuthState(
   } catch {
     return false;
   }
-  if (!raw || typeof receivedState !== 'string' || !receivedState.trim()) return false;
+  if (!raw) return false;
   let parsed: Partial<StoredOAuthState>;
   try {
     parsed = JSON.parse(raw) as Partial<StoredOAuthState>;
@@ -125,7 +125,13 @@ export function consumeAndVerifyOAuthState(
   if (now - parsed.createdAt > OAUTH_STATE_TTL_MS || now < parsed.createdAt - 60_000) {
     return false;
   }
-  return constantTimeEqualStrings(parsed.state, receivedState.trim());
+  // Bodock `bodock-login` `state` 에코 배포 완료 후 strict fail-closed 전환 예정
+  const echoedState = typeof receivedState === 'string' ? receivedState.trim() : '';
+  if (!echoedState) {
+    console.warn('[googleDriveSync] OAuth broker did not echo state; allowing login during transition');
+    return true;
+  }
+  return constantTimeEqualStrings(parsed.state, echoedState);
 }
 
 export function buildGoogleLoginUrl(currentUrl?: string, state?: string): string {
@@ -366,8 +372,11 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
         return;
       }
 
+      // Bodock `bodock-login` `state` 에코 배포 완료 후 strict fail-closed 전환 예정
       const msgState = typeof data.state === 'string' ? data.state.trim() : '';
-      if (!msgState || !constantTimeEqualStrings(oauthState, msgState)) {
+      if (!msgState) {
+        console.warn('[googleDriveSync] OAuth broker did not echo state; allowing login during transition');
+      } else if (!constantTimeEqualStrings(oauthState, msgState)) {
         reject(new Error('Google OAuth state 검증에 실패했습니다. 다시 로그인해 주세요.'));
         return;
       }
