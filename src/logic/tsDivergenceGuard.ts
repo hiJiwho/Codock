@@ -66,10 +66,11 @@ export function isTsCodeDiverged(
 export function createTsDivergenceGuard(
   options: TsDivergenceGuardOptions = {}
 ): TsDivergenceGuard {
-  const burstWindowMs = Math.max(
-    0,
-    options.burstWindowMs ?? DEFAULT_TS_DIVERGENCE_BURST_WINDOW_MS
-  );
+  const rawBurst = options.burstWindowMs;
+  const burstWindowMs =
+    typeof rawBurst === 'number' && Number.isFinite(rawBurst)
+      ? Math.max(0, rawBurst)
+      : DEFAULT_TS_DIVERGENCE_BURST_WINDOW_MS;
   const now = options.now ?? (() => Date.now());
 
   let isPrompting = false;
@@ -90,6 +91,9 @@ export function createTsDivergenceGuard(
       if (
         lastDecision !== null &&
         lastDecisionAt !== null &&
+        Number.isFinite(currentTime) &&
+        Number.isFinite(lastDecisionAt) &&
+        currentTime >= lastDecisionAt &&
         currentTime - lastDecisionAt < burstWindowMs
       ) {
         return lastDecision === 'confirm';

@@ -16,7 +16,7 @@ export interface ElectronRuntimeFallbackAction {
 }
 
 export function extractElectronPlatformFromMessage(message?: string): ElectronPlatform | undefined {
-  if (!message) return undefined;
+  if (typeof message !== 'string' || !message) return undefined;
   const match = message.match(/^\s*\[(win32-x64|darwin-arm64|linux-x64)\]/);
   if (match && (KNOWN_ELECTRON_PLATFORMS as readonly string[]).includes(match[1])) {
     return match[1] as ElectronPlatform;

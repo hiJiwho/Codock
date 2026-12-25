@@ -110,6 +110,12 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       }
       if (!isMountedRef.current) return false;
       const res = await cli.start(command, args, workspaceDir);
+      if (!res?.sessionId || typeof res.sessionId !== 'string') {
+        if (isMountedRef.current) {
+          onNotify('CLI 실행 오류: 세션 ID를 받지 못했습니다.');
+        }
+        return false;
+      }
       if (!isMountedRef.current) {
         void cli.kill(res.sessionId).catch(() => {});
         return false;
