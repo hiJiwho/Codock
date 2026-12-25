@@ -191,10 +191,14 @@ export function validateNamedTunnelToken(raw: string): NamedTunnelTokenResult {
 }
 
 export function maskNamedTunnelToken(token: string): string {
-  if (typeof token !== 'string' || token.length < 12) {
+  if (typeof token !== 'string') {
     return '***';
   }
-  return `${token.slice(0, 4)}...${token.slice(-4)}`;
+  const trimmed = token.trim();
+  if (trimmed.length < 12) {
+    return '***';
+  }
+  return `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}`;
 }
 
 interface NormalizedSpanChar {
@@ -219,19 +223,47 @@ function isIgnorableGapCode(code: number): boolean {
     code === 12 ||
     code === 13 ||
     code === 32 ||
-    code === 0x200b ||
+    code === 0x00a0 ||
+    code === 0x00ad ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200f) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x2060 ||
+    code === 0x3000 ||
     code === 0xfeff
   );
 }
 
-// CDK-R51-05: linear span-mapped decoder for arbitrary token lengths (up to NAMED_TUNNEL_MAX_TOKEN_LEN),
-// nested percent-encoding (up to 5 passes), single/double JSON escapes (\/, \\/, \u00xx, \\u00xx),
-// multi-char whitespace wrapping, and zero-width characters without regex backtracking.
+function normalizeDecodedCodePoint(code: number): string | null {
+  if (isIgnorableGapCode(code)) return null;
+  // Fold fullwidth ASCII (U+FF01..U+FF5E) to standard ASCII 1:1
+  if (code >= 0xff01 && code <= 0xff5e) {
+    return String.fromCharCode(code - 0xfee0);
+  }
+  return String.fromCharCode(code);
+}
+
+function toAsciiLowerChar(ch: string): string {
+  if (ch.length === 1) {
+    const code = ch.charCodeAt(0);
+    if (code >= 65 && code <= 90) {
+      return String.fromCharCode(code + 32);
+    }
+  }
+  return ch;
+}
+
+// CDK-R51-05 / CDK-R52-01: linear span-mapped decoder for arbitrary token lengths (up to NAMED_TUNNEL_MAX_TOKEN_LEN),
+// multi-layer percent-encoding (up to 16 passes), JSON/hex/HTML escapes (\/, \\/, \uXXXX, \xXX, &#43;, &#x2b;),
+// post-decode whitespace/zero-width/NBSP/fullwidth normalization, and 1:1 ASCII-only case folding without regex backtracking.
 function redactNormalizedTokenSpans(text: string, token: string): string {
   const needle = token.toLowerCase();
   if (needle.length < 8) return text;
 
-  // Pass 1: tokenize text into chars with [start, end) spans, stripping whitespace/ZWSP and decoding JSON escapes
+  // Pass 1: tokenize text into chars with [start, end) spans, stripping invisible gaps & decoding escapes/entities
   let units: NormalizedSpanChar[] = [];
   let i = 0;
   const n = text.length;
@@ -242,9 +274,12 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
       continue;
     }
     if (code === 92) {
-      // Handle double-escaped (\\/ or \\u00xx) and single-escaped (\/ or \u00xx)
-      const slashCount = i + 1 < n && text.charCodeAt(i + 1) === 92 ? 2 : 1;
-      const nextIdx = i + slashCount;
+      // Collapse up to 8 consecutive backslashes before /, uXXXX, or xXX
+      let slashEnd = i + 1;
+      while (slashEnd < n && slashEnd - i < 8 && text.charCodeAt(slashEnd) === 92) {
+        slashEnd += 1;
+      }
+      const nextIdx = slashEnd;
       if (nextIdx < n && text.charCodeAt(nextIdx) === 47) {
         units.push({ ch: '/', start: i, end: nextIdx + 1 });
         i = nextIdx + 1;
@@ -253,23 +288,65 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
       if (
         nextIdx + 4 < n &&
         (text.charCodeAt(nextIdx) === 117 || text.charCodeAt(nextIdx) === 85) &&
-        text.charCodeAt(nextIdx + 1) === 48 &&
-        text.charCodeAt(nextIdx + 2) === 48 &&
+        isHexDigitCode(text.charCodeAt(nextIdx + 1)) &&
+        isHexDigitCode(text.charCodeAt(nextIdx + 2)) &&
         isHexDigitCode(text.charCodeAt(nextIdx + 3)) &&
         isHexDigitCode(text.charCodeAt(nextIdx + 4))
       ) {
-        const val = parseInt(text.slice(nextIdx + 3, nextIdx + 5), 16);
-        units.push({ ch: String.fromCharCode(val), start: i, end: nextIdx + 5 });
+        const val = parseInt(text.slice(nextIdx + 1, nextIdx + 5), 16);
+        const norm = normalizeDecodedCodePoint(val);
+        if (norm !== null) {
+          units.push({ ch: norm, start: i, end: nextIdx + 5 });
+        }
         i = nextIdx + 5;
         continue;
       }
+      if (
+        nextIdx + 2 < n &&
+        (text.charCodeAt(nextIdx) === 120 || text.charCodeAt(nextIdx) === 88) &&
+        isHexDigitCode(text.charCodeAt(nextIdx + 1)) &&
+        isHexDigitCode(text.charCodeAt(nextIdx + 2))
+      ) {
+        const val = parseInt(text.slice(nextIdx + 1, nextIdx + 3), 16);
+        const norm = normalizeDecodedCodePoint(val);
+        if (norm !== null) {
+          units.push({ ch: norm, start: i, end: nextIdx + 3 });
+        }
+        i = nextIdx + 3;
+        continue;
+      }
     }
-    units.push({ ch: text[i], start: i, end: i + 1 });
+    if (code === 38 && i + 3 < n && text.charCodeAt(i + 1) === 35) {
+      // Bounded numeric/hex HTML entity decoding (&#43;, &#x2b;)
+      const semiIdx = text.indexOf(';', i + 2);
+      if (semiIdx > i + 2 && semiIdx - i <= 10) {
+        const body = text.slice(i + 2, semiIdx);
+        let val = Number.NaN;
+        if ((body[0] === 'x' || body[0] === 'X') && /^[0-9a-fA-F]{1,6}$/.test(body.slice(1))) {
+          val = parseInt(body.slice(1), 16);
+        } else if (/^[0-9]{1,7}$/.test(body)) {
+          val = parseInt(body, 10);
+        }
+        if (Number.isInteger(val) && val >= 0 && val <= 0xffff) {
+          const norm = normalizeDecodedCodePoint(val);
+          if (norm !== null) {
+            units.push({ ch: norm, start: i, end: semiIdx + 1 });
+          }
+          i = semiIdx + 1;
+          continue;
+        }
+      }
+    }
+    const norm = normalizeDecodedCodePoint(code);
+    if (norm !== null) {
+      units.push({ ch: norm, start: i, end: i + 1 });
+    }
     i += 1;
   }
 
-  // Pass 2: iteratively decode percent-encoding (%XX) up to 5 layers while preserving original spans
-  for (let pass = 0; pass < 5; pass += 1) {
+  // Pass 2: iteratively decode percent-encoding (%XX) up to 16 layers while preserving original spans
+  // and filtering out post-decode whitespace/invisible gaps (%20, %09, %0a, %0d, %2520)
+  for (let pass = 0; pass < 16; pass += 1) {
     let changed = false;
     const nextUnits: NormalizedSpanChar[] = [];
     let j = 0;
@@ -283,11 +360,13 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
         isHexDigitCode(units[j + 2].ch.charCodeAt(0))
       ) {
         const val = parseInt(units[j + 1].ch + units[j + 2].ch, 16);
-        nextUnits.push({
-          ch: String.fromCharCode(val),
-          start: units[j].start,
-          end: units[j + 2].end,
-        });
+        if (!isIgnorableGapCode(val)) {
+          nextUnits.push({
+            ch: String.fromCharCode(val),
+            start: units[j].start,
+            end: units[j + 2].end,
+          });
+        }
         j += 3;
         changed = true;
       } else {
@@ -300,7 +379,8 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
   }
 
   if (units.length < needle.length) return text;
-  const normalizedLower = units.map((u) => u.ch.toLowerCase()).join('');
+  // CDK-R52-01: ASCII-only lowercase preserves strict 1:1 index alignment with units[] (avoids U+0130 expansion shift)
+  const normalizedLower = units.map((u) => toAsciiLowerChar(u.ch)).join('');
   let searchFrom = 0;
   const ranges: Array<[number, number]> = [];
   while (searchFrom <= normalizedLower.length - needle.length) {

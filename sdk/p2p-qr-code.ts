@@ -474,7 +474,7 @@ export function renderP2pQrSvgPath(matrix: QrMatrixResult, quietZone = 4): {
     matrix.size < 21 ||
     matrix.size > 177 ||
     (matrix.size - 21) % 4 !== 0 ||
-    !matrix.modules ||
+    !(matrix.modules instanceof Uint8Array || Array.isArray(matrix.modules)) ||
     matrix.modules.length !== matrix.size * matrix.size
   ) {
     throw new RangeError('Invalid QR matrix dimensions');

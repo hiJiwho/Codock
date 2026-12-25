@@ -164,7 +164,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         ? `${preRedacted.slice(0, MAX_MCP_LOG_LINE_CHARS)}...[생략됨]`
         : preRedacted;
     const safeLine =
-      activeNamedToken.length >= 8
+      preRedacted.length > MAX_MCP_LOG_LINE_CHARS && activeNamedToken.length >= 8
         ? redactNamedTunnelTokenInText(truncated, activeNamedToken)
         : truncated;
     setLogs((prev) => [...prev.slice(-80), safeLine]);
@@ -174,6 +174,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      p2pOpGenRef.current += 1;
+      p2pBusyRef.current = false;
+      p2pRpcBusyRef.current = false;
       if (copyFeedbackTimerRef.current) {
         clearTimeout(copyFeedbackTimerRef.current);
         copyFeedbackTimerRef.current = null;
@@ -299,6 +302,11 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       setP2pLocalRole('offer');
       setP2pSessionId(res.sessionId);
       onNotify(`P2P Offer 코드 생성 완료 (ICE ${res.iceCandidateCount}건) — 코드를 복사해 상대방에게 전달해 주세요.`);
+    } catch (err) {
+      if (isMountedRef.current && opGen === p2pOpGenRef.current) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setP2pError(`P2P Offer 생성 오류: ${msg}`);
+      }
     } finally {
       if (opGen === p2pOpGenRef.current) {
         p2pBusyRef.current = false;
@@ -362,6 +370,11 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         }
         setP2pRemoteCode('');
         onNotify('P2P Answer 적용 완료 — DataChannel 연결을 수립 중입니다.');
+      }
+    } catch (err) {
+      if (isMountedRef.current && opGen === p2pOpGenRef.current) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setP2pError(`P2P 시그널링 처리 오류: ${msg}`);
       }
     } finally {
       if (opGen === p2pOpGenRef.current) {
@@ -439,7 +452,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   };
 
   const handlePasteRemoteP2pCode = async () => {
-    if (p2pBusy) return;
+    if (p2pBusy || p2pBusyRef.current) return;
     if (!navigator.clipboard?.readText) {
       setP2pError('이 브라우저에서는 자동 붙여넣기를 지원하지 않습니다. 입력란에서 Ctrl+V / Cmd+V로 붙여넣어 주세요.');
       return;

@@ -1,0 +1,24 @@
+# Codock Round 52 Pre-Review Cross-Audit Report (2026-12-26)
+
+- **기준 커밋**: `main` `5f9243beb3f2e0a228564fb80c8b58a65a939f97` (PR #193 Round 51 Final Polish, 927/927 PASS)
+- **작업 브랜치**: `feat/codock-round52-pre-review-audit`
+- **감사 방식**: 오전 사용자 전체 피드백 직전 10개 병렬 영역 교차 감사 (R51 신규 코드 경계 결함 + 리뷰 가이드 최종 정합성 + 불변 조건 검증)
+
+## 발견 및 조치 항목 (`CDK-R52-01` .. `CDK-R52-07`)
+
+| ID | 대상 파일 | 핵심 결함 / 경계 이슈 | 조치 내역 |
+| --- | --- | --- | --- |
+| **CDK-R52-01** | `sdk/named-tunnel-config.ts`, `src/panels/McpPanel.tsx` | (1) `units.map(u => u.ch.toLowerCase())`에서 `İ`(`U+0130`) 등 비-ASCII 대소문자 확장 시 `normalizedLower` 인덱스가 밀려 토큰 앞부분 유출 및 인접 문자열 손상. (2) 퍼센트 디코딩 후 생성된 공백(`%20`, `%09`, `%0d%0a`, `%2520`, `\u0020`) 및 확장 유니코드 구분자(ZWNJ/ZWJ/Word Joiner/Soft Hyphen/NBSP), 전각 ASCII(`\uff0b`, `\uff0f`), 6중+ 퍼센트 인코딩(`%25252525252B`), `\xXX`, `\uXXXX`, HTML 숫자/16진수 엔티티(`&#43;`, `&#x2b;`), 3~4중 백슬래시(`\\\/`, `\\\\/`) 우회. (3) `maskNamedTunnelToken` 앞뒤 공백 미정규화. (4) `McpPanel.appendLogLine` 비절단 라인 중복 2차 마스킹. | ASCII-only 1:1 소문자 폴딩(`toAsciiLowerChar`), `isIgnorableGapCode` 확장 및 Pass 1/Pass 2 디코딩 직후 갭 필터링, 전각 ASCII 1:1 폴딩, 퍼센트 디코더 상한 16패스(O(N) 유지), `\xXX`/`\uXXXX`/HTML 엔티티/최대 8연속 백슬래시 지원, `maskNamedTunnelToken` `.trim()`, `McpPanel.appendLogLine` 8,192자 초과 절단 시에만 2차 확인. |
+| **CDK-R52-02** | `src/utils/lazyWithRetry.ts` | (1) `normalizeCacheKey`가 `.trim()` 결과를 반환하지 않고 조회 경로는 원본 `opts.cacheKey`, 저장·삭제 경로는 `normalizedKey`를 사용해 공백 포함 키(`" key "`)에서 쿨다운/in-flight 불일치 위험. (2) 쿨다운 히트 시 LRU recency 미갱신 및 `cooldownMs` 상한 부재. (3) 백오프 `setTimeout`이 reset 시 즉시 취소되지 않아 타이머/대기 잔존, keyless 호출(`App.tsx` 10곳)이 global reset 시 백오프 중단 미적용, `delayMs=0`에서 reset 미검사. (4) `createReloadableLazy` 동일 세대 성공 시 `failedLazyResetters` 잔존. | `normalizeCacheKey`가 trimmed 키 반환 및 조회/저장/삭제 전면 `normalizedKey` 통일, 쿨다운 히트 시 LRU 재삽입, `MAX_FAILURE_COOLDOWN_MS = 60_000` 상한 적용, `activeBackoffCancels`로 reset 시 즉시 `clearTimeout` 및 조기 종료, `catch` 진입 시 `!isCurrentGen()` 검사 및 keyless 포함 global reset 중단, `buildLazy` 성공 분기에서 `failedLazyResetters.delete(resetLazy)` 수행. |
+| **CDK-R52-03** | `sdk/p2p-qr-code.ts` | `renderP2pQrSvgPath`가 `matrix.modules`의 `.length`만 확인해 문자열(`'1'.repeat(441)`)이나 일반 객체(`{ length: 441 }`)가 `RangeError` 없이 빈 `pathD`를 반환. | `matrix.modules instanceof Uint8Array || Array.isArray(matrix.modules)` 검증 추가. V40 `pathD` 문법 안전성, `quietZone` `0/32/33`, 서로게이트 쌍 UTF-8 2,953/2,954 및 `denseWarning` 1,600/1,601 경계 회귀 테스트 추가. |
+| **CDK-R52-04** | `sdk/p2p-mcp-transport.ts` | `seenNonces`가 256개 활성 nonce로 포화되어 fail-closed 상태에 도달한 뒤 `reset()`/`close()`로 재연결을 시도해도 `seenNonces`가 비워지지 않아 최대 5~6분간 새 세션 수립이 차단됨. 또한 생성자 `ttlMs` 미검증 및 `maxClockSkewMs` 상한 미클램프. | `close()`/`reset()` 시 세션 종료·재시작 경계에서 `this.seenNonces.clear()` 수행(활성 세션 내 256 포화 fail-closed 유지), `ttlMs`를 `[P2P_MIN_TTL_MS, P2P_MAX_TTL_MS]`로 sanitize, `maxClockSkewMs`를 `P2P_MAX_CLOCK_SKEW_MS`로 클램프, `rawNow > 0` 방어 추가. |
+| **CDK-R52-05** | `src/components/PanelErrorBoundary.tsx`, `src/panels/McpPanel.tsx`, `src/App.tsx`, `src/panels/ExportModal.tsx` | (1) `PanelErrorBoundary.handleRetry` 동기 예외 시 `retryInFlight` 고착 가능. (2) `McpPanel` 언마운트 시 `p2pOpGenRef`/busy ref 미초기화, Offer/Apply 예외 `catch` 누락, `handlePasteRemoteP2pCode` `p2pBusyRef` 미검사. (3) `App.tsx` Save `aria-label` 및 Activity Bar `⌘1~4`/`⌘K`/`⌘B` macOS 고정 표기. (4) `ExportModal` `storePrBlockedReason`과 `errors[0]` 중복 출력. | `handleRetry` `try/catch` 복구, `McpPanel` 언마운트 세대 증가·busy 초기화·`catch` 에러 표시·`p2pBusyRef` 가드, `App.tsx` `formatModShortcut`/`getCommandPaletteShortcutTooltip` 통일, `ExportModal` 중복 오류 필터링. |
+| **CDK-R52-06** | `sdk/bdm-manifest.ts`, `src/logic/BlocklyWorkspace.tsx` | (1) `detectPrivilegedApis` 간접 `eval` 정규식이 대입식 `(x = eval)("1")`, 태그드 템플릿 ``(0, eval)`1` ``, TS 단언 `(eval!)("1")`·`(eval as any)("1")`, 중첩 괄호 `(0, (eval))("1")`을 누락. (2) `BlocklyWorkspace` 빈 코드 동기화 분기에 `BLOCK_CREATE` 누락. | `nodeGlobalsRe` 간접 호출 분기에 대입/태그드 템플릿/TS 단언/단일 중첩 괄호 추가(정상 식별자 오탐 0건 유지), `BlocklyWorkspace` 빈 코드 동기화 조건에 `Blockly.Events.BLOCK_CREATE` 추가. |
+| **CDK-R52-07** | `docs/codock_user_review_guide_2026-12-26.md` | 헤더의 구 브랜치(`feat/codock-round51-final-polish`) 및 R50 커밋 표기, 시나리오 1·6 macOS 전용 `⌘` 단축키 표기, 시나리오 5 `8,192자` 로그 절단 마스킹 누락, 시나리오 7 `Round 51 머지 후` 구 문구, 시나리오 1 `ui.json 되돌리기` 테스트 근거 보강 필요. | 최신 `main`(`5f9243be`, PR `#193`, `0.9.7`) 기준 갱신, `⌘1 / Ctrl+1`·`⌘E / Ctrl+E` 병기, `8,192자 로그 절단 전 마스킹 선행` 명시, `CodeEditor` `uiJsonDraft`·되돌리기 회귀 테스트(`CDK-R52-07a`) 추가. |
+
+## 불변 조건 확인
+- `src/utils/googleDriveSync.ts` **134·402행** `CDK-R37-03` `console.warn` 폴백 유지 (strict 전환 없음).
+- 공개 픽스처 2종 SHA-256 불변:
+  - `tests/fixtures/bridge-e2e-app.flutter.BDM`: `82293af8ce6b178b7fbb1693ba9a4154404043135f6eaf01050012e0a1983597`
+  - `tests/fixtures/smoke-app.flutter.BDM`: `afeb5ee31c0883e5aff71653a392c8a7c7d5b2773e7b4271c9ba4261983fbfb8`
+- 금지 영역(`apps/bodock_tools/`, `~/Bodock`, `firebase*.json`, `deploy-web.yml`, 아이콘/로고, 라이브 태그/릴리스) 변경 0건.

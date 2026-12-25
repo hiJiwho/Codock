@@ -1614,11 +1614,13 @@ jobs:
               ✕ {storePrBlockedReason}
             </div>
           )}
-          {storeValidation.result.errors.map((err, idx) => (
-            <div key={idx} role="alert" style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4 }}>
-              ✕ {err}
-            </div>
-          ))}
+          {storeValidation.result.errors.map((err, idx) =>
+            err === storePrBlockedReason ? null : (
+              <div key={idx} role="alert" style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4 }}>
+                ✕ {err}
+              </div>
+            ),
+          )}
           {storeValidation.result.warnings.map((w, idx) => (
             <div key={idx} style={{ fontSize: 11.5, color: '#B45309', marginTop: 4 }}>
               ⚠ {w}

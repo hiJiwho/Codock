@@ -8,6 +8,9 @@
 
 import {
   P2P_DEFAULT_TTL_MS,
+  P2P_MIN_TTL_MS,
+  P2P_MAX_TTL_MS,
+  P2P_MAX_CLOCK_SKEW_MS,
   P2P_FORBIDDEN_KEYS,
   P2P_MAX_ICE_CANDIDATES,
   P2P_PROTOCOL_VERSION,
@@ -628,7 +631,11 @@ export class P2pMcpTransport {
     this.createPc = options.createPeerConnection ?? defaultCreatePeerConnection;
     this.iceServers = iceServers;
     this.iceGatherTimeoutMs = options.iceGatherTimeoutMs ?? P2P_DEFAULT_ICE_GATHER_TIMEOUT_MS;
-    this.ttlMs = options.ttlMs ?? P2P_DEFAULT_TTL_MS;
+    const rawTtl = options.ttlMs ?? P2P_DEFAULT_TTL_MS;
+    this.ttlMs =
+      typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0
+        ? Math.max(P2P_MIN_TTL_MS, Math.min(P2P_MAX_TTL_MS, Math.floor(rawTtl)))
+        : P2P_DEFAULT_TTL_MS;
     this.codecOptions = options.codecOptions;
     this.now = options.now ?? (() => Date.now());
     const sanitizePositiveLimit = (val: number | undefined, fallback: number): number =>
@@ -684,9 +691,12 @@ export class P2pMcpTransport {
 
   private recordNonceOrReject(nonce: string, expiresAt?: number): boolean {
     const rawNow = this.now();
-    const now = Number.isFinite(rawNow) ? rawNow : Date.now();
+    const now = Number.isFinite(rawNow) && rawNow > 0 ? rawNow : Date.now();
     const rawSkew = this.codecOptions?.maxClockSkewMs ?? 60_000;
-    const skew = Number.isFinite(rawSkew) && rawSkew >= 0 ? rawSkew : 60_000;
+    const skew =
+      Number.isFinite(rawSkew) && rawSkew >= 0
+        ? Math.min(rawSkew, P2P_MAX_CLOCK_SKEW_MS)
+        : 60_000;
     if (this.seenNonces.has(nonce)) {
       return false;
     }
@@ -1336,6 +1346,9 @@ export class P2pMcpTransport {
     this.sessionId = null;
     this.role = null;
     this.lastOfferNonce = null;
+    // CDK-R52-04: clear session-scoped seenNonces on explicit close() so a saturated
+    // cache (256 active nonces) cannot lock out reconnection for up to 5 minutes.
+    this.seenNonces.clear();
     if (this.state !== 'closed') {
       this.transition('closed', 'P2P 세션 종료');
     }
@@ -1346,6 +1359,9 @@ export class P2pMcpTransport {
     this.sessionId = null;
     this.role = null;
     this.lastOfferNonce = null;
+    // CDK-R52-04: clear session-scoped seenNonces on explicit reset() to allow clean
+    // reconnection recovery after 256-nonce saturation while keeping active-session fail-closed.
+    this.seenNonces.clear();
     this.transition('idle');
   }
 }

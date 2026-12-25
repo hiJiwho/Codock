@@ -174,7 +174,7 @@ describe('Codock Round 51 Final Polish Deep Audit (CDK-R51-01..09)', () => {
     assert.match(src, /keyCacheGenerations/);
     assert.match(src, /function normalizeCacheKey/);
     assert.match(src, /failedChunkCooldown\.delete\(normalizedKey\);\s*\n\s*if \(failedChunkCooldown\.size >= MAX_FAILED_CHUNK_CACHE_ENTRIES\)/);
-    assert.match(src, /if \(normalizedKey && !isCurrentGen\(\)\)/);
+    assert.match(src, /if \(!isCurrentGen\(\)\)/);
   });
 
   it('CDK-R51-04: PanelErrorBoundary gates resetFailedLazyModules on chunk errors, resets retryInFlight on bailout, and guards focus restoration', () => {
