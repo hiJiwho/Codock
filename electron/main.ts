@@ -131,7 +131,8 @@ const PREVIEW_CSP =
 function injectPreviewCspMeta(docHtml: string): string {
   // Always inject PREVIEW_CSP outside HTML comments so untrusted customHtml
   // cannot bypass preview CSP via <!-- <head> --> or a permissive <meta> CSP.
-  const masked = docHtml.replace(/<!--[\s\S]*?-->/g, (m) => ' '.repeat(m.length));
+  const masked = docHtml.replace(/<!--[\s\S]*?(?:-->|$)|<!---?>/g, (m) => ' '.repeat(m.length))
+    .replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, (m) => ' '.repeat(m.length));
   const metaTag = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}" />`;
   const headMatch = /<head\b[^>]*>/i.exec(masked);
   if (headMatch) {

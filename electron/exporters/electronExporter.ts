@@ -444,12 +444,22 @@ function normalizeKvKey(k) {
 }
 
 const kvPath = path.join(app.getPath('userData'), 'codock-kv.json');
-function readRegularUtf8Bounded(filePath, maxBytes, limitErrMsg) {
+function readRegularUtf8Bounded(filePath, maxBytes, limitErrMsg, allowedRoot) {
+  const lst = fs.lstatSync(filePath);
+  if (lst.isSymbolicLink() || !lst.isFile()) throw new Error('path not allowed');
+  if (allowedRoot) {
+    const realTarget = fs.realpathSync(filePath);
+    const realRoot = fs.realpathSync(allowedRoot);
+    const normTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
+    const normRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
+    const prefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+    if (!normTarget.startsWith(prefix)) throw new Error('path not allowed');
+  }
   const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
   const fd = fs.openSync(filePath, openFlags);
   try {
     const st = fs.fstatSync(fd);
-    if (!st.isFile()) throw new Error('path not allowed');
+    if (!st.isFile() || (lst.ino && (st.ino !== lst.ino || st.dev !== lst.dev))) throw new Error('path not allowed');
     if (st.size > maxBytes) throw new Error(limitErrMsg);
     const content = fs.readFileSync(fd, 'utf8');
     if (Buffer.byteLength(content, 'utf8') > maxBytes) throw new Error(limitErrMsg);
@@ -460,7 +470,7 @@ function readRegularUtf8Bounded(filePath, maxBytes, limitErrMsg) {
 }
 function readKv() {
   try {
-    const raw = readRegularUtf8Bounded(kvPath, MAX_KV_BYTES, 'KV storage size limit exceeded (1MB)');
+    const raw = readRegularUtf8Bounded(kvPath, MAX_KV_BYTES, 'KV storage size limit exceeded (1MB)', app.getPath('userData'));
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return Object.create(null);
     const out = Object.create(null);
@@ -661,14 +671,20 @@ function safePath(p) {
 ipcMain.handle('codock:nodeReadFile', (event, p) => {
   requireMainSender(event);
   const f = safePath(p);
+  const lst = fs.lstatSync(f);
+  if (lst.isSymbolicLink() || !lst.isFile()) throw new Error('path not allowed');
+  const realTarget = fs.realpathSync(f);
+  const realRoot = fs.realpathSync(appDataRoot);
+  const normTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
+  const normRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
+  const prefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+  if (!normTarget.startsWith(prefix)) throw new Error('path not allowed');
   const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
   const fd = fs.openSync(f, openFlags);
   try {
     const st = fs.fstatSync(fd);
-    if (!st.isFile()) throw new Error('path not allowed');
-    if (st.size > MAX_NODE_FILE_BYTES) {
-      throw new Error('File size limit exceeded (5MB)');
-    }
+    if (!st.isFile() || (lst.ino && (st.ino !== lst.ino || st.dev !== lst.dev))) throw new Error('path not allowed');
+    if (st.size > MAX_NODE_FILE_BYTES) throw new Error('File size limit exceeded (5MB)');
     const content = fs.readFileSync(fd, 'utf8');
     if (Buffer.byteLength(content, 'utf8') > MAX_NODE_FILE_BYTES) {
       throw new Error('File size limit exceeded (5MB)');
@@ -2227,8 +2243,8 @@ export async function exportElectronApp(
       "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'";
     const injectStandaloneCspMeta = (docHtml: string): string => {
       const masked = docHtml
-        .replace(/<!--[\s\S]*?-->|<!---?>/g, (m) => ' '.repeat(m.length))
-        .replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1>/gi, (m) => ' '.repeat(m.length));
+        .replace(/<!--[\s\S]*?(?:-->|$)|<!---?>/g, (m) => ' '.repeat(m.length))
+        .replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, (m) => ' '.repeat(m.length));
       const metaTag = `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_META_CSP}" />`;
       const headMatch = /<head\b[^>]*>/i.exec(masked);
       if (headMatch) {

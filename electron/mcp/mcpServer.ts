@@ -126,12 +126,37 @@ export function pruneCorruptQuarantineFiles(
 
 const MAX_WORKSPACE_PROJECT_BYTES = 20 * 1024 * 1024;
 
-function readRegularFileUtf8(targetPath: string, maxBytes = MAX_WORKSPACE_PROJECT_BYTES): string {
+function normalizePathForBoundary(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function readRegularFileUtf8(
+  targetPath: string,
+  allowedRootDir?: string,
+  maxBytes = MAX_WORKSPACE_PROJECT_BYTES,
+): string {
+  // Windows Node does not define fs.constants.O_NOFOLLOW (evaluates to 0), so
+  // explicitly reject symlinks via lstatSync and verify realpathSync stays within
+  // the workspace root before opening, then verify fstatSync dev/ino after open.
+  const lst = fs.lstatSync(targetPath);
+  if (lst.isSymbolicLink() || !lst.isFile()) {
+    throw new Error(`Refusing to read non-regular or symlink file: ${path.basename(targetPath)}`);
+  }
+  const realTarget = fs.realpathSync(targetPath);
+  const effectiveRoot = allowedRootDir ?? path.dirname(targetPath);
+  const realRoot = fs.realpathSync(effectiveRoot);
+  const normTarget = normalizePathForBoundary(realTarget);
+  const normRoot = normalizePathForBoundary(realRoot);
+  const rootPrefix = normRoot.endsWith(path.sep) ? normRoot : `${normRoot}${path.sep}`;
+  if (!normTarget.startsWith(rootPrefix)) {
+    throw new Error(`Refusing to read file outside workspace boundary: ${path.basename(targetPath)}`);
+  }
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
   const fd = fs.openSync(targetPath, flags);
   try {
     const st = fs.fstatSync(fd);
-    if (!st.isFile()) {
+    if (!st.isFile() || (lst.ino !== 0 && (st.ino !== lst.ino || st.dev !== lst.dev))) {
       throw new Error(`Refusing to read non-regular or symlink file: ${path.basename(targetPath)}`);
     }
     if (st.size > maxBytes) {
@@ -164,7 +189,7 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
     let primaryCorrupt = false;
     let primaryRawForQuarantine: string | null = null;
     try {
-      const raw = readRegularFileUtf8(filePath);
+      const raw = readRegularFileUtf8(filePath, workspaceDir);
       primaryRawForQuarantine = raw;
       const parsed = JSON.parse(raw) as Partial<StoredCodockProject>;
       const migrated = migrateAndSanitizeProject(parsed, defaults);
@@ -192,7 +217,7 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
 
     if (fs.existsSync(backupPath)) {
       try {
-        const bakRaw = readRegularFileUtf8(backupPath);
+        const bakRaw = readRegularFileUtf8(backupPath, workspaceDir);
         const bakParsed = JSON.parse(bakRaw) as Partial<StoredCodockProject>;
         const migrated = migrateAndSanitizeProject(bakParsed, defaults);
         if (!migrated.wasCorrupt) {
@@ -225,7 +250,7 @@ export function saveProjectToDir(workspaceDir: string, project: StoredCodockProj
   }
   if (fs.existsSync(filePath)) {
     try {
-      const prevRaw = readRegularFileUtf8(filePath);
+      const prevRaw = readRegularFileUtf8(filePath, workspaceDir);
       const prevParsed = JSON.parse(prevRaw) as Partial<StoredCodockProject>;
       const prevCheck = migrateAndSanitizeProject(prevParsed, createDefaultProject(workspaceDir));
       if (!prevCheck.wasCorrupt) {
@@ -265,7 +290,7 @@ export function loadRecoverySnapshotFromDir(
   const snapPath = path.join(workspaceDir, RECOVERY_SNAPSHOT_FILE);
   if (!fs.existsSync(snapPath)) return { ok: true, savedAt: null, project: null };
   try {
-    const raw = readRegularFileUtf8(snapPath);
+    const raw = readRegularFileUtf8(snapPath, workspaceDir);
     const parsed = JSON.parse(raw) as { savedAt?: string; project?: unknown };
     const defaults = createDefaultProject(workspaceDir);
     const migrated = migrateAndSanitizeProject(parsed?.project, defaults);

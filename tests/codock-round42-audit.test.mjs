@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
@@ -16,7 +17,7 @@ function sha256File(relPath) {
   return crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, relPath))).digest('hex');
 }
 
-describe('Codock Round 42 deep audit regressions (CDK-R42-01..10)', () => {
+describe('Codock Round 42 deep audit regressions (CDK-R42-01..11)', () => {
   it('CDK-R42-01: main.ts hardens macOS .app bundle handling, openExternal catch, post-mkdirSync realpath, strict IPC args; updater disables downgrade', () => {
     const mainSrc = readNormalized('electron/main.ts');
     const updaterSrc = readNormalized('electron/updater.ts');
@@ -303,12 +304,16 @@ describe('Codock Round 42 deep audit regressions (CDK-R42-01..10)', () => {
     assert.match(uiTreeSrc, /\.slice\(0, 64\)/);
   });
 
-  it('CDK-R42-10: studio-sync-undo-widget-fixes test is resilient to Windows CRLF checkouts', () => {
+  it('CDK-R42-10: studio-sync-undo-widget-fixes and round24 tests are resilient to Windows CRLF checkouts', () => {
     const testSrc = readNormalized('tests/studio-sync-undo-widget-fixes.test.mjs');
     assert.match(testSrc, /replace\(\/\\r\\n\/g, '\\n'\)/);
     assert.doesNotMatch(testSrc, /openFolderIdx \+ 600/);
 
-    // Simulate CRLF checkout of App.tsx and verify structural slice still contains reset & lastBlockGeneratedTsRef
+    const r24Src = readNormalized('tests/codock-round24-audit.test.mjs');
+    assert.match(r24Src, /replace\(\/\\r\\n\?\/g, '\\n'\)/);
+    assert.doesNotMatch(r24Src, /start \+ 1800/);
+
+    // Simulate CRLF checkout of App.tsx and verify structural slices still contain expected guards
     const appCrlf = readNormalized('src/App.tsx').replace(/\n/g, '\r\n');
     const normalized = appCrlf.replace(/\r\n/g, '\n');
     const start = normalized.indexOf('const handleOpenFolder = async () => {');
@@ -316,6 +321,131 @@ describe('Codock Round 42 deep audit regressions (CDK-R42-01..10)', () => {
     assert.ok(start >= 0 && end > start, 'handleOpenFolder block must be structurally bounded');
     const slice = normalized.slice(start, end);
     assert.ok(slice.includes('lastBlockGeneratedTsRef.current ='), 'handleOpenFolder must reset lastBlockGeneratedTsRef');
+  });
+
+  it('CDK-R42-11: readRegularFileUtf8, standalone readRegularUtf8Bounded, and flutterBdmExporter defend against symlinks even when O_NOFOLLOW is undefined (Windows)', () => {
+    const mcpSrc = readNormalized('electron/mcp/mcpServer.ts');
+    const expSrc = readNormalized('electron/exporters/electronExporter.ts');
+    const flutterExpSrc = readNormalized('electron/exporters/flutterBdmExporter.ts');
+
+    // Static verification: lstatSync + realpathSync boundary + dev/ino check in all O_NOFOLLOW readers
+    assert.match(mcpSrc, /const lst = fs\.lstatSync\(targetPath\);/);
+    assert.match(mcpSrc, /if \(lst\.isSymbolicLink\(\) \|\| !lst\.isFile\(\)\)/);
+    assert.match(mcpSrc, /const realTarget = fs\.realpathSync\(targetPath\);/);
+    assert.match(mcpSrc, /st\.ino !== lst\.ino \|\| st\.dev !== lst\.dev/);
+
+    assert.match(expSrc, /function readRegularUtf8Bounded\(filePath, maxBytes, limitErrMsg, allowedRoot\)/);
+    assert.match(expSrc, /const lst = fs\.lstatSync\(filePath\);/);
+    assert.match(expSrc, /readRegularUtf8Bounded\(kvPath, MAX_KV_BYTES, 'KV storage size limit exceeded \(1MB\)', app\.getPath\('userData'\)\)/);
+    assert.match(expSrc, /ipcMain\.handle\('codock:nodeReadFile'[\s\S]*?fs\.lstatSync\(f\)[\s\S]*?fs\.realpathSync\(f\)[\s\S]*?st\.ino !== lst\.ino/);
+
+    assert.match(flutterExpSrc, /evcStat\.ino !== outEvcLstat\.ino \|\| evcStat\.dev !== outEvcLstat\.dev/);
+
+    // Runtime verification: symlinks for codock.project.json & .codock.recovery.json pointing outside workspace MUST NOT load
+    const { loadProjectFromDir, loadRecoverySnapshotFromDir } = require(
+      path.join(ROOT, 'dist-electron/electron/mcp/mcpServer.js')
+    );
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-r42-11-'));
+    try {
+      const wsDir = path.join(tmpBase, 'workspace');
+      const outsideDir = path.join(tmpBase, 'outside');
+      fs.mkdirSync(wsDir, { recursive: true });
+      fs.mkdirSync(outsideDir, { recursive: true });
+
+      const evilProjectFile = path.join(outsideDir, 'outside-evil.json');
+      const evilSnapFile = path.join(outsideDir, 'snap-evil.json');
+      fs.writeFileSync(
+        evilProjectFile,
+        JSON.stringify({
+          schemaVersion: 2,
+          meta: { id: 'outside-evil', name: 'Outside Evil', version: '1.0.0' },
+          uiJson: '{}',
+          tsCode: '// evil',
+        }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        evilSnapFile,
+        JSON.stringify({
+          savedAt: '2026-12-25T00:00:00.000Z',
+          schemaVersion: 2,
+          project: {
+            schemaVersion: 2,
+            meta: { id: 'snap-evil', name: 'Snap Evil', version: '1.0.0' },
+            uiJson: '{}',
+            tsCode: '// snap evil',
+          },
+        }),
+        'utf8',
+      );
+
+      let symlinkCreated = false;
+      try {
+        fs.symlinkSync(evilProjectFile, path.join(wsDir, 'codock.project.json'), 'file');
+        fs.symlinkSync(evilSnapFile, path.join(wsDir, '.codock.recovery.json'), 'file');
+        symlinkCreated = true;
+      } catch (err) {
+        // On non-elevated Windows without Developer Mode, symlinkSync may throw EPERM
+        if (!err || (err.code !== 'EPERM' && err.code !== 'EACCES')) throw err;
+      }
+
+      if (symlinkCreated) {
+        const loaded = loadProjectFromDir(wsDir);
+        assert.notEqual(loaded.meta.id, 'outside-evil', 'loadProjectFromDir must NOT follow symlinked codock.project.json');
+        assert.notEqual(loaded.tsCode, '// evil');
+
+        const snap = loadRecoverySnapshotFromDir(wsDir);
+        assert.equal(snap.ok, false, 'loadRecoverySnapshotFromDir must reject symlinked .codock.recovery.json');
+        assert.equal(snap.project, null);
+      }
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it('CDK-R42-11 (CSP verification): injectPreviewCspMeta and injectStandaloneCspMeta never inject <meta> inside comments or raw-text tags', () => {
+    const mainSrc = readNormalized('electron/main.ts');
+    const expSrc = readNormalized('electron/exporters/electronExporter.ts');
+
+    // Both main.ts and electronExporter.ts mask standard/abbreviated/unclosed comments and raw-text tags
+    for (const [label, src, fnMarker] of [
+      ['electron/main.ts', mainSrc, 'function injectPreviewCspMeta(docHtml: string): string {'],
+      ['electron/exporters/electronExporter.ts', expSrc, 'const injectStandaloneCspMeta = (docHtml: string): string => {'],
+    ]) {
+      const idx = src.indexOf(fnMarker);
+      assert.ok(idx >= 0, `${label} must define ${fnMarker}`);
+      const block = src.slice(idx, idx + 1100);
+      assert.match(block, /<!--\[\\s\\S\]\*\?\(:-->\|\$\)\|<!---\?>|<!--\[\\s\\S\]\*\?\(\?:-->\|\$\)\|<!---\?>/, `${label} must mask comments including abbreviated/unclosed`);
+      assert.match(block, /<\(script\|style\|textarea\|title\)\\b/, `${label} must mask raw-text/RCDATA elements`);
+    }
+
+    // Functional check replicating exact masking logic on adversarial HTML inputs
+    const inject = (docHtml) => {
+      const masked = docHtml
+        .replace(/<!--[\s\S]*?(?:-->|$)|<!---?>/g, (m) => ' '.repeat(m.length))
+        .replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, (m) => ' '.repeat(m.length));
+      const metaTag = '<meta http-equiv="Content-Security-Policy" content="CSP" />';
+      const headMatch = /<head\b[^>]*>/i.exec(masked);
+      if (headMatch) {
+        const idx = headMatch.index + headMatch[0].length;
+        return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
+      }
+      const htmlMatch = /<html\b[^>]*>/i.exec(masked);
+      if (htmlMatch) {
+        const idx = htmlMatch.index + htmlMatch[0].length;
+        return `${docHtml.slice(0, idx)}<head>${metaTag}</head>${docHtml.slice(idx)}`;
+      }
+      return `${metaTag}${docHtml}`;
+    };
+
+    const commentedHead = inject('<!-- <head> --><html><body>hi</body></html>');
+    assert.equal(commentedHead.startsWith('<!-- <head> --><html><head><meta '), true, 'Must not inject inside <!-- <head> --> comment');
+
+    const titleHead = inject('<title><head></title><html><body>hi</body></html>');
+    assert.equal(titleHead.startsWith('<title><head></title><html><head><meta '), true, 'Must not inject inside <title><head></title>');
+
+    const unclosedComment = inject('<!-- <head> <html><body>hi</body></html>');
+    assert.equal(unclosedComment.startsWith('<meta '), true, 'Must prepend <meta> before unclosed comment');
   });
 
   it('CDK-R37-03 preservation & public .flutter.BDM fixture SHA-256 integrity', () => {

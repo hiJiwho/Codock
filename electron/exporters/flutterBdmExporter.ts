@@ -596,13 +596,20 @@ export async function exportFlutterBdm(
       }
       checkExportAbort(opts?.signal);
       let outEvcSafe = false;
+      let outEvcLstat: fs.Stats | null = null;
       if (safeExists(fs.existsSync, outEvc) && safeIsFile(fs.statSync, outEvc)) {
         try {
           const lstat = fs.lstatSync(outEvc);
           if (!lstat.isSymbolicLink() && lstat.isFile()) {
             const realTmp = fs.realpathSync(tmpDir);
             const realOutEvc = fs.realpathSync(outEvc);
-            outEvcSafe = realOutEvc.startsWith(realTmp + path.sep);
+            const normTmp = process.platform === 'win32' ? realTmp.toLowerCase() : realTmp;
+            const normOut = process.platform === 'win32' ? realOutEvc.toLowerCase() : realOutEvc;
+            const tmpPrefix = normTmp.endsWith(path.sep) ? normTmp : normTmp + path.sep;
+            if (normOut.startsWith(tmpPrefix)) {
+              outEvcSafe = true;
+              outEvcLstat = lstat;
+            }
           }
         } catch {
           outEvcSafe = false;
@@ -620,7 +627,7 @@ export async function exportFlutterBdm(
       const fd = fs.openSync(outEvc, openFlags);
       try {
         const evcStat = fs.fstatSync(fd);
-        if (!evcStat.isFile()) {
+        if (!evcStat.isFile() || (outEvcLstat && outEvcLstat.ino !== 0 && (evcStat.ino !== outEvcLstat.ino || evcStat.dev !== outEvcLstat.dev))) {
           return {
             ok: false,
             target: 'flutter-bdm',
