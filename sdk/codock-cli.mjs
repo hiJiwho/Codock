@@ -45,6 +45,19 @@ Commands:
     return;
   }
 
+  const KNOWN_COMMANDS = new Set([
+    'init',
+    'pack-web',
+    'pack-web-deploy',
+    'pack-flutter',
+    'pack-electron',
+    'mcp',
+  ]);
+  if (!KNOWN_COMMANDS.has(cmd)) {
+    console.error(`[codock] 알 수 없는 명령어: ${cmd}`);
+    process.exit(1);
+  }
+
   ensureBuilt();
   const { loadProjectFromDir, saveProjectToDir, CodockMcpServer } = require(
     path.join(distElectron, 'mcp', 'mcpServer.js')
@@ -129,6 +142,9 @@ Commands:
       }
     }
     let platArg = 'win32-x64,darwin-arm64,linux-x64';
+    const hasExplicitPlatforms = Boolean(
+      platFlagEq || (platFlagIdx >= 0 && rest[platFlagIdx + 1] && !rest[platFlagIdx + 1].startsWith('-')),
+    );
     if (platFlagEq) {
       platArg = platFlagEq.slice('--platforms='.length);
     } else if (platFlagIdx >= 0 && rest[platFlagIdx + 1] && !rest[platFlagIdx + 1].startsWith('-')) {
@@ -140,7 +156,9 @@ Commands:
       ? path.resolve(outFlagEq.slice('--out='.length))
       : outFlagIdx >= 0 && rest[outFlagIdx + 1] && !rest[outFlagIdx + 1].startsWith('-')
         ? path.resolve(rest[outFlagIdx + 1])
-        : path.join(targetDir, 'dist-export');
+        : hasExplicitPlatforms && positionalArgs.length > 0
+          ? path.resolve(positionalArgs[0])
+          : path.join(targetDir, 'dist-export');
     const platforms = platArg.split(',').map((s) => s.trim()).filter(Boolean);
     const results = await exportElectronApp(project, platforms, electronOutDir, autoDownloadRuntime, { enforceDualRuntime });
     console.log(JSON.stringify(results, null, 2));
@@ -152,9 +170,13 @@ Commands:
     const withTunnel = rest.includes('--tunnel');
     const portFlagEq = rest.find((a) => a.startsWith('--port='));
     const portIdx = rest.indexOf('--port');
+    if (!portFlagEq && portIdx >= 0 && (!rest[portIdx + 1] || rest[portIdx + 1].startsWith('-'))) {
+      console.error('[codock] --port 뒤에 1~65535 범위의 포트 번호를 지정하세요.');
+      process.exit(1);
+    }
     const rawPort = portFlagEq
       ? portFlagEq.slice('--port='.length)
-      : portIdx >= 0 && rest[portIdx + 1]
+      : portIdx >= 0
         ? rest[portIdx + 1]
         : '47821';
     const port = Number(rawPort);
@@ -171,6 +193,9 @@ Commands:
     process.on('SIGTERM', shutdown);
     const status = await mcp.start(targetDir, withTunnel, port);
     console.log(JSON.stringify(status, null, 2));
+    if (!status?.running) {
+      process.exitCode = 1;
+    }
     return;
   }
 

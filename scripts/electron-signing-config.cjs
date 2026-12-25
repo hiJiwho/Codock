@@ -35,6 +35,19 @@ function sanitizeHttpsUpdateUrl(raw) {
   }
 }
 
+function sanitizeTimestampServerUrl(raw) {
+  const trimmed = nonEmpty(raw);
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (parsed.username || parsed.password) return '';
+    return trimmed;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Resolve macOS signing, macOS notarization, Windows signing, and publish
  * capabilities purely from an environment dictionary.
@@ -100,8 +113,14 @@ function resolveSigningAndUpdateState(env = process.env) {
   const winCscLink = nonEmpty(env.WIN_CSC_LINK);
   const winCscKeyPassword = nonEmpty(env.WIN_CSC_KEY_PASSWORD);
   const winCertSha1 = nonEmpty(env.WIN_CERTIFICATE_SHA1);
-  const winTimestampServer =
-    nonEmpty(env.WIN_TIMESTAMP_SERVER) || DEFAULT_WIN_TIMESTAMP_SERVER;
+  const rawWinTimestampServer = nonEmpty(env.WIN_TIMESTAMP_SERVER);
+  const sanitizedWinTimestampServer = sanitizeTimestampServerUrl(rawWinTimestampServer);
+  if (rawWinTimestampServer && !sanitizedWinTimestampServer) {
+    warnings.push(
+      'WIN_TIMESTAMP_SERVER must be a valid http(s):// URL without embedded credentials or control characters; falling back to default timestamp server.'
+    );
+  }
+  const winTimestampServer = sanitizedWinTimestampServer || DEFAULT_WIN_TIMESTAMP_SERVER;
   const winPublisherName = nonEmpty(env.WIN_PUBLISHER_NAME);
 
   let winSigningEnabled = false;
