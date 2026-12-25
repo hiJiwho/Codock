@@ -62,7 +62,12 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     const MAX_MCP_LOG_LINE_CHARS = 8_192;
     const unsubscribe = api.onLog((msg) => {
       if (cancelled) return;
-      const raw = typeof msg === 'string' ? msg : String(msg ?? '');
+      let raw = '';
+      try {
+        raw = typeof msg === 'string' ? msg : String(msg ?? '');
+      } catch {
+        raw = '[unprintable log]';
+      }
       const safeLine =
         raw.length > MAX_MCP_LOG_LINE_CHARS
           ? `${raw.slice(0, MAX_MCP_LOG_LINE_CHARS)}...[생략됨]`
@@ -102,6 +107,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       if (status.running) {
         const next = await api.stop();
         if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
+        setShowToken(false);
         setStatus(next);
       } else {
         const next = await api.start(workspaceDir, withTunnel, project);
@@ -109,8 +115,12 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         setStatus(next);
         if (!next.running) {
           onNotify(next.lastError ? `MCP 서버 시작 실패: ${next.lastError}` : 'MCP 서버를 시작하지 못했습니다.');
+        } else if (next.tunnelUrl) {
+          onNotify('MCP + Cloudflare 터널 연결 완료');
+        } else if (withTunnel && next.lastError) {
+          onNotify(`로컬 MCP 서버 시작 완료 (터널 실패: ${next.lastError})`);
         } else {
-          onNotify(next.tunnelUrl ? 'MCP + Cloudflare 터널 연결 완료' : '로컬 MCP 서버 시작 완료');
+          onNotify('로컬 MCP 서버 시작 완료');
         }
       }
     } catch (err) {
@@ -166,8 +176,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   );
 
   const maskedToken = useMemo(() => {
-    if (!status.token) return '';
-    return status.token.length <= 4 ? '••••' : `${'•'.repeat(12)}${status.token.slice(-4)}`;
+    const tok = status.token?.trim() ?? '';
+    if (!tok) return '';
+    return tok.length >= 16 ? `${'•'.repeat(12)}${tok.slice(-4)}` : '••••••••';
   }, [status.token]);
 
   const displayedConfigSnippet = useMemo(() => {

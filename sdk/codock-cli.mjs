@@ -213,6 +213,10 @@ Commands:
             ? path.resolve(positionalArgs[1])
             : path.join(targetDir, 'dist-export');
     const platforms = platArg.split(',').map((s) => s.trim()).filter(Boolean);
+    if (platforms.length === 0) {
+      console.error('❌ --platforms 옵션에 하나 이상의 유효한 대상 플랫폼을 지정해 주세요.');
+      process.exit(1);
+    }
     const results = await exportElectronApp(project, platforms, electronOutDir, autoDownloadRuntime, { enforceDualRuntime });
     console.log(JSON.stringify(results, null, 2));
     if (Array.isArray(results) && results.some((r) => !r?.ok)) process.exitCode = 1;
@@ -227,12 +231,12 @@ Commands:
       console.error('[codock] --port 뒤에 1~65535 범위의 포트 번호를 지정하세요.');
       process.exit(1);
     }
-    const rawPort = portFlagEq
+    const rawPort = (portFlagEq
       ? portFlagEq.slice('--port='.length)
       : portIdx >= 0
         ? rest[portIdx + 1]
-        : '47821';
-    const port = Number(rawPort);
+        : '47821').trim();
+    const port = /^\d+$/.test(rawPort) ? Number(rawPort) : NaN;
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       console.error(`[codock] 잘못된 포트 번호입니다: ${rawPort}`);
       process.exit(1);

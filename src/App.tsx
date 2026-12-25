@@ -58,6 +58,14 @@ import {
 } from './utils/shortcutLabels';
 import { syncPaletteScrollToActiveOption } from './utils/commandPaletteScroll';
 import { writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
+
+function getLocalStorageSafe(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
 import {
   SAVE_BUTTON_FEEDBACK_MS,
   formatLocalSaveToastMessage,
@@ -645,8 +653,14 @@ export const App: React.FC = () => {
     if (tabConflictRaw) return;
     setAutoSaveStatus('saving');
     const timer = window.setTimeout(() => {
+      const storage = getLocalStorageSafe();
+      if (!storage) {
+        setAutoSaveStatus('error');
+        setAutoSaveError('브라우저 저장소에 접근할 수 없습니다.');
+        return;
+      }
       const writeRes = writeLocalDraftThrottled(
-        window.localStorage,
+        storage,
         project,
         autosaveBackupTrackerRef.current
       );
@@ -670,8 +684,14 @@ export const App: React.FC = () => {
     if (window.codockElectron?.workspace || screen !== 'studio') return;
     const flushNow = () => {
       if (!draftHydratedRef.current || tabConflictRaw) return;
+      const storage = getLocalStorageSafe();
+      if (!storage) {
+        setAutoSaveStatus('error');
+        setAutoSaveError('브라우저 저장소에 접근할 수 없습니다.');
+        return;
+      }
       const res = writeLocalDraftThrottled(
-        window.localStorage,
+        storage,
         latestProjectRef.current,
         autosaveBackupTrackerRef.current,
         { forceBackup: true }
@@ -714,6 +734,23 @@ export const App: React.FC = () => {
         } catch {
           // ignore malformed external storage payload
         }
+      } else if (e.key === null) {
+        const nextAuth = loadGoogleAuth();
+        const accountChanged =
+          !nextAuth ||
+          !googleAuthRef.current ||
+          nextAuth.email !== googleAuthRef.current.email;
+        authGenRef.current += 1;
+        syncGenRef.current += 1;
+        syncInFlightRef.current = false;
+        lastDriveModifiedTimeRef.current = undefined;
+        setDriveConflict(null);
+        setDriveBusy(false);
+        if (accountChanged) {
+          setActiveDriveFileId(undefined);
+          setDriveSyncStatus('idle');
+        }
+        setGoogleAuth(nextAuth);
       } else if (e.key === 'codock_google_auth') {
         const nextAuth = loadGoogleAuth();
         const accountChanged =
@@ -882,7 +919,7 @@ export const App: React.FC = () => {
   }, []);
 
   const clearLocalDraft = useCallback(() => {
-    clearLocalDraftStorage(window.localStorage);
+    try { clearLocalDraftStorage(window.localStorage); } catch {}
     lastWrittenDraftHashRef.current = null;
     setHasLocalDraft(false);
     setLastAutoSavedAt(null);
@@ -1046,7 +1083,14 @@ export const App: React.FC = () => {
     const reqAuthGen = authGenRef.current;
     const ws = window.codockElectron?.workspace;
     if (!ws) {
-      const writeRes = safeWriteLocalDraft(window.localStorage, project);
+      const storage = getLocalStorageSafe();
+      if (!storage) {
+        setAutoSaveStatus('error');
+        setAutoSaveError('브라우저 저장소에 접근할 수 없습니다.');
+        notify('브라우저 저장소에 접근할 수 없습니다. 프로젝트 백업을 내보내 주세요.');
+        return;
+      }
+      const writeRes = safeWriteLocalDraft(storage, project);
       if (!writeRes.ok) {
         setAutoSaveStatus('error');
         setAutoSaveError(writeRes.message || '브라우저 저장에 실패했습니다.');
@@ -1062,10 +1106,11 @@ export const App: React.FC = () => {
       const savedAtIso = writeRes.savedAt ?? new Date(now).toISOString();
       const parsedSavedMs = Date.parse(savedAtIso);
       try {
-        localStorage.setItem('codock_draft_saved_at', savedAtIso);
+        storage.setItem('codock_draft_saved_at', savedAtIso);
       } catch {
         // ignore
       }
+      setTabConflictRaw(null);
       setHasLocalDraft(true);
       setLastAutoSavedAt(Number.isFinite(parsedSavedMs) ? parsedSavedMs : now);
       setAutoSaveError(null);
@@ -1820,7 +1865,7 @@ export const App: React.FC = () => {
                 className="btn btn-sm"
                 data-testid="codock-autosave-clear-backup-btn"
                 onClick={() => {
-                  clearLocalDraftStorage(window.localStorage);
+                  { const _s = getLocalStorageSafe(); if (_s) clearLocalDraftStorage(_s); }
                   void handleSave();
                 }}
               >
@@ -2839,7 +2884,7 @@ export const App: React.FC = () => {
                 type="button"
                 className="btn btn-sm"
                 onClick={() => {
-                  clearLocalDraftStorage(window.localStorage);
+                  { const _s = getLocalStorageSafe(); if (_s) clearLocalDraftStorage(_s); }
                   void handleSave();
                 }}
               >

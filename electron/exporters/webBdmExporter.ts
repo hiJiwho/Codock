@@ -255,8 +255,11 @@ export async function exportWebBdm(
       const stagingDir = `${storePrDir}.staging-${uniqueSuffix}`;
       const backupDir = `${storePrDir}.bak-${uniqueSuffix}`;
       let movedExistingToBackup = false;
+      let createdStagingDir = false;
       try {
-        fs.mkdirSync(stagingDir, { recursive: true });
+        fs.mkdirSync(path.dirname(stagingDir), { recursive: true });
+        fs.mkdirSync(stagingDir);
+        createdStagingDir = true;
         for (const [name, entry] of Object.entries(zip.files)) {
           checkExportAbort(opts?.signal);
           if (entry.dir) continue;
@@ -305,17 +308,29 @@ export async function exportWebBdm(
           }
         }
       } catch (err) {
-        if (movedExistingToBackup && !fs.existsSync(storePrDir) && fs.existsSync(backupDir)) {
+        const pathPresentNoFollow = (p: string): boolean => {
+          try {
+            fs.lstatSync(p);
+            return true;
+          } catch (e) {
+            return (e as NodeJS.ErrnoException)?.code !== 'ENOENT';
+          }
+        };
+        if (movedExistingToBackup && !pathPresentNoFollow(storePrDir) && pathPresentNoFollow(backupDir)) {
           try {
             fs.renameSync(backupDir, storePrDir);
-          } catch {
-            // ignore rollback error
+          } catch (rbErr) {
+            const baseMsg = err instanceof Error ? err.message : String(err);
+            const rbMsg = rbErr instanceof Error ? rbErr.message : String(rbErr);
+            err = new Error(`${baseMsg} (rollback failed; backup retained at ${backupDir}: ${rbMsg})`);
           }
         }
-        try {
-          fs.rmSync(stagingDir, { recursive: true, force: true });
-        } catch {
-          // ignore cleanup error
+        if (createdStagingDir) {
+          try {
+            fs.rmSync(stagingDir, { recursive: true, force: true });
+          } catch {
+            // ignore cleanup error
+          }
         }
         throw err;
       }

@@ -112,14 +112,15 @@ function toBuffer(source) {
 
 function writeBufferAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
   let createdTmp = false;
   try {
     fs.writeFileSync(tmpPath, data, { flag: 'wx' });
     createdTmp = true;
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
-    if (createdTmp || (err && err.code && err.code !== 'EEXIST')) {
+    const code = err && err.code;
+    if (createdTmp || (code && code !== 'EEXIST' && (code === 'ENOSPC' || code === 'EIO'))) {
       try {
         fs.unlinkSync(tmpPath);
       } catch {

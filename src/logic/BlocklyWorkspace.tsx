@@ -62,8 +62,12 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     setCodockCompIdOptions(compIds);
   }, [compIds]);
 
+  const isMountedRef = useRef(true);
+
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
@@ -142,7 +146,11 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       autoConnect.setLoading(true);
       Blockly.Events.disable();
       try {
-        if (initialXml.length > MAX_BLOCKS_XML_BYTES) {
+        const xmlBytes =
+          typeof TextEncoder !== 'undefined'
+            ? new TextEncoder().encode(initialXml)
+            : initialXml;
+        if (xmlBytes.length > MAX_BLOCKS_XML_BYTES) {
           throw new Error('Blocks XML exceeds safety size limit');
         }
         const dom = Blockly.utils.xml.textToDom(initialXml);
@@ -201,12 +209,13 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         const nextPayload = queuedSyncPayload;
         queuedSyncPayload = null;
         pendingSyncRef.current = false;
-        if (nextPayload && !disposed && workspaceRef.current === ws && !isStaleSession()) {
-          onSyncRef.current(nextPayload.xmlText, nextPayload.ts);
-        }
         if (hasDeferredExternalXmlRef.current && !disposed && workspaceRef.current === ws) {
           hasDeferredExternalXmlRef.current = false;
           setDeferredSyncTick((t) => t + 1);
+          return;
+        }
+        if (nextPayload && !disposed && workspaceRef.current === ws && !isStaleSession()) {
+          onSyncRef.current(nextPayload.xmlText, nextPayload.ts);
         }
       });
     };
@@ -270,11 +279,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
             : code;
           emitSync(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${wrappedCode}`);
         } else {
-          if (
-            ev.type === Blockly.Events.BLOCK_DELETE ||
-            ev.type === Blockly.Events.BLOCK_MOVE ||
-            ev.type === Blockly.Events.BLOCK_CHANGE
-          ) {
+          if (ev.type === Blockly.Events.BLOCK_DELETE || ev.type === Blockly.Events.BLOCK_MOVE || ev.type === Blockly.Events.BLOCK_CHANGE) {
             lastEmittedXmlRef.current = xmlText;
             pendingSyncRef.current = true;
             queuedSyncPayload = { xmlText, ts: '' };
@@ -282,16 +287,11 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
               syncMicrotaskScheduled = true;
               queueMicrotask(() => {
                 syncMicrotaskScheduled = false;
-                const nextPayload = queuedSyncPayload;
-                queuedSyncPayload = null;
-                pendingSyncRef.current = false;
-                if (nextPayload && !disposed && workspaceRef.current === ws && !isStaleSession()) {
-                  onSyncRef.current(nextPayload.xmlText, nextPayload.ts);
-                }
+                const p = queuedSyncPayload; queuedSyncPayload = null; pendingSyncRef.current = false;
                 if (hasDeferredExternalXmlRef.current && !disposed && workspaceRef.current === ws) {
-                  hasDeferredExternalXmlRef.current = false;
-                  setDeferredSyncTick((t) => t + 1);
+                  hasDeferredExternalXmlRef.current = false; setDeferredSyncTick((t) => t + 1); return;
                 }
+                if (p && !disposed && workspaceRef.current === ws && !isStaleSession()) onSyncRef.current(p.xmlText, p.ts);
               });
             }
           }
@@ -380,7 +380,11 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     try {
       ws.clear();
       if (nextXml) {
-        if (nextXml.length > MAX_BLOCKS_XML_BYTES) {
+        const nextXmlBytes =
+          typeof TextEncoder !== 'undefined'
+            ? new TextEncoder().encode(nextXml)
+            : nextXml;
+        if (nextXmlBytes.length > MAX_BLOCKS_XML_BYTES) {
           throw new Error('Blocks XML exceeds safety size limit');
         }
         const dom = Blockly.utils.xml.textToDom(nextXml);
@@ -450,6 +454,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     } catch {
       return;
     }
+    if (!isMountedRef.current) return;
     setCopiedCompId(compId);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);

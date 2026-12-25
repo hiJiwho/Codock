@@ -117,40 +117,51 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          CF_TARGET: ${{ matrix.cf_target }}
         run: |
           mkdir -p vendor/bin
-          verify_sha256() {
+          download_and_verify() {
             local asset="$1"
             local file="$2"
-            local expected
-            expected=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest \
-              | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
+            local meta_json
+            meta_json=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest)
+            local url expected
+            url=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.browser_download_url) || '');" "$asset")
+            expected=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
+            if [[ "$url" != https://github.com/cloudflare/cloudflared/releases/download/* ]]; then
+              echo "Unexpected cloudflared download URL for $asset: $url" >&2
+              exit 1
+            fi
+            if [ -z "$expected" ]; then
+              echo "Missing SHA-256 digest in GitHub release metadata for $asset (fail-closed)" >&2
+              exit 1
+            fi
+            curl -fsSL "$url" -o "$file"
             local actual
             actual=$(node -e "const c = require('crypto'), fs = require('fs'); console.log(c.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex'));" "$file")
             echo "cloudflared ($asset) SHA-256: $actual"
-            if [ -n "$expected" ] && [ "$actual" != "$expected" ]; then
+            if [ "$actual" != "$expected" ]; then
               echo "SHA-256 mismatch! expected=$expected actual=$actual" >&2
               exit 1
             fi
           }
-          if [ "${{ matrix.cf_target }}" = "win" ]; then
-            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe -o vendor/bin/cloudflared.exe
-            verify_sha256 "cloudflared-windows-amd64.exe" "vendor/bin/cloudflared.exe"
+          if [ "${CF_TARGET}" = "win" ]; then
+            download_and_verify "cloudflared-windows-amd64.exe" "vendor/bin/cloudflared.exe"
           else
-            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o vendor/bin/cloudflared
-            verify_sha256 "cloudflared-linux-amd64" "vendor/bin/cloudflared"
+            download_and_verify "cloudflared-linux-amd64" "vendor/bin/cloudflared"
             chmod +x vendor/bin/cloudflared
           fi
           ls -lh vendor/bin/
 
       - name: Build & Package Electron App
         env:
+          NPM_SCRIPT: ${{ matrix.script }}
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.WIN_CSC_LINK != '' && secrets.WIN_CSC_KEY_PASSWORD != '' && 'true' || 'false' }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           WIN_TIMESTAMP_SERVER: ${{ secrets.WIN_TIMESTAMP_SERVER }}
           WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
-        run: npm run ${{ matrix.script }}
+        run: npm run "${NPM_SCRIPT}"
 
       - name: Upload Desktop Artifact
         uses: actions/upload-artifact@v4
@@ -199,37 +210,50 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          CF_TARGET: ${{ matrix.cf_target }}
         run: |
           mkdir -p vendor/bin
-          verify_sha256() {
+          tmp="$(mktemp "${RUNNER_TEMP:-/tmp}/cf.XXXXXX.tgz")"
+          trap 'rm -f "$tmp"' EXIT
+          download_and_verify() {
             local asset="$1"
             local file="$2"
-            local expected
-            expected=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest \
-              | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
+            local meta_json
+            meta_json=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest)
+            local url expected
+            url=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.browser_download_url) || '');" "$asset")
+            expected=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
+            if [[ "$url" != https://github.com/cloudflare/cloudflared/releases/download/* ]]; then
+              echo "Unexpected cloudflared download URL for $asset: $url" >&2
+              exit 1
+            fi
+            if [ -z "$expected" ]; then
+              echo "Missing SHA-256 digest in GitHub release metadata for $asset (fail-closed)" >&2
+              exit 1
+            fi
+            curl -fsSL "$url" -o "$file"
             local actual
             actual=$(node -e "const c = require('crypto'), fs = require('fs'); console.log(c.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex'));" "$file")
             echo "cloudflared ($asset) SHA-256: $actual"
-            if [ -n "$expected" ] && [ "$actual" != "$expected" ]; then
+            if [ "$actual" != "$expected" ]; then
               echo "SHA-256 mismatch! expected=$expected actual=$actual" >&2
               exit 1
             fi
           }
-          if [ "${{ matrix.cf_target }}" = "mac-arm64" ]; then
-            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz -o /tmp/cf.tgz
-            verify_sha256 "cloudflared-darwin-arm64.tgz" "/tmp/cf.tgz"
-            tar -xzf /tmp/cf.tgz -C vendor/bin
+          if [ "${CF_TARGET}" = "mac-arm64" ]; then
+            download_and_verify "cloudflared-darwin-arm64.tgz" "$tmp"
+            tar -xzf "$tmp" -C vendor/bin
             chmod +x vendor/bin/cloudflared
           else
-            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-amd64.tgz -o /tmp/cf.tgz
-            verify_sha256 "cloudflared-darwin-amd64.tgz" "/tmp/cf.tgz"
-            tar -xzf /tmp/cf.tgz -C vendor/bin
+            download_and_verify "cloudflared-darwin-amd64.tgz" "$tmp"
+            tar -xzf "$tmp" -C vendor/bin
             chmod +x vendor/bin/cloudflared
           fi
           ls -lh vendor/bin/
 
       - name: Build & Package Electron App
         env:
+          NPM_SCRIPT: ${{ matrix.script }}
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' && 'true' || 'false' }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -239,7 +263,7 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: npm run ${{ matrix.script }}
+        run: npm run "${NPM_SCRIPT}"
 
       - name: Upload Desktop Artifact
         uses: actions/upload-artifact@v4
@@ -271,7 +295,7 @@ jobs:
           else
             TAG="v$(node -p "require('./package.json').version")"
           fi
-          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
             echo "Invalid release tag format: ${TAG}" >&2
             exit 1
           fi
@@ -360,4 +384,4 @@ jobs:
             echo "FIREBASE_TOKEN secret is required for deploy_hosting=true." >&2
             exit 1
           fi
-          npx --yes firebase-tools deploy --only hosting:codock-edit-753210,hosting:codock-by-jiwho --non-interactive --token "$FIREBASE_TOKEN"
+          npx --yes firebase-tools@13.31.1 deploy --only hosting:codock-edit-753210,hosting:codock-by-jiwho --non-interactive

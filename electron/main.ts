@@ -267,6 +267,7 @@ function createMainWindow(): void {
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isSafeExternalHttpUrl(url)) {
+      url = new URL(url).href;
       void shell.openExternal(url).catch((err) => {
         console.error('[Codock] shell.openExternal failed:', err);
       });

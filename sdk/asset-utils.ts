@@ -161,18 +161,66 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     return false;
   }
   const UNSAFE_SVG_MARKUP_RE =
-    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<\s*(?:[a-z0-9_.-]+:)?image\b(?:[^>"']|"[^"]*"|'[^']*')*\b(?:xlink:)?href\s*=\s*(?:['"]\s*(?!#|data:image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|(?![\s'"])(?!#|data:image\/(?:png|jpe?g|webp|gif)(?:;base64)?,))|<\s*(?:[a-z0-9_.-]+:)?(?:a|mpath|textpath)\b(?:[^>"']|"[^"]*"|'[^']*')*\b(?:xlink:)?href\s*=\s*['"]?\s*(?:https?:|\/\/|ftp:|file:|blob:|javascript:|vbscript:)|<!(?:doctype|entity)\b|<\?xml-stylesheet\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\b|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i;
+    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<!(?:doctype|entity)\b|<\?xml-stylesheet\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\b|(?:-[a-z-]+-)?image-set\s*\(|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i;
+  // Linear-time O(N) tag scanner for <image> and <a>/<mpath>/<textpath> href attributes (prevents quadratic ReDoS)
+  const hasUnsafeSvgTagHref = (input: string): boolean => {
+    const tagRe = /<\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\s/>])/gi;
+    const len = input.length;
+    let m: RegExpExecArray | null;
+    while ((m = tagRe.exec(input)) !== null) {
+      const tagName = m[1].toLowerCase();
+      let j = tagRe.lastIndex;
+      let quote = '';
+      while (j < len) {
+        const ch = input[j];
+        if (quote) {
+          if (ch === quote) quote = '';
+          j += 1;
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          quote = ch;
+          j += 1;
+          continue;
+        }
+        if (ch === '>') break;
+        j += 1;
+      }
+      const attrs = input.slice(tagRe.lastIndex, j);
+      const hrefRe = /(?:^|[\s/])(?:[a-z0-9_.-]+:)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi;
+      let hm: RegExpExecArray | null;
+      while ((hm = hrefRe.exec(attrs)) !== null) {
+        const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').trim();
+        if (tagName === 'image') {
+          if (!/^(?:#|data:image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) {
+            return true;
+          }
+        } else {
+          if (/^(?:https?:|\/\/|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:)/i.test(rawVal)) {
+            return true;
+          }
+        }
+      }
+      // Advance regex cursor past scanned tag to guarantee O(N) total work
+      tagRe.lastIndex = j < len ? j + 1 : len;
+    }
+    return false;
+  };
+  const safeFromCodePoint = (cp: number): string =>
+    Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff)
+      ? String.fromCodePoint(cp)
+      : '\uFFFD';
   const decodeXmlEntities = (input: string): string => {
     let cur = input;
     for (let pass = 0; pass < 3; pass += 1) {
       const next = cur
         .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
           const cp = parseInt(hex, 16);
-          return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+          return cp === 0 ? '' : safeFromCodePoint(cp);
         })
         .replace(/&#([0-9]+);?/g, (_, dec) => {
           const cp = parseInt(dec, 10);
-          return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+          return cp === 0 ? '' : safeFromCodePoint(cp);
         })
         .replace(/&colon;/gi, ':')
         .replace(/&tab;/gi, '\t')
@@ -187,31 +235,45 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     }
     return cur;
   };
-  const decodeCssForSvgScan = (input: string): string =>
-    input
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/\\(?:\r\n|[\r\n\f])/g, '')
-      .replace(/\\([0-9a-fA-F]{1,6})(?:\r\n|[\t\n\f\r ])?/g, (_, hex) => {
-        const cp = parseInt(hex, 16);
-        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
-      })
-      .replace(/\\([^0-9a-fA-F\r\n\f])/g, '$1');
+  // Single-pass CSS escape decoder (prevents \\75rl double-decoding and surrogate/OOB issues)
+  const decodeCssEscapesSinglePass = (input: string): string =>
+    input.replace(
+      /\\(?:\r\n|[\r\n\f])|\\([0-9a-fA-F]{1,6})(?:\r\n|[\t\n\f\r ])?|\\([^\r\n\f])/g,
+      (match, hex: string | undefined, literal: string | undefined) => {
+        if (hex !== undefined) {
+          return safeFromCodePoint(parseInt(hex, 16));
+        }
+        if (literal !== undefined) {
+          return literal;
+        }
+        // Line continuation (\\ followed by newline/formfeed)
+        return '';
+      }
+    );
+  const stripCssCommentsOnly = (input: string): string => input.replace(/\/\*[\s\S]*?\*\//g, '');
   const hasUnsafeSvgContent = (svgText: string): boolean => {
     const noNul = svgText.replace(/\u0000+/g, '');
     const entityDecoded = decodeXmlEntities(noNul).replace(/\u0000+/g, '');
-    const cssNormalized = decodeCssForSvgScan(entityDecoded).replace(/\u0000+/g, '');
-    if (
-      UNSAFE_SVG_MARKUP_RE.test(noNul) ||
-      UNSAFE_SVG_MARKUP_RE.test(entityDecoded) ||
-      UNSAFE_SVG_MARKUP_RE.test(cssNormalized)
-    ) {
-      return true;
+    // Scan BOTH comment-preserved and comment-stripped CSS-decoded passes so `/*`...`*/` across XML
+    // elements (e.g. `<text>/*</text><style>\75\72\6c(...)</style><text>*/</text>`) can never mask escapes
+    const cssEscapesOnly = decodeCssEscapesSinglePass(entityDecoded).replace(/\u0000+/g, '');
+    const cssNoComments = decodeCssEscapesSinglePass(stripCssCommentsOnly(entityDecoded)).replace(/\u0000+/g, '');
+    const candidates = [noNul];
+    if (entityDecoded !== noNul) candidates.push(entityDecoded);
+    if (cssEscapesOnly !== entityDecoded) candidates.push(cssEscapesOnly);
+    if (cssNoComments !== cssEscapesOnly && cssNoComments !== entityDecoded) candidates.push(cssNoComments);
+    for (const candidate of candidates) {
+      if (UNSAFE_SVG_MARKUP_RE.test(candidate) || hasUnsafeSvgTagHref(candidate)) {
+        return true;
+      }
     }
     // Strip ASCII control/whitespace inside decoded text to catch schemes like `java\tscript:` or `data\n:text/html`
     // while keeping word boundaries before `data:` so text like `<text>Metadata: 2026</text>` is not falsely rejected.
-    const compact = cssNormalized.replace(/[\u0000-\u0020]+/g, '');
-    if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\/(?:png|jpe?g|webp|gif))/i.test(compact)) {
-      return true;
+    for (const src of [cssEscapesOnly, cssNoComments]) {
+      const compact = src.replace(/[\u0000-\u0020]+/g, '');
+      if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\/(?:png|jpe?g|webp|gif))/i.test(compact)) {
+        return true;
+      }
     }
     return false;
   };
@@ -363,16 +425,20 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
   if (!html || !assets || assets.length === 0) return html;
 
   const lookup = new Map<string, string>();
+  // Register name-based keys first, then id-based keys so an asset.id is never overwritten by another asset's name
   for (const asset of assets) {
     if (!asset?.dataUri || !isSafeAssetDataUri(asset.dataUri)) continue;
-    lookup.set(`asset:${asset.id}`, asset.dataUri);
     lookup.set(`asset:${asset.name}`, asset.dataUri);
     lookup.set(`assets/${asset.name}`, asset.dataUri);
     lookup.set(`./assets/${asset.name}`, asset.dataUri);
-    lookup.set(`assets/${asset.id}`, asset.dataUri);
-    lookup.set(`./assets/${asset.id}`, asset.dataUri);
     lookup.set(asset.name, asset.dataUri);
     lookup.set(`./${asset.name}`, asset.dataUri);
+  }
+  for (const asset of assets) {
+    if (!asset?.dataUri || !isSafeAssetDataUri(asset.dataUri)) continue;
+    lookup.set(`asset:${asset.id}`, asset.dataUri);
+    lookup.set(`assets/${asset.id}`, asset.dataUri);
+    lookup.set(`./assets/${asset.id}`, asset.dataUri);
   }
 
   const resolveKey = (raw: string): string | null => {
@@ -388,28 +454,46 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
     return null;
   };
 
-  // 1. HTML src / poster / SVG href attributes (img, audio, source, video, image, etc.)
-  let out = html.replace(
-    /\b(src|poster|xlink:href|href)\s*=\s*(["'])([^"']+)\2/gi,
-    (match, attr: string, quote: string, val: string) => {
-      if (/^(?:https?:|mailto:|tel:|#|javascript:)/i.test(val.trim())) return match;
-      const dataUri = resolveKey(val);
-      return dataUri ? `${attr}=${quote}${dataUri}${quote}` : match;
-    }
-  );
+  const rewriteNonScriptChunk = (chunk: string): string => {
+    // 1. HTML src / poster / SVG href attributes (img, audio, source, video, image, etc.)
+    let out = chunk.replace(
+      /\b(src|poster|xlink:href|href)\s*=\s*(["'])([^"']+)\2/gi,
+      (match, attr: string, quote: string, val: string) => {
+        if (/^(?:https?:|mailto:|tel:|#|javascript:)/i.test(val.trim())) return match;
+        const dataUri = resolveKey(val);
+        return dataUri ? `${attr}=${quote}${dataUri}${quote}` : match;
+      }
+    );
 
-  // 2. CSS url(...) declarations (both inline style="..." and <style> blocks)
-  out = out.replace(
-    /url\(\s*(["']?)([^"')]+)\1\s*\)/gi,
-    (match, quote: string, val: string) => {
-      const dataUri = resolveKey(val);
-      if (!dataUri) return match;
-      const outQuote = quote || "'";
-      return `url(${outQuote}${dataUri}${outQuote})`;
-    }
-  );
+    // 2. CSS url(...) declarations (both inline style="..." and <style> blocks)
+    out = out.replace(
+      /url\(\s*(["']?)([^"')]+)\1\s*\)/gi,
+      (match, quote: string, val: string) => {
+        const dataUri = resolveKey(val);
+        if (!dataUri) return match;
+        const outQuote = quote || "'";
+        return `url(${outQuote}${dataUri}${outQuote})`;
+      }
+    );
+    return out;
+  };
 
-  return out;
+  // Preserve <script>...</script> blocks untouched so JS string literals matching asset names are never corrupted
+  const scriptBlockRe = /<script\b[^>]*>[\s\S]*?<\/script\s*>/gi;
+  let result = '';
+  let lastIdx = 0;
+  let sm: RegExpExecArray | null;
+  while ((sm = scriptBlockRe.exec(html)) !== null) {
+    if (sm.index > lastIdx) {
+      result += rewriteNonScriptChunk(html.slice(lastIdx, sm.index));
+    }
+    result += sm[0];
+    lastIdx = sm.index + sm[0].length;
+  }
+  if (lastIdx < html.length) {
+    result += rewriteNonScriptChunk(html.slice(lastIdx));
+  }
+  return result;
 }
 
 /** Pure-JS RIFF/WAVE mono 16-bit PCM synthesizer (zero WebAudio dependency). */

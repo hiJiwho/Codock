@@ -707,6 +707,14 @@ class Parser {
         t.kind === 'op' &&
         (t.value === '=' || t.value === '+=' || t.value === '-=' || t.value === '*=' || t.value === '/=' || t.value === '%=' || t.value === '??=' || t.value === '||=' || t.value === '&&=')
       ) {
+        const hasOptionalInTarget = (node: Expr): boolean => {
+          if (node.type === 'MemberExpr') return Boolean(node.optional) || hasOptionalInTarget(node.object);
+          if (node.type === 'CallExpr') return Boolean(node.optional) || hasOptionalInTarget(node.callee);
+          return false;
+        };
+        if (hasOptionalInTarget(left)) {
+          throw new Error('Optional chaining cannot appear on the left-hand side of an assignment');
+        }
         this.next();
         const right = this.parseAssignment();
         return { type: 'AssignExpr', op: t.value, left, right };
@@ -1091,7 +1099,21 @@ const DART_RESERVED = new Set([
   '_safeMathRound', '_codockIsHost', '_codockEmit', '_codockOn', '_codockOff',
   '_bodockHostCall', '_bodockHostCallSync', '_bodockShowToast', '_bodockShowAlert',
   '_bodockOpenUrl', '_bodockCopyClipboard',
-  '_startInterval', '_isTruthy', '_toSafeInt', '_add', '_typeof', '_o',
+  '_startInterval', '_isTruthy', '_toSafeInt', '_add', '_typeof', '_o', '_fn', '_t', '_k',
+  '_setText', '_getText', '_setVisible', '_setValue', '_getValue', '_setProgress',
+  '_showUnavailable', '_bodockIpcCall', '_bodockToast', '_bodockSync',
+  '_bodockKvSet', '_bodockKvGet', '_bodockKvRemove', '_bodockNeisCall',
+  '_bodockSysApiDirectCall', '_bodockSysApiCall', '_codockShowUnsupportedPopup',
+  '_codockDual', '_codockNow', '_math',
+  // Core Dart type names referenced in generated State class fields/signatures
+  'String', 'int', 'double', 'num', 'bool', 'List', 'Map', 'Set', 'Future', 'Duration', 'Timer', 'Object', 'Iterable',
+]);
+
+const DART_HARD_KEYWORDS = new Set([
+  'assert', 'break', 'case', 'catch', 'class', 'const', 'continue', 'default', 'do',
+  'else', 'enum', 'extends', 'false', 'final', 'finally', 'for', 'if', 'in', 'is',
+  'new', 'null', 'rethrow', 'return', 'super', 'switch', 'this', 'throw', 'true',
+  'try', 'var', 'void', 'while', 'with',
 ]);
 
 function safeDartIdent(name: string): string {
@@ -1129,7 +1151,7 @@ function safeMethodSuffix(id: string): string {
 
 function getMemberChain(expr: Expr): string[] | null {
   if (expr.type === 'Identifier') return [expr.name];
-  if (expr.type === 'MemberExpr' && !expr.computed) {
+  if (expr.type === 'MemberExpr' && !expr.computed && !expr.optional) {
     const base = getMemberChain(expr.object);
     if (base) return [...base, expr.property];
   }
@@ -1540,10 +1562,20 @@ class DartEmitter {
         }
         if (expr.op === '||=') {
           this.flags.usesIsTruthy = true;
+          if (expr.left.type === 'MemberExpr' && expr.left.computed && expr.left.indexExpr) {
+            const obj = this.emitExpr(expr.left.object);
+            const idx = this.emitExpr(expr.left.indexExpr);
+            return `((dynamic _t, dynamic _k) => _isTruthy(_t[_k]) ? _t[_k] : (_t[_k] = ${r}))(${obj}, ${idx})`;
+          }
           return `(_isTruthy(${l}) ? ${l} : (${l} = ${r}))`;
         }
         if (expr.op === '&&=') {
           this.flags.usesIsTruthy = true;
+          if (expr.left.type === 'MemberExpr' && expr.left.computed && expr.left.indexExpr) {
+            const obj = this.emitExpr(expr.left.object);
+            const idx = this.emitExpr(expr.left.indexExpr);
+            return `((dynamic _t, dynamic _k) => _isTruthy(_t[_k]) ? (_t[_k] = ${r}) : _t[_k])(${obj}, ${idx})`;
+          }
           return `(_isTruthy(${l}) ? (${l} = ${r}) : ${l})`;
         }
         return `${l} ${expr.op} ${r}`;
@@ -1574,10 +1606,11 @@ class DartEmitter {
           }
           return `${obj}[${idx}]`;
         }
+        const safeProp = DART_HARD_KEYWORDS.has(expr.property) ? `_v_${expr.property}` : expr.property;
         if (expr.optional) {
-          return `((dynamic _o) => _o == null ? null : _o.${expr.property})(${this.emitExpr(expr.object)})`;
+          return `((dynamic _o) => _o == null ? null : _o.${safeProp})(${this.emitExpr(expr.object)})`;
         }
-        return `${this.emitExpr(expr.object)}.${expr.property}`;
+        return `${this.emitExpr(expr.object)}.${safeProp}`;
       }
       case 'NewExpr': {
         const args = expr.args.map((a) => this.emitExpr(a)).join(', ');
@@ -1887,6 +1920,10 @@ class DartEmitter {
           ? `((dynamic _o) => _o == null ? null : ${callWithTarget('_o')})(${obj})`
           : callWithTarget(obj);
 
+      const safeProp = DART_HARD_KEYWORDS.has(prop) ? `_v_${prop}` : prop;
+      if (expr.optional) {
+        return wrapOpt((t) => `((dynamic _fn) => _fn == null ? null : _fn(${emittedArgs.join(', ')}))(${t}.${safeProp})`);
+      }
       if (prop === 'push') {
         if (emittedArgs.length === 1) return wrapOpt((t) => `${t}.add(${emittedArgs[0]})`);
         return wrapOpt((t) => `${t}.addAll(<dynamic>[${emittedArgs.join(', ')}])`);
@@ -1894,7 +1931,7 @@ class DartEmitter {
       if (prop === 'pop') return wrapOpt((t) => `${t}.removeLast()`);
       if (prop === 'includes') return wrapOpt((t) => `${t}.contains(${emittedArgs[0] ?? 'null'})`);
       if (prop === 'join') return wrapOpt((t) => `${t}.join(${emittedArgs[0] ?? "','"})`);
-      return wrapOpt((t) => `${t}.${prop}(${emittedArgs.join(', ')})`);
+      return wrapOpt((t) => `${t}.${safeProp}(${emittedArgs.join(', ')})`);
     }
 
     const calleeDart = this.emitExpr(expr.callee);

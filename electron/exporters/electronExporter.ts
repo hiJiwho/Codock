@@ -495,11 +495,12 @@ function readKv() {
 const MAX_KV_BYTES = 1024 * 1024;
 const MAX_NODE_FILE_BYTES = 5 * 1024 * 1024;
 function writeFileAtomic(targetPath, data, allowedRoot) {
+  const effectiveRoot = allowedRoot === undefined ? app.getPath('userData') : allowedRoot;
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
-  if (allowedRoot) {
+  if (effectiveRoot) {
     const realDir = fs.realpathSync(dir);
-    const realRoot = fs.realpathSync(allowedRoot);
+    const realRoot = fs.realpathSync(effectiveRoot);
     if (!isPathWithinDir(realDir, realRoot)) throw new Error('path not allowed');
   }
   const randSuffix = require('crypto').randomBytes(8).toString('hex');
@@ -510,7 +511,8 @@ function writeFileAtomic(targetPath, data, allowedRoot) {
     createdTmp = true;
     fs.renameSync(tmpPath, targetPath);
   } catch (err) {
-    if (createdTmp || (err && err.code && err.code !== 'EEXIST')) {
+    const code = err && err.code;
+    if (createdTmp || code === 'ENOSPC' || code === 'EIO') {
       try { fs.unlinkSync(tmpPath); } catch {}
     }
     throw err;
@@ -645,13 +647,16 @@ const ROOT = (() => {
 function safePath(p) {
   const raw = String(p ?? '');
   if (!raw || raw.includes('\\0')) throw new Error('path not allowed');
+  if (process.platform === 'win32' && (/^[a-zA-Z]:(?![\\\\/])/.test(raw) || /^\\\\\\\\[?.]\\\\/.test(raw))) {
+    throw new Error('path not allowed');
+  }
   const r = path.resolve(ROOT, raw);
   if (!isPathWithinDir(r, ROOT) || path.relative(ROOT, r) === '') throw new Error('path not allowed');
   const relFromRoot = path.relative(ROOT, r);
   if (process.platform === 'win32') {
     const segs = relFromRoot.split(/[\\\\/]/).filter(Boolean);
     for (const seg of segs) {
-      if (/^(con|prn|aux|nul|conin\\$|conout\\$|com[0-9]|lpt[0-9])(\\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
+      if (/^(con|prn|aux|nul|conin\\$|conout\\$|com[0-9]|lpt[0-9])(\\.|$)/i.test(seg) || /^(con|prn|aux|nul|clock\\$|conin\\$|conout\\$|(?:com|lpt)[0-9\\u00b9\\u00b2\\u00b3])(\\s*\\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
         throw new Error('path not allowed');
       }
     }
@@ -1638,6 +1643,7 @@ export async function extractZipFileToDir(
     const lfhBuf = Buffer.alloc(30);
     let totalExtractedBytes = 0;
     const createdSymlinks: string[] = [];
+    const seenLowerPaths = new Set<string>();
 
     for (const entry of entries) {
       checkExportAbort(signal);
@@ -1654,9 +1660,16 @@ export async function extractZipFileToDir(
       }
       const relSegments = rawRel.split('/').filter(Boolean);
       for (const seg of relSegments) {
-        if (/^(con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])(\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
+        if (/^(con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])(\.|$)/i.test(seg) || /^(con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9\u00b9\u00b2\u00b3])(\s*\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
           throw createDownloadError(`안전하지 않은 ZIP 엔트리 세그먼트입니다(${entry.fileName}).`, { retryable: false });
         }
+      }
+      const canonicalRel = relSegments.join('/').toLowerCase();
+      if (canonicalRel && !rawRel.endsWith('/')) {
+        if (seenLowerPaths.has(canonicalRel)) {
+          throw createDownloadError(`ZIP 대소문자 충돌 엔트리가 감지되었습니다(${entry.fileName}).`, { retryable: false });
+        }
+        seenLowerPaths.add(canonicalRel);
       }
       const normalizedRel = rawRel;
       const dest = path.resolve(stagingDir, normalizedRel);

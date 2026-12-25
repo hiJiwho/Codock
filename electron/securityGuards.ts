@@ -157,7 +157,8 @@ export function buildWindowsCmdCommandLine(bin: string, args: readonly string[])
   return `"${parts.join(' ')}"`;
 }
 
-const WIN_RESERVED_SEGMENT_RE = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])(?:\.|$)/i;
+const WIN_RESERVED_SEGMENT_RE =
+  /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9\u00b9\u00b2\u00b3])[\s.]*(?:\.|$)/i;
 
 function hasUnsafeWin32PathSegment(rawPath: string): boolean {
   const withoutDrive = rawPath.replace(/^[a-zA-Z]:/, '');
@@ -224,7 +225,12 @@ export function isPathWithinAllowedRoots(
   if (allowedRoots == null || typeof (allowedRoots as Iterable<string>)[Symbol.iterator] !== 'function') {
     return false;
   }
-  if (platform === 'win32' && hasUnsafeWin32PathSegment(candidatePath)) {
+  if (
+    platform === 'win32' &&
+    (/^\\\\[?.]\\/.test(candidatePath) ||
+      /^[a-zA-Z]:(?![\\/])/.test(candidatePath) ||
+      hasUnsafeWin32PathSegment(candidatePath))
+  ) {
     return false;
   }
   const sep = platform === 'win32' ? '\\' : path.sep;
@@ -330,7 +336,12 @@ export function isSafeExternalHttpUrl(rawUrl: string): boolean {
  */
 export function resolveWindowsSystem32Exe(exeName: string): string {
   const cleanExe = typeof exeName === 'string' ? exeName.trim() : '';
-  if (!/^[A-Za-z0-9._-]+$/.test(cleanExe) || cleanExe === '.' || cleanExe === '..') {
+  if (
+    !/^[A-Za-z0-9._-]+$/.test(cleanExe) ||
+    cleanExe === '.' ||
+    cleanExe === '..' ||
+    hasUnsafeWin32PathSegment(cleanExe)
+  ) {
     throw new Error(`Unsafe Windows executable name: ${exeName}`);
   }
   const rawRoot =
@@ -341,9 +352,11 @@ export function resolveWindowsSystem32Exe(exeName: string): string {
         : '';
   const hasValidWinRoot =
     /^[A-Za-z]:\\/.test(rawRoot) &&
+    !/[\u0000-\u001f\u007f]/.test(rawRoot) &&
     !rawRoot.includes('..') &&
     !rawRoot.includes('/') &&
-    !rawRoot.startsWith('\\\\');
+    !rawRoot.startsWith('\\\\') &&
+    !hasUnsafeWin32PathSegment(rawRoot);
   const sysRoot = hasValidWinRoot ? rawRoot : 'C:\\Windows';
   return path.win32.join(sysRoot, 'System32', cleanExe);
 }
@@ -372,6 +385,8 @@ export function maskHtmlForCspInjection(docHtml: string): string {
   const len = docHtml.length;
   const out = docHtml.split('');
   let i = 0;
+  let templateDepth = 0;
+  let foreignDepth = 0;
 
   const maskRange = (start: number, end: number) => {
     for (let k = start; k < end && k < len; k += 1) {
@@ -381,6 +396,7 @@ export function maskHtmlForCspInjection(docHtml: string): string {
 
   while (i < len) {
     if (docHtml[i] !== '<') {
+      if (templateDepth > 0) out[i] = ' ';
       i += 1;
       continue;
     }
@@ -410,10 +426,19 @@ export function maskHtmlForCspInjection(docHtml: string): string {
       continue;
     }
 
+    // Foreign content CDATA section: <![CDATA[ ... ]]>
+    if (foreignDepth > 0 && docHtml.startsWith('<![CDATA[', i)) {
+      const cdataClose = docHtml.indexOf(']]>', i + 9);
+      const end = cdataClose === -1 ? len : cdataClose + 3;
+      maskRange(i, end);
+      i = end;
+      continue;
+    }
+
     // Other declarations / processing instructions (e.g., <!doctype ...>, <?xml ...>, bogus <!foo ">)
     // Per HTML5 tokenization, bogus comments & PIs terminate at the first '>'.
     if (docHtml[i + 1] === '!' || docHtml[i + 1] === '?') {
-      const isDoctype = /^<!doctype\b/i.test(docHtml.slice(i, i + 16));
+      const isDoctype = templateDepth === 0 && /^<!doctype\b/i.test(docHtml.slice(i, i + 16));
       let j = i + 2;
       while (j < len) {
         if (docHtml[j] === '>') {
@@ -432,6 +457,21 @@ export function maskHtmlForCspInjection(docHtml: string): string {
     // Opening or closing tag: parse tag name and scan attributes with HTML5 quote state
     const tagMatch = /^<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)/.exec(docHtml.slice(i, i + 64));
     if (!tagMatch) {
+      // HTML5 bogus comment: `</` followed by non-ASCII-alpha (e.g. `</ <head>>`) consumes through `>`
+      if (docHtml[i + 1] === '/') {
+        let j = i + 2;
+        while (j < len) {
+          if (docHtml[j] === '>') {
+            j += 1;
+            break;
+          }
+          j += 1;
+        }
+        maskRange(i, j);
+        i = j;
+        continue;
+      }
+      if (templateDepth > 0) out[i] = ' ';
       i += 1;
       continue;
     }
@@ -439,7 +479,9 @@ export function maskHtmlForCspInjection(docHtml: string): string {
     const isClosing = tagMatch[1] === '/';
     const tagName = tagMatch[2].toLowerCase();
     let j = i + tagMatch[0].length;
-    // HTML5 attribute state machine: only quotes immediately after '=' (ignoring whitespace) start a quoted value.
+    // HTML5 attribute state machine: mask ALL attribute bytes (quoted, unquoted, and attr names)
+    // between the tag name and closing '>' so `<div a=x<head>>` or `<div data-x"<head>">` cannot
+    // expose a fake `<head>` token.
     let state: 'attr' | 'beforeVal' | 'unquotedVal' | 'quotedVal' = 'attr';
     let quote = '';
     while (j < len) {
@@ -460,60 +502,79 @@ export function maskHtmlForCspInjection(docHtml: string): string {
           break;
         } else if (!/\s/.test(ch)) {
           state = 'unquotedVal';
+          out[j] = ' ';
+        } else {
+          out[j] = ' ';
         }
       } else if (state === 'unquotedVal') {
         if (ch === '>') {
           j += 1;
           break;
-        } else if (/\s/.test(ch)) {
+        }
+        out[j] = ' ';
+        if (/\s/.test(ch)) {
           state = 'attr';
         }
       } else {
         if (ch === '>') {
           j += 1;
           break;
-        } else if (ch === '=') {
+        }
+        out[j] = ' ';
+        if (ch === '=') {
           state = 'beforeVal';
         }
       }
       j += 1;
     }
 
-    if (!isClosing && RAW_OR_IGNORED_CSP_TAGS.has(tagName)) {
+    const isSelfClosing = !isClosing && j >= 2 && docHtml[j - 2] === '/';
+
+    // Track <template>...</template> inside the main single-pass tokenizer so comments/attrs/scripts
+    // containing `</template>` cannot desync nesting depth.
+    if (tagName === 'template') {
+      maskRange(i, j);
+      if (!isClosing && !isSelfClosing) {
+        templateDepth += 1;
+      } else if (isClosing && templateDepth > 0) {
+        templateDepth -= 1;
+      }
+      i = j;
+      continue;
+    }
+
+    // Track SVG / MathML foreign content depth (where `<![CDATA[...]]>` is valid)
+    if (tagName === 'svg' || tagName === 'math') {
+      if (!isClosing && !isSelfClosing) {
+        foreignDepth += 1;
+      } else if (isClosing && foreignDepth > 0) {
+        foreignDepth -= 1;
+      }
+    }
+
+    if (templateDepth > 0) {
+      maskRange(i, j);
+    }
+
+    if (!isClosing && !isSelfClosing && RAW_OR_IGNORED_CSP_TAGS.has(tagName)) {
       if (tagName === 'plaintext') {
         maskRange(i, len);
         break;
       }
-      if (tagName === 'template') {
-        // Track nested <template>...</template>
-        let depth = 1;
-        let k = j;
-        const tmplRe = /<(\/?)template(?=\s|\/|>)[^>]*>/gi;
-        tmplRe.lastIndex = k;
-        let m: RegExpExecArray | null;
-        let end = len;
-        while ((m = tmplRe.exec(docHtml)) !== null) {
-          if (m[1] === '/') {
-            depth -= 1;
-            if (depth === 0) {
-              end = m.index + m[0].length;
-              break;
-            }
-          } else {
-            depth += 1;
-          }
-        }
-        maskRange(i, end);
-        i = end;
-        continue;
-      }
       // HTML5 raw-text / script end tag: </tagName followed by whitespace, '/', or '>'
       // For <script>, also track script data double-escaped state (<!-- ... <script> ... </script> ... -->).
+      // Inside foreign content (<svg>/<math>), skip <![CDATA[...]]> blocks so `</script>` inside CDATA
+      // does not prematurely terminate masking.
       let k = j;
       let scriptEscaped = false;
       let scriptDoubleEscaped = false;
       let end = len;
       while (k < len) {
+        if (foreignDepth > 0 && docHtml.startsWith('<![CDATA[', k)) {
+          const cdataClose = docHtml.indexOf(']]>', k + 9);
+          k = cdataClose === -1 ? len : cdataClose + 3;
+          continue;
+        }
         if (tagName === 'script') {
           if (!scriptEscaped && docHtml.startsWith('<!--', k)) {
             scriptEscaped = true;
@@ -543,8 +604,18 @@ export function maskHtmlForCspInjection(docHtml: string): string {
               k += 2 + tagName.length;
               continue;
             }
+            // Quote-aware scan to closing '>' of the end tag (handles `</script a=">">`)
             let closeEnd = k + 2 + tagName.length;
-            while (closeEnd < len && docHtml[closeEnd] !== '>') {
+            let closeQuote = '';
+            while (closeEnd < len) {
+              const c = docHtml[closeEnd];
+              if (closeQuote) {
+                if (c === closeQuote) closeQuote = '';
+              } else if (c === '"' || c === "'") {
+                closeQuote = c;
+              } else if (c === '>') {
+                break;
+              }
               closeEnd += 1;
             }
             end = closeEnd < len ? closeEnd + 1 : len;

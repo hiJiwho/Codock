@@ -51,16 +51,28 @@ function isRegularFile(filePath: string): boolean {
   }
 }
 
+function isRegularFileNoSymlink(filePath: string): boolean {
+  try {
+    const st = fs.lstatSync(filePath);
+    return !st.isSymbolicLink() && st.isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function resolveCloudflaredBinary(): { bin: string; bundled: boolean } {
   const exeName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+  const envBin = process.env.CLOUDFLARED_BIN || '';
+  if (envBin && isRegularFileNoSymlink(envBin)) {
+    return { bin: envBin, bundled: true };
+  }
   const bundledCandidates = [
-    process.env.CLOUDFLARED_BIN || '',
     process.resourcesPath ? path.join(process.resourcesPath, 'bin', exeName) : '',
     path.resolve(__dirname, '..', '..', '..', 'vendor', 'bin', exeName),
   ].filter(Boolean);
 
   for (const c of bundledCandidates) {
-    if (isRegularFile(c)) {
+    if (isRegularFileNoSymlink(c)) {
       return { bin: c, bundled: true };
     }
   }
@@ -173,21 +185,21 @@ export class CloudflareTunnelManager {
 
       this.proc = child;
       let lastStderrLine = '';
-      let rollingOutput = '';
+      let rollingStdout = '';
+      let rollingStderr = '';
 
       const handleChunk = (buf: Buffer, isStderr: boolean) => {
         if (seq !== this.startSeq || this.proc !== child) return;
         const text = buf.toString('utf8');
+        let rollingOutput = isStderr ? rollingStderr : rollingStdout;
         const combinedOutput = rollingOutput + text;
         rollingOutput = combinedOutput.slice(-2048);
         if (isStderr) {
-          const lines = text
-            .split(/\r?\n/)
-            .map((l) => l.trim())
-            .filter(Boolean);
-          if (lines.length > 0) {
-            lastStderrLine = lines[lines.length - 1].slice(0, 512);
-          }
+          rollingStderr = rollingOutput;
+          const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          if (lines.length > 0) lastStderrLine = lines[lines.length - 1].slice(0, 512);
+        } else {
+          rollingStdout = rollingOutput;
         }
         const match = combinedOutput.match(TRY_CF_REGEX);
         const validUrl = match ? extractValidTryCloudflareUrl(combinedOutput) : null;

@@ -14,6 +14,7 @@ import {
 export type ExternalTsTranspiler = (tsCode: string) => Promise<string | null>;
 
 export const MAX_TRANSPILE_CACHE_ENTRIES = 16;
+export const MAX_TRANSPILE_CACHE_ENTRY_CHARS = 256 * 1024;
 
 let tsModulePromise: Promise<typeof import('typescript')> | null = null;
 let externalTsTranspiler: ExternalTsTranspiler | null = null;
@@ -31,6 +32,9 @@ function readCachedTranspile(tsCode: string): string | undefined {
 }
 
 function writeCachedTranspile(tsCode: string, jsCode: string): void {
+  if (tsCode.length + jsCode.length > MAX_TRANSPILE_CACHE_ENTRY_CHARS) {
+    return;
+  }
   if (transpileCache.has(tsCode)) {
     transpileCache.delete(tsCode);
   } else if (transpileCache.size >= MAX_TRANSPILE_CACHE_ENTRIES) {
