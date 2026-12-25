@@ -462,9 +462,17 @@ function readRegularUtf8Bounded(filePath, maxBytes, limitErrMsg, allowedRoot) {
     const st = fs.fstatSync(fd, { bigint: true });
     if (!st.isFile() || (lst.ino !== 0n && (st.ino !== lst.ino || st.dev !== lst.dev))) throw new Error('path not allowed');
     if (st.size > BigInt(maxBytes)) throw new Error(limitErrMsg);
-    const content = fs.readFileSync(fd, 'utf8');
-    if (Buffer.byteLength(content, 'utf8') > maxBytes) throw new Error(limitErrMsg);
-    return content;
+    const chunks = [];
+    let totalBytes = 0;
+    const buf = Buffer.allocUnsafe(Math.min(65536, maxBytes + 1));
+    while (true) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (n <= 0) break;
+      totalBytes += n;
+      if (totalBytes > maxBytes) throw new Error(limitErrMsg);
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    }
+    return Buffer.concat(chunks, totalBytes).toString('utf8');
   } finally {
     fs.closeSync(fd);
   }
@@ -486,16 +494,25 @@ function readKv() {
 }
 const MAX_KV_BYTES = 1024 * 1024;
 const MAX_NODE_FILE_BYTES = 5 * 1024 * 1024;
-function writeFileAtomic(targetPath, data) {
+function writeFileAtomic(targetPath, data, allowedRoot) {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
+  if (allowedRoot) {
+    const realDir = fs.realpathSync(dir);
+    const realRoot = fs.realpathSync(allowedRoot);
+    if (!isPathWithinDir(realDir, realRoot)) throw new Error('path not allowed');
+  }
   const randSuffix = require('crypto').randomBytes(8).toString('hex');
   const tmpPath = targetPath + '.tmp-' + process.pid + '-' + Date.now() + '-' + randSuffix;
+  let createdTmp = false;
   try {
     fs.writeFileSync(tmpPath, data, { encoding: 'utf8', flag: 'wx' });
+    createdTmp = true;
     fs.renameSync(tmpPath, targetPath);
   } catch (err) {
-    try { fs.unlinkSync(tmpPath); } catch {}
+    if (createdTmp || (err && err.code && err.code !== 'EEXIST')) {
+      try { fs.unlinkSync(tmpPath); } catch {}
+    }
     throw err;
   }
 }
@@ -632,9 +649,9 @@ function safePath(p) {
   if (!isPathWithinDir(r, ROOT) || path.relative(ROOT, r) === '') throw new Error('path not allowed');
   const relFromRoot = path.relative(ROOT, r);
   if (process.platform === 'win32') {
-    const segs = relFromRoot.split(/[\\/]/).filter(Boolean);
+    const segs = relFromRoot.split(/[\\\\/]/).filter(Boolean);
     for (const seg of segs) {
-      if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
+      if (/^(con|prn|aux|nul|conin\\$|conout\\$|com[0-9]|lpt[0-9])(\\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
         throw new Error('path not allowed');
       }
     }
@@ -681,7 +698,7 @@ ipcMain.handle('codock:nodeWriteFile', (event, p, c) => {
   if (Buffer.byteLength(data, 'utf8') > MAX_NODE_FILE_BYTES) {
     throw new Error('File size limit exceeded (5MB)');
   }
-  writeFileAtomic(f, data);
+  writeFileAtomic(f, data, ROOT);
 });
 ipcMain.handle('codock:nodeExec', async (event) => {
   requireMainSender(event);
@@ -989,7 +1006,10 @@ async function downloadRuntimeArchiveToFile(
       const respEtag = resp.headers?.get('etag')?.trim() || null;
       const respLastMod = resp.headers?.get('last-modified')?.trim() || null;
       if (resp.status === 206 && partialBytes > 0) {
-        if (resumeValidator && respEtag && resumeValidator.startsWith('"') && respEtag !== resumeValidator) {
+        const validatorIsEtag = !!resumeValidator && (resumeValidator.startsWith('"') || resumeValidator.startsWith('W/"'));
+        const etagMismatch = validatorIsEtag && !!respEtag && respEtag !== resumeValidator;
+        const lastModMismatch = !!resumeValidator && !validatorIsEtag && !!respLastMod && respLastMod !== resumeValidator;
+        if (etagMismatch || lastModMismatch) {
           await resp.body?.cancel?.().catch(() => {});
           partialBytes = 0;
           knownTotalBytes = null;
@@ -1634,7 +1654,7 @@ export async function extractZipFileToDir(
       }
       const relSegments = rawRel.split('/').filter(Boolean);
       for (const seg of relSegments) {
-        if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
+        if (/^(con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])(\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
           throw createDownloadError(`안전하지 않은 ZIP 엔트리 세그먼트입니다(${entry.fileName}).`, { retryable: false });
         }
       }

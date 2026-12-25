@@ -57,7 +57,6 @@ export function resolveCloudflaredBinary(): { bin: string; bundled: boolean } {
     process.env.CLOUDFLARED_BIN || '',
     process.resourcesPath ? path.join(process.resourcesPath, 'bin', exeName) : '',
     path.resolve(__dirname, '..', '..', '..', 'vendor', 'bin', exeName),
-    path.resolve(process.cwd(), 'vendor', 'bin', exeName),
   ].filter(Boolean);
 
   for (const c of bundledCandidates) {
@@ -194,6 +193,7 @@ export class CloudflareTunnelManager {
         const validUrl = match ? extractValidTryCloudflareUrl(combinedOutput) : null;
         if (validUrl && !this.url && this.proc === child) {
           this.url = validUrl;
+          lastStderrLine = '';
           child.stdout?.removeListener('data', onStdoutData);
           child.stderr?.removeListener('data', onStderrData);
           child.stdout?.resume();

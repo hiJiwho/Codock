@@ -70,7 +70,7 @@ describe('Codock Round 42 deep audit regressions (CDK-R42-01..11)', () => {
     assert.match(expSrc, /if \(!rangeInfo\)/);
 
     // Windows reserved device names / ADS / trailing dot-space in both extractZipFileToDir and standalone safePath
-    const winReservedMatches = expSrc.match(/con\|prn\|aux\|nul\|com\[1-9\]\|lpt\[1-9\]/g) || [];
+    const winReservedMatches = expSrc.match(/con\|prn\|aux\|nul\|(?:conin\\*\$\|conout\\*\$\|)?com\[[01]-9\]\|lpt\[[01]-9\]/g) || [];
     assert.ok(winReservedMatches.length >= 2, 'Both extractZipFileToDir and standalone safePath must block Windows reserved names');
 
     // Standalone readKv only falls back on ENOENT, writeFileAtomic uses crypto.randomBytes(8) + flag: 'wx', non-empty CSP header check
@@ -103,7 +103,7 @@ describe('Codock Round 42 deep audit regressions (CDK-R42-01..11)', () => {
     assert.match(mcpSrc, /this\.tunnel\.getUrl\(\)/);
 
     // antigravityBridge strips sensitive env vars, tracks terminating children, attaches stream error listeners
-    assert.match(cliSrc, /key\.startsWith\('CODOCK_'\)/);
+    assert.match(cliSrc, /(?:key|upper)\.startsWith\('CODOCK_'\)/);
     assert.match(cliSrc, /(?:key === 'NODE_OPTIONS'|'NODE_OPTIONS')/);
     assert.match(cliSrc, /private terminating = new Set<ChildProcess>\(\);/);
     assert.match(cliSrc, /this\.sessions\.size \+ this\.terminating\.size >= MAX_CLI_SESSIONS/);

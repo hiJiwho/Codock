@@ -132,7 +132,7 @@ function safeHtmlImageSrc(raw: unknown, fallback = ''): string {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim().replace(/[\r\n]/g, '');
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return fallback;
-  if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return fallback;
+  if (/^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(trimmed)) return fallback;
   if (/^data:/i.test(trimmed)) {
     if (/^data:image\/svg\+xml/i.test(trimmed)) {
       if (!isSafeAssetDataUri(trimmed)) return fallback;
@@ -148,7 +148,7 @@ function safeHtmlImageSrc(raw: unknown, fallback = ''): string {
 export function formatBgImageCss(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.replace(/[\r\n]/g, '').trim() : '';
   if (!s || /[\u0000-\u001f\u007f]/.test(s)) return '';
-  if (/^(?:javascript|vbscript|file):/i.test(s)) return '';
+  if (/^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(s)) return '';
   if (/^data:/i.test(s)) {
     if (/^data:image\/svg\+xml/i.test(s)) {
       if (!isSafeAssetDataUri(s)) return '';
@@ -855,7 +855,7 @@ const codock = (() => {
         const el = document.getElementById(id);
         const p = String(prop ?? '').trim().toLowerCase();
         const v = String(val ?? '').trim();
-        if (!el || !/^[a-z-]+$/.test(p) || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|expression|@import)\\s*\\(?/i.test(v)) return;
+        if (!el || !/^[a-z-]+$/.test(p) || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|expression|@import)\\s*\\(?/i.test(v)) return;
         el.style.setProperty(p, v);
       },
       addClass: (id, cls) => {
@@ -882,14 +882,14 @@ const codock = (() => {
       setBg: (id, color) => {
         const el = document.getElementById(id);
         const v = String(color ?? '').trim();
-        if (!el || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|expression|@import)\\s*\\(?/i.test(v)) return;
+        if (!el || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|expression|@import)\\s*\\(?/i.test(v)) return;
         el.style.background = v;
       },
       setImage: (id, url) => {
         const el = document.getElementById(id);
         if (!el || String(el.tagName || '').toUpperCase() !== 'IMG') return;
         const s = typeof url === 'string' ? url.trim() : '';
-        if (!s || /[\\u0000-\\u001f\\u007f]/.test(s) || /^(?:javascript|vbscript|file):/i.test(s)) return;
+        if (!s || /[\\u0000-\\u001f\\u007f]/.test(s) || /^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(s)) return;
         if (/^data:/i.test(s)) {
           if (/^data:image\\/svg\\+xml/i.test(s)) {
             const ci = s.indexOf(',');
@@ -1198,18 +1198,30 @@ const codock = (() => {
     },
     tbp: {
       async call(action, payload) {
-        emitPreviewLog('sdk', 'info', 'tbp.call', String(action));
-        if (hasBodock && typeof window.bodockCall === 'function') {
-          const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'sys-tbp.' + String(action), payload: payload || {} }));
-          return parseHostIpcResponse(raw, 'TBP (' + String(action) + ')');
+        const cleanAction = String(action ?? '').trim();
+        if (!cleanAction || !/^[a-zA-Z0-9_-]+$/.test(cleanAction) || cleanAction === '__proto__' || cleanAction === 'constructor' || cleanAction === 'prototype') {
+          throw new Error('Invalid tbp action: ' + String(action));
         }
-        showUnsupportedPopupImpl('TBP (' + String(action) + ')');
+        emitPreviewLog('sdk', 'info', 'tbp.call', cleanAction);
+        if (hasBodock && typeof window.bodockCall === 'function') {
+          const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'sys-tbp.' + cleanAction, payload: payload || {} }));
+          return parseHostIpcResponse(raw, 'TBP (' + cleanAction + ')');
+        }
+        showUnsupportedPopupImpl('TBP (' + cleanAction + ')');
         return null;
       },
     },
     sysApi: {
       async call(sysModId, action, payload) {
-        const channel = String(sysModId) + '.' + String(action);
+        const cleanModId = String(sysModId ?? '').trim().toLowerCase();
+        if (!cleanModId || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(cleanModId)) {
+          throw new Error('Invalid sysModId: ' + String(sysModId));
+        }
+        const cleanAction = String(action ?? '').trim();
+        if (!cleanAction || !/^[a-zA-Z0-9_-]+$/.test(cleanAction) || cleanAction === '__proto__' || cleanAction === 'constructor' || cleanAction === 'prototype') {
+          throw new Error('Invalid sysApi action: ' + String(action));
+        }
+        const channel = cleanModId + '.' + cleanAction;
         emitPreviewLog('sdk', 'info', 'sysApi.call', channel);
         if (hasBodock && typeof window.bodockCall === 'function') {
           const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel, payload: payload || {} }));
@@ -1317,15 +1329,6 @@ export function inlineHtmlAssets(
     }
   );
 
-  let jsMatched = false;
-  out = out.replace(
-    /<script\b[^>]*\bsrc\s*=\s*["'](?:\.\/)?app\.js["'][^>]*>\s*<\/script>/gi,
-    () => {
-      jsMatched = true;
-      return opts.js ? `<script>\n${escapeInlineScript(opts.js)}\n</script>` : '';
-    }
-  );
-
   if (!cssMatched && opts.injectCssIfMissing && opts.css?.trim()) {
     const styleTag = `<style>\n${escapeInlineStyle(opts.css)}\n</style>`;
     if (/<\/head>/i.test(out)) {
@@ -1337,6 +1340,21 @@ export function inlineHtmlAssets(
     }
   }
 
+  // Inline asset data URIs into HTML & CSS BEFORE injecting <script>, so JS string literals
+  // like `'url(logo.png)'` or `src="logo.png"` are never corrupted into SyntaxErrors (CDK-R44-07).
+  if (opts.assets && opts.assets.length > 0) {
+    out = inlineAssetDataUris(out, opts.assets);
+  }
+
+  let jsMatched = false;
+  out = out.replace(
+    /<script\b[^>]*\bsrc\s*=\s*["'](?:\.\/)?app\.js["'][^>]*>\s*<\/script>/gi,
+    () => {
+      jsMatched = true;
+      return opts.js ? `<script>\n${escapeInlineScript(opts.js)}\n</script>` : '';
+    }
+  );
+
   if (!jsMatched && opts.injectJsIfMissing && opts.js?.trim()) {
     const scriptTag = `<script>\n${escapeInlineScript(opts.js)}\n</script>`;
     if (/<\/body>/i.test(out)) {
@@ -1346,10 +1364,6 @@ export function inlineHtmlAssets(
     } else {
       out = `${out}\n${scriptTag}`;
     }
-  }
-
-  if (opts.assets && opts.assets.length > 0) {
-    out = inlineAssetDataUris(out, opts.assets);
   }
 
   return out;

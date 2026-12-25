@@ -56,6 +56,9 @@ const MULTI_OPS = new Set([
   '*=',
   '/=',
   '%=',
+  '??=',
+  '||=',
+  '&&=',
   '?.',
 ]);
 
@@ -295,7 +298,7 @@ type Expr =
   | { type: 'AssignExpr'; op: string; left: Expr; right: Expr }
   | { type: 'ConditionalExpr'; test: Expr; consequent: Expr; alternate: Expr }
   | { type: 'AwaitExpr'; arg: Expr }
-  | { type: 'CallExpr'; callee: Expr; args: Expr[] }
+  | { type: 'CallExpr'; callee: Expr; args: Expr[]; optional?: boolean }
   | { type: 'MemberExpr'; object: Expr; property: string; computed: boolean; indexExpr?: Expr; optional?: boolean }
   | { type: 'NewExpr'; callee: Expr; args: Expr[] };
 
@@ -702,7 +705,7 @@ class Parser {
       const t = this.peek();
       if (
         t.kind === 'op' &&
-        (t.value === '=' || t.value === '+=' || t.value === '-=' || t.value === '*=' || t.value === '/=' || t.value === '%=')
+        (t.value === '=' || t.value === '+=' || t.value === '-=' || t.value === '*=' || t.value === '/=' || t.value === '%=' || t.value === '??=' || t.value === '||=' || t.value === '&&=')
       ) {
         this.next();
         const right = this.parseAssignment();
@@ -924,6 +927,10 @@ class Parser {
         const indexExpr = this.parseExpression();
         this.match('punc', ']');
         expr = { type: 'MemberExpr', object: expr, property: '', computed: true, optional: true, indexExpr };
+      } else if (isOptional && this.is('punc', '(')) {
+        if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
+        const args = this.parseCallArgs();
+        expr = { type: 'CallExpr', callee: expr, args, optional: true };
       } else if (isOptional || this.match('punc', '.')) {
         if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
         const prop = this.is('ident') ? this.next().value : '';
@@ -1084,6 +1091,7 @@ const DART_RESERVED = new Set([
   '_safeMathRound', '_codockIsHost', '_codockEmit', '_codockOn', '_codockOff',
   '_bodockHostCall', '_bodockHostCallSync', '_bodockShowToast', '_bodockShowAlert',
   '_bodockOpenUrl', '_bodockCopyClipboard',
+  '_startInterval', '_isTruthy', '_toSafeInt', '_add', '_typeof', '_o',
 ]);
 
 function safeDartIdent(name: string): string {
@@ -1530,6 +1538,14 @@ class DartEmitter {
           this.flags.usesToText = true;
           return `${l} = _add(${l}, ${r})`;
         }
+        if (expr.op === '||=') {
+          this.flags.usesIsTruthy = true;
+          return `(_isTruthy(${l}) ? ${l} : (${l} = ${r}))`;
+        }
+        if (expr.op === '&&=') {
+          this.flags.usesIsTruthy = true;
+          return `(_isTruthy(${l}) ? (${l} = ${r}) : ${l})`;
+        }
         return `${l} ${expr.op} ${r}`;
       }
       case 'ConditionalExpr':
@@ -1883,6 +1899,9 @@ class DartEmitter {
 
     const calleeDart = this.emitExpr(expr.callee);
     const argsDart = args.map((a) => this.emitExpr(a)).join(', ');
+    if (expr.optional) {
+      return `((dynamic _o) => _o == null ? null : _o(${argsDart}))(${calleeDart})`;
+    }
     return `${calleeDart}(${argsDart})`;
   }
 }
@@ -1915,7 +1934,7 @@ interface IntervalEntry {
   isAsync: boolean;
 }
 
-function extractCallbackBody(fnExpr: Expr | undefined): {
+function extractCallbackBody(fnExpr: Expr | undefined, returnExpr = false): {
   params: string[];
   body: Stmt[];
   isAsync: boolean;
@@ -1923,7 +1942,9 @@ function extractCallbackBody(fnExpr: Expr | undefined): {
   if (!fnExpr || fnExpr.type !== 'ArrowFunc') return null;
   const body = Array.isArray(fnExpr.body)
     ? fnExpr.body
-    : [{ type: 'ExprStmt' as const, expr: fnExpr.body }];
+    : returnExpr
+      ? [{ type: 'ReturnStmt' as const, argument: fnExpr.body }]
+      : [{ type: 'ExprStmt' as const, expr: fnExpr.body }];
   const hasAwait = containsAwaitInStmts(body);
   return {
     params: fnExpr.params,
@@ -1951,7 +1972,7 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
     for (const stmt of program) {
       if (stmt.type === 'VarDecl') {
         if (stmt.init && stmt.init.type === 'ArrowFunc') {
-          const cb = extractCallbackBody(stmt.init)!;
+          const cb = extractCallbackBody(stmt.init, true)!;
           helperFuncs.push({
             name: stmt.name,
             params: cb.params,

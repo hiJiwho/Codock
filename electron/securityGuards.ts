@@ -157,8 +157,21 @@ export function buildWindowsCmdCommandLine(bin: string, args: readonly string[])
   return `"${parts.join(' ')}"`;
 }
 
+const WIN_RESERVED_SEGMENT_RE = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])(?:\.|$)/i;
+
+function hasUnsafeWin32PathSegment(rawPath: string): boolean {
+  const withoutDrive = rawPath.replace(/^[a-zA-Z]:/, '');
+  const segments = withoutDrive.split(/[\\/]+/).filter(Boolean);
+  for (const seg of segments) {
+    if (seg.includes(':') || WIN_RESERVED_SEGMENT_RE.test(seg) || /[ .]$/.test(seg)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function normalizeForPlatform(targetPath: string, platform: NodeJS.Platform): string {
-  const resolved = path.resolve(targetPath);
+  const resolved = platform === 'win32' ? path.win32.resolve(targetPath) : path.resolve(targetPath);
   return platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
@@ -211,14 +224,26 @@ export function isPathWithinAllowedRoots(
   if (allowedRoots == null || typeof (allowedRoots as Iterable<string>)[Symbol.iterator] !== 'function') {
     return false;
   }
+  if (platform === 'win32' && hasUnsafeWin32PathSegment(candidatePath)) {
+    return false;
+  }
   const sep = platform === 'win32' ? '\\' : path.sep;
-  const resolvedCandidate = resolveExistingRealPath(candidatePath);
+  const resolvedCandidate =
+    platform === 'win32' && process.platform !== 'win32'
+      ? path.win32.resolve(candidatePath)
+      : resolveExistingRealPath(candidatePath);
   if (!resolvedCandidate) return false;
+  if (platform === 'win32' && hasUnsafeWin32PathSegment(resolvedCandidate)) {
+    return false;
+  }
   const normalizedCandidate = normalizeForPlatform(resolvedCandidate, platform);
 
   for (const rawRoot of allowedRoots) {
     if (typeof rawRoot !== 'string' || !rawRoot.trim() || rawRoot.includes('\0')) continue;
-    const resolvedRoot = resolveExistingRealPath(rawRoot);
+    const resolvedRoot =
+      platform === 'win32' && process.platform !== 'win32'
+        ? path.win32.resolve(rawRoot)
+        : resolveExistingRealPath(rawRoot);
     if (!resolvedRoot) continue;
     const normalizedRoot = normalizeForPlatform(resolvedRoot, platform);
     const rootWithSep = normalizedRoot.endsWith(sep) ? normalizedRoot : `${normalizedRoot}${sep}`;
@@ -304,11 +329,23 @@ export function isSafeExternalHttpUrl(rawUrl: string): boolean {
  * PATH/CWD/ComSpec binary hijacking (CDK-R43-06).
  */
 export function resolveWindowsSystem32Exe(exeName: string): string {
-  const sysRoot =
+  const cleanExe = typeof exeName === 'string' ? exeName.trim() : '';
+  if (!/^[A-Za-z0-9._-]+$/.test(cleanExe) || cleanExe === '.' || cleanExe === '..') {
+    throw new Error(`Unsafe Windows executable name: ${exeName}`);
+  }
+  const rawRoot =
     typeof process.env.SystemRoot === 'string' && process.env.SystemRoot.trim()
       ? process.env.SystemRoot.trim()
-      : 'C:\\Windows';
-  return path.win32.join(sysRoot, 'System32', exeName);
+      : typeof process.env.SYSTEMROOT === 'string' && process.env.SYSTEMROOT.trim()
+        ? process.env.SYSTEMROOT.trim()
+        : '';
+  const hasValidWinRoot =
+    /^[A-Za-z]:\\/.test(rawRoot) &&
+    !rawRoot.includes('..') &&
+    !rawRoot.includes('/') &&
+    !rawRoot.startsWith('\\\\');
+  const sysRoot = hasValidWinRoot ? rawRoot : 'C:\\Windows';
+  return path.win32.join(sysRoot, 'System32', cleanExe);
 }
 
 const RAW_OR_IGNORED_CSP_TAGS = new Set([
@@ -322,6 +359,7 @@ const RAW_OR_IGNORED_CSP_TAGS = new Set([
   'noscript',
   'iframe',
   'plaintext',
+  'template',
 ]);
 
 /**
@@ -359,36 +397,39 @@ export function maskHtmlForCspInjection(docHtml: string): string {
         i += 6;
         continue;
       }
-      const closeIdx = docHtml.indexOf('-->', i + 4);
-      const end = closeIdx === -1 ? len : closeIdx + 3;
+      const closeStd = docHtml.indexOf('-->', i + 4);
+      const closeBang = docHtml.indexOf('--!>', i + 4);
+      let end = len;
+      if (closeStd !== -1 && (closeBang === -1 || closeStd < closeBang)) {
+        end = closeStd + 3;
+      } else if (closeBang !== -1) {
+        end = closeBang + 4;
+      }
       maskRange(i, end);
       i = end;
       continue;
     }
 
-    // Other declarations / processing instructions (e.g., <!doctype ...>, <?xml ...>)
+    // Other declarations / processing instructions (e.g., <!doctype ...>, <?xml ...>, bogus <!foo ">)
+    // Per HTML5 tokenization, bogus comments & PIs terminate at the first '>'.
     if (docHtml[i + 1] === '!' || docHtml[i + 1] === '?') {
+      const isDoctype = /^<!doctype\b/i.test(docHtml.slice(i, i + 16));
       let j = i + 2;
-      let quote: string | null = null;
       while (j < len) {
-        const ch = docHtml[j];
-        if (quote) {
-          out[j] = ' ';
-          if (ch === quote) quote = null;
-        } else if (ch === '"' || ch === "'") {
-          quote = ch;
-          out[j] = ' ';
-        } else if (ch === '>') {
+        if (docHtml[j] === '>') {
           j += 1;
           break;
         }
         j += 1;
       }
+      if (!isDoctype) {
+        maskRange(i, j);
+      }
       i = j;
       continue;
     }
 
-    // Opening or closing tag: parse tag name and scan attributes quote-aware
+    // Opening or closing tag: parse tag name and scan attributes with HTML5 quote state
     const tagMatch = /^<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)/.exec(docHtml.slice(i, i + 64));
     if (!tagMatch) {
       i += 1;
@@ -398,18 +439,42 @@ export function maskHtmlForCspInjection(docHtml: string): string {
     const isClosing = tagMatch[1] === '/';
     const tagName = tagMatch[2].toLowerCase();
     let j = i + tagMatch[0].length;
-    let quote: string | null = null;
+    // HTML5 attribute state machine: only quotes immediately after '=' (ignoring whitespace) start a quoted value.
+    let state: 'attr' | 'beforeVal' | 'unquotedVal' | 'quotedVal' = 'attr';
+    let quote = '';
     while (j < len) {
       const ch = docHtml[j];
-      if (quote) {
+      if (state === 'quotedVal') {
         out[j] = ' ';
-        if (ch === quote) quote = null;
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
-        out[j] = ' ';
-      } else if (ch === '>') {
-        j += 1;
-        break;
+        if (ch === quote) {
+          state = 'attr';
+          quote = '';
+        }
+      } else if (state === 'beforeVal') {
+        if (ch === '"' || ch === "'") {
+          state = 'quotedVal';
+          quote = ch;
+          out[j] = ' ';
+        } else if (ch === '>') {
+          j += 1;
+          break;
+        } else if (!/\s/.test(ch)) {
+          state = 'unquotedVal';
+        }
+      } else if (state === 'unquotedVal') {
+        if (ch === '>') {
+          j += 1;
+          break;
+        } else if (/\s/.test(ch)) {
+          state = 'attr';
+        }
+      } else {
+        if (ch === '>') {
+          j += 1;
+          break;
+        } else if (ch === '=') {
+          state = 'beforeVal';
+        }
       }
       j += 1;
     }
@@ -419,11 +484,75 @@ export function maskHtmlForCspInjection(docHtml: string): string {
         maskRange(i, len);
         break;
       }
-      // Find matching closing tag </tagName ...>
-      const closeRe = new RegExp(`</${tagName}\\s*>`, 'gi');
-      closeRe.lastIndex = j;
-      const closeMatch = closeRe.exec(docHtml);
-      const end = closeMatch ? closeMatch.index + closeMatch[0].length : len;
+      if (tagName === 'template') {
+        // Track nested <template>...</template>
+        let depth = 1;
+        let k = j;
+        const tmplRe = /<(\/?)template(?=\s|\/|>)[^>]*>/gi;
+        tmplRe.lastIndex = k;
+        let m: RegExpExecArray | null;
+        let end = len;
+        while ((m = tmplRe.exec(docHtml)) !== null) {
+          if (m[1] === '/') {
+            depth -= 1;
+            if (depth === 0) {
+              end = m.index + m[0].length;
+              break;
+            }
+          } else {
+            depth += 1;
+          }
+        }
+        maskRange(i, end);
+        i = end;
+        continue;
+      }
+      // HTML5 raw-text / script end tag: </tagName followed by whitespace, '/', or '>'
+      // For <script>, also track script data double-escaped state (<!-- ... <script> ... </script> ... -->).
+      let k = j;
+      let scriptEscaped = false;
+      let scriptDoubleEscaped = false;
+      let end = len;
+      while (k < len) {
+        if (tagName === 'script') {
+          if (!scriptEscaped && docHtml.startsWith('<!--', k)) {
+            scriptEscaped = true;
+            k += 4;
+            continue;
+          }
+          if (scriptEscaped && docHtml.startsWith('-->', k)) {
+            scriptEscaped = false;
+            scriptDoubleEscaped = false;
+            k += 3;
+            continue;
+          }
+          if (scriptEscaped && !scriptDoubleEscaped && /^<script(?=[\s/>])/i.test(docHtml.slice(k, k + 10))) {
+            scriptDoubleEscaped = true;
+            k += 7;
+            continue;
+          }
+        }
+        if (docHtml[k] === '<' && docHtml[k + 1] === '/') {
+          const rest = docHtml.slice(k + 2, k + 2 + tagName.length + 1);
+          if (
+            rest.slice(0, tagName.length).toLowerCase() === tagName &&
+            (rest.length === tagName.length || /[\s/>]/.test(rest[tagName.length]))
+          ) {
+            if (tagName === 'script' && scriptDoubleEscaped) {
+              scriptDoubleEscaped = false;
+              k += 2 + tagName.length;
+              continue;
+            }
+            let closeEnd = k + 2 + tagName.length;
+            while (closeEnd < len && docHtml[closeEnd] !== '>') {
+              closeEnd += 1;
+            }
+            end = closeEnd < len ? closeEnd + 1 : len;
+            break;
+          }
+        }
+        k += 1;
+      }
       maskRange(i, end);
       i = end;
       continue;

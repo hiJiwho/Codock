@@ -59,7 +59,7 @@ export function getExternalTsTranspiler(): ExternalTsTranspiler | null {
 }
 
 export async function transpileCodockTsAsync(tsCode: string): Promise<string> {
-  if (!tsCode || !tsCode.trim()) return '';
+  if (typeof tsCode !== 'string' || !tsCode.trim()) return '';
   const cached = readCachedTranspile(tsCode);
   if (cached !== undefined) return cached;
 

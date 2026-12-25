@@ -248,21 +248,21 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
   const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const MAX_SANITIZE_DEPTH = 64;
   const MAX_SANITIZE_NODES = 10_000;
-  let visitedSanitizeNodes = 0;
   const stripForbiddenKeysDeep = (
     value: unknown,
     fieldPath: string,
     seen = new WeakSet<object>(),
     depth = 0,
+    budget = { count: 0 },
   ): unknown => {
-    if (++visitedSanitizeNodes > MAX_SANITIZE_NODES || depth > MAX_SANITIZE_DEPTH) {
+    if (++budget.count > MAX_SANITIZE_NODES || depth > MAX_SANITIZE_DEPTH) {
       repairedFields.push(fieldPath || 'root');
       return Array.isArray(value) ? [] : isPlainObject(value) ? {} : value;
     }
     if (Array.isArray(value)) {
       if (seen.has(value)) return [];
       seen.add(value);
-      const out = value.map((item, idx) => stripForbiddenKeysDeep(item, `${fieldPath}[${idx}]`, seen, depth + 1));
+      const out = value.map((item, idx) => stripForbiddenKeysDeep(item, `${fieldPath}[${idx}]`, seen, depth + 1, budget));
       seen.delete(value);
       return out;
     }
@@ -275,7 +275,7 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
           repairedFields.push(fieldPath ? `${fieldPath}.${k}` : k);
           continue;
         }
-        out[k] = stripForbiddenKeysDeep(v, fieldPath ? `${fieldPath}.${k}` : k, seen, depth + 1);
+        out[k] = stripForbiddenKeysDeep(v, fieldPath ? `${fieldPath}.${k}` : k, seen, depth + 1, budget);
       }
       seen.delete(value);
       return out;

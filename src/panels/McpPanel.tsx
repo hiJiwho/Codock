@@ -171,10 +171,23 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   }, [status.token]);
 
   const displayedConfigSnippet = useMemo(() => {
-    if (!clientConfigSnippet) return '';
-    if (showToken || !status.token) return clientConfigSnippet;
-    return clientConfigSnippet.replace(status.token, maskedToken);
-  }, [clientConfigSnippet, showToken, status.token, maskedToken]);
+    if (!activeEndpoint || !status.token) return '';
+    if (showToken) return clientConfigSnippet;
+    return JSON.stringify(
+      {
+        mcpServers: {
+          codock: {
+            url: activeEndpoint,
+            headers: {
+              Authorization: `Bearer ${maskedToken}`,
+            },
+          },
+        },
+      },
+      null,
+      2
+    );
+  }, [activeEndpoint, clientConfigSnippet, showToken, status.token, maskedToken]);
 
   return (
     <div className="dock-content">

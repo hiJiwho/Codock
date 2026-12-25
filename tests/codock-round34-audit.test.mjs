@@ -87,7 +87,7 @@ describe('Codock Round 34 builder & ir-core URL/asset security regressions', () 
     const idx = src.indexOf('setImage: (id, url) => {');
     assert.ok(idx > -1);
     const slice = src.slice(idx, idx + 440);
-    assert.ok(slice.includes('/^(?:javascript|vbscript|file):/i.test(s)'));
+    assert.match(slice, /\/\^\(\?:javascript\|vbscript\|file(?:\|blob\|filesystem\|electron)?\):\/i\.test\(s\)/);
     assert.ok(slice.includes('/[\\\\u0000-\\\\u001f\\\\u007f]/.test(s)'));
     assert.ok(slice.includes('data:image\\\\/'));
   });

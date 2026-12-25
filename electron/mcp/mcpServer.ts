@@ -320,11 +320,15 @@ function resolveApiReferencePath(): string | null {
     process.resourcesPath ? path.join(process.resourcesPath, 'CODOCK_API_REFERENCE.md') : '',
     path.resolve(__dirname, '..', '..', '..', 'docs', 'CODOCK_API_REFERENCE.md'),
     path.resolve(__dirname, '..', '..', 'docs', 'CODOCK_API_REFERENCE.md'),
-    path.resolve(process.cwd(), 'docs', 'CODOCK_API_REFERENCE.md'),
   ].filter(Boolean);
 
   for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
+    try {
+      const lst = fs.lstatSync(c);
+      if (!lst.isSymbolicLink() && lst.isFile()) return c;
+    } catch {
+      // ignore missing candidate
+    }
   }
   return null;
 }
@@ -697,6 +701,14 @@ export class CodockMcpServer {
   private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
+
+    const tunnelBaseUrl = this.tunnel.getUrl();
+    if (!isAllowedHostHeader(req.headers.host, tunnelBaseUrl)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Host not allowed' }));
+      return;
+    }
+
     const requestOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
     const allowedOrigin = resolveAllowedCorsOrigin(requestOrigin);
     if (allowedOrigin) {
@@ -704,13 +716,6 @@ export class CodockMcpServer {
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    }
-
-    const tunnelBaseUrl = this.tunnel.getUrl();
-    if (!isAllowedHostHeader(req.headers.host, tunnelBaseUrl)) {
-      res.writeHead(403, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Host not allowed' }));
-      return;
     }
 
     if (req.method === 'OPTIONS') {
@@ -1064,7 +1069,7 @@ export class CodockMcpServer {
       case 'get_api_reference': {
         const refPath = resolveApiReferencePath();
         if (refPath) {
-          return wrap(fs.readFileSync(refPath, 'utf8'));
+          return wrap(readRegularFileUtf8(refPath, path.dirname(refPath), 2 * 1024 * 1024));
         }
         return wrap('CODOCK_API_REFERENCE.md 파일을 찾을 수 없습니다.');
       }

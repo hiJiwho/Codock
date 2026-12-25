@@ -70,7 +70,11 @@ export function sanitizeDartPackageName(raw: string): string {
     return `app_${normalized}`;
   }
 
-  if (FLUTTER_SDK_RESERVED_PACKAGES.has(normalized) || DART_RESERVED_WORDS.has(normalized)) {
+  if (
+    FLUTTER_SDK_RESERVED_PACKAGES.has(normalized) ||
+    DART_RESERVED_WORDS.has(normalized) ||
+    /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(normalized)
+  ) {
     return `codock_${normalized}`;
   }
 
@@ -83,6 +87,7 @@ export function sanitizeDartPackageName(raw: string): string {
  */
 export function formatYamlScalar(raw: string): string {
   return JSON.stringify(String(raw ?? ''))
+    .replace(/\u0085/g, '\\u0085')
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
 }

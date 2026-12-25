@@ -93,7 +93,7 @@ const makeBracketRe = (propPattern: string, includeBodock = true): RegExp => {
   return new RegExp(
     `\\b${sdk}\\s*(?:\\?\\.)?\\s*\\[\\s*['"\`]${propPattern}['"\`]\\s*\\]` +
       `|\\b${glob}\\s*(?:\\?\\.)?\\s*\\[\\s*['"\`]${sdk}['"\`]\\s*\\]\\s*(?:\\??\\.\\s*${propPattern}\\b|(?:\\?\\.)?\\s*\\[\\s*['"\`]${propPattern}['"\`]\\s*\\])` +
-      `|\\{[^}]*\\b${propPattern}\\b[^}]*\\}\\s*=\\s*(?:${glob}\\s*(?:\\?\\.)?\\.)?${sdk}\\b` +
+      `|\\{[^}]*\\b${propPattern}\\b[^}]*\\}\\s*=\\s*\\(?\\s*${target}\\s*\\)?` +
       `|\\b(?:Reflect\\s*\\.\\s*get|Object\\s*\\.\\s*getOwnPropertyDescriptor)\\s*\\(\\s*${target}\\s*,\\s*['"\`]${propPattern}['"\`]`,
     'g'
   );
@@ -162,6 +162,9 @@ function buildMaskedCode(rawCode: string): MaskedCode {
   let inTemplate = false;
   let canStartRegex = true;
   let i = 0;
+
+  const parenIsControlHeaderStack: boolean[] = [];
+  let prevWord = '';
 
   while (i < len) {
     if (inTemplate) {
@@ -275,15 +278,26 @@ function buildMaskedCode(rawCode: string): MaskedCode {
         let endId = i;
         while (endId < len && /[a-zA-Z0-9_$]/.test(stripped[endId])) endId += 1;
         const word = stripped.slice(i, endId);
+        prevWord = word;
         canStartRegex = /^(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do|default)$/.test(word);
         i = endId;
         continue;
       } else if ((ch === '+' && stripped[i + 1] === '+') || (ch === '-' && stripped[i + 1] === '-')) {
         // Postfix `++`/`--` (when canStartRegex is false, e.g. `a++ / 2`) keeps canStartRegex = false
+        prevWord = '';
         i += 2;
         continue;
+      } else if (ch === '(') {
+        parenIsControlHeaderStack.push(/^(?:if|while|for|with)$/.test(prevWord));
+        prevWord = '';
+        canStartRegex = true;
+      } else if (ch === ')') {
+        const closedControlHeader = parenIsControlHeaderStack.pop() ?? false;
+        prevWord = '';
+        canStartRegex = closedControlHeader;
       } else {
-        canStartRegex = /[({\[,;:?=!&|+\-*%^~<>]/.test(ch);
+        prevWord = '';
+        canStartRegex = /[{\[,;:?=!&|+\-*%^~<>]/.test(ch);
       }
     }
     i += 1;
@@ -871,7 +885,7 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
       return padSameLen(`${q}${decoded}${q}`, full.length);
     });
     for (let pass = 0; pass < 32; pass += 1) {
-      let nxt = cur.replace(/`([^`\r\n]*)\$\{\s*(['"])([^'"\r\n]*)\2\s*\}([^`\r\n]*)`/g, (full, a: string, _q: string, b: string, c: string) =>
+      let nxt = cur.replace(/`([^`\r\n]*)\$\{\s*(['"`])([^'"`\r\n]*)\2\s*\}([^`\r\n]*)`/g, (full, a: string, _q: string, b: string, c: string) =>
         padSameLen(`\`${a}${b}${c}\``, full.length)
       );
       nxt = nxt.replace(/(['"`])([^'"`\r\n]*)\1\s*\+\s*(['"`])([^'"`\r\n]*)\3/g, (full, _q1: string, a: string, _q2: string, b: string) =>
