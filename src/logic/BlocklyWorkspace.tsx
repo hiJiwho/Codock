@@ -241,9 +241,10 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         const isSizeError = err instanceof Error && /size limit/i.test(err.message);
         setFailedRawXml(initialXml);
         setRawXmlCopied(false);
+        const limitMb = Math.round(MAX_BLOCKS_XML_BYTES / (1024 * 1024));
         setXmlRecoveryNotice(
           isSizeError
-            ? '블록 XML 크기가 안전 한도(1 MB)를 초과해 기본 블록 워크스페이스로 복구했습니다.'
+            ? `블록 XML 크기가 안전 한도(${limitMb} MB)를 초과해 기본 블록 워크스페이스로 복구했습니다.`
             : '손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.'
         );
         try {
@@ -474,11 +475,12 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       setFailedRawXml(null);
     } catch (err) {
       const isSizeError = err instanceof Error && /size limit/i.test(err.message);
-      setFailedRawXml(nextXml);
+      const limitMb = Math.round(MAX_BLOCKS_XML_BYTES / (1024 * 1024));
+      setFailedRawXml(blocksXml || nextXml);
       setRawXmlCopied(false);
       setXmlRecoveryNotice(
         isSizeError
-          ? '블록 XML 크기가 안전 한도(1 MB)를 초과해 기본 블록 워크스페이스로 복구했습니다.'
+          ? `블록 XML 크기가 안전 한도(${limitMb} MB)를 초과해 기본 블록 워크스페이스로 복구했습니다.`
           : '손상된 블록 XML을 감지해 기본 블록 워크스페이스로 복구했습니다.'
       );
       try {

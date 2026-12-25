@@ -1095,7 +1095,7 @@ jobs:
         className="modal-card"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (isEscapeKey(e) && !e.nativeEvent?.isComposing && e.keyCode !== 229) {
+          if (isEscapeKey(e) && !e.nativeEvent?.isComposing && e.keyCode !== 229 && isTopActiveModal(dialogRef)) {
             e.preventDefault();
             e.stopPropagation();
             onClose();
@@ -1594,7 +1594,7 @@ jobs:
               type="button"
               data-testid="codock-export-store-pr-cmd-btn"
               className="btn btn-sm"
-              disabled={!storeValidation.result.valid || !webBdmCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason)}
+              disabled={busy || !storeValidation.result.valid || !webBdmCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason)}
               aria-describedby={storePrBlockedReason ? 'codock-export-store-pr-blocked-msg' : undefined}
               onClick={() => void copyStorePrCmd()}
               title={storePrBlockedReason || 'hiJiwho/Bodock-store PR 생성 명령어 복사'}

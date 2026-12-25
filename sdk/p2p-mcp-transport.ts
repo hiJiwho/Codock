@@ -610,7 +610,7 @@ export class P2pMcpTransport {
   private cancelIceGather: (() => void) | null = null;
   private nextRpcId = 1;
   private pending = new Map<JsonRpcId, PendingRpcEntry>();
-  private seenNonces = new Set<string>();
+  private seenNonces = new Map<string, number>();
   private inboundMsgTimestamps: number[] = [];
   private invalidMsgTimestamps: number[] = [];
   private activeInboundRequests = 0;
@@ -631,10 +631,17 @@ export class P2pMcpTransport {
     this.ttlMs = options.ttlMs ?? P2P_DEFAULT_TTL_MS;
     this.codecOptions = options.codecOptions;
     this.now = options.now ?? (() => Date.now());
-    this.maxMessagesPerSec = options.maxMessagesPerSecond ?? P2P_MAX_MESSAGES_PER_SEC;
-    this.maxInvalidMessagesPerSec = options.maxInvalidMessagesPerSecond ?? P2P_MAX_INVALID_MESSAGES_PER_SEC;
-    this.maxConcurrentInboundRequests =
-      options.maxConcurrentInboundRequests ?? P2P_MAX_CONCURRENT_INBOUND_REQUESTS;
+    const sanitizePositiveLimit = (val: number | undefined, fallback: number): number =>
+      typeof val === 'number' && Number.isFinite(val) && val >= 1 ? Math.floor(val) : fallback;
+    this.maxMessagesPerSec = sanitizePositiveLimit(options.maxMessagesPerSecond, P2P_MAX_MESSAGES_PER_SEC);
+    this.maxInvalidMessagesPerSec = sanitizePositiveLimit(
+      options.maxInvalidMessagesPerSecond,
+      P2P_MAX_INVALID_MESSAGES_PER_SEC,
+    );
+    this.maxConcurrentInboundRequests = sanitizePositiveLimit(
+      options.maxConcurrentInboundRequests,
+      P2P_MAX_CONCURRENT_INBOUND_REQUESTS,
+    );
     this.onStateChange = options.onStateChange;
     this.onLog = options.onLog;
     this.requestHandler = options.requestHandler;
@@ -675,17 +682,27 @@ export class P2pMcpTransport {
     };
   }
 
-  private recordNonceOrReject(nonce: string): boolean {
+  private recordNonceOrReject(nonce: string, expiresAt?: number): boolean {
+    const now = this.now();
+    const skew = this.codecOptions?.maxClockSkewMs ?? 60_000;
     if (this.seenNonces.has(nonce)) {
       return false;
     }
     if (this.seenNonces.size >= P2P_MAX_SEEN_NONCES) {
-      const oldest = this.seenNonces.values().next().value;
-      if (oldest !== undefined) {
-        this.seenNonces.delete(oldest);
+      // CDK-R50-06: prune expired nonces first so unexpired replay protection is preserved
+      for (const [k, exp] of this.seenNonces) {
+        if (exp < now - skew) {
+          this.seenNonces.delete(k);
+        }
+      }
+      if (this.seenNonces.size >= P2P_MAX_SEEN_NONCES) {
+        const oldest = this.seenNonces.keys().next().value;
+        if (oldest !== undefined) {
+          this.seenNonces.delete(oldest);
+        }
       }
     }
-    this.seenNonces.add(nonce);
+    this.seenNonces.set(nonce, expiresAt ?? now + this.ttlMs);
     return true;
   }
 
@@ -937,7 +954,7 @@ export class P2pMcpTransport {
     if (decoded.payload.role !== 'offer') {
       return { ok: false, error: 'Offer 코드가 아닙니다. role="offer" 코드를 입력해 주세요.' };
     }
-    if (!this.recordNonceOrReject(decoded.payload.nonce)) {
+    if (!this.recordNonceOrReject(decoded.payload.nonce, decoded.payload.expiresAt)) {
       return { ok: false, error: '이미 사용된 Offer 코드입니다. 상대방에게 새 Offer 코드를 요청해 주세요.' };
     }
 
@@ -1050,7 +1067,7 @@ export class P2pMcpTransport {
     if (decoded.payload.sessionId !== this.sessionId) {
       return { ok: false, error: '세션 ID가 현재 Offer와 일치하지 않습니다.' };
     }
-    if (decoded.payload.nonce === this.lastOfferNonce || !this.recordNonceOrReject(decoded.payload.nonce)) {
+    if (decoded.payload.nonce === this.lastOfferNonce || !this.recordNonceOrReject(decoded.payload.nonce, decoded.payload.expiresAt)) {
       return { ok: false, error: '이미 적용된 Answer 코드(중복 nonce)입니다.' };
     }
 
@@ -1117,7 +1134,12 @@ export class P2pMcpTransport {
       method,
       params,
     };
-    const serialized = JSON.stringify(payload);
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(payload);
+    } catch (err) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+    }
     if (exceedsUtf8ByteCap(serialized, P2P_MAX_RPC_MESSAGE_BYTES)) {
       return Promise.reject(
         new Error(`요청 크기가 최대 ${P2P_MAX_RPC_MESSAGE_BYTES} 바이트를 초과했습니다.`),

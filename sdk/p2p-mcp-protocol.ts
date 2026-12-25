@@ -130,7 +130,7 @@ function hasForbiddenOwnKey(obj: Record<string, unknown>): boolean {
 export function scanJsonDuplicateOrTooDeep(
   jsonText: string,
   maxDepth = P2P_MAX_JSON_DEPTH,
-): 'ok' | 'duplicate-key' | 'too-deep' {
+): 'ok' | 'duplicate-key' | 'too-deep' | 'invalid-json' {
   type Container = { kind: 'object'; keys: Set<string>; expectKey: boolean } | { kind: 'array' };
   const stack: Container[] = [];
   let i = 0;
@@ -210,7 +210,7 @@ export function scanJsonDuplicateOrTooDeep(
         try {
           decodedKey = JSON.parse(jsonText.slice(start, i)) as string;
         } catch {
-          return 'ok';
+          return 'invalid-json';
         }
         if (top.keys.has(decodedKey)) {
           return 'duplicate-key';
@@ -354,6 +354,9 @@ export function canonicalizeP2pOrigin(
   const host = parsed.hostname.toLowerCase();
   if (host.startsWith('.') || host.endsWith('.') || host.includes('..')) {
     return { ok: false, error: 'origin hostname must not have leading, trailing, or consecutive dots' };
+  }
+  if (/(?:^|\.)xn--/i.test(host)) {
+    return { ok: false, error: 'origin must not use punycode/IDN hostnames' };
   }
   const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {

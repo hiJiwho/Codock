@@ -25,7 +25,10 @@ const CHUNK_ERROR_PATTERNS = [
   /\bnet::ERR_/i,
 ];
 
+const MAX_FAILED_CHUNK_CACHE_ENTRIES = 64;
 const failedChunkCooldown = new Map<string, { failedAt: number; error: unknown }>();
+const inFlightImports = new Map<string, { gen: number; promise: Promise<unknown> }>();
+let importCacheGeneration = 0;
 
 export function isChunkLoadError(err: unknown): boolean {
   if (!err) return false;
@@ -37,10 +40,13 @@ export function isChunkLoadError(err: unknown): boolean {
 }
 
 export function clearDynamicImportFailureCache(cacheKey?: string): void {
-  if (cacheKey) {
+  importCacheGeneration += 1;
+  if (cacheKey !== undefined) {
     failedChunkCooldown.delete(cacheKey);
+    inFlightImports.delete(cacheKey);
   } else {
     failedChunkCooldown.clear();
+    inFlightImports.clear();
   }
 }
 
@@ -85,34 +91,58 @@ export async function retryDynamicImport<T>(
     if (cached && nowFn() - cached.failedAt < cooldownMs) {
       throw cached.error;
     }
-  }
-
-  let lastError: unknown;
-  const maxAttempts = safeRetries + 1;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      const mod = await importer();
-      if (opts.cacheKey) {
-        failedChunkCooldown.delete(opts.cacheKey);
-      }
-      return mod;
-    } catch (err) {
-      lastError = err;
-      // Only retry transient chunk/network load failures; fail fast on deterministic runtime errors.
-      if (!isChunkLoadError(err) || attempt + 1 >= maxAttempts) {
-        break;
-      }
-      if (safeDelayMs > 0) {
-        const backoff = Math.min(MAX_DYNAMIC_IMPORT_DELAY_MS, safeDelayMs * (attempt + 1));
-        await new Promise((resolve) => setTimeout(resolve, backoff));
-      }
+    const inFlight = inFlightImports.get(opts.cacheKey);
+    if (inFlight && inFlight.gen === importCacheGeneration) {
+      return inFlight.promise as Promise<T>;
     }
   }
 
+  const runGen = importCacheGeneration;
+  const runPromise = (async (): Promise<T> => {
+    let lastError: unknown;
+    const maxAttempts = safeRetries + 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        const mod = await importer();
+        if (opts.cacheKey && runGen === importCacheGeneration) {
+          failedChunkCooldown.delete(opts.cacheKey);
+        }
+        return mod;
+      } catch (err) {
+        lastError = err;
+        // Only retry transient chunk/network load failures; fail fast on deterministic runtime errors.
+        if (!isChunkLoadError(err) || attempt + 1 >= maxAttempts) {
+          break;
+        }
+        if (safeDelayMs > 0) {
+          const backoff = Math.min(MAX_DYNAMIC_IMPORT_DELAY_MS, safeDelayMs * (attempt + 1));
+          await new Promise((resolve) => setTimeout(resolve, backoff));
+        }
+      }
+    }
+
+    if (opts.cacheKey && runGen === importCacheGeneration) {
+      if (failedChunkCooldown.size >= MAX_FAILED_CHUNK_CACHE_ENTRIES) {
+        const oldestKey = failedChunkCooldown.keys().next().value;
+        if (oldestKey !== undefined) failedChunkCooldown.delete(oldestKey);
+      }
+      failedChunkCooldown.set(opts.cacheKey, { failedAt: nowFn(), error: lastError });
+    }
+    throw lastError;
+  })();
+
   if (opts.cacheKey) {
-    failedChunkCooldown.set(opts.cacheKey, { failedAt: nowFn(), error: lastError });
+    const key = opts.cacheKey;
+    inFlightImports.set(key, { gen: runGen, promise: runPromise });
+    void runPromise.finally(() => {
+      const current = inFlightImports.get(key);
+      if (current && current.promise === runPromise) {
+        inFlightImports.delete(key);
+      }
+    });
   }
-  throw lastError;
+
+  return runPromise;
 }
 
 // CDK-R49-11: Reloadable React.lazy wrapper so PanelErrorBoundary retry invalidates
@@ -136,19 +166,24 @@ export function resetFailedLazyModules(): number {
 export function createReloadableLazy<T extends React.ComponentType<any>>(
   importer: () => Promise<{ default: T }>,
 ): React.FC<React.ComponentProps<T>> {
-  const buildLazy = () =>
+  // CDK-R50-02: generation counter prevents stale rejections from re-registering resetLazy after reset
+  let generation = 0;
+  const buildLazy = (myGen: number) =>
     React.lazy(async () => {
       try {
         return await importer();
       } catch (err) {
-        failedLazyResetters.add(resetLazy);
+        if (myGen === generation) {
+          failedLazyResetters.add(resetLazy);
+        }
         throw err;
       }
     });
 
-  let CurrentLazy = buildLazy();
+  let CurrentLazy = buildLazy(generation);
   const resetLazy = () => {
-    CurrentLazy = buildLazy();
+    generation += 1;
+    CurrentLazy = buildLazy(generation);
   };
 
   const ReloadableLazyWrapper: React.FC<React.ComponentProps<T>> = (props) =>

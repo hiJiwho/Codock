@@ -197,6 +197,33 @@ export function maskNamedTunnelToken(token: string): string {
   return `${token.slice(0, 4)}...${token.slice(-4)}`;
 }
 
+function escapeRegExpChar(ch: string): string {
+  return ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildFlexibleTokenRegex(token: string): RegExp | null {
+  if (token.length < 8 || token.length > 512) return null;
+  const parts: string[] = [];
+  for (let i = 0; i < token.length; i += 1) {
+    const ch = token[i];
+    const hex = ch.charCodeAt(0).toString(16).padStart(2, '0');
+    const alts = [escapeRegExpChar(ch)];
+    // Match single/double/triple percent-encoding (any hex case) and \u00xx escapes
+    alts.push(`%(?:25){0,2}${hex}`);
+    alts.push(`\\\\u00${hex}`);
+    if (ch === '/') {
+      alts.push('\\\\/');
+    }
+    const piece = `(?:${alts.join('|')})`;
+    parts.push(i > 0 ? `(?:[\\r\\n\\s]{0,2})${piece}` : piece);
+  }
+  try {
+    return new RegExp(parts.join(''), 'gi');
+  } catch {
+    return null;
+  }
+}
+
 export function redactNamedTunnelTokenInText(text: string, token: string): string {
   if (typeof text !== 'string' || !text) return '';
   if (typeof token !== 'string' || token.length < 8) return text;
@@ -211,25 +238,32 @@ export function redactNamedTunnelTokenInText(text: string, token: string): strin
     variants.add(encLower);
     const dblUpper = encodeURIComponent(encUpper);
     const dblLower = dblUpper.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase());
-    const dblMixed = encodeURIComponent(encLower);
     variants.add(dblUpper);
     variants.add(dblLower);
-    variants.add(dblMixed);
+    const triUpper = encodeURIComponent(dblUpper);
+    variants.add(triUpper);
+    variants.add(triUpper.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()));
   };
 
   addEncodedVariants(token);
   const lowerToken = token.toLowerCase();
-  if (lowerToken !== token) {
-    addEncodedVariants(lowerToken);
-  }
+  if (lowerToken !== token) addEncodedVariants(lowerToken);
+  const upperToken = token.toUpperCase();
+  if (upperToken !== token) addEncodedVariants(upperToken);
 
-  // Replace longest variants first so double-encoded forms (e.g. %252B / %252b) are masked cleanly
+  // Replace longest literal variants first so double/triple-encoded forms are masked cleanly
   const ordered = Array.from(variants).sort((a, b) => b.length - a.length);
   let redacted = text;
   for (const needle of ordered) {
     if (redacted.includes(needle)) {
       redacted = redacted.split(needle).join('[REDACTED_TUNNEL_TOKEN]');
     }
+  }
+
+  // CDK-R50-05: also catch mixed-case percent-encoding, %7E, JSON \/, \u00xx, and newline-wrapped tokens
+  const flexRe = buildFlexibleTokenRegex(token);
+  if (flexRe) {
+    redacted = redacted.replace(flexRe, '[REDACTED_TUNNEL_TOKEN]');
   }
   return redacted;
 }
