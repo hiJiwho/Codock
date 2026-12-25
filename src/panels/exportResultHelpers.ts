@@ -27,7 +27,7 @@ export function extractElectronPlatformFromMessage(message?: string): ElectronPl
 export function getElectronRuntimeFallbackAction(
   result: Pick<ExportResult, 'ok' | 'target' | 'errorCode' | 'message'>
 ): ElectronRuntimeFallbackAction {
-  if (result.ok || result.errorCode !== 'RUNTIME_DOWNLOAD_FAILED') {
+  if (!result || result.ok || result.errorCode !== 'RUNTIME_DOWNLOAD_FAILED') {
     return { showFallback: false };
   }
   return {

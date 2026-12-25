@@ -13,7 +13,7 @@ interface ProjectSettingsModalProps {
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:\.\d+)?$/;
 const MODULE_ID_RE = /^[a-z0-9][a-z0-9._-]*$/;
-const clampSpan = (v: number) => Math.max(1, Math.min(6, Math.round(v) || 1));
+const clampSpan = (v: number) => (Number.isFinite(v) ? Math.max(1, Math.min(6, Math.round(v) || 1)) : 1);
 
 const PROJECT_KIND_OPTIONS: Array<{ value: ConversionProjectKind; label: string }> = [
   { value: 'bodock-web', label: 'Bo-dock Web 모듈 (bodock-web)' },
