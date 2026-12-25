@@ -81,11 +81,19 @@ export function useModalA11y(
       if (e.shiftKey) {
         if (!activeEl || activeEl === first || !dialogRef.current.contains(activeEl)) {
           e.preventDefault();
-          last.focus();
+          try {
+            last.focus();
+          } catch {
+            // Ignore non-focusable fallback in detached/test environments
+          }
         }
       } else if (!activeEl || activeEl === last || !dialogRef.current.contains(activeEl)) {
         e.preventDefault();
-        first.focus();
+        try {
+          first.focus();
+        } catch {
+          // Ignore non-focusable fallback in detached/test environments
+        }
       }
     };
 
