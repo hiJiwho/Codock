@@ -205,7 +205,9 @@ Commands:
         ? path.resolve(rest[outFlagIdx + 1])
         : hasExplicitPlatforms && positionalArgs.length > 0
           ? path.resolve(positionalArgs[0])
-          : path.join(targetDir, 'dist-export');
+          : !hasExplicitPlatforms && positionalArgs.length > 1
+            ? path.resolve(positionalArgs[1])
+            : path.join(targetDir, 'dist-export');
     const platforms = platArg.split(',').map((s) => s.trim()).filter(Boolean);
     const results = await exportElectronApp(project, platforms, electronOutDir, autoDownloadRuntime, { enforceDualRuntime });
     console.log(JSON.stringify(results, null, 2));

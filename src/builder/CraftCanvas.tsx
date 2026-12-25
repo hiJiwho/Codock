@@ -1190,7 +1190,7 @@ const NumInput: React.FC<{
       step={step}
       onChange={(e) => {
         const parsed = Number(e.target.value);
-        if (!Number.isNaN(parsed)) onChange(parsed);
+        if (Number.isFinite(parsed)) onChange(Math.max(min, Math.min(max, parsed)));
       }}
     />
   </label>
@@ -1910,8 +1910,8 @@ const KeyboardShortcutsBridge: React.FC = () => {
             const nextProps = {
               ...srcProps,
               compId: nextCompId,
-              x: Number(srcProps.x ?? 24) + 16,
-              y: Number(srcProps.y ?? 24) + 16,
+              x: (Number.isFinite(Number(srcProps.x)) ? Number(srcProps.x) : 24) + 16,
+              y: (Number.isFinite(Number(srcProps.y)) ? Number(srcProps.y) : 24) + 16,
             };
             const tree = query.parseReactElement(<FreeItem {...nextProps} />).toNodeTree();
             actions.addNodeTree(tree, parentId);

@@ -859,15 +859,15 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
     perms.add('timetable');
   }
 
-  // Normalize JS unicode/hex escapes (e.g. `\u006eode`, `\x6eode`) on a secondary scan string
-  const scanCode = `${code}\n${decodeJsEscapesForScan(code)}`;
+  // Normalize JS escapes + adjacent string literal concatenations on a secondary scan string
+  const scanCode = `${code}\n${normalizeCodeForSecurityScan(code)}`;
 
   // Flag privileged / host-only namespaces so validateForStorePr rejects them for 3rd-party Store PRs.
   if (
     /\b(?:codock|BodockSDK)\s*(?:\??\.\s*cloud\b|(?:\?\.)?\s*\[\s*['"`]cloud['"`]\s*\])/.test(scanCode) ||
     /\{[^}]*\bcloud\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/.test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*cloud\b|(?:\?\.)?\s*\[\s*['"`]cloud['"`]\s*\])/.test(scanCode) ||
-    /\bReflect\s*\.\s*get\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b\s*,\s*['"`]cloud['"`]/.test(scanCode) ||
+    /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*(?:codock|BodockSDK)\b|\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\])|(?:codock|BodockSDK)\b)\s*,\s*['"`]cloud['"`]/.test(scanCode) ||
     /_bodockHostCall\s*\(\s*['"`]cloud\./.test(scanCode) ||
     /['"]cloud-core(?:\.[\w-]+)?['"]/.test(scanCode)
   ) {
@@ -877,7 +877,7 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
     /\b(?:codock|BodockSDK)\s*(?:\??\.\s*(?:tbp|sysApi)\b|(?:\?\.)?\s*\[\s*['"`](?:tbp|sysApi)['"`]\s*\])/.test(scanCode) ||
     /\{[^}]*\b(?:tbp|sysApi)\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/.test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*(?:tbp|sysApi)\b|(?:\?\.)?\s*\[\s*['"`](?:tbp|sysApi)['"`]\s*\])/.test(scanCode) ||
-    /\bReflect\s*\.\s*get\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b\s*,\s*['"`](?:tbp|sysApi)['"`]/.test(scanCode) ||
+    /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*(?:codock|BodockSDK)\b|\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\])|(?:codock|BodockSDK)\b)\s*,\s*['"`](?:tbp|sysApi)['"`]/.test(scanCode) ||
     /_bodockHostCall\s*\(\s*['"`]tbp\./.test(scanCode) ||
     /['"]sys-tbp(?:\.[\w-]+)?['"]/.test(scanCode)
   ) {
@@ -887,10 +887,10 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
     /\bcodock\s*(?:\??\.\s*node\b|(?:\?\.)?\s*\[\s*['"`]node['"`]\s*\]|(?:\?\.)?\s*\[[^\]]*['"`]no['"`]\s*\+\s*['"`]de['"`][^\]]*\])/.test(scanCode) ||
     /\{[^}]*\bnode\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?codock\b/.test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*node\b|(?:\?\.)?\s*\[\s*['"`]node['"`]\s*\])/.test(scanCode) ||
-    /\bReflect\s*\.\s*get\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|codockDesktop)\b\s*,\s*['"`]node\w*['"`]/.test(scanCode) ||
+    /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*(?:codock|codockDesktop)\b|\s*\[\s*['"`](?:codock|codockDesktop)['"`]\s*\])|(?:codock|codockDesktop)\b)\s*,\s*['"`]node\w*['"`]/.test(scanCode) ||
     /\bcodockDesktop\s*(?:\??\.\s*node\w*|(?:\?\.)?\s*\[\s*['"`]node\w*['"`]\s*\])/.test(scanCode) ||
-    /\b(?:require|import)\s*\(\s*['"`](?:node:)?(?:fs|path|child_process)(?:\/[a-z0-9._-]+)*['"`]\s*\)/.test(scanCode) ||
-    /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|child_process)(?:\/[a-z0-9._-]+)*['"`]/.test(scanCode)
+    /\b(?:require|import)\s*\(\s*['"`](?:node:)?(?:fs|path|child_process|worker_threads|cluster|vm|inspector|module)(?:\/[a-z0-9._-]+)*['"`]\s*\)/.test(scanCode) ||
+    /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|child_process|worker_threads|cluster|vm|inspector|module)(?:\/[a-z0-9._-]+)*['"`]/.test(scanCode)
   ) {
     perms.add('fs');
   }
@@ -898,9 +898,9 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
     /\bcodock\s*(?:\??\.\s*net\b|(?:\?\.)?\s*\[\s*['"`]net['"`]\s*\])/.test(scanCode) ||
     /\{[^}]*\bnet\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?codock\b/.test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*net\b|(?:\?\.)?\s*\[\s*['"`]net['"`]\s*\])/.test(scanCode) ||
-    /\bReflect\s*\.\s*get\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|codockDesktop)\b\s*,\s*['"`]net['"`]/.test(scanCode) ||
-    /\b(?:require|import)\s*\(\s*['"`](?:node:)?(?:net|http|https)(?:\/[a-z0-9._-]+)*['"`]\s*\)/.test(scanCode) ||
-    /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:net|http|https)(?:\/[a-z0-9._-]+)*['"`]/.test(scanCode)
+    /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*(?:codock|codockDesktop)\b|\s*\[\s*['"`](?:codock|codockDesktop)['"`]\s*\])|(?:codock|codockDesktop)\b)\s*,\s*['"`]net['"`]/.test(scanCode) ||
+    /\b(?:require|import)\s*\(\s*['"`](?:node:)?(?:net|http|https|http2|dgram|dns|tls)(?:\/[a-z0-9._-]+)*['"`]\s*\)/.test(scanCode) ||
+    /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:net|http|https|http2|dgram|dns|tls)(?:\/[a-z0-9._-]+)*['"`]/.test(scanCode)
   ) {
     perms.add('net');
   }
@@ -908,7 +908,7 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
     /\bcodock\s*(?:\??\.\s*os\b|(?:\?\.)?\s*\[\s*['"`]os['"`]\s*\])/.test(scanCode) ||
     /\{[^}]*\bos\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?codock\b/.test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*os\b|(?:\?\.)?\s*\[\s*['"`]os['"`]\s*\])/.test(scanCode) ||
-    /\bReflect\s*\.\s*get\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|codockDesktop)\b\s*,\s*['"`]os['"`]/.test(scanCode) ||
+    /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*(?:codock|codockDesktop)\b|\s*\[\s*['"`](?:codock|codockDesktop)['"`]\s*\])|(?:codock|codockDesktop)\b)\s*,\s*['"`]os['"`]/.test(scanCode) ||
     /\b(?:require|import)\s*\(\s*['"`](?:node:)?os(?:\/[a-z0-9._-]+)*['"`]\s*\)/.test(scanCode) ||
     /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?os(?:\/[a-z0-9._-]+)*['"`]/.test(scanCode)
   ) {
@@ -918,33 +918,44 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
   return Array.from(perms).sort();
 }
 
-function decodeJsEscapesForScan(input: string): string {
-  return input
+export function normalizeCodeForSecurityScan(input: string): string {
+  let out = input
+    .replace(/\\\r?\n/g, '')
     .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (_, hex) => {
       const cp = parseInt(hex, 16);
       return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
     })
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\([0-7]{1,3})/g, (_, oct) => {
+      const cp = parseInt(oct, 8);
+      return cp <= 255 ? String.fromCharCode(cp) : '';
+    });
+  for (let pass = 0; pass < 4; pass += 1) {
+    const folded = out.replace(/(['"`])([^'"`\r\n]*)\1\s*\+\s*(['"`])([^'"`\r\n]*)\3/g, "'$2$4'");
+    if (folded === out) break;
+    out = folded;
+  }
+  return out;
 }
 
 /** Returns privileged API namespaces (codock.node.*, codock.net.*, codock.os.*) used by the code. */
 export function detectPrivilegedApis(rawCode: string): string[] {
   const baseCode = stripCodeComments(rawCode);
-  const code = `${baseCode}\n${decodeJsEscapesForScan(baseCode)}`;
+  const code = `${baseCode}\n${normalizeCodeForSecurityScan(baseCode)}`;
   const found = new Set<string>();
   const re = /\bcodock\s*(?:\??\.\s*(node|net|os)\b(?:\s*\??\.\s*[A-Za-z_$][\w$]*|\s*(?:\?\.)?\s*\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])?|(?:\?\.)?\s*\[\s*['"`](node|net|os)['"`]\s*\]|(?:\?\.)?\s*\[[^\]]*['"`]no['"`]\s*\+\s*['"`]de['"`][^\]]*\])/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(code)) !== null) found.add(m[0]);
   const globalBracketRe = /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|codockDesktop)['"`]\s*\]\s*(?:\??\.\s*(?:node|net|os)\w*|(?:\?\.)?\s*\[\s*['"`](?:node|net|os)\w*['"`]\s*\])/g;
   while ((m = globalBracketRe.exec(code)) !== null) found.add(m[0]);
-  const reflectRe = /\bReflect\s*\.\s*get\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|codockDesktop)\b\s*,\s*['"`](node\w*|net|os)['"`]/g;
+  const reflectRe = /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*(?:codock|codockDesktop)\b|\s*\[\s*['"`](?:codock|codockDesktop)['"`]\s*\])|(?:codock|codockDesktop)\b)\s*,\s*['"`](node\w*|net|os)['"`]/g;
   while ((m = reflectRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
   const destructureRe = /\{[^}]*\b(node|net|os)\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?codock\b/g;
   while ((m = destructureRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
   const desktopRe = /\bcodockDesktop\s*(?:\??\.\s*[A-Za-z_$][\w$]*|(?:\?\.)?\s*\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])/g;
   while ((m = desktopRe.exec(code)) !== null) found.add(m[0]);
-  const nodeGlobalsRe = /\b(?:child_process|process\.env|(?:require|import)\s*\(\s*['"`](?:node:)?(?:fs|path|os|child_process|net|http|https)(?:\/[a-z0-9._-]+)*['"`]\s*\)|import\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|os|child_process|net|http|https)(?:\/[a-z0-9._-]+)*['"`])/g;
+  const nodeGlobalsRe = /\b(?:child_process|process\.env|(?:require|import)\s*\(\s*['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module)(?:\/[a-z0-9._-]+)*['"`]\s*\)|import\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module)(?:\/[a-z0-9._-]+)*['"`])/g;
   while ((m = nodeGlobalsRe.exec(code)) !== null) found.add(m[0]);
   return Array.from(found);
 }
@@ -960,7 +971,7 @@ export interface WebExportCompatibility {
 
 export function isElectronOnlyCode(tsCode: string): boolean {
   const baseCode = stripCodeComments(tsCode ?? '');
-  const scanCode = `${baseCode}\n${decodeJsEscapesForScan(baseCode)}`;
+  const scanCode = `${baseCode}\n${normalizeCodeForSecurityScan(baseCode)}`;
   return (
     /\bcodock\s*(?:\??\.\s*node\b|(?:\?\.)?\s*\[\s*['"`]node['"`]\s*\])/.test(scanCode) ||
     inferPermissionsFromCode(baseCode).includes('fs')

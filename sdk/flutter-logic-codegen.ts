@@ -296,7 +296,7 @@ type Expr =
   | { type: 'ConditionalExpr'; test: Expr; consequent: Expr; alternate: Expr }
   | { type: 'AwaitExpr'; arg: Expr }
   | { type: 'CallExpr'; callee: Expr; args: Expr[] }
-  | { type: 'MemberExpr'; object: Expr; property: string; computed: boolean; indexExpr?: Expr }
+  | { type: 'MemberExpr'; object: Expr; property: string; computed: boolean; indexExpr?: Expr; optional?: boolean }
   | { type: 'NewExpr'; callee: Expr; args: Expr[] };
 
 const MAX_PARSE_DEPTH = 128;
@@ -918,10 +918,11 @@ class Parser {
     let expr = this.parsePrimary();
     let chain = 0;
     while (true) {
-      if (this.match('punc', '.') || this.match('op', '?.')) {
+      const isOptional = this.match('op', '?.');
+      if (isOptional || this.match('punc', '.')) {
         if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
         const prop = this.is('ident') ? this.next().value : '';
-        expr = { type: 'MemberExpr', object: expr, property: prop, computed: false };
+        expr = { type: 'MemberExpr', object: expr, property: prop, computed: false, optional: isOptional };
       } else if (this.match('punc', '[')) {
         if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
         const indexExpr = this.parseExpression();
@@ -1548,6 +1549,9 @@ class DartEmitter {
           const obj = this.emitExpr(expr.object);
           const idx = this.emitExpr(expr.indexExpr);
           return `${obj}[${idx}]`;
+        }
+        if (expr.optional) {
+          return `((dynamic _o) => _o == null ? null : _o.${expr.property})(${this.emitExpr(expr.object)})`;
         }
         return `${this.emitExpr(expr.object)}.${expr.property}`;
       }
@@ -2241,7 +2245,7 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
     emitter.flags.usesToSafeInt = true;
     helpers.push(
       `  Timer _startInterval(dynamic ms, void Function(Timer) cb) {\n` +
-        `    final t = Timer.periodic(Duration(milliseconds: _toSafeInt(ms, 0, 0)), (timer) {\n` +
+        `    final t = Timer.periodic(Duration(milliseconds: _toSafeInt(ms, 1000, 16)), (timer) {\n` +
         `      if (!mounted) {\n` +
         `        timer.cancel();\n` +
         `        return;\n` +

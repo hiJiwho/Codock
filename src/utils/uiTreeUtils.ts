@@ -7,8 +7,11 @@ export interface UiComponentEntry {
 /**
  * Extracts all component IDs (`compId`) from a serialized Craft.js JSON string.
  */
+const MAX_UI_JSON_CHARS = 5 * 1024 * 1024;
+const MAX_UI_TREE_ENTRIES = 2000;
+
 export function extractCompIdsFromUiJson(uiJson: string): UiComponentEntry[] {
-  if (!uiJson || typeof uiJson !== 'string') return [];
+  if (!uiJson || typeof uiJson !== 'string' || uiJson.length > MAX_UI_JSON_CHARS) return [];
   try {
     const parsed = JSON.parse(uiJson) as Record<
       string,
@@ -22,6 +25,7 @@ export function extractCompIdsFromUiJson(uiJson: string): UiComponentEntry[] {
     const seen = new Set<string>();
     const list: UiComponentEntry[] = [];
     for (const node of Object.values(parsed)) {
+      if (list.length >= MAX_UI_TREE_ENTRIES) break;
       if (!node || typeof node !== 'object') continue;
       const compId = typeof node.props?.compId === 'string' ? node.props.compId.trim() : '';
       if (!compId || seen.has(compId)) continue;
@@ -32,10 +36,11 @@ export function extractCompIdsFromUiJson(uiJson: string): UiComponentEntry[] {
           : typeof node.type === 'object' && node.type !== null && typeof node.type.resolvedName === 'string'
             ? node.type.resolvedName
             : '';
-      const typeName =
+      const typeName = (
         rawResolved.trim() ||
         (typeof node.displayName === 'string' ? node.displayName.trim() : '') ||
-        'Component';
+        'Component'
+      ).slice(0, 64);
       const rawLabel =
         [node.props?.label, node.props?.title, node.props?.text]
           .map((v) => (typeof v === 'string' ? v.trim() : ''))

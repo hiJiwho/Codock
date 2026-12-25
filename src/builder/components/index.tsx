@@ -31,12 +31,17 @@ export function toSafeCssBgUrl(url?: string): string | undefined {
   if (typeof url !== 'string') return undefined;
   const trimmed = url.trim().replace(/[\r\n]/g, '');
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
-  if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return undefined;
-  if (
-    /^data:/i.test(trimmed) &&
-    !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
-  ) {
-    return undefined;
+  if (/^(?:javascript|vbscript|file|asset):/i.test(trimmed)) return undefined;
+  if (/^data:/i.test(trimmed)) {
+    if (/^data:image\/svg\+xml/i.test(trimmed)) {
+      if (typeof isSafeAssetDataUri !== 'function' || !isSafeAssetDataUri(trimmed)) {
+        return undefined;
+      }
+    } else if (
+      !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+    ) {
+      return undefined;
+    }
   }
   const escaped = trimmed
     .replace(/\\/g, '\\\\')

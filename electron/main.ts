@@ -70,7 +70,11 @@ function resolveSafeWorkspaceDir(dir?: string): string {
     throw new Error(`허용된 작업 폴더 범위를 벗어난 경로입니다: ${resolved}`);
   }
   fs.mkdirSync(resolved, { recursive: true });
-  return resolved;
+  const realResolved = fs.realpathSync(resolved);
+  if (!isPathWithinAllowedRoots(realResolved, allowedWorkspaceRoots)) {
+    throw new Error(`허용된 작업 폴더 범위를 벗어난 경로입니다: ${realResolved}`);
+  }
+  return realResolved;
 }
 
 const WINDOWS_RESERVED_PROJECT_ID_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
@@ -127,7 +131,8 @@ const PREVIEW_CSP =
 function injectPreviewCspMeta(docHtml: string): string {
   // Always inject PREVIEW_CSP outside HTML comments so untrusted customHtml
   // cannot bypass preview CSP via <!-- <head> --> or a permissive <meta> CSP.
-  const masked = docHtml.replace(/<!--[\s\S]*?-->/g, (m) => ' '.repeat(m.length));
+  const masked = docHtml.replace(/<!--[\s\S]*?(?:-->|$)|<!---?>/g, (m) => ' '.repeat(m.length))
+    .replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, (m) => ' '.repeat(m.length));
   const metaTag = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}" />`;
   const headMatch = /<head\b[^>]*>/i.exec(masked);
   if (headMatch) {
@@ -262,7 +267,11 @@ function createMainWindow(): void {
     }
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isSafeExternalHttpUrl(url)) void shell.openExternal(url);
+    if (isSafeExternalHttpUrl(url)) {
+      void shell.openExternal(url).catch((err) => {
+        console.error('[Codock] shell.openExternal failed:', err);
+      });
+    }
     return { action: 'deny' };
   });
 
@@ -593,6 +602,7 @@ function registerIpcHandlers(): void {
     requireMainSender(event, 'workspace:saveProject');
     assertNotQuitting('workspace:saveProject');
     try {
+      assertValidProjectPayload(project, 'workspace:saveProject');
       const safeDir = resolveSafeWorkspaceDir(dir);
       const savedPath = saveProjectToDir(safeDir, project);
       clearRecoverySnapshotFromDir(safeDir);
@@ -611,6 +621,7 @@ function registerIpcHandlers(): void {
     requireMainSender(event, 'workspace:saveRecoverySnapshot');
     assertNotQuitting('workspace:saveRecoverySnapshot');
     try {
+      assertValidProjectPayload(project, 'workspace:saveRecoverySnapshot');
       const safeDir = resolveSafeWorkspaceDir(dir);
       return saveRecoverySnapshotToDir(safeDir, project);
     } catch (err) {
@@ -657,7 +668,10 @@ function registerIpcHandlers(): void {
         throw new Error(`허용된 경로 범위를 벗어난 심볼릭 링크입니다: ${realTarget}`);
       }
       const stat = fs.statSync(realTarget);
-      if (stat.isFile()) {
+      const isMacBundleDir =
+        process.platform === 'darwin' &&
+        /\.(app|bundle|framework|kext|pkg|plugin|prefpane|qlgenerator|saver|service|wdgt|workflow|xpc)$/i.test(realTarget);
+      if (stat.isFile() || isMacBundleDir) {
         shell.showItemInFolder(realTarget);
       } else if (stat.isDirectory()) {
         const openErr = await shell.openPath(realTarget);
@@ -749,13 +763,18 @@ function registerIpcHandlers(): void {
       requireMainSender(event, 'export:electronApp');
       assertNotQuitting('export:electronApp');
       assertValidProjectPayload(project, 'export:electronApp');
+      const allowedPlatforms = new Set<ElectronTargetPlatform>(['win32-x64', 'darwin-arm64', 'linux-x64']);
+      if (!Array.isArray(platforms) || platforms.length === 0 || platforms.some((p) => typeof p !== 'string' || !allowedPlatforms.has(p as ElectronTargetPlatform))) {
+        throw new Error('유효하지 않은 Electron 대상 플랫폼 목록입니다.');
+      }
+      const safeAutoDownload = autoDownloadRuntime === true;
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         return await exportElectronApp(
           project,
           platforms,
           typeof outDir === 'string' && outDir.trim() ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project),
-          autoDownloadRuntime,
+          safeAutoDownload,
           {
             enforceDualRuntime: opts?.enforceDualRuntime !== false,
             signal,
@@ -820,10 +839,11 @@ function registerIpcHandlers(): void {
       requireMainSender(event, 'mcp:start');
       assertNotQuitting('mcp:start');
       const safeDir = resolveSafeWorkspaceDir(workspaceDir);
-      if (currentProject) {
+      if (currentProject !== undefined && currentProject !== null) {
+        assertValidProjectPayload(currentProject, 'mcp:start');
         saveProjectToDir(safeDir, currentProject);
       }
-      return mcpServer.start(safeDir, withTunnel);
+      return mcpServer.start(safeDir, withTunnel === true);
     }
   );
 

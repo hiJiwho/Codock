@@ -178,9 +178,10 @@ export function initAutoUpdaterScaffold(
       : undefined;
 
   if (autoUpdater && typeof autoUpdater === 'object') {
-    // Enforce safe defaults: never silently download or install updates.
+    // Enforce safe defaults: never silently download, install, or downgrade updates.
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = false;
+    autoUpdater.allowDowngrade = false;
   }
 
   // TODO(CDX-11): 업데이트 서버·서명 인증서 확보 후 아래에 사용자 승인 기반

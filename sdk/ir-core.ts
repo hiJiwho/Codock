@@ -872,8 +872,26 @@ const codock = (() => {
             } catch {
               return;
             }
+            const decodeEnt = (inp) => {
+              let cur = inp;
+              for (let p = 0; p < 3; p += 1) {
+                const nxt = cur
+                  .replace(/&#x([0-9a-f]+);?/gi, (_, h) => { const cp = parseInt(h, 16); return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; })
+                  .replace(/&#([0-9]+);?/g, (_, d) => { const cp = parseInt(d, 10); return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; })
+                  .replace(/&colon;/gi, ':').replace(/&tab;/gi, '\\t').replace(/&newline;/gi, '\\n')
+                  .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&apos;/gi, "'").replace(/&amp;/gi, '&');
+                if (nxt === cur) break;
+                cur = nxt;
+              }
+              return cur;
+            };
             const cleanedSvg = svgDecoded.replace(/\\u0000+/g, '');
-            if (/<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)\\b)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))/i.test(cleanedSvg)) return;
+            const entSvg = decodeEnt(cleanedSvg).replace(/\\u0000+/g, '');
+            const cssSvg = entSvg.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '').replace(/\\\\([0-9a-fA-F]{1,6})\\s?/g, (_, h) => { const cp = parseInt(h, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; });
+            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<\\s*(?:[a-z0-9_.-]+:)?image\\b[^>]*\\b(?:xlink:)?href\\s*=\\s*['"]?\\s*(?:https?:|\\/\\/)|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)\\b)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))/i;
+            if (svgDangerRe.test(cleanedSvg) || svgDangerRe.test(entSvg) || svgDangerRe.test(cssSvg)) return;
+            const compactSvg = cssSvg.replace(/[\\u0000-\\u0020]+/g, '');
+            if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\\/(?:png|jpe?g|webp|gif))/i.test(compactSvg)) return;
           } else if (!/^data:image\\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\\.microsoft\\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s)) {
             return;
           }
@@ -1019,12 +1037,14 @@ const codock = (() => {
         window.dispatchEvent(new CustomEvent('bodock:' + topic, { detail: payload }));
       },
       on(topic, fn) {
-        if (warnBodockOnly('event.on')) return;
+        if (warnBodockOnly('event.on')) return () => {};
         if (hasBodock) {
           warnUnsupportedInBodock('event.on');
-          return;
+          return () => {};
         }
-        window.addEventListener('bodock:' + topic, (e) => fn(e.detail));
+        const listener = (e) => fn(e.detail);
+        window.addEventListener('bodock:' + topic, listener);
+        return () => window.removeEventListener('bodock:' + topic, listener);
       },
     },
     school: {
@@ -1881,7 +1901,7 @@ export function buildFlutterDartSource(
           )
           .replace(/\bdebugPrint\(/g, 'print(')
           .replace(
-            /if\s*\(_isTruthy\(navigator\.clipboard\.writeText\)\)\s*\{\s*\(await navigator\.clipboard\.writeText\(([^)]*)\)\);\s*\}/g,
+            /if\s*\(_isTruthy\((?:navigator\.clipboard\.writeText|\(\(dynamic _o\) => _o == null \? null : _o\.writeText\)\(navigator\.clipboard\))\)\)\s*\{\s*\(await navigator\.clipboard\.writeText\(([^)]*)\)\);\s*\}/g,
             "bodockCallSync('clipboard.write', jsonEncode(<String, dynamic>{'text': _toText($1)}));"
           )
           .replace(/^[ \t]*_v_void;\s*\n/gm, '');

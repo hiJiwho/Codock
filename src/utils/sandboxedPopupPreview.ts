@@ -26,6 +26,7 @@ export function buildSandboxedPopupWrapperHtml(title: string): string {
     '<html lang="ko">',
     '<head>',
     '<meta charset="UTF-8" />',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\';" />',
     '<meta name="viewport" content="width=device-width,initial-scale=1" />',
     `<title>${safeTitle}</title>`,
     '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0A0D14;}iframe{display:block;width:100%;height:100%;border:0;background:#FFFFFF;}</style>',

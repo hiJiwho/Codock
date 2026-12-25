@@ -41,9 +41,14 @@ describe('BUG 1: lastBlockGeneratedTsRef divergence & overwrite guard', () => {
       `expected at least 7 project-load resets of lastBlockGeneratedTsRef to '', found ${resetCount}`
     );
 
-    const openFolderIdx = APP_SRC.indexOf('const handleOpenFolder = async () => {');
+    const normalizedAppSrc = APP_SRC.replace(/\r\n/g, '\n');
+    const openFolderIdx = normalizedAppSrc.indexOf('const handleOpenFolder = async () => {');
     assert.ok(openFolderIdx > -1, 'handleOpenFolder must exist');
-    const openFolderSlice = APP_SRC.slice(openFolderIdx, openFolderIdx + 600);
+    const nextHandlerIdx = normalizedAppSrc.indexOf('const handleSave =', openFolderIdx);
+    const openFolderSlice = normalizedAppSrc.slice(
+      openFolderIdx,
+      nextHandlerIdx > openFolderIdx ? nextHandlerIdx : openFolderIdx + 900
+    );
     assert.ok(
       openFolderSlice.includes("lastBlockGeneratedTsRef.current = '';"),
       'handleOpenFolder must reset lastBlockGeneratedTsRef to empty string'
