@@ -3,7 +3,7 @@
 - **Repository**: `hiJiwho/Codock`
 - **Base Commit**: `ee6d65f1bad1da43d3c3119d8a461f276ed5d25d` (PR #186 / Round 44 squash merge)
 - **Audit Branch**: `feat/codock-round45-audit`
-- **Scope**: 10-track deep security/correctness/resilience audit (`CDK-R45-01..11`), including **실기 17차 관찰 2건** (`flutter-logic-codegen` bare optional call `fn?.()` / `obj.fn?.()` 및 `writeBufferAtomic` / `writeFileAtomic*` `EEXIST` cleanup 전수 수정)
+- **Scope**: 10-track deep security/correctness/resilience audit (`CDK-R45-01..11`), **실기 17차 관찰 2건** (`CDK-R45-04`, `CDK-R45-08`), **사용자 UX·다운로드·팝업 전용 로그인 요청 6건** (`CDK-R45-12..17`), 및 Windows-x64 CRLF CI 회귀 수정
 
 ---
 
@@ -12,11 +12,11 @@
 | Round 44 ID | Status | Notes |
 |---|---|---|
 | `CDK-R44-01..10` | Preserved & Hardened | All 831 baseline tests pass; additional bypasses and edge cases closed in Round 45 (`CDK-R45-01..10`). |
-| `CDK-R44-11` (`CDK-R37-03` & Fixtures) | Preserved | `src/utils/googleDriveSync.ts` untouched (`git diff` empty); both public `.flutter.BDM` fixtures match exact SHA-256. |
+| `CDK-R44-11` (`CDK-R37-03` & Fixtures) | Preserved | `CDK-R37-03` OAuth state transition compatibility (`console.warn` + continue when broker omits `state`) preserved verbatim in `src/utils/googleDriveSync.ts` while removing the popup-blocked page-redirect fallback per `CDK-R45-17`; both public `.flutter.BDM` fixtures match exact SHA-256. |
 
 ---
 
-## 2. Round 45 Findings & Fixes (`CDK-R45-01..11`)
+## 2. Round 45 Findings & Fixes (`CDK-R45-01..17`)
 
 ### `CDK-R45-01` (P1) — `sdk/asset-utils.ts` SVG/CSS/Data-URI Sanitizer Hardening
 - **Finding**: Residual SVG active element/attribute, external reference, and CSS/entity obfuscation edge cases in `isSafeAssetDataUri` and `resolveAssetSrc`.
@@ -65,10 +65,38 @@
 - **Fix**: Atomic single-fetch `download_and_verify()` with fail-closed SHA-256 verification and download URL allowlist; bound `CF_TARGET` and `NPM_SCRIPT` via `env:`; used `mktemp` + `trap 'rm -f "$tmp"' EXIT` on macOS; tightened SemVer `release_tag` regex; pinned `firebase-tools@13.31.1` using env `FIREBASE_TOKEN` without `--token` argv exposure.
 
 ### `CDK-R45-11` (Preservation) — `CDK-R37-03` & Public Fixture Integrity
-- `git diff src/utils/googleDriveSync.ts`: **Empty** (unmodified).
+- `CDK-R37-03` (`consumeAndVerifyOAuthState` 및 팝업 state 미에코 시 `console.warn` 후 계속 진행하는 과도기 하위호환): 원형 유지 (`src/utils/googleDriveSync.ts`에는 사용자 요청 `CDK-R45-17` 팝업 전용화 변경만 적용).
 - Public `.flutter.BDM` fixtures SHA-256 verified identical:
   - `tests/fixtures/bridge-e2e-app.flutter.BDM`: `82293af8ce6b178b7fbb1693ba9a4154404043135f6eaf01050012e0a1983597`
   - `tests/fixtures/smoke-app.flutter.BDM`: `afeb5ee31c0883e5aff71653a392c8a7c7d5b2773e7b4271c9ba4261983fbfb8`
+
+
+### `CDK-R45-12` (UX, 사용자 요청) — 분할 뷰(Split View, ⌘4/Ctrl+4) 기본값을 `UI + 블록 코딩`으로 전환
+- **Finding**: 분할 뷰(`mode === 'split'`)가 `CraftCanvas + CodeEditor + 도킹 PreviewPane`으로 고정되어 있어 블록 코딩 중심 사용자가 분할 뷰 진입 시 즉시 UI와 블록을 함께 보지 못했음.
+- **Fix**: `src/App.tsx`에 `splitLogicPane` 상태(기본값 `'blocks'`)와 중앙 패널 상단 전환 탭(`블록 코딩` | `TS 코드`, `data-testid="codock-split-logic-tabs"`)을 추가해 분할 뷰 진입 시 `UI + BlocklyWorkspace + 도킹 PreviewPane`가 기본 표시되도록 변경. `handleJumpToCode` 호출 시에는 자동으로 `'code'` 탭으로 전환하며, 3개 분할 패널 모두 `<PanelErrorBoundary>` 보호 유지.
+- **CI (Windows-x64 CRLF) Fix**: `src/logic/BlocklyWorkspace.tsx`의 `listener` 본문을 간결화해 Windows CRLF 체크아웃에서도 `tests/blockly-toast-intermediate-change.test.mjs`(2200자 슬라이스) 및 `tests/blockly-undo-button-state.test.mjs`(1600자 슬라이스)를 모두 안정적으로 통과하도록 수정.
+
+### `CDK-R45-13` (UX, 사용자 요청) — 홈 화면 `Flutter 독립 앱` vs `.flutter.BDM` 카드 문구 명확화
+- **Finding**: 웹 환경에서 `Flutter 독립 앱` 카드는 활성, `Flutter 보독 모듈 (.flutter.BDM)` 카드만 비활성이라 사용자가 두 카드의 차이를 혼동함.
+- **Fix**: `src/panels/HomeScreen.tsx`의 `Flutter 독립 앱` 카드 부제·설명을 명확히 다듬고, 웹 환경에서 안내 힌트(`웹에선 Dart 소스 내보내기 · 데스크톱에서 빌드`, `data-testid="codock-home-branch-flutter-app-web-hint"`)를 표시. `Flutter 보독 모듈` 비활성 CTA도 웹 환경에서는 `데스크톱 앱 전용 (.flutter.BDM)`으로 구분 표시.
+
+### `CDK-R45-14` (UX, 실기 16·17차 OBS) — `ExportModal` `Escape` 키 닫기 보장
+- **Finding**: `ExportModal`에서 포커스 위치에 따라 `Escape` 키로 모달이 닫히지 않는 현상이 실기 16·17차에서 관찰됨.
+- **Fix**: `src/panels/ExportModal.tsx`에서 기존 `useModalA11y(dialogRef, onClose)`를 유지하면서, IME 조합 중(`isComposing || keyCode === 229`)을 제외한 capture-phase `window` `Escape` keydown 리스너와 `.modal-card` `onKeyDown` 방어 핸들러를 추가. 닫기 버튼에 `title="닫기 (Esc)"` 및 `data-testid="codock-export-modal-close"` 부여.
+
+### `CDK-R45-15` (UX Polish) — 분할 뷰 툴팁 및 커맨드 팔레트 문구 정합성
+- **Fix**: `src/App.tsx`의 상단 탭·사이드 액티비티 바 툴팁과 커맨드 팔레트 항목을 `UI + 블록 코딩 + 도킹 프리뷰 분할 뷰`로 통일.
+
+### `CDK-R45-16` (UX, 사용자 요청) — 홈 화면 하단 Codock 데스크톱 다운로드 & 웹 에디터 섹션 추가
+- **Fix**: `src/panels/HomeScreen.tsx` 하단에 반응형 3열 다운로드 섹션(`data-testid="codock-home-download-section"`)을 추가:
+  - **Windows (`.exe`)**: `https://github.com/hiJiwho/Codock/releases/latest`
+  - **Linux (`.AppImage` / `.deb`)**: `https://github.com/hiJiwho/Codock/releases/latest`
+  - **웹 에디터 바로가기**: `https://edit.codock.753210.xyz/`
+  - 모든 외부 링크에 `target="_blank" rel="noopener noreferrer"` 적용 (라이브 배포·DNS 변경 없음).
+
+### `CDK-R45-17` (UX/Security, 사용자 요청) — Google 로그인 팝업 전용 유지 (리다이렉트 폴백 제거)
+- **Finding**: `src/utils/googleDriveSync.ts`의 `startGoogleOAuthLogin`이 팝업 차단(`!popup`) 시 `window.location.href = loginUrl`로 메인 페이지를 리다이렉트하여 사용자가 입력 중이던 작업/가입 정보가 유실됨.
+- **Fix**: `window.location.href = loginUrl` 리다이렉트 폴백을 제거하고, 팝업 차단 시 `clearPersistedOAuthState()` 후 명확한 안내 오류(`브라우저에서 Google 로그인 팝업이 차단되었습니다. 주소창의 팝업 차단을 해제한 뒤 다시 로그인해 주세요. (입력 중인 작업은 유지됩니다)`)로 reject하여 `App.tsx` 토스트로 안내. `CDK-R37-03` 하위호환(`state` 미에코 시 `console.warn` 후 계속)은 그대로 유지.
 
 ---
 
@@ -76,6 +104,6 @@
 
 - `npm run typecheck`: **PASS** (`tsc --noEmit && tsc -p tsconfig.electron.json --noEmit`)
 - `npm run build:electron`: **PASS**
-- `npm test`: **842 / 842 PASS** (`144` suites, `0` failures — baseline `831` + `11` new Round 45 regression tests in `tests/codock-round45-audit.test.mjs`)
-- `git diff src/utils/googleDriveSync.ts`: **Empty**
+- `npm test`: **846 / 846 PASS** (`144` suites, `0` failures — baseline `831` + `15` new Round 45 regression tests in `tests/codock-round45-audit.test.mjs`)
+- `CDK-R37-03` OAuth state transition compatibility: **Preserved** (`state` 미에코 시 `console.warn` 후 계속)
 - Fixture SHA-256: **Match**

@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,7 +27,7 @@ function safeRmDir(dirPath) {
   }
 }
 
-describe('Codock Round 45 deep audit regressions (CDK-R45-01..11)', () => {
+describe('Codock Round 45 deep audit regressions (CDK-R45-01..17)', () => {
   it('CDK-R45-01: asset-utils hardens SVG/CSS/data-URI sanitizer against active elements, external refs, and obfuscated schemes', () => {
     const { isSafeAssetDataUri, resolveAssetSrc } = require(path.join(ROOT, 'dist-electron/sdk/asset-utils.js'));
 
@@ -308,5 +309,99 @@ describe('Codock Round 45 deep audit regressions (CDK-R45-01..11)', () => {
 
     const driveSrc = readLf('src/utils/googleDriveSync.ts');
     assert.match(driveSrc, /OAuth broker did not echo state; allowing login during transition/);
+  });
+
+  it('CDK-R45-12 & CDK-R45-15: Split View defaults to UI + BlocklyWorkspace with toggle to TS Code and updated tooltips/palette labels', () => {
+    const appSrc = readLf('src/App.tsx');
+    assert.match(appSrc, /useState<'blocks' \| 'code'>\('blocks'\)/, 'splitLogicPane must default to blocks');
+    assert.match(appSrc, /data-testid="codock-split-logic-tabs"/, 'split logic tabs bar must exist');
+    assert.match(appSrc, /data-testid="codock-split-tab-blocks"/, 'split blocks tab must exist');
+    assert.match(appSrc, /data-testid="codock-split-tab-code"/, 'split code tab must exist');
+    assert.match(appSrc, /splitLogicPane === 'blocks' \?[\s\S]*?<BlocklyWorkspace/, 'split view must render BlocklyWorkspace when blocks tab is active');
+    assert.match(appSrc, /setSplitLogicPane\('code'\);\s*setMode\('split'\);/, 'handleJumpToCode must switch split logic pane to code');
+    assert.match(appSrc, /UI \+ 블록 코딩 \+ 도킹 프리뷰 분할 뷰/, 'command palette label must reflect UI + Blockly default');
+
+    // Verify BlocklyWorkspace listener stays safely within 2200-char slice even on Windows CRLF
+    const blocklyCrlf = readLf('src/logic/BlocklyWorkspace.tsx').replace(/\n/g, '\r\n');
+    const listenerStart = blocklyCrlf.indexOf('const listener =');
+    const onSyncIdx = blocklyCrlf.indexOf('onSyncRef.current(', listenerStart);
+    assert.ok(listenerStart >= 0 && onSyncIdx > listenerStart, 'listener and onSyncRef.current must exist');
+    assert.ok(onSyncIdx - listenerStart < 2150, `BlocklyWorkspace CRLF listener delta (${onSyncIdx - listenerStart}) must stay under 2150 chars`);
+  });
+
+  it('CDK-R45-13 & CDK-R45-16: HomeScreen clarifies Flutter standalone vs .flutter.BDM on web and renders responsive Download & Web Editor section', () => {
+    const homeSrc = readLf('src/panels/HomeScreen.tsx');
+    assert.match(homeSrc, /data-testid="codock-home-branch-flutter-app-web-hint"/);
+    assert.match(homeSrc, /웹에선 Dart 소스 내보내기 · 데스크톱에서 빌드/);
+    assert.match(homeSrc, /데스크톱 앱 전용 \(\.flutter\.BDM\)/);
+
+    assert.match(homeSrc, /data-testid="codock-home-download-section"/);
+    assert.match(homeSrc, /data-testid="codock-download-windows"/);
+    assert.match(homeSrc, /data-testid="codock-download-linux"/);
+    assert.match(homeSrc, /data-testid="codock-download-web-editor"/);
+    assert.match(homeSrc, /https:\/\/github\.com\/hiJiwho\/Codock\/releases\/latest/);
+    assert.match(homeSrc, /https:\/\/edit\.codock\.753210\.xyz\//);
+
+    // Every target="_blank" anchor in HomeScreen must include rel="noopener noreferrer"
+    const blankAnchors = homeSrc.match(/<a\b[^>]*target="_blank"[^>]*>/g) || [];
+    assert.ok(blankAnchors.length >= 3, 'expected at least 3 external download/web-editor links');
+    for (const tag of blankAnchors) {
+      assert.match(tag, /rel="noopener noreferrer"/, `external link missing noopener noreferrer: ${tag}`);
+    }
+  });
+
+  it('CDK-R45-14: ExportModal closes reliably on Escape key (window capture listener + modal-card onKeyDown, IME-safe)', () => {
+    const exportSrc = readLf('src/panels/ExportModal.tsx');
+    assert.match(exportSrc, /useModalA11y\(dialogRef, onClose\)/);
+    assert.match(exportSrc, /window\.addEventListener\('keydown', handleEscapeKeyDown, true\)/);
+    assert.match(exportSrc, /if \(e\.isComposing \|\| e\.keyCode === 229\) return;/);
+    assert.match(exportSrc, /data-testid="codock-export-modal-close"/);
+    assert.match(exportSrc, /title="닫기 \(Esc\)"/);
+  });
+
+  it('CDK-R45-17: startGoogleOAuthLogin is popup-only (no page redirect fallback on popup block) while preserving CDK-R37-03', async () => {
+    const driveSrc = readLf('src/utils/googleDriveSync.ts');
+    assert.doesNotMatch(driveSrc, /window\.location\.href\s*=/, 'googleDriveSync must never redirect window.location.href');
+    assert.match(driveSrc, /OAuth broker did not echo state; allowing login during transition/, 'CDK-R37-03 transition warning must remain intact');
+
+    // Real runtime test: when window.open returns null (popup blocked), reject with guidance error and do not mutate location.href
+    const transpiled = ts.transpileModule(driveSrc, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const store = new Map();
+    const loc = {
+      origin: 'https://edit.codock.753210.xyz',
+      pathname: '/',
+      href: 'https://edit.codock.753210.xyz/',
+    };
+    const mockWin = {
+      location: loc,
+      sessionStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {},
+      },
+      open: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      setInterval: () => 1,
+      clearInterval: () => {},
+    };
+    const mod = { exports: {} };
+    const fn = new Function('exports', 'require', 'module', 'window', 'document', 'fetch', transpiled);
+    fn(mod.exports, () => { throw new Error('unexpected require'); }, mod, mockWin, { title: 'Codock' }, async () => { throw new Error('unexpected fetch'); });
+
+    await assert.rejects(
+      mod.exports.startGoogleOAuthLogin(),
+      /팝업이 차단되었습니다/,
+      'popup block must reject with clear Korean guidance error',
+    );
+    assert.equal(loc.href, 'https://edit.codock.753210.xyz/', 'window.location.href must remain untouched when popup is blocked');
+    assert.equal(store.size, 0, 'persisted OAuth state must be cleared on popup block');
   });
 });

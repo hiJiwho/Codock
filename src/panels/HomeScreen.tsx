@@ -8,6 +8,7 @@ import {
   Clock,
   Cloud,
   Code2,
+  Download,
   FileText,
   FolderOpen,
   Globe,
@@ -1026,9 +1027,9 @@ const BRANCH_CARDS: BranchCardSpec[] = [
     packagingMode: 'app',
     emoji: '📱',
     title: 'Flutter 독립 앱',
-    subtitle: '데스크톱/모바일 외부 앱',
+    subtitle: '데스크톱/모바일 앱 · 웹에선 Dart 소스 내보내기',
     badge: 'FLUTTER · APP',
-    desc: '안드로이드·맥·윈도우 어디서나 쌩쌩 돌아가는 진짜 앱을 만들어요!',
+    desc: '안드로이드·맥·윈도우용 Flutter 앱을 만들어요! 웹에선 Dart 소스(ZIP)로 내보내고, 데스크톱 앱에서 직접 빌드할 수 있어요.',
     cta: 'Flutter 독립 앱 만들기',
     bg: 'linear-gradient(145deg, #F5F3FF 0%, #FFFFFF 100%)',
     border: '#C4B5FD',
@@ -1517,6 +1518,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     {card.desc}
                   </div>
 
+                  {card.id === 'flutter-app' && !isElectronEnv && (
+                    <div
+                      data-testid="codock-home-branch-flutter-app-web-hint"
+                      style={{
+                        fontSize: 11.5,
+                        color: '#5B21B6',
+                        background: 'rgba(237, 233, 254, 0.7)',
+                        border: '1px solid rgba(167, 139, 250, 0.45)',
+                        borderRadius: 10,
+                        padding: '6px 9px',
+                        lineHeight: 1.45,
+                        fontWeight: 600,
+                        textAlign: 'left',
+                      }}
+                    >
+                      ℹ 웹에선 Dart 소스 내보내기 · 데스크톱에서 빌드
+                    </div>
+                  )}
+
                   {disabledReason && (
                     <div
                       id={`codock-home-branch-${card.id}-notice`}
@@ -1549,7 +1569,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       color: isFlutterBdmDisabled ? '#94A3B8' : card.badgeColor,
                     }}
                   >
-                    {isFlutterBdmDisabled ? '준비 중 (컴파일러 미설정)' : card.cta}
+                    {isFlutterBdmDisabled ? (!isElectronEnv ? '데스크톱 앱 전용 (.flutter.BDM)' : '준비 중 (컴파일러 미설정)') : card.cta}
                     {!isFlutterBdmDisabled && <ArrowRight size={14} />}
                   </div>
                 </button>
@@ -1680,6 +1700,112 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             })}
           </div>
         </div>
+
+        {/* CDK-R45-16: Codock Desktop Download & Web Editor Section */}
+        <section
+          data-testid="codock-home-download-section"
+          aria-label="Codock 데스크톱 다운로드 및 웹 에디터"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+            padding: 18,
+            borderRadius: 18,
+            background: 'linear-gradient(145deg, #F8FAFC 0%, #EFF6FF 100%)',
+            border: '1px solid #CBD5E1',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div className="panel-heading" style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#0F172A' }}>
+              <Download size={15} color="#2563EB" /> Codock 다운로드 &amp; 바로가기
+            </div>
+            <span style={{ fontSize: 11.5, color: '#475569', fontWeight: 600 }}>
+              데스크톱 앱에서 .flutter.BDM · Electron 로컬 빌드 지원
+            </span>
+          </div>
+          <div className="home-card-grid-3" style={{ gap: 12 }}>
+            <a
+              href="https://github.com/hiJiwho/Codock/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="codock-download-windows"
+              className="home-template-card"
+              style={{
+                textDecoration: 'none',
+                background: '#FFFFFF',
+                borderColor: '#BFDBFE',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <Monitor size={20} color="#2563EB" />
+                <span className="home-template-badge" style={{ background: '#DBEAFE', color: '#1D4ED8' }}>
+                  Windows · .exe
+                </span>
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: '#0F172A' }}>Windows 데스크톱 앱</div>
+              <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
+                GitHub Releases 최신 버전(.exe 설치 파일)을 내려받아 오프라인·네이티브 빌드를 사용하세요.
+              </div>
+              <div style={{ marginTop: 'auto', paddingTop: 4, fontSize: 12, fontWeight: 700, color: '#2563EB', display: 'flex', alignItems: 'center', gap: 4 }}>
+                Windows .exe 다운로드 <ArrowRight size={12} />
+              </div>
+            </a>
+
+            <a
+              href="https://github.com/hiJiwho/Codock/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="codock-download-linux"
+              className="home-template-card"
+              style={{
+                textDecoration: 'none',
+                background: '#FFFFFF',
+                borderColor: '#A7F3D0',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <Layers size={20} color="#059669" />
+                <span className="home-template-badge" style={{ background: '#D1FAE5', color: '#047857' }}>
+                  Linux · .AppImage / .deb
+                </span>
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: '#0F172A' }}>Linux 데스크톱 앱</div>
+              <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
+                Ubuntu·Debian(.deb) 및 범용 리눅스(.AppImage) 최신 릴리스를 GitHub Releases에서 받으세요.
+              </div>
+              <div style={{ marginTop: 'auto', paddingTop: 4, fontSize: 12, fontWeight: 700, color: '#047857', display: 'flex', alignItems: 'center', gap: 4 }}>
+                Linux .AppImage / .deb 다운로드 <ArrowRight size={12} />
+              </div>
+            </a>
+
+            <a
+              href="https://edit.codock.753210.xyz/"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="codock-download-web-editor"
+              className="home-template-card"
+              style={{
+                textDecoration: 'none',
+                background: '#FFFFFF',
+                borderColor: '#DDD6FE',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <Globe size={20} color="#7C3AED" />
+                <span className="home-template-badge" style={{ background: '#EDE9FE', color: '#6D28D9' }}>
+                  WEB · 설치 불필요
+                </span>
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: '#0F172A' }}>웹 에디터 바로가기</div>
+              <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
+                설치 없이 브라우저에서 바로 UI·블록 코딩과 .web.BDM·Dart 소스 내보내기를 시작하세요.
+              </div>
+              <div style={{ marginTop: 'auto', paddingTop: 4, fontSize: 12, fontWeight: 700, color: '#6D28D9', display: 'flex', alignItems: 'center', gap: 4 }}>
+                웹 에디터 열기 <ArrowRight size={12} />
+              </div>
+            </a>
+          </div>
+        </section>
       </div>
     </div>
   );

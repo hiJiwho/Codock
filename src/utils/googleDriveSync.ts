@@ -334,7 +334,8 @@ export function isAllowedOAuthOrigin(origin: string): boolean {
 /**
  * Opens https://login.bodock.753210.xyz/?app=codock&target=web&scope=drive.appdata&redirect=<currentUrl>
  * in a popup and resolves when `bodock-oauth-result` postMessage arrives.
- * Falls back to full-page redirect if popups are blocked.
+ * Always uses popup mode; if popups are blocked, rejects with a guidance error
+ * instead of redirecting the page (preserving in-progress user input/state).
  */
 export function startGoogleOAuthLogin(options?: {
   shouldPersist?: () => boolean;
@@ -355,9 +356,13 @@ export function startGoogleOAuthLogin(options?: {
     );
 
     if (!popup) {
-      // Popup blocked -> redirect fallback (keep OAUTH_STATE_STORAGE_KEY in sessionStorage for callback)
-      window.location.href = loginUrl;
-      resolve(null);
+      // CDK-R45-17: 팝업 차단 시 페이지 리다이렉트 폴백 금지 (입력 중인 작업/가입 정보 유실 방지)
+      clearPersistedOAuthState();
+      reject(
+        new Error(
+          '브라우저에서 Google 로그인 팝업이 차단되었습니다. 주소창의 팝업 차단을 해제한 뒤 다시 로그인해 주세요. (입력 중인 작업은 유지됩니다)'
+        )
+      );
       return;
     }
 

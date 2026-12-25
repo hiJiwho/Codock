@@ -1026,7 +1026,24 @@ jobs:
   };
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useModalA11y(dialogRef, onClose);
+
+  // CDK-R45-14: 포커스 위치와 무관하게 Escape 키로 ExportModal을 항상 닫음 (IME 조합 중 제외)
+  useEffect(() => {
+    const handleEscapeKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onCloseRef.current();
+    };
+    window.addEventListener('keydown', handleEscapeKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', handleEscapeKeyDown, true);
+    };
+  }, []);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -1038,6 +1055,13 @@ jobs:
         aria-labelledby="export-modal-title"
         className="modal-card"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && !e.nativeEvent?.isComposing) {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          }
+        }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
@@ -1061,9 +1085,10 @@ jobs:
             )}
             <button
               type="button"
+              data-testid="codock-export-modal-close"
               className="btn btn-sm"
               onClick={onClose}
-              title="닫기"
+              title="닫기 (Esc)"
               aria-label="내보내기 모달 닫기"
             >
               <X size={14} />

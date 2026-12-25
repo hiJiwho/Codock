@@ -259,41 +259,31 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       }
       updateHistoryState();
       queueMicrotask(updateHistoryState);
-      if (
-        ev.type === Blockly.Events.BLOCK_CREATE ||
-        ev.type === Blockly.Events.BLOCK_DELETE ||
-        ev.type === Blockly.Events.FINISHED_LOADING
-      ) {
-        updateEmptyState();
-      }
+      if (ev.type === Blockly.Events.BLOCK_CREATE || ev.type === Blockly.Events.BLOCK_DELETE || ev.type === Blockly.Events.FINISHED_LOADING) updateEmptyState();
       if (ev.isUiEvent || ev.type === Blockly.Events.BLOCK_FIELD_INTERMEDIATE_CHANGE) return;
       updateEmptyState();
       try {
-        const xmlDom = Blockly.Xml.workspaceToDom(ws);
-        const xmlText = Blockly.Xml.domToText(xmlDom);
+        const xmlText = Blockly.Xml.domToText(Blockly.Xml.workspaceToDom(ws));
         const code = javascriptGenerator.workspaceToCode(ws);
         if (code.trim()) {
-          const hasTopLevelAwait = /(?:^|\n)\s*(?:const\s+|let\s+|var\s+)?await\b/.test(code);
-          const wrappedCode = hasTopLevelAwait
-            ? `(async (): Promise<void> => {\n${code}})();\n`
-            : code;
+          const wrappedCode = /(?:^|\n)\s*(?:const\s+|let\s+|var\s+)?await\b/.test(code) ? `(async (): Promise<void> => {\n${code}})();\n` : code;
           emitSync(xmlText, `// Auto-generated from Codock Blocks (TypeScript)\n${wrappedCode}`);
         } else {
           if (ev.type === Blockly.Events.BLOCK_DELETE || ev.type === Blockly.Events.BLOCK_MOVE || ev.type === Blockly.Events.BLOCK_CHANGE) {
             lastEmittedXmlRef.current = xmlText;
-            pendingSyncRef.current = true;
-            queuedSyncPayload = { xmlText, ts: '' };
-            if (!syncMicrotaskScheduled) {
-              syncMicrotaskScheduled = true;
-              queueMicrotask(() => {
-                syncMicrotaskScheduled = false;
-                const p = queuedSyncPayload; queuedSyncPayload = null; pendingSyncRef.current = false;
-                if (hasDeferredExternalXmlRef.current && !disposed && workspaceRef.current === ws) {
-                  hasDeferredExternalXmlRef.current = false; setDeferredSyncTick((t) => t + 1); return;
-                }
-                if (p && !disposed && workspaceRef.current === ws && !isStaleSession()) onSyncRef.current(p.xmlText, p.ts);
-              });
-            }
+          pendingSyncRef.current = true;
+          queuedSyncPayload = { xmlText, ts: '' };
+          if (!syncMicrotaskScheduled) {
+            syncMicrotaskScheduled = true;
+            queueMicrotask(() => {
+              syncMicrotaskScheduled = false;
+              const p = queuedSyncPayload; queuedSyncPayload = null; pendingSyncRef.current = false;
+              if (hasDeferredExternalXmlRef.current && !disposed && workspaceRef.current === ws) {
+                hasDeferredExternalXmlRef.current = false; setDeferredSyncTick((t) => t + 1); return;
+              }
+              if (p && !disposed && workspaceRef.current === ws && !isStaleSession()) onSyncRef.current(p.xmlText, p.ts);
+            });
+          }
           }
         }
       } catch {
