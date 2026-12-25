@@ -76,7 +76,7 @@ export function useModalA11y(
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     const dialog = dialogRef.current;
-    if (dialog) {
+    if (dialog && !dialog.contains(document.activeElement)) {
       const focusables = getVisibleFocusables(dialog);
       const target = focusables[0] ?? dialog;
       try {

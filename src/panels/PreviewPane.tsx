@@ -219,14 +219,20 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   }, [project.meta.id]);
 
   const lastImmediateBuildKeyRef = useRef<string | null>(null);
+  const useWidgetUi = viewportPreset === 'widget' && widgetEnabled && Boolean(project.widgetUiJson?.trim());
+  const lastSurfaceModeRef = useRef<'widget' | 'main'>(useWidgetUi ? 'widget' : 'main');
 
   useEffect(() => {
     if (stopped) return;
     let active = true;
     const docVersion = ++activeBuildVersionRef.current;
     const targetScenario = scenario;
-    const useWidgetUi = viewportPreset === 'widget' && widgetEnabled && Boolean(project.widgetUiJson?.trim());
-    const immediateKey = `${project.meta.id}:${targetScenario}:${restartCount}:${useWidgetUi ? 'widget' : 'main'}`;
+    const surfaceMode: 'widget' | 'main' = useWidgetUi ? 'widget' : 'main';
+    if (lastSurfaceModeRef.current !== surfaceMode) {
+      lastSurfaceModeRef.current = surfaceMode;
+      setPreviewState((prev) => ({ ...prev, committed: null }));
+    }
+    const immediateKey = `${project.meta.id}:${targetScenario}:${restartCount}:${surfaceMode}`;
     const isImmediate = lastImmediateBuildKeyRef.current !== immediateKey;
     lastImmediateBuildKeyRef.current = immediateKey;
     const delayMs = isImmediate ? 0 : PREVIEW_BUILD_DEBOUNCE_MS;
@@ -262,7 +268,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
             });
             return;
           }
-          if (project.customHtml?.trim() && !doc.includes('data-codock-titlebar=')) {
+          if (!useWidgetUi && project.customHtml?.trim() && !doc.includes('data-codock-titlebar=')) {
             doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
           }
           setBuildError(null);
@@ -302,8 +308,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
     project.customHtml,
     project.customCss,
     project.assets,
-    viewportPreset,
-    widgetEnabled,
+    useWidgetUi,
     scenario,
     stopped,
     restartCount,

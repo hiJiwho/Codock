@@ -215,15 +215,17 @@ export function isForbiddenPermission(perm: string): boolean {
 }
 
 function hasUnsafeRelativeEntryPath(entry: string): boolean {
+  if (entry !== entry.trim()) return true;
   let current = entry;
   let stabilized = false;
   for (let pass = 0; pass < 5; pass += 1) {
+    const trimmed = current.trim();
     if (
       /[\u0000-\u001f\u007f]/.test(current) ||
-      /^[a-zA-Z]:/.test(current) ||
-      current.includes('..') ||
-      current.startsWith('/') ||
-      current.includes('\\')
+      /^[a-zA-Z]:/.test(trimmed) ||
+      trimmed.includes('..') ||
+      trimmed.startsWith('/') ||
+      trimmed.includes('\\')
     ) {
       return true;
     }
@@ -321,7 +323,15 @@ function isSafeManifestImageRef(raw: string): boolean {
 }
 
 export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): string[] {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return ['manifest는 객체여야 합니다.'];
+  }
   const errors: string[] = [];
+  for (const key of Object.getOwnPropertyNames(manifest)) {
+    if (MANIFEST_FORBIDDEN_PROTO_KEYS.has(key)) {
+      errors.push(`manifest에 허용되지 않는 프로토타입 키("${key}")가 포함되어 있습니다.`);
+    }
+  }
   if (typeof manifest.id !== 'string' || !BDM_ID_REGEX.test(manifest.id)) {
     errors.push('id는 영문 소문자/숫자/하이픈(kebab-case) 2~64자여야 합니다.');
   } else if (BODOCK_RESERVED_ID_PREFIXES.some((p) => manifest.id!.startsWith(p))) {
@@ -810,7 +820,7 @@ export function stripCodeComments(source: string): string {
           i += 2;
           break;
         }
-        if (text[i] === '\n') hadNewline = true;
+        if (text[i] === '\n' || text[i] === '\r') hadNewline = true;
         i += 1;
       }
       out.push(hadNewline ? '\n' : ' ');
@@ -882,13 +892,18 @@ export function stripCodeComments(source: string): string {
         while (i < len) {
           const sc = text[i];
           if (sc === '\\' && i + 1 < len) {
+            if (text[i + 1] === '\r' && i + 2 < len && text[i + 2] === '\n') {
+              out.push(sc, '\r', '\n');
+              i += 3;
+              continue;
+            }
             out.push(sc, text[i + 1]);
             i += 2;
             continue;
           }
           out.push(sc);
           i += 1;
-          if (sc === ch || sc === '\n') break;
+          if (sc === ch || sc === '\n' || sc === '\r') break;
         }
       }
       canStartRegex = false;

@@ -1152,6 +1152,7 @@ const ArtboardHeader: React.FC<{
       className={`fb-artboard-header ${isRootSelected ? 'fb-artboard-header--selected' : ''}`}
       onClick={() => actions.selectNode('ROOT')}
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           actions.selectNode('ROOT');
@@ -1991,15 +1992,15 @@ const ExternalSyncBridge: React.FC<{
 
   useEffect(() => {
     if (uiJson && uiJson !== lastEmittedRef.current) {
-      if (new TextEncoder().encode(uiJson).byteLength > MAX_CRAFT_UI_JSON_BYTES) {
+      if (typeof TextEncoder !== 'undefined' && new TextEncoder().encode(uiJson).byteLength > MAX_CRAFT_UI_JSON_BYTES) {
         return;
       }
       if (uiJson.length > MAX_CRAFT_UI_JSON_BYTES || !isValidCraftUiJson(uiJson)) {
         return;
       }
       try {
-        lastEmittedRef.current = uiJson;
         actions.deserialize(uiJson);
+        lastEmittedRef.current = uiJson;
         actions.history.clear();
       } catch {
         // ignore malformed external Craft.js tree
@@ -2080,7 +2081,11 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
   const activeJson = useMemo(() => {
     const fallback = activeSurface === 'widget' ? STARTER_WIDGET_UI_JSON : EMPTY_CANVAS_JSON;
     if (typeof rawActiveJson !== 'string' || !rawActiveJson) return fallback;
-    if (rawActiveJson.length > MAX_CRAFT_UI_JSON_BYTES) return fallback;
+    const rawByteLen =
+      typeof TextEncoder !== 'undefined'
+        ? new TextEncoder().encode(rawActiveJson).byteLength
+        : rawActiveJson.length * 3;
+    if (rawActiveJson.length > MAX_CRAFT_UI_JSON_BYTES || rawByteLen > MAX_CRAFT_UI_JSON_BYTES) return fallback;
     return isValidCraftUiJson(rawActiveJson) ? rawActiveJson : fallback;
   }, [activeSurface, rawActiveJson]);
   const lastEmittedRef = useRef<string>(activeJson);

@@ -569,7 +569,7 @@ export function maskHtmlForCspInjection(docHtml: string): string {
       maskRange(i, j);
     }
 
-    if (!isClosing && !isSelfClosing && RAW_OR_IGNORED_CSP_TAGS.has(tagName)) {
+    if (!isClosing && !(isSelfClosing && foreignDepth > 0) && RAW_OR_IGNORED_CSP_TAGS.has(tagName)) {
       if (tagName === 'plaintext') {
         maskRange(i, len);
         break;

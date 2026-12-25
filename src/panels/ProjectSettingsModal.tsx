@@ -289,9 +289,13 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
                 id="settings-widget-enabled"
                 type="checkbox"
                 checked={meta.widgetEnabled}
+                disabled={currentProjectKind === 'electron-app' || meta.useNodeJs === true}
                 onChange={(e) => patch('widgetEnabled', e.target.checked)}
               />
-              <span>Bo-dock 대시보드 위젯 지원 활성화</span>
+              <span>
+                Bo-dock 대시보드 위젯 지원 활성화
+                {(currentProjectKind === 'electron-app' || meta.useNodeJs === true) && ' (Electron/Node.js 전용 프로젝트에서는 비활성)'}
+              </span>
             </label>
             <span style={{ fontSize: 11.5, color: 'var(--cyan)', fontWeight: 700 }}>
               {meta.widgetEnabled ? `${spanX} × ${spanY} 그리드` : '비활성'}
