@@ -58,7 +58,7 @@ describe('Codock Round 40 deep audit regressions (CDK-R40-01..10)', () => {
     assert.match(exporterSrc, /path\.relative\(ROOT, r\) === ''/);
 
     assert.match(flutterSrc, /O_NOFOLLOW/);
-    assert.match(flutterSrc, /fs\.fstatSync\(fd\)/);
+    assert.match(flutterSrc, /fs\.fstatSync\(fd(?:,\s*\{\s*bigint:\s*true\s*\})?\)/);
     assert.match(flutterSrc, /errCode === 'BUNDLE_TOO_LARGE'/);
   });
 
@@ -66,7 +66,7 @@ describe('Codock Round 40 deep audit regressions (CDK-R40-01..10)', () => {
     const mcpSrc = fs.readFileSync(path.join(ROOT, 'electron/mcp/mcpServer.ts'), 'utf8');
     const cliSrc = fs.readFileSync(path.join(ROOT, 'electron/cli/antigravityBridge.ts'), 'utf8');
 
-    assert.match(mcpSrc, /const runSeq = this\.startSeq;/);
+    assert.match(mcpSrc, /const runSeq = (?:authSeq \?\? )?this\.startSeq;/);
     assert.match(mcpSrc, /const controller = this\.exportAbortController;/);
     assert.match(mcpSrc, /runSeq !== this\.startSeq/);
     assert.match(mcpSrc, /O_NOFOLLOW/);

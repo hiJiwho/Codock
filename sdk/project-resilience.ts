@@ -257,7 +257,7 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
   ): unknown => {
     if (++visitedSanitizeNodes > MAX_SANITIZE_NODES || depth > MAX_SANITIZE_DEPTH) {
       repairedFields.push(fieldPath || 'root');
-      return Array.isArray(value) ? [] : isPlainObject(value) ? {} : undefined;
+      return Array.isArray(value) ? [] : isPlainObject(value) ? {} : value;
     }
     if (Array.isArray(value)) {
       if (seen.has(value)) return [];
@@ -285,7 +285,7 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
 
   const sanitizeCraftJsonField = (rawStr: string, fieldName: 'uiJson' | 'widgetUiJson'): string => {
     if (!rawStr.trim()) return rawStr;
-    if (!/"(?:__proto__|constructor|prototype)"\s*:/.test(rawStr)) return rawStr;
+    if (!/"(?:__proto__|constructor|prototype)"\s*:|\\u[0-9a-fA-F]{4}/.test(rawStr)) return rawStr;
     try {
       const parsed = JSON.parse(rawStr);
       const beforeCount = repairedFields.length;

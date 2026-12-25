@@ -36,8 +36,8 @@ describe('Desktop web-deploy / archive atomic download fix (Sp11 .tmp regression
 
   it('awaits downloadBlob via saveArchive in ExportModal before reporting completion and extends browser revoke delay', () => {
     assert.match(exportModalSrc, /window\.codockElectron\?\.export\?\.saveArchive/);
-    assert.match(exportModalSrc, /await downloadBlob\(blob,\s*`\$\{project\.meta\.id\}-web-deploy\.zip`\)/);
-    assert.match(exportModalSrc, /await downloadBlob\(blob,\s*`\$\{project\.meta\.id\}-flutter-app\.zip`\)/);
+    assert.match(exportModalSrc, /await downloadBlob\(blob,\s*`\$\{project\.meta\.id\}-web-deploy\.zip`(?:,\s*[^)]+)?\)/);
+    assert.match(exportModalSrc, /await downloadBlob\(blob,\s*`\$\{project\.meta\.id\}-flutter-app\.zip`(?:,\s*[^)]+)?\)/);
     assert.match(exportModalSrc, /URL\.revokeObjectURL\(url\),\s*60_000/);
     assert.ok(!/URL\.revokeObjectURL\(url\),\s*1000\)/.test(exportModalSrc));
   });

@@ -25,6 +25,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const [status, setStatus] = useState<McpStatus>(INITIAL_STATUS);
   const [withTunnel, setWithTunnel] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [showToken, setShowToken] = useState(false);
   const [logs, setLogs] = useState<string[]>([
     '[MCP] 대기 중 — 내장된 cloudflared로 클릭 한 번에 외부 AI(Gemini/Claude/Cursor)를 연결할 수 있습니다.',
   ]);
@@ -164,6 +165,17 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     [activeEndpoint, status.token]
   );
 
+  const maskedToken = useMemo(() => {
+    if (!status.token) return '';
+    return status.token.length <= 4 ? '••••' : `${'•'.repeat(12)}${status.token.slice(-4)}`;
+  }, [status.token]);
+
+  const displayedConfigSnippet = useMemo(() => {
+    if (!clientConfigSnippet) return '';
+    if (showToken || !status.token) return clientConfigSnippet;
+    return clientConfigSnippet.replace(status.token, maskedToken);
+  }, [clientConfigSnippet, showToken, status.token, maskedToken]);
+
   return (
     <div className="dock-content">
       <div className="status-card">
@@ -247,8 +259,19 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
             <div className="field-label">세션 Bearer Token</div>
             <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
               <div className="mono-box" style={{ flex: 1 }}>
-                {status.token}
+                {showToken ? status.token : maskedToken}
               </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!status.token}
+                aria-pressed={showToken}
+                onClick={() => setShowToken((prev) => !prev)}
+                title={showToken ? 'Bearer Token 숨기기' : 'Bearer Token 표시'}
+                aria-label={showToken ? 'Bearer Token 숨기기' : 'Bearer Token 표시'}
+              >
+                {showToken ? '숨기기' : '표시'}
+              </button>
               <button
                 type="button"
                 className="btn btn-sm"
@@ -277,7 +300,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
               </button>
             </div>
             <pre className="mono-box" style={{ marginTop: 4, maxHeight: 120, overflow: 'auto' }}>
-              {clientConfigSnippet}
+              {displayedConfigSnippet}
             </pre>
           </div>
         </div>

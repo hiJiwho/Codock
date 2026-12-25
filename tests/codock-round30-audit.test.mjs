@@ -27,8 +27,16 @@ describe('Codock Round 30 blocks, editor, monaco & blockly-entry CSS regressions
     assert.ok(idx > -1);
     const slice = src.slice(idx, idx + 520);
     assert.ok(slice.includes("rawPkg.includes('..')"));
-    assert.ok(slice.includes("rawPkg.startsWith('/')"));
-    assert.ok(slice.includes("rawPkg.startsWith('-')"));
+    assert.ok(
+      slice.includes("rawPkg.startsWith('/')") ||
+      /\^\(\?:@\[a-z0-9/.test(slice) ||
+      slice.includes('NPM_PKG_RE')
+    );
+    assert.ok(
+      slice.includes("rawPkg.startsWith('-')") ||
+      /\^\(\?:@\[a-z0-9/.test(slice) ||
+      slice.includes('NPM_PKG_RE')
+    );
     assert.ok(slice.includes("? 'dayjs' : rawPkg"));
   });
 

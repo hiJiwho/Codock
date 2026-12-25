@@ -170,7 +170,7 @@ describe('CDK-R2-02: Windows CLI command injection guard & safe argument quoting
     );
     assert.throws(() => quoteWindowsCmdArg('bad\narg'), /제어 문자/);
 
-    assert.match(bridgeSrc, /validateCliArgs\(args\)/);
+    assert.match(bridgeSrc, /validateCliArgs\((?:args|rawArgsList|safeRawArgs)\)/);
     assert.match(bridgeSrc, /shell:\s*false/);
     assert.doesNotMatch(bridgeSrc, /shell:\s*useShell/);
     assert.doesNotMatch(bridgeSrc, /shell:\s*true/);

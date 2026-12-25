@@ -81,7 +81,7 @@ export function terminateProcessTree(child: ChildProcess | null | undefined, gra
   if (process.platform === 'win32') {
     try {
       const killer = execFile(
-        'taskkill',
+        resolveWindowsSystem32Exe('taskkill.exe'),
         ['/T', '/F', '/PID', String(pid)],
         { windowsHide: true },
         (err) => {
@@ -189,7 +189,7 @@ function resolveExistingRealPath(targetPath: string, depth = 0): string | null {
         }
       }
       const parent = path.dirname(cursor);
-      if (parent === cursor) return resolved;
+      if (parent === cursor) return null;
       suffix.push(path.basename(cursor));
       cursor = parent;
     }
@@ -297,4 +297,166 @@ export function isSafeExternalHttpUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Resolves a Windows System32 executable path anchored to SystemRoot to avoid
+ * PATH/CWD/ComSpec binary hijacking (CDK-R43-06).
+ */
+export function resolveWindowsSystem32Exe(exeName: string): string {
+  const sysRoot =
+    typeof process.env.SystemRoot === 'string' && process.env.SystemRoot.trim()
+      ? process.env.SystemRoot.trim()
+      : 'C:\\Windows';
+  return path.win32.join(sysRoot, 'System32', exeName);
+}
+
+const RAW_OR_IGNORED_CSP_TAGS = new Set([
+  'script',
+  'style',
+  'textarea',
+  'title',
+  'xmp',
+  'noembed',
+  'noframes',
+  'noscript',
+  'iframe',
+  'plaintext',
+]);
+
+/**
+ * Single-pass, quote-aware HTML masker for CSP meta tag injection (CDK-R43-02).
+ * Masks HTML comments (standard, abbreviated, unclosed), raw-text/ignored elements
+ * (script, style, textarea, title, xmp, noembed, noframes, noscript, iframe, plaintext),
+ * and quoted attribute values while preserving exact string length/offsets.
+ */
+export function maskHtmlForCspInjection(docHtml: string): string {
+  const len = docHtml.length;
+  const out = docHtml.split('');
+  let i = 0;
+
+  const maskRange = (start: number, end: number) => {
+    for (let k = start; k < end && k < len; k += 1) {
+      out[k] = ' ';
+    }
+  };
+
+  while (i < len) {
+    if (docHtml[i] !== '<') {
+      i += 1;
+      continue;
+    }
+
+    // HTML comments: <!-- ... -->, abbreviated <!--> / <!--->, or unclosed <!-- to EOF
+    if (docHtml.startsWith('<!--', i)) {
+      if (docHtml.startsWith('<!-->', i)) {
+        maskRange(i, i + 5);
+        i += 5;
+        continue;
+      }
+      if (docHtml.startsWith('<!--->', i)) {
+        maskRange(i, i + 6);
+        i += 6;
+        continue;
+      }
+      const closeIdx = docHtml.indexOf('-->', i + 4);
+      const end = closeIdx === -1 ? len : closeIdx + 3;
+      maskRange(i, end);
+      i = end;
+      continue;
+    }
+
+    // Other declarations / processing instructions (e.g., <!doctype ...>, <?xml ...>)
+    if (docHtml[i + 1] === '!' || docHtml[i + 1] === '?') {
+      let j = i + 2;
+      let quote: string | null = null;
+      while (j < len) {
+        const ch = docHtml[j];
+        if (quote) {
+          out[j] = ' ';
+          if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+          out[j] = ' ';
+        } else if (ch === '>') {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      i = j;
+      continue;
+    }
+
+    // Opening or closing tag: parse tag name and scan attributes quote-aware
+    const tagMatch = /^<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)/.exec(docHtml.slice(i, i + 64));
+    if (!tagMatch) {
+      i += 1;
+      continue;
+    }
+
+    const isClosing = tagMatch[1] === '/';
+    const tagName = tagMatch[2].toLowerCase();
+    let j = i + tagMatch[0].length;
+    let quote: string | null = null;
+    while (j < len) {
+      const ch = docHtml[j];
+      if (quote) {
+        out[j] = ' ';
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        out[j] = ' ';
+      } else if (ch === '>') {
+        j += 1;
+        break;
+      }
+      j += 1;
+    }
+
+    if (!isClosing && RAW_OR_IGNORED_CSP_TAGS.has(tagName)) {
+      if (tagName === 'plaintext') {
+        maskRange(i, len);
+        break;
+      }
+      // Find matching closing tag </tagName ...>
+      const closeRe = new RegExp(`</${tagName}\\s*>`, 'gi');
+      closeRe.lastIndex = j;
+      const closeMatch = closeRe.exec(docHtml);
+      const end = closeMatch ? closeMatch.index + closeMatch[0].length : len;
+      maskRange(i, end);
+      i = end;
+      continue;
+    }
+
+    i = j;
+  }
+
+  return out.join('');
+}
+
+/**
+ * Safely injects a `<meta http-equiv="Content-Security-Policy">` tag at the first
+ * real document `<head>`, `<html>`, or `<!doctype>` boundary outside comments,
+ * raw-text/ignored tags, and quoted attribute values.
+ */
+export function injectCspMetaSafe(docHtml: string, csp: string): string {
+  const masked = maskHtmlForCspInjection(docHtml);
+  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${csp}" />`;
+  const headMatch = /<head\b[^>]*>/i.exec(masked);
+  if (headMatch) {
+    const idx = headMatch.index + headMatch[0].length;
+    return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
+  }
+  const htmlMatch = /<html\b[^>]*>/i.exec(masked);
+  if (htmlMatch) {
+    const idx = htmlMatch.index + htmlMatch[0].length;
+    return `${docHtml.slice(0, idx)}<head>${metaTag}</head>${docHtml.slice(idx)}`;
+  }
+  const doctypeMatch = /^\s*<!doctype\b[^>]*>/i.exec(masked);
+  if (doctypeMatch) {
+    const idx = doctypeMatch.index + doctypeMatch[0].length;
+    return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
+  }
+  return `${metaTag}${docHtml}`;
 }

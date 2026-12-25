@@ -919,7 +919,12 @@ class Parser {
     let chain = 0;
     while (true) {
       const isOptional = this.match('op', '?.');
-      if (isOptional || this.match('punc', '.')) {
+      if (isOptional && this.match('punc', '[')) {
+        if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
+        const indexExpr = this.parseExpression();
+        this.match('punc', ']');
+        expr = { type: 'MemberExpr', object: expr, property: '', computed: true, optional: true, indexExpr };
+      } else if (isOptional || this.match('punc', '.')) {
         if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
         const prop = this.is('ident') ? this.next().value : '';
         expr = { type: 'MemberExpr', object: expr, property: prop, computed: false, optional: isOptional };
@@ -1548,6 +1553,9 @@ class DartEmitter {
         if (expr.computed && expr.indexExpr) {
           const obj = this.emitExpr(expr.object);
           const idx = this.emitExpr(expr.indexExpr);
+          if (expr.optional) {
+            return `((dynamic _o) => _o == null ? null : _o[${idx}])(${obj})`;
+          }
           return `${obj}[${idx}]`;
         }
         if (expr.optional) {
@@ -1858,15 +1866,19 @@ class DartEmitter {
       const obj = this.emitExpr(expr.callee.object);
       const prop = expr.callee.property;
       const emittedArgs = args.map((a) => this.emitExpr(a));
+      const wrapOpt = (callWithTarget: (t: string) => string): string =>
+        expr.callee.type === 'MemberExpr' && expr.callee.optional
+          ? `((dynamic _o) => _o == null ? null : ${callWithTarget('_o')})(${obj})`
+          : callWithTarget(obj);
 
       if (prop === 'push') {
-        if (emittedArgs.length === 1) return `${obj}.add(${emittedArgs[0]})`;
-        return `${obj}.addAll(<dynamic>[${emittedArgs.join(', ')}])`;
+        if (emittedArgs.length === 1) return wrapOpt((t) => `${t}.add(${emittedArgs[0]})`);
+        return wrapOpt((t) => `${t}.addAll(<dynamic>[${emittedArgs.join(', ')}])`);
       }
-      if (prop === 'pop') return `${obj}.removeLast()`;
-      if (prop === 'includes') return `${obj}.contains(${emittedArgs[0] ?? 'null'})`;
-      if (prop === 'join') return `${obj}.join(${emittedArgs[0] ?? "','"})`;
-      return `${obj}.${prop}(${emittedArgs.join(', ')})`;
+      if (prop === 'pop') return wrapOpt((t) => `${t}.removeLast()`);
+      if (prop === 'includes') return wrapOpt((t) => `${t}.contains(${emittedArgs[0] ?? 'null'})`);
+      if (prop === 'join') return wrapOpt((t) => `${t}.join(${emittedArgs[0] ?? "','"})`);
+      return wrapOpt((t) => `${t}.${prop}(${emittedArgs.join(', ')})`);
     }
 
     const calleeDart = this.emitExpr(expr.callee);
@@ -1916,7 +1928,7 @@ function extractCallbackBody(fnExpr: Expr | undefined): {
   return {
     params: fnExpr.params,
     body,
-    isAsync: hasAwait,
+    isAsync: fnExpr.isAsync || hasAwait,
   };
 }
 
@@ -1956,7 +1968,7 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         helperFuncs.push({
           name: stmt.name,
           params: stmt.params,
-          isAsync: containsAwaitInStmts(stmt.body),
+          isAsync: stmt.isAsync || containsAwaitInStmts(stmt.body),
           body: stmt.body,
         });
         continue;
@@ -2150,10 +2162,9 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
       const body = emitter.emitStmts(iv.body, 6);
       const asyncKw = iv.isAsync ? ' async' : '';
       intervalInits.push(
-        `    _timers.add(Timer.periodic(Duration(milliseconds: _toSafeInt(${msCode}, 0, 0)), (_)${asyncKw} {\n` +
-          `      if (!mounted) return;\n` +
+        `    _startInterval(${msCode}, (_)${asyncKw} {\n` +
           `${body}\n` +
-          `    }));`
+          `    });`
       );
       void idx;
     });
@@ -2232,7 +2243,7 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   }
   if (emitter.flags.usesAsyncTimer) {
     lifecycleParts.push(
-      `  @override\n  void dispose() {\n    for (final t in _timers) {\n      t.cancel();\n    }\n    super.dispose();\n  }`
+      `  @override\n  void dispose() {\n    for (final t in _timers) {\n      t.cancel();\n    }\n    _timers.clear();\n    super.dispose();\n  }`
     );
   }
 

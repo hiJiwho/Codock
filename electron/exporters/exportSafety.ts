@@ -128,7 +128,7 @@ export function writeBufferAtomic(
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
   try {
     checkExportAbort(signal);
-    fs.writeFileSync(tmpPath, data);
+    fs.writeFileSync(tmpPath, data, { flag: 'wx' });
     checkExportAbort(signal);
     fs.renameSync(tmpPath, filePath);
   } catch (err) {

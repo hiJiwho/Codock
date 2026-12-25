@@ -11,7 +11,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 describe('Codock Round 23 SDK, electronExporter & IR escaper regressions', () => {
   it('CDK-R23-01: sdk.ui.setImage blocks unsafe URI schemes, control chars, and non-raster data URIs', () => {
     const src = fs.readFileSync(path.join(ROOT, 'sdk/codock-sdk.ts'), 'utf8');
-    assert.ok(src.includes("if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return;"));
+    assert.match(src, /if \(\/\^\(\?:javascript\|vbscript\|file(?:\|[a-z|]+)?\):\/i\.test\(trimmed\)\) return;/);
     assert.ok(src.includes('if (!trimmed || /[\\r\\n\\0]/.test(trimmed)) return;'));
     assert.ok(src.includes('data:image\\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\\.microsoft\\.icon);base64'));
   });

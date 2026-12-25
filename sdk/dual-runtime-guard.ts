@@ -74,14 +74,15 @@ interface MaskedCode {
   stripped: string;
 }
 
+const PROP_ACCESS = `(?:\\??\\.\\s*[A-Za-z_$][\\w$]*|(?:\\?\\.)?\\s*\\[[^\\]]*\\])`;
 const HOST_API_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
-  { category: 'school', re: /\b(?:codock|BodockSDK)\s*\??\.\s*school\s*\??\.\s*[A-Za-z_$][\w$]*/g },
-  { category: 'neis', re: /\b(?:codock|BodockSDK)\s*\??\.\s*neis\s*\??\.\s*[A-Za-z_$][\w$]*/g },
-  { category: 'timetable', re: /\b(?:codock|BodockSDK)\s*\??\.\s*timetable\s*\??\.\s*[A-Za-z_$][\w$]*/g },
-  { category: 'cloud', re: /\b(?:codock|BodockSDK)\s*\??\.\s*cloud\s*\??\.\s*[A-Za-z_$][\w$]*/g },
-  { category: 'tbp', re: /\b(?:codock|BodockSDK)\s*\??\.\s*(?:tbp|sysApi)\s*\??\.\s*[A-Za-z_$][\w$]*/g },
-  { category: 'widget', re: /\b(?:codock|BodockSDK)\s*\??\.\s*widget\s*\??\.\s*[A-Za-z_$][\w$]*/g },
-  { category: 'module', re: /\b(?:codock|BodockSDK)\s*\??\.\s*module\s*\??\.\s*open\b/g },
+  { category: 'school', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*school\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'neis', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*neis\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'timetable', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*timetable\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'cloud', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*cloud\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'tbp', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*(?:tbp|sysApi)\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'widget', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*widget\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'module', re: /\b(?:codock|BodockSDK)\s*\??\.\s*module\s*(?:\??\.\s*open\b|(?:\?\.)?\s*\[\s*['"`]open['"`]\s*\])/g },
   { category: 'dart-host', re: /\bbodockCall(?:Sync)?\s*\(/g },
 ];
 
@@ -109,7 +110,7 @@ const HOST_BRACKET_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegEx
 ];
 
 const STANDALONE_ONLY_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
-  { category: 'node', re: /\b(?:codock\s*\??\.\s*node\s*\??\.\s*[A-Za-z_$][\w$]*|codockDesktop\s*\??\.\s*node\w*)/g },
+  { category: 'node', re: new RegExp(`\\b(?:codock\\s*\\??\\.\\s*node\\s*${PROP_ACCESS}|codockDesktop\\s*(?:\\??\\.\\s*node\\w*|(?:\\?\\.)?\\s*\\[\\s*['"\`]node\\w*['"\`]\\s*\\]))`, 'g') },
 ];
 
 const STANDALONE_BRACKET_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
@@ -180,6 +181,7 @@ function buildMaskedCode(rawCode: string): MaskedCode {
       if (ch === '$' && i + 1 < len && stripped[i + 1] === '{') {
         templateBraceStack.push(0);
         inTemplate = false;
+        canStartRegex = true;
         i += 2;
         continue;
       }
@@ -273,7 +275,7 @@ function buildMaskedCode(rawCode: string): MaskedCode {
         let endId = i;
         while (endId < len && /[a-zA-Z0-9_$]/.test(stripped[endId])) endId += 1;
         const word = stripped.slice(i, endId);
-        canStartRegex = /^(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do)$/.test(word);
+        canStartRegex = /^(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do|default)$/.test(word);
         i = endId;
         continue;
       } else if ((ch === '+' && stripped[i + 1] === '+') || (ch === '-' && stripped[i + 1] === '-')) {
@@ -849,34 +851,63 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
   }
 
   // 3. Scan all Host-Only and Standalone-Only API usages against branch spans
-  const foldConcatForBracket = (src: string): string => {
-    let cur = src.replace(/\\\r?\n/g, '')
-      .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (_, h) => { const cp = parseInt(h, 16); return Number.isFinite(cp) && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; })
+  // Length-preserving normalizer (CDK-R43-04): preserves exact character offsets
+  // so branchSpans and masked[start] checks align 1:1 with stripped source.
+  const padSameLen = (replacement: string, origLen: number): string =>
+    replacement.length <= origLen ? replacement.padEnd(origLen, ' ') : replacement;
+  const decodeEscapesInLiteral = (litBody: string): string =>
+    litBody
+      .replace(/\\\r?\n/g, '')
+      .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (_, h) => {
+        const cp = parseInt(h, 16);
+        return Number.isFinite(cp) && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      })
       .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
       .replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
-    for (let pass = 0; pass < 4; pass += 1) {
-      const nxt = cur.replace(/(['"`])([^'"`\r\n]*)\1\s*\+\s*(['"`])([^'"`\r\n]*)\3/g, "'$2$4'");
+  const foldConcatForBracket = (src: string): string => {
+    let cur = src.replace(/(['"`])((?:\\.|[^'"`\\\r\n])*)\1/g, (full, q: string, body: string) => {
+      if (!body.includes('\\')) return full;
+      const decoded = decodeEscapesInLiteral(body);
+      return padSameLen(`${q}${decoded}${q}`, full.length);
+    });
+    for (let pass = 0; pass < 32; pass += 1) {
+      let nxt = cur.replace(/`([^`\r\n]*)\$\{\s*(['"])([^'"\r\n]*)\2\s*\}([^`\r\n]*)`/g, (full, a: string, _q: string, b: string, c: string) =>
+        padSameLen(`\`${a}${b}${c}\``, full.length)
+      );
+      nxt = nxt.replace(/(['"`])([^'"`\r\n]*)\1\s*\+\s*(['"`])([^'"`\r\n]*)\3/g, (full, _q1: string, a: string, _q2: string, b: string) =>
+        padSameLen(`'${a}${b}'`, full.length)
+      );
       if (nxt === cur) break;
       cur = nxt;
     }
     return cur;
   };
   const normStripped = foldConcatForBracket(stripped);
+  const hostDotDirect = scanApiMatches(masked, HOST_API_PATTERNS);
   const hostBracketDirect = scanApiMatches(stripped, HOST_BRACKET_PATTERNS).filter((m) => masked[m.start] !== ' ');
+  const hostSeenStarts = new Set<number>([...hostDotDirect.map((m) => m.start), ...hostBracketDirect.map((m) => m.start)]);
   const hostBracketNorm = normStripped !== stripped
-    ? scanApiMatches(normStripped, HOST_BRACKET_PATTERNS).filter((nm) => !hostBracketDirect.some((dm) => dm.category === nm.category))
+    ? [
+        ...scanApiMatches(normStripped, HOST_BRACKET_PATTERNS),
+        ...scanApiMatches(normStripped, HOST_API_PATTERNS),
+      ].filter((nm) => masked[nm.start] !== ' ' && !hostSeenStarts.has(nm.start))
     : [];
   const hostMatches = [
-    ...scanApiMatches(masked, HOST_API_PATTERNS),
+    ...hostDotDirect,
     ...hostBracketDirect,
     ...hostBracketNorm,
   ];
+  const nodeDotDirect = scanApiMatches(masked, STANDALONE_ONLY_PATTERNS);
   const nodeBracketDirect = scanApiMatches(stripped, STANDALONE_BRACKET_PATTERNS).filter((m) => masked[m.start] !== ' ');
+  const nodeSeenStarts = new Set<number>([...nodeDotDirect.map((m) => m.start), ...nodeBracketDirect.map((m) => m.start)]);
   const nodeBracketNorm = normStripped !== stripped
-    ? scanApiMatches(normStripped, STANDALONE_BRACKET_PATTERNS).filter((nm) => !nodeBracketDirect.some((dm) => dm.category === nm.category))
+    ? [
+        ...scanApiMatches(normStripped, STANDALONE_BRACKET_PATTERNS),
+        ...scanApiMatches(normStripped, STANDALONE_ONLY_PATTERNS),
+      ].filter((nm) => masked[nm.start] !== ' ' && !nodeSeenStarts.has(nm.start))
     : [];
   const nodeMatches = [
-    ...scanApiMatches(masked, STANDALONE_ONLY_PATTERNS),
+    ...nodeDotDirect,
     ...nodeBracketDirect,
     ...nodeBracketNorm,
   ];
