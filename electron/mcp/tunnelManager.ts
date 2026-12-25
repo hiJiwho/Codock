@@ -326,11 +326,23 @@ export class CloudflareTunnelManager {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        procToWait.removeListener('exit', finish);
+        procToWait.removeListener('close', finish);
         resolve();
       };
       const timer = setTimeout(() => {
         try {
-          procToWait.kill('SIGKILL');
+          if (process.platform === 'win32') {
+            terminateProcessTree(procToWait, 0);
+          } else if (typeof procToWait.pid === 'number' && procToWait.pid > 0) {
+            try {
+              process.kill(-procToWait.pid, 'SIGKILL');
+            } catch {
+              procToWait.kill('SIGKILL');
+            }
+          } else {
+            procToWait.kill('SIGKILL');
+          }
         } catch {
           // ignore
         }
@@ -342,3 +354,23 @@ export class CloudflareTunnelManager {
     });
   }
 }
+
+export {
+  NAMED_TUNNEL_MIN_TOKEN_LEN,
+  NAMED_TUNNEL_MAX_TOKEN_LEN,
+  NAMED_TUNNEL_MAX_HOSTNAME_LEN,
+  validateNamedTunnelHostname,
+  validateNamedTunnelToken,
+  validateNamedTunnelConfig,
+  maskNamedTunnelToken,
+  redactNamedTunnelTokenInText,
+  redactNamedTunnelConfig,
+} from './namedTunnelConfig';
+export type {
+  NamedTunnelConfigInput,
+  ValidatedNamedTunnelConfig,
+  RedactedNamedTunnelConfig,
+  NamedTunnelHostnameResult,
+  NamedTunnelTokenResult,
+  NamedTunnelValidationResult,
+} from './namedTunnelConfig';

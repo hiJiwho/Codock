@@ -2,7 +2,10 @@ import React, { useRef, useState } from 'react';
 import { useModalA11y } from '../utils/useModalA11y';
 import { ArrowLeft, ArrowRight, Blocks, CheckCircle2, Layout, Play, Sparkles, X } from 'lucide-react';
 
+import { hasCompletedOnboarding, markOnboardingCompleted } from './onboardingStorage';
+// Persists onboarding completion in localStorage via ./onboardingStorage
 export const ONBOARDING_STORAGE_KEY = 'codock_onboarding_completed';
+export { hasCompletedOnboarding, markOnboardingCompleted };
 
 export interface OnboardingStepSpec {
   id: 'canvas' | 'blocks' | 'run-export';
@@ -50,24 +53,6 @@ export const ONBOARDING_STEPS: readonly OnboardingStepSpec[] = [
     badgeBg: '#D1FAE5',
   },
 ];
-
-export function hasCompletedOnboarding(storage?: Pick<Storage, 'getItem'> | null): boolean {
-  try {
-    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
-    return store?.getItem(ONBOARDING_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function markOnboardingCompleted(storage?: Pick<Storage, 'setItem'> | null): void {
-  try {
-    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
-    store?.setItem(ONBOARDING_STORAGE_KEY, '1');
-  } catch {
-    // ignore storage quota errors
-  }
-}
 
 interface OnboardingOverlayProps {
   onComplete: () => void;

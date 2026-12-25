@@ -218,11 +218,12 @@ export const FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON =
  */
 export function getFlutterBdmAvailability(options: {
   projectKind?: ConversionProjectKind;
+  useNodeJs?: boolean;
   isElectronEnv: boolean;
   evcCompilerConfigured: boolean;
   evcCompilerReason?: string;
 }): FlutterBdmAvailability {
-  const kindCheck = canExportTarget(options.projectKind, 'flutter-bdm');
+  const kindCheck = canExportTarget(options.projectKind, 'flutter-bdm', { useNodeJs: Boolean(options.useNodeJs) });
   if (!kindCheck.allowed) {
     return {
       available: false,

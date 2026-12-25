@@ -1,0 +1,226 @@
+/**
+ * Cloudflare Named Tunnel Advanced Config Schema & Validation Guard (Feature G)
+ *
+ * Pure schema validation and secret-redaction helpers for future user-managed
+ * Cloudflare Named Tunnels (fixed single HTTPS FQDN + tunnel token).
+ * Intentionally does NOT spawn cloudflared, alter CLI flags, or store secrets.
+ */
+
+export const NAMED_TUNNEL_MIN_TOKEN_LEN = 32;
+export const NAMED_TUNNEL_MAX_TOKEN_LEN = 4096;
+export const NAMED_TUNNEL_MAX_HOSTNAME_LEN = 253;
+
+const NAMED_TUNNEL_TOKEN_RE = /^[A-Za-z0-9._~+/=-]+$/;
+const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const TLD_LABEL_RE = /^[a-z]{2,63}$/;
+const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+const CONTROL_OR_WS_RE = /[\s\u0000-\u001f\u007f-\u009f]/;
+
+const FORBIDDEN_HOST_SUFFIXES = [
+  '.trycloudflare.com',
+  '.localhost',
+  '.local',
+  '.internal',
+  '.localdomain',
+];
+
+const FORBIDDEN_EXACT_HOSTS = new Set([
+  'localhost',
+  'trycloudflare.com',
+]);
+
+const FORBIDDEN_CONFIG_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+export interface NamedTunnelConfigInput {
+  hostname: string;
+  token: string;
+  enabled?: boolean;
+}
+
+export interface ValidatedNamedTunnelConfig {
+  hostname: string;
+  endpointUrl: string;
+  token: string;
+  enabled: boolean;
+}
+
+export interface RedactedNamedTunnelConfig {
+  hostname: string;
+  endpointUrl: string;
+  tokenMasked: string;
+  enabled: boolean;
+}
+
+export type NamedTunnelHostnameResult =
+  | { ok: true; hostname: string; endpointUrl: string }
+  | { ok: false; error: string };
+
+export type NamedTunnelTokenResult =
+  | { ok: true; token: string }
+  | { ok: false; error: string };
+
+export type NamedTunnelValidationResult =
+  | {
+      ok: true;
+      config: ValidatedNamedTunnelConfig;
+      redacted: RedactedNamedTunnelConfig;
+    }
+  | { ok: false; error: string };
+
+export function validateNamedTunnelHostname(raw: string): NamedTunnelHostnameResult {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'hostname must be a string' };
+  }
+  if (!raw || raw !== raw.trim() || CONTROL_OR_WS_RE.test(raw)) {
+    return { ok: false, error: 'hostname must not contain whitespace or control characters' };
+  }
+  if (raw.includes('*') || raw.includes('\\') || raw.includes('%') || raw.includes('@')) {
+    return { ok: false, error: 'hostname must not contain wildcards, credentials, or escape characters' };
+  }
+
+  let candidate = raw;
+  if (raw.includes('://')) {
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      return { ok: false, error: 'hostname URL is invalid' };
+    }
+    if (parsed.protocol !== 'https:') {
+      return { ok: false, error: 'Named Tunnel URL must use https://' };
+    }
+    if (parsed.username || parsed.password) {
+      return { ok: false, error: 'Named Tunnel URL must not include credentials' };
+    }
+    if (parsed.search || parsed.hash) {
+      return { ok: false, error: 'Named Tunnel URL must not include query or fragment' };
+    }
+    if (parsed.pathname !== '/' && parsed.pathname !== '') {
+      return { ok: false, error: 'Named Tunnel URL must not include a path' };
+    }
+    if (parsed.port && parsed.port !== '443') {
+      return { ok: false, error: 'Named Tunnel URL must not specify a non-443 port' };
+    }
+    candidate = parsed.hostname;
+  } else if (raw.includes('/') || raw.includes('?') || raw.includes('#') || raw.includes(':')) {
+    return { ok: false, error: 'bare hostname must not include path, port, query, or fragment' };
+  }
+
+  const hostname = candidate.toLowerCase();
+  if (!hostname || hostname.length > NAMED_TUNNEL_MAX_HOSTNAME_LEN) {
+    return { ok: false, error: `hostname length must be 1..${NAMED_TUNNEL_MAX_HOSTNAME_LEN}` };
+  }
+  if (hostname.startsWith('.') || hostname.endsWith('.') || hostname.includes('..')) {
+    return { ok: false, error: 'hostname must not have leading, trailing, or consecutive dots' };
+  }
+  if (IPV4_RE.test(hostname) || hostname.startsWith('[') || hostname.includes(':')) {
+    return { ok: false, error: 'IP literals are not allowed for Named Tunnel hostnames' };
+  }
+  if (
+    FORBIDDEN_EXACT_HOSTS.has(hostname) ||
+    FORBIDDEN_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))
+  ) {
+    return { ok: false, error: 'localhost, internal, and trycloudflare.com domains are not allowed' };
+  }
+
+  const labels = hostname.split('.');
+  if (labels.length < 2) {
+    return { ok: false, error: 'hostname must be a valid FQDN with at least two labels' };
+  }
+  for (const label of labels) {
+    if (!HOST_LABEL_RE.test(label)) {
+      return { ok: false, error: `invalid DNS label in hostname: ${label}` };
+    }
+  }
+  const tld = labels[labels.length - 1];
+  if (!TLD_LABEL_RE.test(tld)) {
+    return { ok: false, error: 'hostname must end with a valid alphabetic TLD' };
+  }
+
+  return {
+    ok: true,
+    hostname,
+    endpointUrl: `https://${hostname}/mcp`,
+  };
+}
+
+export function validateNamedTunnelToken(raw: string): NamedTunnelTokenResult {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'token must be a string' };
+  }
+  if (!raw || raw !== raw.trim() || CONTROL_OR_WS_RE.test(raw)) {
+    return { ok: false, error: 'token must not contain whitespace or control characters' };
+  }
+  if (raw.length < NAMED_TUNNEL_MIN_TOKEN_LEN || raw.length > NAMED_TUNNEL_MAX_TOKEN_LEN) {
+    return {
+      ok: false,
+      error: `token length must be between ${NAMED_TUNNEL_MIN_TOKEN_LEN} and ${NAMED_TUNNEL_MAX_TOKEN_LEN} characters`,
+    };
+  }
+  if (!NAMED_TUNNEL_TOKEN_RE.test(raw)) {
+    return { ok: false, error: 'token contains disallowed characters' };
+  }
+  return { ok: true, token: raw };
+}
+
+export function maskNamedTunnelToken(token: string): string {
+  if (typeof token !== 'string' || token.length < 12) {
+    return '***';
+  }
+  return `${token.slice(0, 4)}...${token.slice(-4)}`;
+}
+
+export function redactNamedTunnelTokenInText(text: string, token: string): string {
+  if (typeof text !== 'string' || !text) return '';
+  if (typeof token !== 'string' || token.length < 8) return text;
+  return text.split(token).join('[REDACTED_TUNNEL_TOKEN]');
+}
+
+export function redactNamedTunnelConfig(
+  config: ValidatedNamedTunnelConfig,
+): RedactedNamedTunnelConfig {
+  return {
+    hostname: config.hostname,
+    endpointUrl: config.endpointUrl,
+    tokenMasked: maskNamedTunnelToken(config.token),
+    enabled: config.enabled,
+  };
+}
+
+export function validateNamedTunnelConfig(input: unknown): NamedTunnelValidationResult {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, error: 'Named Tunnel config must be a plain object' };
+  }
+  const rec = input as Record<string, unknown>;
+  for (const key of Object.keys(rec)) {
+    if (FORBIDDEN_CONFIG_KEYS.has(key)) {
+      return { ok: false, error: 'Named Tunnel config contains forbidden prototype key' };
+    }
+  }
+
+  const hostRes = validateNamedTunnelHostname(String(rec.hostname ?? ''));
+  if (!hostRes.ok) return hostRes;
+
+  const tokenRes = validateNamedTunnelToken(String(rec.token ?? ''));
+  if (!tokenRes.ok) return tokenRes;
+
+  if (rec.enabled !== undefined && typeof rec.enabled !== 'boolean') {
+    return { ok: false, error: 'enabled must be a boolean when provided' };
+  }
+
+  const config: ValidatedNamedTunnelConfig = {
+    hostname: hostRes.hostname,
+    endpointUrl: hostRes.endpointUrl,
+    token: tokenRes.token,
+    enabled: rec.enabled ?? true,
+  };
+  return {
+    ok: true,
+    config,
+    redacted: redactNamedTunnelConfig(config),
+  };
+}

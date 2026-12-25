@@ -27,7 +27,7 @@ import {
   X,
 } from 'lucide-react';
 const CraftCanvas = lazy(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas })));
-import { STARTER_UI_JSON } from './builder/components';
+import { STARTER_UI_JSON } from './builder/starterUiJson';
 const BlocklyWorkspace = lazy(() => import('./logic/BlocklyWorkspace').then((m) => ({ default: m.BlocklyWorkspace })));
 import {
   createTsDivergenceGuard,
@@ -36,8 +36,9 @@ import {
 } from './logic/tsDivergenceGuard';
 const CodeEditor = lazy(() => import('./editor/CodeEditor').then((m) => ({ default: m.CodeEditor })));
 const ExportModal = lazy(() => import('./panels/ExportModal').then((m) => ({ default: m.ExportModal })));
-import { McpPanel } from './panels/McpPanel';
-import { AntigravityPanel } from './panels/AntigravityPanel';
+const McpPanel = lazy(() => import('./panels/McpPanel').then((m) => ({ default: m.McpPanel })));
+const AntigravityPanel = lazy(() => import('./panels/AntigravityPanel').then((m) => ({ default: m.AntigravityPanel })));
+import { MAX_EXTENSIONS_PER_PROJECT, MAX_TOTAL_DYNAMIC_BLOCKS, normalizeGitHubSdkUrl } from '../sdk/codock-sdk-extension';
 import {
   CODOCK_PROJECT_SCHEMA_VERSION,
   DRAFT_MIGRATED_KEY,
@@ -76,15 +77,14 @@ import {
   type CreateProjectOptions,
   type StarterTemplate,
 } from './panels/HomeScreen';
-import { ProjectSettingsModal } from './panels/ProjectSettingsModal';
-import { PreviewPane } from './panels/PreviewPane';
-import { AssetStudioPanel } from './panels/AssetStudioPanel';
+const ProjectSettingsModal = lazy(() => import('./panels/ProjectSettingsModal').then((m) => ({ default: m.ProjectSettingsModal })));
+const PreviewPane = lazy(() => import('./panels/PreviewPane').then((m) => ({ default: m.PreviewPane })));
+const AssetStudioPanel = lazy(() => import('./panels/AssetStudioPanel').then((m) => ({ default: m.AssetStudioPanel })));
 import {
   hasCompletedOnboarding,
   markOnboardingCompleted,
-  OnboardingOverlay,
-} from './panels/OnboardingOverlay';
-import { buildLivePreviewHtml } from './utils/liveTranspiler';
+} from './panels/onboardingStorage';
+const OnboardingOverlay = lazy(() => import('./panels/OnboardingOverlay').then((m) => ({ default: m.OnboardingOverlay })));
 import { inlineAssetDataUris } from '../sdk/asset-utils';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
 import { renderSandboxedPopupPreview } from './utils/sandboxedPopupPreview';
@@ -859,8 +859,10 @@ export const App: React.FC = () => {
     if (screen !== 'studio') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
-      // CDK-R46-10: ExportModal lazy 마운트 직후 또는 포커스 이탈 상태에서도 최상단 ExportModal을 Escape로 즉시 닫음
+      // CDK-R46-10 / CDK-R47-05: ExportModal lazy 마운트 직후 또는 포커스 이탈 상태에서도
+      // 다른 상위 모달이 없을 때만 최상단 ExportModal을 Escape로 즉시 닫음
       if (showExport && !driveConflict && !pendingDraftOverwrite && isEscapeKey(e)) {
+        if (showPalette || showShortcutHelp || showSettings || showOnboarding) return;
         e.preventDefault();
         e.stopPropagation();
         setShowExport(false);
@@ -889,14 +891,30 @@ export const App: React.FC = () => {
       );
       if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditable) {
         e.preventDefault();
-        setShowShortcutHelp((v) => !v);
+        setShowShortcutHelp((v) => {
+          const next = !v;
+          if (next) {
+            setShowPalette(false);
+            setShowSettings(false);
+            setShowExport(false);
+          }
+          return next;
+        });
         return;
       }
       if (isCommandPaletteShortcut(e)) {
         e.preventDefault();
         e.stopPropagation();
         setPaletteQuery('');
-        setShowPalette((v) => !v);
+        setShowPalette((v) => {
+          const next = !v;
+          if (next) {
+            setShowShortcutHelp(false);
+            setShowSettings(false);
+            setShowExport(false);
+          }
+          return next;
+        });
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
@@ -904,6 +922,9 @@ export const App: React.FC = () => {
       const key = e.key.toLowerCase();
       if (key === ',') {
         e.preventDefault();
+        setShowPalette(false);
+        setShowShortcutHelp(false);
+        setShowExport(false);
         setShowSettings(true);
       } else if (key === 'r' && !isEditable) {
         e.preventDefault();
@@ -931,7 +952,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [screen, mode, notify, showExport, driveConflict, pendingDraftOverwrite, openExportModal]);
+  }, [screen, mode, notify, showExport, driveConflict, pendingDraftOverwrite, showPalette, showShortcutHelp, showSettings, showOnboarding, openExportModal]);
 
   const resetDriveStateOnProjectSwitch = useCallback((clearDriveLink = true) => {
     syncGenRef.current += 1;
@@ -967,6 +988,7 @@ export const App: React.FC = () => {
 
   const handleResumeDraft = useCallback(() => {
     setScreen('studio');
+    setPendingDraftOverwrite(null);
     notify(`'${project.meta.name || '새 프로젝트'}' 로컬 드래프트를 이어서 엽니다.`);
   }, [notify, project.meta.name]);
 
@@ -1013,7 +1035,8 @@ export const App: React.FC = () => {
       sdkExtensions: [],
     };
     latestProjectRef.current = nextProject;
-    if (opts.coding === 'blocks') {
+    setPendingDraftOverwrite(null);
+    if (opts.coding === 'blocks' || opts.coding === 'ai') {
       lastBlockGeneratedTsRef.current = nextProject.tsCode;
     }
     resetDriveStateOnProjectSwitch();
@@ -1048,14 +1071,37 @@ export const App: React.FC = () => {
 
   const handleAddSdkExtension = useCallback(
     (ext: NonNullable<CodockProject['sdkExtensions']>[number]) => {
+      let rejectedReason: string | null = null;
       setProject((prev) => {
         const current = prev.sdkExtensions ?? [];
-        const filtered = current.filter((item) => item.manifest.id !== ext.manifest.id);
-        const nextExtensions = [...filtered, ext].slice(0, 8);
+        const incomingNorm = normalizeGitHubSdkUrl(ext.sourceUrl);
+        const incomingCanonUrl = incomingNorm.valid && incomingNorm.rawUrl ? incomingNorm.rawUrl : ext.sourceUrl;
+        const filtered = current.filter((item) => {
+          if (item.manifest.id === ext.manifest.id) return false;
+          const itemNorm = normalizeGitHubSdkUrl(item.sourceUrl);
+          const itemCanon = itemNorm.valid && itemNorm.rawUrl ? itemNorm.rawUrl : item.sourceUrl;
+          return itemCanon !== incomingCanonUrl;
+        });
+        if (filtered.length >= MAX_EXTENSIONS_PER_PROJECT) {
+          rejectedReason = `프로젝트당 확장(SDK)은 최대 ${MAX_EXTENSIONS_PER_PROJECT}개까지 등록할 수 있습니다.`;
+          return prev;
+        }
+        const totalBlocks =
+          filtered.reduce((sum, item) => sum + item.manifest.blocks.length, 0) +
+          ext.manifest.blocks.length;
+        if (totalBlocks > MAX_TOTAL_DYNAMIC_BLOCKS) {
+          rejectedReason = `프로젝트 전체 동적 SDK 블록 상한(${MAX_TOTAL_DYNAMIC_BLOCKS}개)을 초과했습니다.`;
+          return prev;
+        }
+        const nextExtensions = [...filtered, ext];
         const nextProject = { ...prev, sdkExtensions: nextExtensions };
         latestProjectRef.current = nextProject;
         return nextProject;
       });
+      if (rejectedReason) {
+        notify(rejectedReason);
+        return;
+      }
       notify(`확장(SDK) '${ext.manifest.name}' (${ext.manifest.blocks.length}개 블록)을 블록함에 추가했습니다.`);
     },
     [notify],
@@ -1092,15 +1138,13 @@ export const App: React.FC = () => {
     setProjectSessionId((n) => n + 1);
     lastBlockGeneratedTsRef.current = '';
     const isFlutter = template.kind === 'bodock-flutter';
-    const isApp = template.kind === 'electron-app';
+    const useNodeJs = !isFlutter && Boolean(template.meta.useNodeJs);
+    const isApp = template.kind === 'electron-app' || useNodeJs;
     const widgetEnabled = isApp ? false : Boolean(template.meta.widgetEnabled ?? true);
     setActiveDriveFileId(undefined);
     setDriveSyncStatus('idle');
     setAssetDrawerOpen(false);
     setRequestedCraftLeftTab(null);
-    setShowExport(false);
-    setShowSettings(false);
-    setShowPalette(false);
     tsDivergenceGuardRef.current.reset();
     const nextProject: CodockProject = {
       ...INITIAL_PROJECT,
@@ -1115,7 +1159,8 @@ export const App: React.FC = () => {
         distributionMode: isApp ? 'standalone-app' : 'bodock-bdm',
         packagingMode: isApp ? 'app' : 'bdm',
         permissionScope: isApp ? 'standalone-full' : 'bdm-sandbox',
-        projectKind: template.kind,
+        projectKind: isApp ? 'electron-app' : template.kind,
+        useNodeJs,
         codingPreference: template.coding,
         branchLocked: true,
       },
@@ -1127,7 +1172,11 @@ export const App: React.FC = () => {
     };
     latestProjectRef.current = nextProject;
     setProject(nextProject);
+    setShowExport(false);
+    setShowSettings(false);
+    setShowPalette(false);
     setMode('visual');
+    setPendingDraftOverwrite(null);
     setScreen('studio');
     notify(`'${template.name}' 템플릿으로 프로젝트를 시작했습니다.`);
   };
@@ -1297,7 +1346,7 @@ export const App: React.FC = () => {
             ),
             project.assets
           )
-        : await buildLivePreviewHtml(
+        : await (await import('./utils/liveTranspiler')).buildLivePreviewHtml(
             project.meta.id,
             project.meta.name,
             project.uiJson,
@@ -1426,6 +1475,7 @@ export const App: React.FC = () => {
   // Ctrl+S / Cmd+S keyboard shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (screen === 'studio') {
@@ -1722,18 +1772,20 @@ export const App: React.FC = () => {
     ) : null;
 
   const onboardingOverlay = showOnboarding ? (
-    <OnboardingOverlay
-      onComplete={() => {
-        setShowOnboarding(false);
-        notify('온보딩을 완료했습니다! 즐겁게 앱을 만들어 보세요.');
-      }}
-      onSkip={() => setShowOnboarding(false)}
-      onStepChange={(idx) => {
-        if (screen !== 'studio') return;
-        if (idx === 0) setMode('visual');
-        else if (idx === 1) setMode('blocks');
-      }}
-    />
+    <Suspense fallback={null}>
+      <OnboardingOverlay
+        onComplete={() => {
+          setShowOnboarding(false);
+          notify('온보딩을 완료했습니다! 즐겁게 앱을 만들어 보세요.');
+        }}
+        onSkip={() => setShowOnboarding(false)}
+        onStepChange={(idx) => {
+          if (screen !== 'studio') return;
+          if (idx === 0) setMode('visual');
+          else if (idx === 1) setMode('blocks');
+        }}
+      />
+    </Suspense>
   ) : null;
 
   useModalA11y(
@@ -2689,13 +2741,15 @@ export const App: React.FC = () => {
               </button>
             </div>
             <div className="dock-content">
-              <AssetStudioPanel
-                projectId={project.meta.id}
-                assets={project.assets || []}
-                onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
-                onNotify={notify}
-                compact
-              />
+              <Suspense fallback={null}>
+                <AssetStudioPanel
+                  projectId={project.meta.id}
+                  assets={project.assets || []}
+                  onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
+                  onNotify={notify}
+                  compact
+                />
+              </Suspense>
             </div>
           </aside>
         )}
@@ -2761,25 +2815,29 @@ export const App: React.FC = () => {
               </button>
             </div>
 
-            {aiTab === 'mcp' ? (
-              <McpPanel
-                project={project}
-                workspaceDir={project.workspaceDir || ''}
-                onNotify={notify}
-              />
-            ) : (
-              <AntigravityPanel workspaceDir={project.workspaceDir || ''} onNotify={notify} sdkExtensions={project.sdkExtensions ?? []} />
-            )}
+            <Suspense fallback={null}>
+              {aiTab === 'mcp' ? (
+                <McpPanel
+                  project={project}
+                  workspaceDir={project.workspaceDir || ''}
+                  onNotify={notify}
+                />
+              ) : (
+                <AntigravityPanel workspaceDir={project.workspaceDir || ''} onNotify={notify} sdkExtensions={project.sdkExtensions ?? []} />
+              )}
+            </Suspense>
           </aside>
         )}
       </div>
 
       {showSettings && (
-        <ProjectSettingsModal
-          meta={project.meta}
-          onChange={(meta) => setProject((p) => ({ ...p, meta }))}
-          onClose={() => setShowSettings(false)}
-        />
+        <Suspense fallback={null}>
+          <ProjectSettingsModal
+            meta={project.meta}
+            onChange={(meta) => setProject((p) => ({ ...p, meta }))}
+            onClose={() => setShowSettings(false)}
+          />
+        </Suspense>
       )}
 
       {showExport && (
@@ -2851,7 +2909,7 @@ export const App: React.FC = () => {
                   onChange={(e) => setPaletteQuery(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === 'Escape') {
+                    if (isEscapeKey(e.nativeEvent)) {
                       setShowPalette(false);
                       return;
                     }

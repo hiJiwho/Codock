@@ -780,7 +780,7 @@ const PaletteAndLayers: React.FC<{
           <div className="fb-layer-tree" role="tree" aria-label="레이어 트리">
             {layerTree.map((layer, layerIdx) => {
               const isSelected = selectedId === layer.id;
-              const isCollapsed = Boolean(collapsedIds[layer.id]);
+              const isCollapsed = Object.prototype.hasOwnProperty.call(collapsedIds, layer.id) && Boolean(collapsedIds[layer.id]);
               const isRovingFocusTarget = layer.id === rovingLayerId;
               return (
                 <div
@@ -1991,7 +1991,10 @@ const ExternalSyncBridge: React.FC<{
 
   useEffect(() => {
     if (uiJson && uiJson !== lastEmittedRef.current) {
-      if (uiJson.length > MAX_CRAFT_UI_JSON_BYTES || !isValidCraftUiJson(uiJson) || new TextEncoder().encode(uiJson).byteLength > MAX_CRAFT_UI_JSON_BYTES) {
+      if (new TextEncoder().encode(uiJson).byteLength > MAX_CRAFT_UI_JSON_BYTES) {
+        return;
+      }
+      if (uiJson.length > MAX_CRAFT_UI_JSON_BYTES || !isValidCraftUiJson(uiJson)) {
         return;
       }
       try {

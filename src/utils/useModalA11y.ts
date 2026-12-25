@@ -131,6 +131,7 @@ export function useModalA11y(
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => {
+      pruneDisconnectedModals();
       const wasTopModal = activeModalStack[activeModalStack.length - 1] === dialogRef;
       const idx = activeModalStack.lastIndexOf(dialogRef);
       if (idx >= 0) activeModalStack.splice(idx, 1);

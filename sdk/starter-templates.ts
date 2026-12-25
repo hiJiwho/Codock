@@ -6,6 +6,7 @@ export interface StarterProjectInput {
     author: string;
     description: string;
     category: string;
+    useNodeJs?: boolean;
     widgetEnabled: boolean;
     defaultSpanX: number;
     defaultSpanY: number;
@@ -29,6 +30,7 @@ export interface StarterPresetDefinition {
   meta: {
     description: string;
     category: string;
+    useNodeJs?: boolean;
     widgetEnabled: boolean;
     defaultSpanX: number;
     defaultSpanY: number;

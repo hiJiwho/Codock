@@ -256,14 +256,56 @@ function hasUnsafeRelativeEntryPath(entry: string): boolean {
 
 const SAFE_IMAGE_DATA_URI_RE = /^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i;
 
+const MAX_MANIFEST_URL_LENGTH = 2048;
+const MAX_MANIFEST_SDK_EXTENSIONS = 8;
+const MAX_MANIFEST_PERMISSIONS = 32;
+const MAX_MANIFEST_SCREENSHOTS = 16;
+const MAX_MANIFEST_WIDGETS = 16;
+const MAX_MANIFEST_MODES = 4;
+const MANIFEST_FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const GITHUB_SDK_ALLOWED_HOSTS = new Set(['github.com', 'raw.githubusercontent.com']);
+const GITHUB_SDK_SEGMENT_RE = /^[A-Za-z0-9._-]{1,100}$/;
+
 function isSafeHttpsUrlNoCredentials(raw: string): boolean {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (!trimmed || trimmed.length > MAX_MANIFEST_URL_LENGTH || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
   if (!/^https:\/\//i.test(trimmed)) return false;
   if (/^https:[\\/]{2}[^/?#]*@/i.test(trimmed)) return false;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' && Boolean(parsed.hostname) && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+function isStrictGitHubSdkManifestUrl(raw: string): boolean {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed || trimmed.length > 512 || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return false;
+  if (!/^https:\/\//i.test(trimmed)) return false;
+  if (trimmed.includes('\\') || trimmed.includes('?') || trimmed.includes('#') || /(?:^|\/)\.\.(?:\/|$)/.test(trimmed)) {
+    return false;
+  }
+  if (/^https:[\\/]{2}[^/?#]*@/i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || parsed.search || parsed.hash) {
+      return false;
+    }
+    if (!GITHUB_SDK_ALLOWED_HOSTS.has(host)) return false;
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (segments.length < 2) return false;
+    for (const seg of segments) {
+      if (seg.includes('%') || seg === '.' || seg === '..' || !GITHUB_SDK_SEGMENT_RE.test(seg)) {
+        return false;
+      }
+    }
+    if (host === 'raw.githubusercontent.com') {
+      const last = segments[segments.length - 1].toLowerCase();
+      return segments.length >= 4 && last.endsWith('.json') && last !== '.json';
+    }
+    return true;
   } catch {
     return false;
   }
@@ -504,18 +546,83 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
     }
   }
 
+  if (Array.isArray(manifest.permissions) && manifest.permissions.length > MAX_MANIFEST_PERMISSIONS) {
+    errors.push(`permissions는 최대 ${MAX_MANIFEST_PERMISSIONS}개까지 허용됩니다.`);
+  }
+  if (Array.isArray(manifest.screenshots) && manifest.screenshots.length > MAX_MANIFEST_SCREENSHOTS) {
+    errors.push(`screenshots는 최대 ${MAX_MANIFEST_SCREENSHOTS}개까지 허용됩니다.`);
+  }
+  if (Array.isArray(manifest.widgets) && manifest.widgets.length > MAX_MANIFEST_WIDGETS) {
+    errors.push(`widgets는 최대 ${MAX_MANIFEST_WIDGETS}개까지 허용됩니다.`);
+  }
+  if (Array.isArray(manifest.modes) && manifest.modes.length > MAX_MANIFEST_MODES) {
+    errors.push(`modes는 최대 ${MAX_MANIFEST_MODES}개까지 허용됩니다.`);
+  }
+
   if (manifest.developer !== undefined) {
     if (typeof manifest.developer === 'string') {
-      if (!manifest.developer.trim()) {
-        errors.push('developer 문자열이 비어 있습니다.');
+      if (!manifest.developer.trim() || manifest.developer.length > 100) {
+        errors.push('developer 문자열은 1~100자여야 합니다.');
       }
     } else if (manifest.developer && typeof manifest.developer === 'object' && !Array.isArray(manifest.developer)) {
-      const devUrl = (manifest.developer as { url?: unknown }).url;
+      if (Object.getOwnPropertyNames(manifest.developer).some((k) => MANIFEST_FORBIDDEN_PROTO_KEYS.has(k))) {
+        errors.push('developer 객체에 금지된 프로토타입 키가 포함되어 있습니다.');
+      }
+      const devObj = manifest.developer as { name?: unknown; url?: unknown; github?: unknown; contact?: unknown };
+      if (devObj.name !== undefined && (typeof devObj.name !== 'string' || devObj.name.length > 100 || /[\u0000-\u001f\u007f]/.test(devObj.name))) {
+        errors.push('developer.name은 제어 문자가 없는 100자 이하 문자열이어야 합니다.');
+      }
+      if (devObj.github !== undefined && (typeof devObj.github !== 'string' || devObj.github.length > 200 || /[\u0000-\u001f\u007f]/.test(devObj.github))) {
+        errors.push('developer.github는 제어 문자가 없는 200자 이하 문자열이어야 합니다.');
+      }
+      if (devObj.contact !== undefined && (typeof devObj.contact !== 'string' || devObj.contact.length > 200 || /[\u0000-\u001f\u007f]/.test(devObj.contact))) {
+        errors.push('developer.contact는 제어 문자가 없는 200자 이하 문자열이어야 합니다.');
+      }
+      const devUrl = devObj.url;
       if (devUrl !== undefined && (typeof devUrl !== 'string' || (devUrl.trim() && !isSafeHttpsUrlNoCredentials(devUrl.trim())))) {
         errors.push('developer.url은 자격 증명이 없는 안전한 https:// URL이어야 합니다.');
       }
     } else {
       errors.push('developer는 문자열 또는 객체여야 합니다.');
+    }
+  }
+
+  if (manifest.sdkExtensions !== undefined) {
+    if (!Array.isArray(manifest.sdkExtensions)) {
+      errors.push('sdkExtensions는 배열이어야 합니다.');
+    } else if (manifest.sdkExtensions.length > MAX_MANIFEST_SDK_EXTENSIONS) {
+      errors.push(`sdkExtensions는 최대 ${MAX_MANIFEST_SDK_EXTENSIONS}개까지 허용됩니다.`);
+    } else {
+      const seenExtIds = new Set<string>();
+      for (let i = 0; i < manifest.sdkExtensions.length; i += 1) {
+        const ext = manifest.sdkExtensions[i] as unknown;
+        if (!ext || typeof ext !== 'object' || Array.isArray(ext)) {
+          errors.push(`sdkExtensions[${i}]는 객체여야 합니다.`);
+          continue;
+        }
+        if (Object.getOwnPropertyNames(ext).some((k) => MANIFEST_FORBIDDEN_PROTO_KEYS.has(k))) {
+          errors.push(`sdkExtensions[${i}]에 금지된 프로토타입 키가 포함되어 있습니다.`);
+          continue;
+        }
+        const entry = ext as { id?: unknown; name?: unknown; version?: unknown; sourceUrl?: unknown };
+        const extId = typeof entry.id === 'string' ? entry.id : '';
+        if (!extId || !BDM_ID_REGEX.test(extId) || BODOCK_RESERVED_ID_PREFIXES.some((p) => extId.startsWith(p))) {
+          errors.push(`sdkExtensions[${i}].id가 유효하지 않습니다.`);
+        } else if (seenExtIds.has(extId)) {
+          errors.push(`sdkExtensions[${i}].id("${extId}")가 중복되었습니다.`);
+        } else {
+          seenExtIds.add(extId);
+        }
+        if (entry.name !== undefined && (typeof entry.name !== 'string' || !entry.name.trim() || entry.name.trim().length > 48 || /[\u0000-\u001f\u007f]/.test(entry.name))) {
+          errors.push(`sdkExtensions[${i}].name은 제어 문자가 없는 1~48자 문자열이어야 합니다.`);
+        }
+        if (typeof entry.version !== 'string' || !BDM_SEMVER_REGEX.test(entry.version)) {
+          errors.push(`sdkExtensions[${i}].version은 유효한 SemVer 형식이어야 합니다.`);
+        }
+        if (typeof entry.sourceUrl !== 'string' || !isStrictGitHubSdkManifestUrl(entry.sourceUrl)) {
+          errors.push(`sdkExtensions[${i}].sourceUrl은 안전한 GitHub HTTPS URL이어야 합니다.`);
+        }
+      }
     }
   }
 
@@ -552,12 +659,6 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
     errors.push('외부 Store PR에서는 "required": true를 설정할 수 없습니다.');
   }
 
-  if (manifest.url !== undefined && (typeof manifest.url !== 'string' || !isSafeHttpsUrlNoCredentials(manifest.url.trim()))) {
-    if (!errors.includes('모듈의 url은 인증정보와 제어 문자가 없는 유효한 "https://" URL이어야 합니다.')) {
-      errors.push('모듈의 url은 인증정보와 제어 문자가 없는 유효한 "https://" URL이어야 합니다.');
-    }
-  }
-
   const forbidden = perms.filter(isForbiddenPermission);
   if (forbidden.length > 0) {
     errors.push(`Store PR 금지 권한이 포함되어 있습니다: ${forbidden.join(', ')}`);
@@ -579,6 +680,13 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
   if (nonSafePerms.length > 0) {
     warnings.push(
       `공개 API 권한(${nonSafePerms.join(', ')})을 요청하므로 관리자 리뷰(needs-maintainer-review) 대상입니다.`
+    );
+    return { valid: true, reviewPolicy: 'needs-maintainer-review', errors, warnings };
+  }
+
+  if (Array.isArray(manifest.sdkExtensions) && manifest.sdkExtensions.length > 0) {
+    warnings.push(
+      `외부 선언적 SDK 확장(${manifest.sdkExtensions.length}개)을 참조하므로 관리자 리뷰(needs-maintainer-review) 대상입니다.`
     );
     return { valid: true, reviewPolicy: 'needs-maintainer-review', errors, warnings };
   }
@@ -1208,11 +1316,18 @@ export function buildBdmManifest(
   const format: 'flutter.BDM' | 'web.BDM' = kind === 'flutter' ? 'flutter.BDM' : 'web.BDM';
   const entry = options.entryOverride ?? (kind === 'flutter' ? 'module.evc' : 'index.html');
   const author = (project.meta.author ?? '').trim();
-  const permissions = inferPermissionsFromCode(
+  const inferredPermissions = inferPermissionsFromCode(
     kind === 'flutter'
       ? `${project.tsCode ?? ''}\n${options.extraCode ?? project.dartCode ?? ''}`
       : (project.tsCode ?? '')
   );
+  const explicitMetaPerms = Array.isArray((project.meta as { permissions?: unknown }).permissions)
+    ? ((project.meta as { permissions?: unknown[] }).permissions ?? [])
+        .filter((p): p is string => typeof p === 'string')
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
+  const permissions = Array.from(new Set([...inferredPermissions, ...explicitMetaPerms]));
   const hasCustomWidget =
     options.hasCustomWidget ?? Boolean(project.meta.widgetEnabled && project.widgetUiJson?.trim());
 
@@ -1261,15 +1376,39 @@ export function buildBdmManifest(
   }
 
   if (Array.isArray(options.sdkExtensions) && options.sdkExtensions.length > 0) {
-    manifest.sdkExtensions = options.sdkExtensions
-      .filter((ext) => ext && typeof ext.id === 'string' && typeof ext.version === 'string' && isSafeHttpsUrlNoCredentials(ext.sourceUrl))
-      .slice(0, 8)
-      .map((ext) => ({
-        id: ext.id.trim(),
-        ...(typeof ext.name === 'string' && ext.name.trim() ? { name: ext.name.trim() } : {}),
-        version: ext.version.trim(),
-        sourceUrl: ext.sourceUrl.trim(),
-      }));
+    const seenExtIds = new Set<string>();
+    const filteredExts: Array<{ id: string; name?: string; version: string; sourceUrl: string }> = [];
+    for (const ext of options.sdkExtensions) {
+      if (filteredExts.length >= MAX_MANIFEST_SDK_EXTENSIONS) break;
+      if (!ext || typeof ext !== 'object' || Array.isArray(ext)) continue;
+      if (Object.getOwnPropertyNames(ext).some((k) => MANIFEST_FORBIDDEN_PROTO_KEYS.has(k))) continue;
+      const extId = typeof ext.id === 'string' ? ext.id.trim() : '';
+      const extVersion = typeof ext.version === 'string' ? ext.version.trim() : '';
+      const extSourceUrl = typeof ext.sourceUrl === 'string' ? ext.sourceUrl.trim() : '';
+      if (
+        !BDM_ID_REGEX.test(extId) ||
+        BODOCK_RESERVED_ID_PREFIXES.some((p) => extId.startsWith(p)) ||
+        seenExtIds.has(extId) ||
+        !BDM_SEMVER_REGEX.test(extVersion) ||
+        !isStrictGitHubSdkManifestUrl(extSourceUrl)
+      ) {
+        continue;
+      }
+      seenExtIds.add(extId);
+      const safeName =
+        typeof ext.name === 'string' && ext.name.trim() && !/[\u0000-\u001f\u007f]/.test(ext.name)
+          ? ext.name.trim().slice(0, 48)
+          : '';
+      filteredExts.push({
+        id: extId,
+        ...(safeName ? { name: safeName } : {}),
+        version: extVersion,
+        sourceUrl: extSourceUrl,
+      });
+    }
+    if (filteredExts.length > 0) {
+      manifest.sdkExtensions = filteredExts;
+    }
   }
 
   return manifest;

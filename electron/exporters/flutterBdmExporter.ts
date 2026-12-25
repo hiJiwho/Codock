@@ -522,7 +522,7 @@ export async function exportFlutterBdm(
     checkExportAbort(opts?.signal);
 
     const projectKind = (project.meta as { projectKind?: ConversionProjectKind }).projectKind;
-    const conversionCheck = canExportTarget(projectKind, 'flutter-bdm');
+    const conversionCheck = canExportTarget(projectKind, 'flutter-bdm', { useNodeJs: Boolean((project.meta as { useNodeJs?: boolean }).useNodeJs) });
     if (!conversionCheck.allowed) {
       return {
         ok: false,

@@ -891,6 +891,7 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
     meta: {
       description: 'Node.js 파일 시스템과 dayjs를 사용하는 Electron 데스크톱 메모장',
       category: 'productivity',
+      useNodeJs: true,
       widgetEnabled: false,
       defaultSpanX: 2,
       defaultSpanY: 2,
@@ -1140,7 +1141,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     () =>
       new Set(
         STARTER_TEMPLATES.filter(
-          (tpl) => tpl.kind === 'electron-app' || isElectronOnlyCode(tpl.tsCode),
+          (tpl) => tpl.kind === 'electron-app' || Boolean(tpl.meta.useNodeJs) || isElectronOnlyCode(tpl.tsCode),
         ).map((tpl) => tpl.id),
       ),
     [],
@@ -1609,10 +1610,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     </div>
                   )}
 
-                  {disabledReason && (
+                  {disabledReason && card.id === 'flutter-bdm' && (
+                    <div
+                      id="codock-home-branch-flutter-bdm-notice"
+                      data-testid="codock-home-branch-flutter-bdm-notice"
+                      style={{
+                        fontSize: 11.5,
+                        color: '#B45309',
+                        background: 'rgba(254, 243, 199, 0.7)',
+                        border: '1px solid rgba(245, 158, 11, 0.35)',
+                        borderRadius: 10,
+                        padding: '6px 9px',
+                        lineHeight: 1.45,
+                        fontWeight: 600,
+                        textAlign: 'left',
+                      }}
+                    >
+                      ℹ {disabledReason}
+                    </div>
+                  )}
+                  {disabledReason && card.id !== 'flutter-bdm' && (
                     <div
                       id={`codock-home-branch-${card.id}-notice`}
-                      data-testid="codock-home-branch-flutter-bdm-notice"
+                      data-testid={`codock-home-branch-${card.id}-notice`}
                       style={{
                         fontSize: 11.5,
                         color: '#B45309',
@@ -1641,7 +1661,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       color: isFlutterBdmDisabled ? '#94A3B8' : card.badgeColor,
                     }}
                   >
-                    {isFlutterBdmDisabled ? (!isElectronEnv ? '데스크톱 앱 전용 (.flutter.BDM)' : '준비 중 (컴파일러 미설정)') : card.cta}
+                    {isNodeJsWebBdmDisabled ? 'Electron 전용 (비활성)' : isFlutterBdmDisabled ? (!isElectronEnv ? '데스크톱 앱 전용 (.flutter.BDM)' : '준비 중 (컴파일러 미설정)') : card.cta}
                     {!isFlutterBdmDisabled && <ArrowRight size={14} />}
                   </div>
                 </button>

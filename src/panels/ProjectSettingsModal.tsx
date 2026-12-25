@@ -54,6 +54,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
         distributionMode: 'standalone-app',
         packagingMode: 'app',
         permissionScope: 'standalone-full',
+        widgetEnabled: false,
       });
     } else if (nextKind === 'bodock-web') {
       onChange({
@@ -82,6 +83,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
         distributionMode: 'standalone-app',
         packagingMode: 'app',
         permissionScope: 'standalone-full',
+        widgetEnabled: false,
       });
     } else {
       onChange({

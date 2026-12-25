@@ -2236,7 +2236,7 @@ export async function exportElectronApp(
     checkExportAbort(opts?.signal);
 
     const projectKind = (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind;
-    const targetCheck = canExportTarget(projectKind, 'electron');
+    const targetCheck = canExportTarget(projectKind, 'electron', { useNodeJs: Boolean((project.meta as { useNodeJs?: boolean }).useNodeJs) });
     if (!targetCheck.allowed) {
       return [
         {

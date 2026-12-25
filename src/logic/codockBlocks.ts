@@ -902,11 +902,37 @@ function buildBlocklyJsonFromSdkDef(def: CodockSdkBlockDef): Record<string, unkn
   return blockJson;
 }
 
+const DYNAMIC_BLOCK_FORBIDDEN_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'toString',
+  'valueOf',
+  'hasOwnProperty',
+  'isPrototypeOf',
+]);
+
+function escapeJsStringLiteral(value: string): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 export function registerDynamicSdkExtension(ext: InstalledCodockSdkExtension): void {
   const extId = ext.manifest.id;
+  const expectedPrefix = `ext_${extId.replace(/-/g, '_')}_`;
   for (const def of ext.manifest.blocks) {
+    if (
+      typeof def.type !== 'string' ||
+      !def.type.startsWith(expectedPrefix) ||
+      DYNAMIC_BLOCK_FORBIDDEN_KEYS.has(def.type)
+    ) {
+      continue;
+    }
     const existingOwner = registeredDynamicSdkBlocks.get(def.type);
-    if (Blockly.Blocks[def.type] && existingOwner !== extId) {
+    if (Object.prototype.hasOwnProperty.call(Blockly.Blocks, def.type) && existingOwner !== extId) {
       // Protect built-in Blockly/Codock blocks and other extensions from collision
       continue;
     }
@@ -960,15 +986,17 @@ export function registerDynamicSdkExtension(ext: InstalledCodockSdkExtension): v
           }
           case 'boolean':
             return String(block.getFieldValue(argName)) === 'TRUE' ? 'true' : 'false';
-          case 'value':
-            return gen.valueToCode(block, argName, Order.NONE) || "''";
+          case 'value': {
+            const valCode = gen.valueToCode(block, argName, Order.NONE);
+            return valCode ? `(${valCode})` : "''";
+          }
           case 'statement':
             return gen.statementToCode(block, argName);
           case 'string':
           case 'dropdown':
           case 'comp_id':
           default:
-            return JSON.stringify(String(block.getFieldValue(argName) ?? ''));
+            return escapeJsStringLiteral(String(block.getFieldValue(argName) ?? ''));
         }
       });
       if (def.shape === 'value') {
