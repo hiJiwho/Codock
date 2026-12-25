@@ -801,9 +801,16 @@ const codock = (() => {
         try { return JSON.parse(raw); } catch { return raw; }
       },
       async set(k, v) {
-        emitPreviewLog('sdk', 'info', 'storage.set', String(k) + ' = ' + String(JSON.stringify(v)).slice(0, 60));
+        let serialized;
+        try {
+          serialized = JSON.stringify(v);
+        } catch {
+          emitPreviewLog('sdk', 'warn', 'storage.set', String(k) + ' 직렬화 실패');
+          return;
+        }
+        emitPreviewLog('sdk', 'info', 'storage.set', String(k) + ' = ' + String(serialized).slice(0, 60));
         if (hasBodock && window.BodockSDK.storage?.set) return window.BodockSDK.storage.set(k, v);
-        __safeStorage.setItem(STORAGE_PREFIX + k, JSON.stringify(v));
+        __safeStorage.setItem(STORAGE_PREFIX + k, serialized);
       },
       async remove(k) {
         emitPreviewLog('sdk', 'info', 'storage.remove', String(k));
@@ -844,9 +851,27 @@ const codock = (() => {
         else el.value = String(v);
       },
       setVisible: (id, v) => { const el = document.getElementById(id); if (el) el.style.display = v ? '' : 'none'; },
-      setStyle: (id, prop, val) => { const el = document.getElementById(id); if (el) el.style.setProperty(String(prop), String(val)); },
-      addClass: (id, cls) => { document.getElementById(id)?.classList.add(String(cls)); },
-      removeClass: (id, cls) => { document.getElementById(id)?.classList.remove(String(cls)); },
+      setStyle: (id, prop, val) => {
+        const el = document.getElementById(id);
+        const p = String(prop ?? '').trim().toLowerCase();
+        const v = String(val ?? '').trim();
+        if (!el || !/^[a-z-]+$/.test(p) || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|expression|@import)\\s*\\(?/i.test(v)) return;
+        el.style.setProperty(p, v);
+      },
+      addClass: (id, cls) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        for (const token of String(cls ?? '').trim().split(/\\s+/)) {
+          if (token) el.classList.add(token);
+        }
+      },
+      removeClass: (id, cls) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        for (const token of String(cls ?? '').trim().split(/\\s+/)) {
+          if (token) el.classList.remove(token);
+        }
+      },
       setProgress: (id, pct) => {
         const n = Math.max(0, Math.min(100, Number(pct) || 0));
         const fill = document.getElementById(id);
@@ -854,7 +879,12 @@ const codock = (() => {
         const lbl = document.getElementById(id + '_label');
         if (lbl) lbl.textContent = n + '%';
       },
-      setBg: (id, color) => { const el = document.getElementById(id); if (el) el.style.background = String(color); },
+      setBg: (id, color) => {
+        const el = document.getElementById(id);
+        const v = String(color ?? '').trim();
+        if (!el || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|expression|@import)\\s*\\(?/i.test(v)) return;
+        el.style.background = v;
+      },
       setImage: (id, url) => {
         const el = document.getElementById(id);
         if (!el || String(el.tagName || '').toUpperCase() !== 'IMG') return;
@@ -887,8 +917,8 @@ const codock = (() => {
             };
             const cleanedSvg = svgDecoded.replace(/\\u0000+/g, '');
             const entSvg = decodeEnt(cleanedSvg).replace(/\\u0000+/g, '');
-            const cssSvg = entSvg.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '').replace(/\\\\([0-9a-fA-F]{1,6})\\s?/g, (_, h) => { const cp = parseInt(h, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; });
-            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<\\s*(?:[a-z0-9_.-]+:)?image\\b[^>]*\\b(?:xlink:)?href\\s*=\\s*['"]?\\s*(?:https?:|\\/\\/)|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)\\b)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))/i;
+            const cssSvg = entSvg.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '').replace(/\\\\\\r?\\n/g, '').replace(/\\\\([0-9a-fA-F]{1,6})\\s?/g, (_, h) => { const cp = parseInt(h, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; }).replace(/\\\\([^0-9a-fA-F\\r\\n])/g, '$1');
+            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<\\s*(?:[a-z0-9_.-]+:)?image\\b(?:[^>"']|"[^"]*"|'[^']*')*\\b(?:xlink:)?href\\s*=\\s*['"]?\\s*(?!#|data:image\\/(?:png|jpe?g|webp|gif)\\b)|<\\s*(?:[a-z0-9_.-]+:)?(?:a|mpath|textpath)\\b(?:[^>"']|"[^"]*"|'[^']*')*\\b(?:xlink:)?href\\s*=\\s*['"]?\\s*(?:https?:|\\/\\/|ftp:|file:|blob:|javascript:|vbscript:)|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)\\b)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))/i;
             if (svgDangerRe.test(cleanedSvg) || svgDangerRe.test(entSvg) || svgDangerRe.test(cssSvg)) return;
             const compactSvg = cssSvg.replace(/[\\u0000-\\u0020]+/g, '');
             if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\\/(?:png|jpe?g|webp|gif))/i.test(compactSvg)) return;
@@ -899,18 +929,27 @@ const codock = (() => {
         el.src = s;
       },
       onClick: (id, fn) => {
-        document.getElementById(id)?.addEventListener('click', () => {
+        const el = document.getElementById(id);
+        if (!el) return () => {};
+        const listener = () => {
           if (__codockPaused) return;
           emitPreviewLog('sdk', 'info', 'ui.onClick', String(id) + ' 클릭');
           return fn();
-        });
+        };
+        el.addEventListener('click', listener);
+        return () => el.removeEventListener('click', listener);
       },
       onChange: (id, fn) => {
         const el = document.getElementById(id);
-        if (!el) return;
+        if (!el) return () => {};
         const readVal = () => (el.type === 'checkbox' ? String(el.checked) : (el.value ?? ''));
-        el.addEventListener('input', () => { if (!__codockPaused) fn(readVal()); });
-        el.addEventListener('change', () => { if (!__codockPaused) fn(readVal()); });
+        const listener = () => { if (!__codockPaused) fn(readVal()); };
+        el.addEventListener('input', listener);
+        el.addEventListener('change', listener);
+        return () => {
+          el.removeEventListener('input', listener);
+          el.removeEventListener('change', listener);
+        };
       },
     },
     os: {
@@ -1250,7 +1289,13 @@ export function escapeInlineStyle(css: string): string {
 }
 
 export function escapeInlineScript(js: string): string {
-  return js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
+  return js
+    .replace(/<\/script/gi, '<\\/script')
+    .replace(/<script/gi, '<\\script')
+    .replace(/<!--/g, '<\\!--')
+    .replace(/-->/g, '--\\>')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 export function inlineHtmlAssets(

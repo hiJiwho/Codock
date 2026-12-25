@@ -883,16 +883,24 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
   ) {
     perms.add('ipc');
   }
+  const DANGEROUS_NODE_FS_MODS =
+    '(?:fs|path|child_process|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|perf_hooks|trace_events|readline)';
   if (
     /\bcodock\s*(?:\??\.\s*node\b|(?:\?\.)?\s*\[\s*['"`]node['"`]\s*\]|(?:\?\.)?\s*\[[^\]]*['"`]no['"`]\s*\+\s*['"`]de['"`][^\]]*\])/.test(scanCode) ||
-    /\{[^}]*\bnode\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?codock\b/.test(scanCode) ||
+    /\{[^}]*\bnode\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*codock\b|\s*\[\s*['"`]codock['"`]\s*\])|codock\b)/.test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*node\b|(?:\?\.)?\s*\[\s*['"`]node['"`]\s*\])/.test(scanCode) ||
     /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*(?:codock|codockDesktop)\b|\s*\[\s*['"`](?:codock|codockDesktop)['"`]\s*\])|(?:codock|codockDesktop)\b)\s*,\s*['"`]node\w*['"`]/.test(scanCode) ||
     /\bcodockDesktop\s*(?:\??\.\s*node\w*|(?:\?\.)?\s*\[\s*['"`]node\w*['"`]\s*\])/.test(scanCode) ||
-    /\b(?:require|import)\s*\(\s*['"`](?:node:)?(?:fs|path|child_process|worker_threads|cluster|vm|inspector|module)(?:\/[a-z0-9._-]+)*['"`]\s*\)/.test(scanCode) ||
-    /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|child_process|worker_threads|cluster|vm|inspector|module)(?:\/[a-z0-9._-]+)*['"`]/.test(scanCode)
+    new RegExp(`\\b(?:require|import|getBuiltinModule)\\s*\\(\\s*['"\`](?:node:)?${DANGEROUS_NODE_FS_MODS}(?:\\/[a-z0-9._-]+)*['"\`]\\s*(?:,|\\))`).test(scanCode) ||
+    new RegExp(`\\bimport\\s+(?:[\\w*{}\\s,]+\\s+from\\s+)?['"\`](?:node:)?${DANGEROUS_NODE_FS_MODS}(?:\\/[a-z0-9._-]+)*['"\`]`).test(scanCode)
   ) {
     perms.add('fs');
+  }
+  if (
+    /\b(?:require|import|getBuiltinModule)\s*\(\s*['"`](?:node:)?crypto(?:\/[a-z0-9._-]+)*['"`]\s*(?:,|\))/.test(scanCode) ||
+    /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?crypto(?:\/[a-z0-9._-]+)*['"`]/.test(scanCode)
+  ) {
+    perms.add('crypto');
   }
   if (
     /\bcodock\s*(?:\??\.\s*net\b|(?:\?\.)?\s*\[\s*['"`]net['"`]\s*\])/.test(scanCode) ||
@@ -931,8 +939,9 @@ export function normalizeCodeForSecurityScan(input: string): string {
       const cp = parseInt(oct, 8);
       return cp <= 255 ? String.fromCharCode(cp) : '';
     });
-  for (let pass = 0; pass < 4; pass += 1) {
-    const folded = out.replace(/(['"`])([^'"`\r\n]*)\1\s*\+\s*(['"`])([^'"`\r\n]*)\3/g, "'$2$4'");
+  for (let pass = 0; pass < 64; pass += 1) {
+    let folded = out.replace(/`([^`\r\n]*)\$\{\s*(['"])([^'"\r\n]*)\2\s*\}([^`\r\n]*)`/g, '`$1$3$4`');
+    folded = folded.replace(/(['"`])([^'"`\r\n]*)\1\s*\+\s*(['"`])([^'"`\r\n]*)\3/g, "'$2$4'");
     if (folded === out) break;
     out = folded;
   }
@@ -951,11 +960,11 @@ export function detectPrivilegedApis(rawCode: string): string[] {
   while ((m = globalBracketRe.exec(code)) !== null) found.add(m[0]);
   const reflectRe = /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*(?:codock|codockDesktop)\b|\s*\[\s*['"`](?:codock|codockDesktop)['"`]\s*\])|(?:codock|codockDesktop)\b)\s*,\s*['"`](node\w*|net|os)['"`]/g;
   while ((m = reflectRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
-  const destructureRe = /\{[^}]*\b(node|net|os)\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?codock\b/g;
+  const destructureRe = /\{[^}]*\b(node|net|os)\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*codock\b|\s*\[\s*['"`]codock['"`]\s*\])|codock\b)/g;
   while ((m = destructureRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
   const desktopRe = /\bcodockDesktop\s*(?:\??\.\s*[A-Za-z_$][\w$]*|(?:\?\.)?\s*\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])/g;
   while ((m = desktopRe.exec(code)) !== null) found.add(m[0]);
-  const nodeGlobalsRe = /\b(?:child_process|process\.env|(?:require|import)\s*\(\s*['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module)(?:\/[a-z0-9._-]+)*['"`]\s*\)|import\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module)(?:\/[a-z0-9._-]+)*['"`])/g;
+  const nodeGlobalsRe = /\b(?:child_process|process\s*(?:\??\.\s*(?:env|getBuiltinModule|mainModule|binding|dlopen)\b|(?:\?\.)?\s*\[\s*['"`](?:env|getBuiltinModule|mainModule|binding|dlopen)['"`]\s*\])|(?:globalThis|global|self|frames|top|parent)\s*(?:\??\.\s*(?:process|require)\b|(?:\?\.)?\s*\[\s*['"`](?:process|require)['"`]\s*\])|(?:require|import|getBuiltinModule)\s*\(\s*['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|crypto|perf_hooks|trace_events|readline)(?:\/[a-z0-9._-]+)*['"`]\s*(?:,|\))|import\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|crypto|perf_hooks|trace_events|readline)(?:\/[a-z0-9._-]+)*['"`]|(?:eval|Function)\s*\(|with\s*\(\s*(?:codock|BodockSDK|globalThis|window|self)\s*\))|(?:\?\.)?\s*\[\s*['"`]constructor['"`]\s*\]/g;
   while ((m = nodeGlobalsRe.exec(code)) !== null) found.add(m[0]);
   return Array.from(found);
 }

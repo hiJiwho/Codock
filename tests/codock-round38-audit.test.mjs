@@ -207,7 +207,7 @@ describe('Codock Round 38 deep audit regressions (CDK-R38-01..12)', () => {
     assert.match(fullDart, /int _toSafeInt\(/);
     assert.match(fullDart, /radix: _toSafeInt\(16, 10, 2, 36\)/);
     assert.match(fullDart, /Duration\(milliseconds: _toSafeInt\(500, 0, 0\)\)/);
-    assert.match(fullDart, /Duration\(milliseconds: _toSafeInt\(1000, 0, 0\)\)/);
+    assert.match(fullDart, /(?:Duration\(milliseconds: _toSafeInt\(1000, 0, 0\)\)|_startInterval\(1000,)/);
     assert.match(fullDart, /n\.isFinite \? \(n\.clamp\(0, 100\) \/ 100\.0\) : 0\.0/);
 
     // Deeply nested parentheses must throw a controlled depth error, not RangeError

@@ -251,7 +251,7 @@ describe('Codock Round 36 deep audit regressions', () => {
     assert.ok(src.includes('verbatimSymlinks: true'));
     assert.ok(src.includes('movedExistingToBackup'));
     assert.ok(src.includes('fs.realpathSync(probe)'));
-    assert.ok(src.includes('if (st.size > MAX_NODE_FILE_BYTES)'));
+    assert.ok(src.includes('if (st.size > MAX_NODE_FILE_BYTES)') || src.includes('readRegularUtf8Bounded(f, MAX_NODE_FILE_BYTES'));
   });
 
   it('CDK-R36-06: process tree termination, Windows %VAR% defense, TRY_CF_REGEX boundary, and AntigravityPanel cleanup', async () => {
@@ -534,7 +534,7 @@ describe('Codock Round 36 deep audit regressions', () => {
     assert.equal(sanitizeDartPackageName('integration_test'), 'codock_integration_test');
     assert.equal(sanitizeDartPackageName('flutter_goldens'), 'codock_flutter_goldens');
 
-    assert.ok(readTextLf('electron/exporters/flutterBdmExporter.ts').includes('fs.lstatSync(outEvc)'));
+    assert.match(readTextLf('electron/exporters/flutterBdmExporter.ts'), /fs\.lstatSync\(outEvc(?:,\s*\{\s*bigint:\s*true\s*\})?\)/);
     assert.ok(readTextLf('scripts/pack-self-bdm.mjs').includes('lstat.isSymbolicLink()'));
     assert.ok(readTextLf('sdk/codock-cli.mjs').includes('Refusing to overwrite symlink'));
     assert.ok(readTextLf('src/panels/ExportModal.tsx').includes('cmd = buildStorePrCommand(project.meta'));

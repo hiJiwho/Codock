@@ -260,6 +260,8 @@ export const App: React.FC = () => {
   const autosaveBackupTrackerRef = useRef<AutosaveBackupTracker>({ lastBackupAt: 0 });
   const latestProjectRef = useRef<CodockProject>(project);
   latestProjectRef.current = project;
+  const googleAuthRef = useRef(googleAuth);
+  googleAuthRef.current = googleAuth;
   const tsDivergedFromBlocks = isTsCodeDiverged(
     project.tsCode,
     lastBlockGeneratedTsRef.current
@@ -712,13 +714,17 @@ export const App: React.FC = () => {
         }
       } else if (e.key === 'codock_google_auth') {
         const nextAuth = loadGoogleAuth();
+        const accountChanged =
+          !nextAuth ||
+          !googleAuthRef.current ||
+          nextAuth.email !== googleAuthRef.current.email;
         authGenRef.current += 1;
         syncGenRef.current += 1;
         syncInFlightRef.current = false;
         lastDriveModifiedTimeRef.current = undefined;
         setDriveConflict(null);
         setDriveBusy(false);
-        if (!nextAuth) {
+        if (accountChanged) {
           setDriveFiles([]);
           setActiveDriveFileId(undefined);
           setDriveSyncStatus('idle');
@@ -862,6 +868,8 @@ export const App: React.FC = () => {
   const resetDriveStateOnProjectSwitch = useCallback((clearDriveLink = true) => {
     syncGenRef.current += 1;
     syncInFlightRef.current = false;
+    popupRunGenRef.current += 1;
+    setTabConflictRaw(null);
     setDriveBusy(false);
     setDriveSyncStatus('idle');
     if (clearDriveLink) {
@@ -886,6 +894,7 @@ export const App: React.FC = () => {
     const nextProject = { ...INITIAL_PROJECT, workspaceDir: latestProjectRef.current.workspaceDir };
     latestProjectRef.current = nextProject;
     setProject(nextProject);
+    autosaveBackupTrackerRef.current.lastBackupAt = 0;
   }, []);
 
   const handleResumeDraft = useCallback(() => {
@@ -1048,7 +1057,7 @@ export const App: React.FC = () => {
       );
       const now = Date.now();
       try {
-        localStorage.setItem('codock_draft_saved_at', String(now));
+        localStorage.setItem('codock_draft_saved_at', writeRes.savedAt ?? new Date(now).toISOString());
       } catch {
         // ignore
       }
@@ -1092,6 +1101,7 @@ export const App: React.FC = () => {
       setAutoSaveError(null);
       setAutoSaveStatus('saved');
       if (res?.dir) {
+        latestProjectRef.current = { ...latestProjectRef.current, workspaceDir: res.dir };
         setProject((prev) => ({ ...prev, workspaceDir: res.dir }));
       }
       if (googleAuth?.accessToken) {
@@ -1161,16 +1171,20 @@ export const App: React.FC = () => {
             project.meta.projectKind,
             { assets: project.assets }
           );
-      if (popupRunGenRef.current !== reqPopupGen || popup.closed) {
+      if (!isMountedRef.current || popupRunGenRef.current !== reqPopupGen || popup.closed) {
         return;
       }
-      renderSandboxedPopupPreview(popup, project.meta.name, html);
+      const rendered = renderSandboxedPopupPreview(popup, project.meta.name, html);
+      if (!rendered && isMountedRef.current) {
+        notify('팝업 미리보기를 렌더링하지 못했습니다. 팝업 창을 닫고 다시 실행해주세요.');
+      }
     } catch (err) {
       try {
         if (!popup.closed) popup.close();
       } catch {
         // ignore popup close errors
       }
+      if (!isMountedRef.current || popupRunGenRef.current !== reqPopupGen) return;
       const msg = err instanceof Error ? err.message : String(err);
       notify(`팝업 미리보기 생성 실패: ${msg}`);
     }

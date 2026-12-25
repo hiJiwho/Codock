@@ -46,6 +46,8 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   const lastEmittedXmlRef = useRef<string | null>(null);
   const isApplyingExternalXmlRef = useRef<boolean>(false);
   const pendingSyncRef = useRef<boolean>(false);
+  const [deferredSyncTick, setDeferredSyncTick] = useState(0);
+  const hasDeferredExternalXmlRef = useRef<boolean>(false);
   const copyTimerRef = useRef<number | null>(null);
   const onSyncRef = useRef(onSyncFromBlocks);
   onSyncRef.current = onSyncFromBlocks;
@@ -282,6 +284,10 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
                 if (nextPayload && !disposed && workspaceRef.current === ws && !isStaleSession()) {
                   onSyncRef.current(nextPayload.xmlText, nextPayload.ts);
                 }
+                if (hasDeferredExternalXmlRef.current && !disposed && workspaceRef.current === ws) {
+                  hasDeferredExternalXmlRef.current = false;
+                  setDeferredSyncTick((t) => t + 1);
+                }
               });
             }
           }
@@ -355,7 +361,10 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   useEffect(() => {
     const ws = workspaceRef.current;
     if (!ws) return;
-    if (pendingSyncRef.current) return;
+    if (pendingSyncRef.current) {
+      hasDeferredExternalXmlRef.current = true;
+      return;
+    }
     if (blocksXml === lastEmittedXmlRef.current) return;
 
     lastEmittedXmlRef.current = blocksXml;
@@ -396,7 +405,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     setIsWorkspaceEmpty(realBlockCount === 0);
     setCanUndo(ws.getUndoStack().length > 0);
     setCanRedo(ws.getRedoStack().length > 0);
-  }, [blocksXml]);
+  }, [blocksXml, deferredSyncTick]);
 
   const isBodock = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
 

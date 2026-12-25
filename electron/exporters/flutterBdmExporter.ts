@@ -569,12 +569,28 @@ export async function exportFlutterBdm(
         const flutterArgs = pkgConfigExists
           ? ['test', '--no-pub', 'test/compile_evc_test.dart']
           : ['test', 'test/compile_evc_test.dart'];
-        const childEnv: NodeJS.ProcessEnv = {
-          ...process.env,
+        const buildSafeCompilerEnv = (extra?: Record<string, string>): NodeJS.ProcessEnv => {
+          const allowKeys = new Set([
+            'PATH', 'Path', 'HOME', 'USER', 'LOGNAME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+            'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SystemRoot', 'SYSTEMROOT',
+            'WINDIR', 'ComSpec', 'COMSPEC', 'FLUTTER_ROOT', 'PUB_CACHE', 'PUB_HOSTED_URL',
+            'FLUTTER_STORAGE_BASE_URL', 'DART_SUPPRESS_ANALYTICS', 'CI', 'NO_COLOR', 'TERM',
+            'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+          ]);
+          const out: NodeJS.ProcessEnv = {};
+          for (const [k, v] of Object.entries(process.env)) {
+            if (v !== undefined && (allowKeys.has(k) || k.startsWith('LC_'))) {
+              out[k] = v;
+            }
+          }
+          if (extra) Object.assign(out, extra);
+          return out;
+        };
+        const childEnv = buildSafeCompilerEnv({
           CODOCK_EVC_SRC: srcFile,
           CODOCK_EVC_OUT: outEvc,
           CODOCK_EVC_PKG: buildEvcPkgName(manifest.id),
-        };
+        });
         await runCompilerProcessAsync({
           bin: compilerBin,
           args: flutterArgs,
@@ -586,9 +602,22 @@ export async function exportFlutterBdm(
           maxErrorChars: 1200,
         });
       } else {
+        const allowKeys = new Set([
+          'PATH', 'Path', 'HOME', 'USER', 'LOGNAME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+          'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SystemRoot', 'SYSTEMROOT',
+          'WINDIR', 'ComSpec', 'COMSPEC', 'FLUTTER_ROOT', 'PUB_CACHE', 'DART_SUPPRESS_ANALYTICS',
+          'CI', 'NO_COLOR', 'TERM',
+        ]);
+        const extEnv: NodeJS.ProcessEnv = {};
+        for (const [k, v] of Object.entries(process.env)) {
+          if (v !== undefined && (allowKeys.has(k) || k.startsWith('LC_'))) {
+            extEnv[k] = v;
+          }
+        }
         await runCompilerProcessAsync({
           bin: compilerBin,
           args: [srcFile, outEvc],
+          env: extEnv,
           timeoutMs: 30_000,
           signal: opts?.signal,
           combineStdout: false,
@@ -596,10 +625,10 @@ export async function exportFlutterBdm(
       }
       checkExportAbort(opts?.signal);
       let outEvcSafe = false;
-      let outEvcLstat: fs.Stats | null = null;
+      let outEvcLstat: fs.BigIntStats | null = null;
       if (safeExists(fs.existsSync, outEvc) && safeIsFile(fs.statSync, outEvc)) {
         try {
-          const lstat = fs.lstatSync(outEvc);
+          const lstat = fs.lstatSync(outEvc, { bigint: true });
           if (!lstat.isSymbolicLink() && lstat.isFile()) {
             const realTmp = fs.realpathSync(tmpDir);
             const realOutEvc = fs.realpathSync(outEvc);
@@ -626,8 +655,8 @@ export async function exportFlutterBdm(
       const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
       const fd = fs.openSync(outEvc, openFlags);
       try {
-        const evcStat = fs.fstatSync(fd);
-        if (!evcStat.isFile() || (outEvcLstat && outEvcLstat.ino !== 0 && (evcStat.ino !== outEvcLstat.ino || evcStat.dev !== outEvcLstat.dev))) {
+        const evcStat = fs.fstatSync(fd, { bigint: true });
+        if (!evcStat.isFile() || (outEvcLstat && outEvcLstat.ino !== 0n && (evcStat.ino !== outEvcLstat.ino || evcStat.dev !== outEvcLstat.dev))) {
           return {
             ok: false,
             target: 'flutter-bdm',
@@ -635,7 +664,7 @@ export async function exportFlutterBdm(
             message: 'BDM 필수 파일(module.evc)이 일반 파일이 아닙니다.',
           };
         }
-        assertWithinBundleSizeLimit(evcStat.size, opts?.maxBundleBytes);
+        assertWithinBundleSizeLimit(Number(evcStat.size), opts?.maxBundleBytes);
         evcBytes = fs.readFileSync(fd);
         assertWithinBundleSizeLimit(evcBytes.length, opts?.maxBundleBytes);
       } finally {

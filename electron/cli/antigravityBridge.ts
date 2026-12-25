@@ -5,7 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { resolveCloudflaredBinary } from '../mcp/tunnelManager';
-import { buildWindowsCmdCommandLine, terminateProcessTree, validateCliArgs } from '../securityGuards';
+import { buildWindowsCmdCommandLine, resolveWindowsSystem32Exe, terminateProcessTree, validateCliArgs } from '../securityGuards';
 
 export interface CliOutputPayload {
   sessionId: string;
@@ -28,14 +28,40 @@ function cleanAnsi(text: string): string {
   return text.replace(ANSI_REGEX, '').replace(/\r\n/g, '\n');
 }
 
+const BLOCKED_CLI_ENV_EXACT = new Set([
+  'NODE_OPTIONS',
+  'NODE_PATH',
+  'ELECTRON_RUN_AS_NODE',
+  'CLOUDFLARED_BIN',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'PYTHONPATH',
+  'PYTHONSTARTUP',
+  'BASH_ENV',
+  'ENV',
+  'ZDOTDIR',
+  'NPM_TOKEN',
+  'GITHUB_TOKEN',
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+]);
+
 function buildAugmentedEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase();
     if (
       key.startsWith('CODOCK_') ||
-      key === 'NODE_OPTIONS' ||
-      key === 'ELECTRON_RUN_AS_NODE' ||
-      key === 'CLOUDFLARED_BIN'
+      BLOCKED_CLI_ENV_EXACT.has(key) ||
+      BLOCKED_CLI_ENV_EXACT.has(upper) ||
+      upper.startsWith('AWS_') ||
+      upper.startsWith('FIREBASE_') ||
+      upper.endsWith('_SECRET') ||
+      upper.endsWith('_SECRET_KEY') ||
+      upper.endsWith('_API_KEY') ||
+      upper.endsWith('_TOKEN')
     ) {
       delete env[key];
     }
@@ -50,7 +76,9 @@ function buildAugmentedEnv(): NodeJS.ProcessEnv {
       path.join(home, '.local', 'bin'),
       path.join(home, '.pub-cache', 'bin'),
     ];
-    const current = (env.PATH || '').split(':').filter(Boolean);
+    const current = (env.PATH || '')
+      .split(':')
+      .filter((entry) => entry.length > 0 && path.isAbsolute(entry));
     const merged = [...current];
     for (const dir of extraDirs) {
       if (!merged.includes(dir)) {
@@ -173,28 +201,28 @@ export class AntigravityCliBridge {
     let windowsVerbatimArguments = false;
 
     if (trimmedCommand === 'antigravity') {
-      const validatedArgs = validateCliArgs(args);
+      const validatedArgs = validateCliArgs(safeRawArgs);
       actualArgs = validatedArgs;
       const found = resolveAntigravityBinary();
       if (found) actualCmd = found;
       if (isWin && !/\.exe$/i.test(actualCmd)) {
         const cmdLine = buildWindowsCmdCommandLine(actualCmd, validatedArgs);
-        actualCmd = process.env.COMSPEC || 'cmd.exe';
+        actualCmd = resolveWindowsSystem32Exe('cmd.exe');
         actualArgs = ['/d', '/s', '/c', cmdLine];
         windowsVerbatimArguments = true;
       }
     } else if (trimmedCommand === 'shell') {
       if (isWin) {
-        actualCmd = process.env.COMSPEC || 'cmd.exe';
+        actualCmd = resolveWindowsSystem32Exe('cmd.exe');
         actualArgs = ['/K', 'chcp 65001 >nul'];
       } else {
         actualCmd = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
         actualArgs = [];
       }
     } else if (isWin && !/\.exe$/i.test(actualCmd)) {
-      const validatedArgs = validateCliArgs(args);
+      const validatedArgs = validateCliArgs(safeRawArgs);
       const cmdLine = buildWindowsCmdCommandLine(actualCmd, validatedArgs);
-      actualCmd = process.env.COMSPEC || 'cmd.exe';
+      actualCmd = resolveWindowsSystem32Exe('cmd.exe');
       actualArgs = ['/d', '/s', '/c', cmdLine];
       windowsVerbatimArguments = true;
     } else if (safeRawArgs.length > 64 || safeRawArgs.some((a) => a.length > 4096)) {
@@ -339,9 +367,13 @@ export class AntigravityCliBridge {
     const child = this.sessions.get(sessionId);
     if (child) {
       this.sessions.delete(sessionId);
-      if (child.exitCode === null && !child.killed) {
+      if (child.exitCode === null && child.signalCode === null) {
         this.terminating.add(child);
-        child.once('exit', () => { this.terminating.delete(child); });
+        const cleanup = () => { this.terminating.delete(child); };
+        child.once('exit', cleanup);
+        child.once('close', cleanup);
+        const fallback = setTimeout(cleanup, 10_000);
+        fallback.unref?.();
       }
       child.stdout?.removeAllListeners('data');
       child.stderr?.removeAllListeners('data');
@@ -360,9 +392,13 @@ export class AntigravityCliBridge {
   killAll(): void {
     for (const [id, child] of this.sessions.entries()) {
       this.sessions.delete(id);
-      if (child.exitCode === null && !child.killed) {
+      if (child.exitCode === null && child.signalCode === null) {
         this.terminating.add(child);
-        child.once('exit', () => { this.terminating.delete(child); });
+        const cleanup = () => { this.terminating.delete(child); };
+        child.once('exit', cleanup);
+        child.once('close', cleanup);
+        const fallback = setTimeout(cleanup, 10_000);
+        fallback.unref?.();
       }
       child.stdout?.removeAllListeners('data');
       child.stderr?.removeAllListeners('data');

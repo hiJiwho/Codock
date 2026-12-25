@@ -90,7 +90,7 @@ describe('Codock Round 39 deep audit regressions (CDK-R39-01..11)', () => {
     const willRedirectBlock = mainJs.slice(willRedirectStart, willRedirectStart + 250);
     assert.doesNotMatch(willRedirectBlock, /shell\.openExternal/);
     // 5. HTML meta CSP injected for file:// loads
-    assert.match(exporterSrc, /http-equiv="Content-Security-Policy"/);
+    assert.match(exporterSrc, /(?:http-equiv="Content-Security-Policy"|injectCspMetaSafe\(docHtml, STANDALONE_META_CSP\))/);
   });
 
   it('CDK-R39-05: Exporters cancel reader on abort, enforce symlink-chain check + signal on zip extract, serialize runtime downloads, lstat outEvc, and namespace cancel registry keys', () => {
@@ -120,7 +120,7 @@ describe('Codock Round 39 deep audit regressions (CDK-R39-01..11)', () => {
     assert.ok(readEvcIdx > 0);
     const preReadEvc = flutterSrc.slice(Math.max(0, readEvcIdx - 700), readEvcIdx);
     assert.match(preReadEvc, /O_NOFOLLOW/);
-    assert.match(preReadEvc, /fs\.fstatSync\(fd\)/);
+    assert.match(preReadEvc, /fs\.fstatSync\(fd(?:,\s*\{\s*bigint:\s*true\s*\})?\)/);
     assert.match(preReadEvc, /assertWithinBundleSizeLimit/);
   });
 
@@ -138,7 +138,7 @@ describe('Codock Round 39 deep audit regressions (CDK-R39-01..11)', () => {
     const mcpSrc = fs.readFileSync(path.join(ROOT, 'electron/mcp/mcpServer.ts'), 'utf8');
     assert.match(mcpSrc, /function readRegularFileUtf8\(/);
     assert.match(mcpSrc, /O_NOFOLLOW/);
-    assert.match(mcpSrc, /fs\.fstatSync\(fd\)/);
+    assert.match(mcpSrc, /fs\.fstatSync\(fd(?:,\s*\{\s*bigint:\s*true\s*\})?\)/);
     assert.match(mcpSrc, /!st\.isFile\(\)/);
     assert.match(mcpSrc, /MAX_WORKSPACE_PROJECT_BYTES/);
     assert.doesNotMatch(mcpSrc, /fs\.copyFileSync\(/);

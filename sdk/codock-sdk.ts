@@ -714,7 +714,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         const trimmed = url.trim();
         if (!trimmed || /[\r\n\0]/.test(trimmed)) return;
         if (/[\u0000-\u001f\u007f]/.test(trimmed)) return;
-        if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return;
+        if (/^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(trimmed)) return;
         if (
           /^data:/i.test(trimmed) &&
           !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
@@ -1056,7 +1056,15 @@ export function createCodockSDK(): CodockRuntimeAPI {
         return `https://${clean}.sys.mod.bodock.753210.xyz`;
       },
       async call<T = unknown>(sysModId: string, action: string, payload?: Record<string, unknown>): Promise<T> {
-        const channel = `${sysModId}.${action}`;
+        const cleanModId = String(sysModId ?? '').trim().toLowerCase();
+        if (!cleanModId || !/^[a-z0-9-]+$/.test(cleanModId)) {
+          throw new Error(`유효하지 않은 sysModId입니다: ${sysModId}`);
+        }
+        const cleanAction = String(action ?? '').trim();
+        if (!cleanAction || cleanAction === '.' || cleanAction === '..' || /[\/\\\u0000-\u001f\u007f]/.test(cleanAction)) {
+          throw new Error(`유효하지 않은 sysApi action입니다: ${action}`);
+        }
+        const channel = `${cleanModId}.${cleanAction}`;
         if (hasBodock && (window as unknown as { bodockCall?: (a: string, p: string) => Promise<string> }).bodockCall) {
           const raw = await (window as unknown as { bodockCall: (a: string, p: string) => Promise<string> }).bodockCall(
             'ipc.call',
@@ -1087,11 +1095,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
           }
           return parsed as T;
         }
-        const cleanAction = String(action ?? '').trim();
-        if (!cleanAction || cleanAction === '.' || cleanAction === '..' || /[\/\\\u0000-\u001f\u007f]/.test(cleanAction)) {
-          throw new Error(`유효하지 않은 sysApi action입니다: ${action}`);
-        }
-        const url = `${this.getModuleUrl(sysModId)}/api/${encodeURIComponent(cleanAction)}`;
+        const url = `${this.getModuleUrl(cleanModId)}/api/${encodeURIComponent(cleanAction)}`;
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

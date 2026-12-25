@@ -60,7 +60,7 @@ describe('C-1: BlocklyWorkspace flush-on-unmount, IME capture guard, undo race &
     assert.ok(extEffectIdx > -1);
     const extSlice = WORKSPACE_SRC.slice(extEffectIdx, extEffectIdx + 320);
     assert.ok(
-      extSlice.includes('if (pendingSyncRef.current) return;'),
+      /if\s*\(pendingSyncRef\.current\)\s*(?:return;|\{[\s\S]*?return;)/.test(extSlice),
       'external blocksXml sync effect must skip while a deferred sync is pending to protect undo stack'
     );
   });

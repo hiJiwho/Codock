@@ -25,7 +25,7 @@ import {
 import { buildWebBundleFiles, inlineAssetDataUris } from './exporters/irTranspiler';
 import { injectWebTitlebar } from '../sdk/titlebar-spec';
 import { initAutoUpdaterScaffold } from './updater';
-import { extractAllowedArchiveExt, isFileUrlWithinDir, isPathWithinAllowedRoots, isSafeExternalHttpUrl, validateCliArgs } from './securityGuards';
+import { extractAllowedArchiveExt, injectCspMetaSafe, isFileUrlWithinDir, isPathWithinAllowedRoots, isSafeExternalHttpUrl, validateCliArgs } from './securityGuards';
 
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
@@ -129,33 +129,21 @@ const PREVIEW_CSP =
   "connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'";
 
 function injectPreviewCspMeta(docHtml: string): string {
-  // Always inject PREVIEW_CSP outside HTML comments so untrusted customHtml
-  // cannot bypass preview CSP via <!-- <head> --> or a permissive <meta> CSP.
-  const masked = docHtml.replace(/<!--[\s\S]*?(?:-->|$)|<!---?>/g, (m) => ' '.repeat(m.length))
-    .replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, (m) => ' '.repeat(m.length));
-  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}" />`;
-  const headMatch = /<head\b[^>]*>/i.exec(masked);
-  if (headMatch) {
-    const idx = headMatch.index + headMatch[0].length;
-    return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
-  }
-  const htmlMatch = /<html\b[^>]*>/i.exec(masked);
-  if (htmlMatch) {
-    const idx = htmlMatch.index + htmlMatch[0].length;
-    return `${docHtml.slice(0, idx)}<head>${metaTag}</head>${docHtml.slice(idx)}`;
-  }
-  const doctypeMatch = /^\s*<!doctype\b[^>]*>/i.exec(masked);
-  if (doctypeMatch) {
-    const idx = doctypeMatch.index + doctypeMatch[0].length;
-    return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
-  }
-  return `${metaTag}${docHtml}`;
+  // Single-pass quote-aware CSP injection (CDK-R43-02): masks comments,
+  // raw-text/ignored tags, and quoted attributes before inserting PREVIEW_CSP.
+  return injectCspMetaSafe(docHtml, PREVIEW_CSP);
+}
+
+function getTrustedDevServerUrl(): string | null {
+  if (app.isPackaged) return null;
+  const raw = process.env.VITE_DEV_SERVER_URL;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
 }
 
 const PROD_DIST_DIR = path.resolve(__dirname, '..', '..', 'dist');
 
 function isAppUrl(url: string): boolean {
-  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const devUrl = getTrustedDevServerUrl();
   if (devUrl) {
     try {
       const parsedTarget = new URL(url);
@@ -278,7 +266,7 @@ function createMainWindow(): void {
   attachMaximizedStateSync(mainWindow);
   attachMainDownloadHandler(mainWindow);
 
-  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const devUrl = getTrustedDevServerUrl();
   if (devUrl) {
     void mainWindow.loadURL(devUrl).catch((err) => {
       console.error('[Codock] Failed to load dev URL:', err);
@@ -670,7 +658,7 @@ function registerIpcHandlers(): void {
       const stat = fs.statSync(realTarget);
       const isMacBundleDir =
         process.platform === 'darwin' &&
-        /\.(app|bundle|framework|kext|pkg|plugin|prefpane|qlgenerator|saver|service|wdgt|workflow|xpc)$/i.test(realTarget);
+        /\.(app|action|appex|bundle|framework|kext|mdimporter|mpkg|pkg|plugin|prefpane|qlgenerator|saver|service|systemextension|wdgt|workflow|xpc)$/i.test(realTarget);
       if (stat.isFile() || isMacBundleDir) {
         shell.showItemInFolder(realTarget);
       } else if (stat.isDirectory()) {

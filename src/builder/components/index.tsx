@@ -31,7 +31,7 @@ export function toSafeCssBgUrl(url?: string): string | undefined {
   if (typeof url !== 'string') return undefined;
   const trimmed = url.trim().replace(/[\r\n]/g, '');
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
-  if (/^(?:javascript|vbscript|file|asset):/i.test(trimmed)) return undefined;
+  if (/^(?:javascript|vbscript|file|asset|blob|ftp|chrome|filesystem|electron):/i.test(trimmed)) return undefined;
   if (/^data:/i.test(trimmed)) {
     if (/^data:image\/svg\+xml/i.test(trimmed)) {
       if (typeof isSafeAssetDataUri !== 'function' || !isSafeAssetDataUri(trimmed)) {
@@ -60,7 +60,7 @@ export function toSafeImgSrc(url?: string): string {
   if (typeof url !== 'string') return '';
   const trimmed = url.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return '';
-  if (/^(?:javascript|vbscript|file|asset):/i.test(trimmed)) return '';
+  if (/^(?:javascript|vbscript|file|asset|blob|ftp|chrome|filesystem|electron):/i.test(trimmed)) return '';
   if (/^data:/i.test(trimmed)) {
     if (/^data:image\/svg\+xml/i.test(trimmed)) {
       if (typeof isSafeAssetDataUri === 'function') {

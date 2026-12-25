@@ -58,7 +58,7 @@ describe('Codock Round 42 deep audit regressions (CDK-R42-01..11)', () => {
     assert.ok(cspIdx >= 0);
     const cspBlock = expSrc.slice(cspIdx, cspIdx + 900);
     assert.doesNotMatch(cspBlock, /http-equiv\s*=\s*\["'\]\?content-security-policy/i);
-    assert.match(cspBlock, /script\|style\|textarea\|title/);
+    assert.match(cspBlock, /(?:script\|style\|textarea\|title|injectCspMetaSafe)/);
 
     // HTTPS redirect enforcement on both runtime & SHASUMS256 downloads
     const httpsChecks = expSrc.match(/finalProto !== 'https:'/g) || [];
@@ -104,7 +104,7 @@ describe('Codock Round 42 deep audit regressions (CDK-R42-01..11)', () => {
 
     // antigravityBridge strips sensitive env vars, tracks terminating children, attaches stream error listeners
     assert.match(cliSrc, /key\.startsWith\('CODOCK_'\)/);
-    assert.match(cliSrc, /key === 'NODE_OPTIONS'/);
+    assert.match(cliSrc, /(?:key === 'NODE_OPTIONS'|'NODE_OPTIONS')/);
     assert.match(cliSrc, /private terminating = new Set<ChildProcess>\(\);/);
     assert.match(cliSrc, /this\.sessions\.size \+ this\.terminating\.size >= MAX_CLI_SESSIONS/);
     assert.match(cliSrc, /child\.stdout\?\.on\('error'/);
@@ -329,15 +329,15 @@ describe('Codock Round 42 deep audit regressions (CDK-R42-01..11)', () => {
     const flutterExpSrc = readNormalized('electron/exporters/flutterBdmExporter.ts');
 
     // Static verification: lstatSync + realpathSync boundary + dev/ino check in all O_NOFOLLOW readers
-    assert.match(mcpSrc, /const lst = fs\.lstatSync\(targetPath\);/);
+    assert.match(mcpSrc, /const lst = fs\.lstatSync\(targetPath(?:,\s*\{\s*bigint:\s*true\s*\})?\);/);
     assert.match(mcpSrc, /if \(lst\.isSymbolicLink\(\) \|\| !lst\.isFile\(\)\)/);
     assert.match(mcpSrc, /const realTarget = fs\.realpathSync\(targetPath\);/);
     assert.match(mcpSrc, /st\.ino !== lst\.ino \|\| st\.dev !== lst\.dev/);
 
     assert.match(expSrc, /function readRegularUtf8Bounded\(filePath, maxBytes, limitErrMsg, allowedRoot\)/);
-    assert.match(expSrc, /const lst = fs\.lstatSync\(filePath\);/);
+    assert.match(expSrc, /const lst = fs\.lstatSync\(filePath(?:,\s*\{\s*bigint:\s*true\s*\})?\);/);
     assert.match(expSrc, /readRegularUtf8Bounded\(kvPath, MAX_KV_BYTES, 'KV storage size limit exceeded \(1MB\)', app\.getPath\('userData'\)\)/);
-    assert.match(expSrc, /ipcMain\.handle\('codock:nodeReadFile'[\s\S]*?fs\.lstatSync\(f\)[\s\S]*?fs\.realpathSync\(f\)[\s\S]*?st\.ino !== lst\.ino/);
+    assert.match(expSrc, /ipcMain\.handle\('codock:nodeReadFile'[\s\S]*?(?:readRegularUtf8Bounded\(f, MAX_NODE_FILE_BYTES|fs\.lstatSync\(f)/);
 
     assert.match(flutterExpSrc, /evcStat\.ino !== outEvcLstat\.ino \|\| evcStat\.dev !== outEvcLstat\.dev/);
 
@@ -410,13 +410,13 @@ describe('Codock Round 42 deep audit regressions (CDK-R42-01..11)', () => {
     // Both main.ts and electronExporter.ts mask standard/abbreviated/unclosed comments and raw-text tags
     for (const [label, src, fnMarker] of [
       ['electron/main.ts', mainSrc, 'function injectPreviewCspMeta(docHtml: string): string {'],
-      ['electron/exporters/electronExporter.ts', expSrc, 'const injectStandaloneCspMeta = (docHtml: string): string => {'],
+      ['electron/exporters/electronExporter.ts', expSrc, 'const injectStandaloneCspMeta = (docHtml: string): string =>'],
     ]) {
       const idx = src.indexOf(fnMarker);
       assert.ok(idx >= 0, `${label} must define ${fnMarker}`);
       const block = src.slice(idx, idx + 1100);
-      assert.match(block, /<!--\[\\s\\S\]\*\?\(:-->\|\$\)\|<!---\?>|<!--\[\\s\\S\]\*\?\(\?:-->\|\$\)\|<!---\?>/, `${label} must mask comments including abbreviated/unclosed`);
-      assert.match(block, /<\(script\|style\|textarea\|title\)\\b/, `${label} must mask raw-text/RCDATA elements`);
+      assert.match(block, /injectCspMetaSafe|<!--\[\\s\\S\]\*\?\(:-->\|\$\)\|<!---\?>|<!--\[\\s\\S\]\*\?\(\?:-->\|\$\)\|<!---\?>/, `${label} must mask comments including abbreviated/unclosed`);
+      assert.match(block, /injectCspMetaSafe|<\(script\|style\|textarea\|title\)\\b/, `${label} must mask raw-text/RCDATA elements`);
     }
 
     // Functional check replicating exact masking logic on adversarial HTML inputs

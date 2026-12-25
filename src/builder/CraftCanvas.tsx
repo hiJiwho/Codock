@@ -1479,7 +1479,7 @@ const Inspector: React.FC<{
                   className="fb-seg-btn"
                   style={{ flex: 1 }}
                   onClick={() =>
-                    updateProp('x', Math.max(0, Math.round((720 - Number(props.width || 180)) / 2 / 8) * 8))
+                    (() => { const w = Number(props.width); const safeW = Number.isFinite(w) && w > 0 ? w : 180; updateProp('x', Math.max(0, Math.round((720 - safeW) / 2 / 8) * 8)); })()
                   }
                   title="가로 중앙 정렬"
                 >
@@ -1499,7 +1499,7 @@ const Inspector: React.FC<{
                   className="fb-seg-btn"
                   style={{ flex: 1 }}
                   onClick={() =>
-                    updateProp('y', Math.max(0, Math.round((360 - Number(props.height || 56)) / 2 / 8) * 8))
+                    (() => { const h = Number(props.height); const safeH = Number.isFinite(h) && h > 0 ? h : 56; updateProp('y', Math.max(0, Math.round((360 - safeH) / 2 / 8) * 8)); })()
                   }
                   title="세로 중앙 정렬"
                 >

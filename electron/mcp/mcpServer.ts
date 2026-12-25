@@ -139,7 +139,7 @@ function readRegularFileUtf8(
   // Windows Node does not define fs.constants.O_NOFOLLOW (evaluates to 0), so
   // explicitly reject symlinks via lstatSync and verify realpathSync stays within
   // the workspace root before opening, then verify fstatSync dev/ino after open.
-  const lst = fs.lstatSync(targetPath);
+  const lst = fs.lstatSync(targetPath, { bigint: true });
   if (lst.isSymbolicLink() || !lst.isFile()) {
     throw new Error(`Refusing to read non-regular or symlink file: ${path.basename(targetPath)}`);
   }
@@ -155,11 +155,11 @@ function readRegularFileUtf8(
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
   const fd = fs.openSync(targetPath, flags);
   try {
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || (lst.ino !== 0 && (st.ino !== lst.ino || st.dev !== lst.dev))) {
+    const st = fs.fstatSync(fd, { bigint: true });
+    if (!st.isFile() || (lst.ino !== 0n && (st.ino !== lst.ino || st.dev !== lst.dev))) {
       throw new Error(`Refusing to read non-regular or symlink file: ${path.basename(targetPath)}`);
     }
-    if (st.size > maxBytes) {
+    if (st.size > BigInt(maxBytes)) {
       throw new Error(`Project file exceeds size limit (${maxBytes} bytes): ${path.basename(targetPath)}`);
     }
     const chunks: Buffer[] = [];
@@ -872,6 +872,8 @@ export class CodockMcpServer {
           typeof rpc.method === 'string' ? rpc.method : '',
           rpcParams,
           reqAbortController.signal,
+          authWorkspace,
+          authSeq,
         );
         if (!res.headersSent && !res.writableEnded && !res.destroyed) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -896,6 +898,8 @@ export class CodockMcpServer {
     method: string,
     params: Record<string, unknown>,
     requestSignal?: AbortSignal,
+    authWorkspace?: string,
+    authSeq?: number,
   ): Promise<unknown> {
     if (method === 'initialize') {
       return {
@@ -914,7 +918,10 @@ export class CodockMcpServer {
     }
 
     if (method === 'tools/call') {
-      const toolName = String(params.name || '');
+      if (typeof params.name !== 'string' || !params.name.trim()) {
+        throw new Error('Invalid tool name: non-empty string expected.');
+      }
+      const toolName = params.name;
       const rawArgs = params.arguments;
       if (
         rawArgs !== undefined &&
@@ -923,7 +930,7 @@ export class CodockMcpServer {
         throw new Error('Invalid tool arguments: plain object expected.');
       }
       const args = (rawArgs ?? {}) as Record<string, unknown>;
-      return this.executeTool(toolName, args, requestSignal);
+      return this.executeTool(toolName, args, requestSignal, authWorkspace, authSeq);
     }
 
     throw new Error(`Unsupported MCP method: ${method}`);
@@ -933,14 +940,20 @@ export class CodockMcpServer {
     name: string,
     args: Record<string, unknown>,
     requestSignal?: AbortSignal,
+    authWorkspace?: string,
+    authSeq?: number,
   ): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
-    if (!this.workspaceDir) {
+    const activeWorkspace = authWorkspace ?? this.workspaceDir;
+    if (!activeWorkspace) {
       throw new Error('Workspace directory is not initialized.');
+    }
+    if (authSeq !== undefined && (authSeq !== this.startSeq || this.workspaceDir !== activeWorkspace)) {
+      throw new Error('Session changed or revoked');
     }
 
     this.onLog?.(`[MCP] Tool 호출: ${name}`);
     const isExportTool = name === 'export_bdm' || name === 'export_electron';
-    const project = isExportTool ? (null as unknown as StoredCodockProject) : loadProjectFromDir(this.workspaceDir);
+    const project = isExportTool ? (null as unknown as StoredCodockProject) : loadProjectFromDir(activeWorkspace);
 
     const wrap = (data: unknown) => ({
       content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data, null, 2) }],
@@ -948,24 +961,30 @@ export class CodockMcpServer {
 
     switch (name) {
       case 'get_project_info':
-        return wrap({ workspaceDir: this.workspaceDir, meta: project.meta });
+        return wrap({ workspaceDir: activeWorkspace, meta: project.meta });
 
       case 'read_ui_tree':
         return wrap(project.uiJson);
 
       case 'update_ui_tree': {
-        const uiJson = String(args.uiJson || '');
+        if (typeof args.uiJson !== 'string') {
+          throw new Error('Invalid uiJson: string expected.');
+        }
+        const uiJson = args.uiJson;
         if (!isValidCraftUiJson(uiJson)) {
           throw new Error('Invalid Craft.js UI JSON: ROOT node with type.resolvedName is required.');
         }
         project.uiJson = uiJson;
-        saveProjectToDir(this.workspaceDir, project);
+        saveProjectToDir(activeWorkspace, project);
         this.onProjectMutated?.(project);
         return wrap({ ok: true, message: 'UI 트리를 업데이트했습니다.' });
       }
 
       case 'read_code': {
-        const lang = args.language === undefined ? 'ts' : String(args.language);
+        if (args.language !== undefined && typeof args.language !== 'string') {
+          throw new Error('Invalid language: string expected.');
+        }
+        const lang = args.language ?? 'ts';
         if (lang !== 'ts' && lang !== 'dart' && lang !== 'html' && lang !== 'css') {
           throw new Error(`Unsupported language: ${lang} (expected ts, dart, html, or css)`);
         }
@@ -976,7 +995,10 @@ export class CodockMcpServer {
       }
 
       case 'write_code': {
-        const lang = args.language === undefined ? 'ts' : String(args.language);
+        if (args.language !== undefined && typeof args.language !== 'string') {
+          throw new Error('Invalid language: string expected.');
+        }
+        const lang = args.language ?? 'ts';
         if (lang !== 'ts' && lang !== 'dart' && lang !== 'html' && lang !== 'css') {
           throw new Error(`Unsupported language: ${lang} (expected ts, dart, html, or css)`);
         }
@@ -988,7 +1010,7 @@ export class CodockMcpServer {
         else if (lang === 'html') project.customHtml = code;
         else if (lang === 'css') project.customCss = code;
         else project.tsCode = code;
-        saveProjectToDir(this.workspaceDir, project);
+        saveProjectToDir(activeWorkspace, project);
         this.onProjectMutated?.(project);
         return wrap({ ok: true, language: lang, bytes: Buffer.byteLength(code, 'utf8') });
       }
@@ -997,12 +1019,15 @@ export class CodockMcpServer {
         return wrap(project.widgetUiJson ?? '');
 
       case 'update_widget_ui_tree': {
-        const widgetUiJson = String(args.widgetUiJson || '');
+        if (typeof args.widgetUiJson !== 'string') {
+          throw new Error('Invalid widgetUiJson: string expected.');
+        }
+        const widgetUiJson = args.widgetUiJson;
         if (!isValidCraftUiJson(widgetUiJson)) {
           throw new Error('Invalid Craft.js widget UI JSON: ROOT node with type.resolvedName is required.');
         }
         project.widgetUiJson = widgetUiJson;
-        saveProjectToDir(this.workspaceDir, project);
+        saveProjectToDir(activeWorkspace, project);
         this.onProjectMutated?.(project);
         return wrap({ ok: true, message: '홈 위젯 UI 트리를 업데이트했습니다.' });
       }
@@ -1081,7 +1106,7 @@ export class CodockMcpServer {
         if (typeof args.category === 'string') m.category = cleanSingleLine(args.category, 'category');
         if (typeof args.author === 'string') m.author = cleanSingleLine(args.author, 'author');
         if (typeof args.widgetEnabled === 'boolean') m.widgetEnabled = args.widgetEnabled;
-        saveProjectToDir(this.workspaceDir, project);
+        saveProjectToDir(activeWorkspace, project);
         this.onProjectMutated?.(project);
         return wrap({ ok: true, meta: m });
       }
@@ -1095,8 +1120,8 @@ export class CodockMcpServer {
           throw new Error(`동시 대기 가능한 내보내기 한도(${this.maxQueuedExports}개)를 초과했습니다.`);
         }
         const enforceDualRuntime = args.enforceDualRuntime !== false;
-        const runSeq = this.startSeq;
-        const capturedWorkspace = this.workspaceDir;
+        const runSeq = authSeq ?? this.startSeq;
+        const capturedWorkspace = activeWorkspace;
         if (!this.exportAbortController || this.exportAbortController.signal.aborted) {
           this.exportAbortController = new AbortController();
         }
@@ -1154,8 +1179,8 @@ export class CodockMcpServer {
           throw new Error(`동시 대기 가능한 내보내기 한도(${this.maxQueuedExports}개)를 초과했습니다.`);
         }
         const enforceDualRuntime = args.enforceDualRuntime !== false;
-        const runSeq = this.startSeq;
-        const capturedWorkspace = this.workspaceDir;
+        const runSeq = authSeq ?? this.startSeq;
+        const capturedWorkspace = activeWorkspace;
         if (!this.exportAbortController || this.exportAbortController.signal.aborted) {
           this.exportAbortController = new AbortController();
         }

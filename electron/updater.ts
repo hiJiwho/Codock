@@ -179,9 +179,20 @@ export function initAutoUpdaterScaffold(
 
   if (autoUpdater && typeof autoUpdater === 'object') {
     // Enforce safe defaults: never silently download, install, or downgrade updates.
-    autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = false;
-    autoUpdater.allowDowngrade = false;
+    try {
+      autoUpdater.autoDownload = false;
+      autoUpdater.autoInstallOnAppQuit = false;
+      autoUpdater.allowDowngrade = false;
+    } catch (err) {
+      logger.warn(
+        `[Codock Updater] Failed to configure autoUpdater defaults: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return {
+        active: false,
+        status: 'dependency-missing',
+        config,
+      };
+    }
   }
 
   // TODO(CDX-11): 업데이트 서버·서명 인증서 확보 후 아래에 사용자 승인 기반

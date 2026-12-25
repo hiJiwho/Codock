@@ -9,6 +9,7 @@ export interface UiComponentEntry {
  */
 const MAX_UI_JSON_CHARS = 5 * 1024 * 1024;
 const MAX_UI_TREE_ENTRIES = 2000;
+const MAX_UI_TREE_SCAN_NODES = 10_000;
 
 export function extractCompIdsFromUiJson(uiJson: string): UiComponentEntry[] {
   if (!uiJson || typeof uiJson !== 'string' || uiJson.length > MAX_UI_JSON_CHARS) return [];
@@ -24,8 +25,11 @@ export function extractCompIdsFromUiJson(uiJson: string): UiComponentEntry[] {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
     const seen = new Set<string>();
     const list: UiComponentEntry[] = [];
-    for (const node of Object.values(parsed)) {
-      if (list.length >= MAX_UI_TREE_ENTRIES) break;
+    let scanned = 0;
+    for (const key in parsed) {
+      if (!Object.prototype.hasOwnProperty.call(parsed, key)) continue;
+      if (++scanned > MAX_UI_TREE_SCAN_NODES || list.length >= MAX_UI_TREE_ENTRIES) break;
+      const node = parsed[key];
       if (!node || typeof node !== 'object') continue;
       const compId = typeof node.props?.compId === 'string' ? node.props.compId.trim() : '';
       if (!compId || seen.has(compId)) continue;

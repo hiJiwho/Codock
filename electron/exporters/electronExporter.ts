@@ -7,6 +7,7 @@ import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import JSZip from 'jszip';
 import { buildWebBundleFiles } from './irTranspiler';
+import { injectCspMetaSafe } from '../securityGuards';
 import { escapeHtml } from '../../sdk/ir-core';
 import { inlineAssetDataUris } from '../../sdk/asset-utils';
 import { injectWebTitlebar } from '../../sdk/titlebar-spec';
@@ -445,7 +446,7 @@ function normalizeKvKey(k) {
 
 const kvPath = path.join(app.getPath('userData'), 'codock-kv.json');
 function readRegularUtf8Bounded(filePath, maxBytes, limitErrMsg, allowedRoot) {
-  const lst = fs.lstatSync(filePath);
+  const lst = fs.lstatSync(filePath, { bigint: true });
   if (lst.isSymbolicLink() || !lst.isFile()) throw new Error('path not allowed');
   if (allowedRoot) {
     const realTarget = fs.realpathSync(filePath);
@@ -458,9 +459,9 @@ function readRegularUtf8Bounded(filePath, maxBytes, limitErrMsg, allowedRoot) {
   const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
   const fd = fs.openSync(filePath, openFlags);
   try {
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || (lst.ino && (st.ino !== lst.ino || st.dev !== lst.dev))) throw new Error('path not allowed');
-    if (st.size > maxBytes) throw new Error(limitErrMsg);
+    const st = fs.fstatSync(fd, { bigint: true });
+    if (!st.isFile() || (lst.ino !== 0n && (st.ino !== lst.ino || st.dev !== lst.dev))) throw new Error('path not allowed');
+    if (st.size > BigInt(maxBytes)) throw new Error(limitErrMsg);
     const content = fs.readFileSync(fd, 'utf8');
     if (Buffer.byteLength(content, 'utf8') > maxBytes) throw new Error(limitErrMsg);
     return content;
@@ -671,28 +672,7 @@ function safePath(p) {
 ipcMain.handle('codock:nodeReadFile', (event, p) => {
   requireMainSender(event);
   const f = safePath(p);
-  const lst = fs.lstatSync(f);
-  if (lst.isSymbolicLink() || !lst.isFile()) throw new Error('path not allowed');
-  const realTarget = fs.realpathSync(f);
-  const realRoot = fs.realpathSync(appDataRoot);
-  const normTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
-  const normRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
-  const prefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
-  if (!normTarget.startsWith(prefix)) throw new Error('path not allowed');
-  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
-  const fd = fs.openSync(f, openFlags);
-  try {
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || (lst.ino && (st.ino !== lst.ino || st.dev !== lst.dev))) throw new Error('path not allowed');
-    if (st.size > MAX_NODE_FILE_BYTES) throw new Error('File size limit exceeded (5MB)');
-    const content = fs.readFileSync(fd, 'utf8');
-    if (Buffer.byteLength(content, 'utf8') > MAX_NODE_FILE_BYTES) {
-      throw new Error('File size limit exceeded (5MB)');
-    }
-    return content;
-  } finally {
-    fs.closeSync(fd);
-  }
+  return readRegularUtf8Bounded(f, MAX_NODE_FILE_BYTES, 'File size limit exceeded (5MB)', ROOT);
 });
 ipcMain.handle('codock:nodeWriteFile', (event, p, c) => {
   requireMainSender(event);
@@ -881,6 +861,7 @@ async function downloadRuntimeArchiveToFile(
   let partialBytes = 0;
   let supportsRange = false;
   let knownTotalBytes: number | null = null;
+  let resumeValidator: string | null = null;
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
@@ -936,6 +917,9 @@ async function downloadRuntimeArchiveToFile(
       const requestHeaders: Record<string, string> = {};
       if (partialBytes > 0 && supportsRange) {
         requestHeaders.Range = `bytes=${partialBytes}-`;
+        if (resumeValidator) {
+          requestHeaders['If-Range'] = resumeValidator;
+        }
       }
 
       const fetchRace = createAbortRacePromise(attemptController.signal);
@@ -1002,7 +986,20 @@ async function downloadRuntimeArchiveToFile(
       const expectedChunkBytes = parseContentLength(resp.headers);
       let isResuming = false;
 
+      const respEtag = resp.headers?.get('etag')?.trim() || null;
+      const respLastMod = resp.headers?.get('last-modified')?.trim() || null;
       if (resp.status === 206 && partialBytes > 0) {
+        if (resumeValidator && respEtag && resumeValidator.startsWith('"') && respEtag !== resumeValidator) {
+          await resp.body?.cancel?.().catch(() => {});
+          partialBytes = 0;
+          knownTotalBytes = null;
+          resumeValidator = null;
+          await removePathWithRetry(tempZipPath, fsRetryOpts).catch(() => {});
+          throw createDownloadError(
+            'Electron 런타임 이어받기 ETag 불일치 — 처음부터 다시 시도합니다.',
+            { retryable: true }
+          );
+        }
         const rangeInfo = parseContentRange(resp.headers);
         if (!rangeInfo) {
           await resp.body?.cancel?.().catch(() => {});
@@ -1032,9 +1029,16 @@ async function downloadRuntimeArchiveToFile(
       } else {
         partialBytes = 0;
         knownTotalBytes = expectedChunkBytes;
+        resumeValidator = respEtag || respLastMod || null;
       }
 
       writeStream = fs.createWriteStream(tempZipPath, { flags: isResuming ? 'a' : 'w' });
+      let writeStreamError: Error | null = null;
+      const onWriteStreamError = (err: Error) => {
+        writeStreamError = err;
+        attemptController.abort();
+      };
+      writeStream.on('error', onWriteStreamError);
       let receivedThisAttempt = 0;
 
       if (resp.body && typeof resp.body.getReader === 'function') {
@@ -1049,7 +1053,9 @@ async function downloadRuntimeArchiveToFile(
             const chunk = readResult.value;
             if (chunk && chunk.byteLength > 0) {
               resetStallTimer();
+              if (writeStreamError) throw writeStreamError;
               await writeChunkToStream(writeStream, chunk);
+              if (writeStreamError) throw writeStreamError;
               receivedThisAttempt += chunk.byteLength;
             }
           }
@@ -1067,11 +1073,15 @@ async function downloadRuntimeArchiveToFile(
         resetStallTimer();
         const buf = Buffer.from(arrayBuf);
         if (buf.byteLength > 0) {
+          if (writeStreamError) throw writeStreamError;
           await writeChunkToStream(writeStream, buf);
+          if (writeStreamError) throw writeStreamError;
           receivedThisAttempt = buf.byteLength;
         }
       }
 
+      if (writeStreamError) throw writeStreamError;
+      writeStream.removeListener('error', onWriteStreamError);
       await closeWriteStream(writeStream);
       writeStream = null;
 
@@ -2241,28 +2251,8 @@ export async function exportElectronApp(
 
     const STANDALONE_META_CSP =
       "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'";
-    const injectStandaloneCspMeta = (docHtml: string): string => {
-      const masked = docHtml
-        .replace(/<!--[\s\S]*?(?:-->|$)|<!---?>/g, (m) => ' '.repeat(m.length))
-        .replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, (m) => ' '.repeat(m.length));
-      const metaTag = `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_META_CSP}" />`;
-      const headMatch = /<head\b[^>]*>/i.exec(masked);
-      if (headMatch) {
-        const idx = headMatch.index + headMatch[0].length;
-        return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
-      }
-      const htmlMatch = /<html\b[^>]*>/i.exec(masked);
-      if (htmlMatch) {
-        const idx = htmlMatch.index + htmlMatch[0].length;
-        return `${docHtml.slice(0, idx)}<head>${metaTag}</head>${docHtml.slice(idx)}`;
-      }
-      const doctypeMatch = /^\s*<!doctype\b[^>]*>/i.exec(masked);
-      if (doctypeMatch) {
-        const idx = doctypeMatch.index + doctypeMatch[0].length;
-        return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
-      }
-      return `${metaTag}${docHtml}`;
-    };
+    const injectStandaloneCspMeta = (docHtml: string): string =>
+      injectCspMetaSafe(docHtml, STANDALONE_META_CSP);
     const rawFinalHtml = project.customHtml?.trim()
       ? inlineAssetDataUris(
           injectWebTitlebar(

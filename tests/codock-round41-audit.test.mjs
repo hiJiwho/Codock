@@ -9,7 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
 function readRepoFile(relPath) {
-  return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+  return fs.readFileSync(path.join(ROOT, relPath), 'utf8').replace(/\r\n?/g, '\n');
 }
 
 function sha256File(relPath) {
@@ -19,7 +19,7 @@ function sha256File(relPath) {
 test('Codock Round 41 deep audit regressions (CDK-R41-01..10)', async (t) => {
   await t.test('CDK-R41-01: main.ts hardens preview CSP injection, dev origin, permissions, webview attach, and updater feed URL', async () => {
     const mainSrc = readRepoFile('electron/main.ts');
-    assert.match(mainSrc, /const masked = docHtml\.replace\(/, 'injectPreviewCspMeta must mask HTML comments before finding insertion point');
+    assert.match(mainSrc, /(?:const masked = docHtml\.replace\(|injectCspMetaSafe\(docHtml, PREVIEW_CSP\))/, 'injectPreviewCspMeta must mask HTML comments before finding insertion point');
     assert.ok(
       !mainSrc.includes('if (/<meta\\b[^>]*http-equiv\\s*=\\s*["\']?content-security-policy/i.test(docHtml))'),
       'injectPreviewCspMeta must not skip CSP injection when customHtml contains an untrusted meta CSP'
@@ -63,7 +63,7 @@ test('Codock Round 41 deep audit regressions (CDK-R41-01..10)', async (t) => {
     const cspIdx = exporterSrc.indexOf('const injectStandaloneCspMeta =');
     assert.ok(cspIdx !== -1, 'ensureStandaloneCspMeta must exist');
     const cspBlock = exporterSrc.slice(cspIdx, cspIdx + 900);
-    assert.match(cspBlock, /masked/, 'injectStandaloneCspMeta must mask HTML comments before offset matching');
+    assert.match(cspBlock, /(?:masked|injectCspMetaSafe)/, 'injectStandaloneCspMeta must mask HTML comments before offset matching');
 
     assert.match(exporterSrc, /40/, 'post-extraction symlink verification must resolve dangling symlink chains hop-by-hop');
   });
@@ -132,7 +132,7 @@ test('Codock Round 41 deep audit regressions (CDK-R41-01..10)', async (t) => {
 
     // Builder toSafeImgSrc blocks asset: scheme
     const builderSrc = readRepoFile('src/builder/components/index.tsx');
-    assert.match(builderSrc, /\(\?:javascript\|vbscript\|file\|asset\):\/i/, 'toSafeImgSrc must reject unresolved asset: URIs');
+    assert.match(builderSrc, /\(\?:javascript\|vbscript\|file\|asset(?:\|[a-z|]+)?\):\/i/, 'toSafeImgSrc must reject unresolved asset: URIs');
     const irSrc = readRepoFile('sdk/ir-core.ts');
     assert.match(irSrc, /data:image\\\/svg\\\+xml/, 'ir-core codock.ui.setImage must validate SVG data URIs');
   });

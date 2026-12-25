@@ -6,7 +6,7 @@ import path from 'node:path';
 import { exportWebBdm } from '../dist-electron/electron/exporters/webBdmExporter.js';
 
 const ROOT = process.cwd();
-const WEB_BDM_SRC = fs.readFileSync(path.join(ROOT, 'electron/exporters/webBdmExporter.ts'), 'utf8');
+const WEB_BDM_SRC = fs.readFileSync(path.join(ROOT, 'electron/exporters/webBdmExporter.ts'), 'utf8').replace(/\r\n?/g, '\n');
 
 const MINIMAL_UI_JSON = JSON.stringify({
   ROOT: {

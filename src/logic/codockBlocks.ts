@@ -794,7 +794,7 @@ export function registerCodockBlocks(): void {
     const sanitizeComment = (v: unknown, fb: string) =>
       String(v || fb).replace(/[\r\n]+/g, ' ').trim() || fb;
     const rawPkg = sanitizeComment(block.getFieldValue('PKG'), 'dayjs').replace(/[^@a-zA-Z0-9._/-]/g, '');
-    const pkg = !rawPkg || rawPkg.includes('..') || rawPkg.startsWith('/') || rawPkg.startsWith('-') ? 'dayjs' : rawPkg;
+    const pkg = !rawPkg || rawPkg.includes('..') || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(rawPkg) ? 'dayjs' : rawPkg;
     const ver = sanitizeComment(block.getFieldValue('VER'), 'latest').replace(/[^a-zA-Z0-9._^~+-]/g, '');
     const alias = sanitizeComment(block.getFieldValue('ALIAS'), 'mod').replace(/[^a-zA-Z0-9_$]/g, '');
     return `// @codock-npm: ${pkg}@${ver || 'latest'}\n// Electron 빌드 시 dependencies에 자동 포함됩니다: ${alias || 'mod'}\n`;

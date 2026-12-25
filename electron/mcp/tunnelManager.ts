@@ -1,7 +1,7 @@
 import { ChildProcess, spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { buildWindowsCmdCommandLine, terminateProcessTree } from '../securityGuards';
+import { buildWindowsCmdCommandLine, resolveWindowsSystem32Exe, terminateProcessTree } from '../securityGuards';
 
 export interface TunnelState {
   running: boolean;
@@ -153,7 +153,7 @@ export class CloudflareTunnelManager {
       try {
         if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin)) {
           const cmdLine = buildWindowsCmdCommandLine(bin, ['tunnel', '--no-autoupdate', '--url', targetUrl]);
-          child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine], {
+          child = spawn(resolveWindowsSystem32Exe('cmd.exe'), ['/d', '/s', '/c', cmdLine], {
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,
             windowsVerbatimArguments: true,
@@ -241,6 +241,10 @@ export class CloudflareTunnelManager {
         if (!settled && !this.url) {
           const detail = lastStderrLine ? ` (${lastStderrLine})` : '';
           this.error = `cloudflared가 URL 생성 전 종료되었습니다 (exit ${code ?? signal ?? 'unknown'})${detail}`;
+          onLog?.(`[Tunnel] ${this.error}`);
+        } else if (settled && this.proc === child) {
+          const detail = lastStderrLine ? ` (${lastStderrLine})` : '';
+          this.error = `cloudflared 터널이 예기치 않게 종료되었습니다 (exit ${code ?? signal ?? 'unknown'})${detail}`;
           onLog?.(`[Tunnel] ${this.error}`);
         }
         if (this.proc === child) {
