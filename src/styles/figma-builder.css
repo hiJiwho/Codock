@@ -1098,6 +1098,7 @@
    ========================================================================== */
 .fb-layer-row:focus-within .fb-layer-del,
 .fb-layer-row:focus-visible .fb-layer-del {
+  display: inline-flex;
   opacity: 1;
 }
 
@@ -1127,8 +1128,17 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .fb-asset-card,
   .fb-asset-card:hover,
-  .fb-panel-tab:hover {
+  .fb-panel-tab,
+  .fb-panel-tab:hover,
+  .fb-artboard-wrap,
+  .fb-preset-chip,
+  .fb-preset-chip:hover,
+  .fb-seg-btn,
+  .fb-icon-btn,
+  .fb-layer-row,
+  .fb-btn {
     transform: none !important;
     transition: none !important;
   }
