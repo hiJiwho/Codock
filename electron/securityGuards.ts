@@ -285,7 +285,7 @@ export function isSafeExternalHttpUrl(rawUrl: string): boolean {
     return false;
   }
   const trimmed = rawUrl.trim();
-  if (/^https?:\/\/[^/?#]*@/i.test(trimmed)) {
+  if (!/^https?:\/\//i.test(trimmed) || /^https?:[\\/]{2}[^/?#]*@/i.test(trimmed)) {
     return false;
   }
   try {

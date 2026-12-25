@@ -443,6 +443,8 @@ function normalizeKvKey(k) {
 const kvPath = path.join(app.getPath('userData'), 'codock-kv.json');
 function readKv() {
   try {
+    const st = fs.statSync(kvPath);
+    if (!st.isFile() || st.size > MAX_KV_BYTES) return Object.create(null);
     const parsed = JSON.parse(fs.readFileSync(kvPath, 'utf8'));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return Object.create(null);
     const out = Object.create(null);
@@ -594,7 +596,7 @@ function safePath(p) {
   const raw = String(p ?? '');
   if (!raw || raw.includes('\\0')) throw new Error('path not allowed');
   const r = path.resolve(ROOT, raw);
-  if (!isPathWithinDir(r, ROOT)) throw new Error('path not allowed');
+  if (!isPathWithinDir(r, ROOT) || path.relative(ROOT, r) === '') throw new Error('path not allowed');
   let probe = r;
   while (true) {
     try {
@@ -1124,16 +1126,23 @@ function parseZip64Extra(
     if (headerId === 0x0001 && pos + dataSize <= extra.length) {
       let cur = pos;
       const out: { uncompressedSize?: number; compressedSize?: number; localHeaderOffset?: number } = {};
+      const readSafeUInt64 = (offset: number): number => {
+        const big = extra.readBigUInt64LE(offset);
+        if (big > BigInt(Number.MAX_SAFE_INTEGER)) {
+          throw createDownloadError('손상된 ZIP64 아카이브입니다(엔트리 크기/오프셋 범위 초과).', { retryable: false });
+        }
+        return Number(big);
+      };
       if (needUncompressed && cur + 8 <= pos + dataSize) {
-        out.uncompressedSize = Number(extra.readBigUInt64LE(cur));
+        out.uncompressedSize = readSafeUInt64(cur);
         cur += 8;
       }
       if (needCompressed && cur + 8 <= pos + dataSize) {
-        out.compressedSize = Number(extra.readBigUInt64LE(cur));
+        out.compressedSize = readSafeUInt64(cur);
         cur += 8;
       }
       if (needOffset && cur + 8 <= pos + dataSize) {
-        out.localHeaderOffset = Number(extra.readBigUInt64LE(cur));
+        out.localHeaderOffset = readSafeUInt64(cur);
       }
       return out;
     }
@@ -1144,7 +1153,8 @@ function parseZip64Extra(
 
 async function readZipCentralDirectory(
   fh: fs.promises.FileHandle,
-  fileSize: number
+  fileSize: number,
+  maxEntries = MAX_ZIP_ENTRIES
 ): Promise<ZipCentralEntry[]> {
   if (fileSize < 22) {
     throw createDownloadError('유효하지 않은 ZIP 아카이브입니다(파일 크기가 너무 작습니다).');
@@ -1225,6 +1235,12 @@ async function readZipCentralDirectory(
   const entries: ZipCentralEntry[] = [];
   let pos = 0;
   while (pos + 46 <= cdBuf.length) {
+    if (entries.length >= maxEntries) {
+      throw createDownloadError(
+        `ZIP 엔트리 개수가 허용 상한(${maxEntries})을 초과했습니다.`,
+        { retryable: false }
+      );
+    }
     if (cdBuf.readUInt32LE(pos) !== 0x02014b50) {
       throw createDownloadError('손상된 ZIP 아카이브입니다(Central Directory 엔트리 시그니처 불일치).');
     }
@@ -1332,8 +1348,12 @@ export async function fetchExpectedElectronSha256(
   const onParentAbort = () => abortController.abort();
   signal?.addEventListener('abort', onParentAbort, { once: true });
   const timer = setTimeout(() => abortController.abort(), Math.max(1000, timeoutMs));
+  const abortRace = createAbortRacePromise(abortController.signal);
   try {
-    const resp = await fetchFn(shasumsUrl, { signal: abortController.signal });
+    const resp = await Promise.race([
+      fetchFn(shasumsUrl, { signal: abortController.signal }),
+      abortRace.promise,
+    ]);
     if (!resp.ok) {
       await resp.body?.cancel?.().catch(() => {});
       throw createDownloadError(
@@ -1355,7 +1375,7 @@ export async function fetchExpectedElectronSha256(
       try {
         while (true) {
           checkExportAbort(signal);
-          const { done, value } = await reader.read();
+          const { done, value } = await Promise.race([reader.read(), abortRace.promise]);
           if (done) {
             completed = true;
             break;
@@ -1376,7 +1396,7 @@ export async function fetchExpectedElectronSha256(
       }
       text = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString('utf8');
     } else {
-      text = await resp.text();
+      text = await Promise.race([resp.text(), abortRace.promise]);
       if (Buffer.byteLength(text, 'utf8') > MAX_SHASUMS256_BYTES) {
         throw createDownloadError('SHASUMS256.txt 응답 크기가 허용 한도를 초과했습니다.', { retryable: false });
       }
@@ -1397,6 +1417,7 @@ export async function fetchExpectedElectronSha256(
       { retryable: true, cause: err }
     );
   } finally {
+    abortRace.cleanup();
     clearTimeout(timer);
     signal?.removeEventListener('abort', onParentAbort);
   }
@@ -1480,7 +1501,7 @@ export async function extractZipFileToDir(
 
   try {
     const stat = await fh.stat();
-    const entries = await readZipCentralDirectory(fh, stat.size);
+    const entries = await readZipCentralDirectory(fh, stat.size, maxEntries);
     if (entries.length > maxEntries) {
       throw createDownloadError(
         `ZIP 엔트리 개수(${entries.length})가 허용 상한(${maxEntries})을 초과했습니다.`,
@@ -1489,6 +1510,7 @@ export async function extractZipFileToDir(
     }
     const lfhBuf = Buffer.alloc(30);
     let totalExtractedBytes = 0;
+    const createdSymlinks: string[] = [];
 
     for (const entry of entries) {
       checkExportAbort(signal);
@@ -1607,6 +1629,7 @@ export async function extractZipFileToDir(
           // ignore if not exists
         }
         await fs.promises.symlink(linkTarget, dest);
+        createdSymlinks.push(dest);
         continue;
       }
 
@@ -1658,12 +1681,38 @@ export async function extractZipFileToDir(
         }
       }
     }
+    if (createdSymlinks.length > 0) {
+      const realStaging = fs.realpathSync(path.resolve(stagingDir));
+      for (const linkPath of createdSymlinks) {
+        try {
+          const resolved = fs.realpathSync(linkPath);
+          if (resolved !== realStaging && !resolved.startsWith(realStaging + path.sep)) {
+            throw createDownloadError(
+              `ZIP 심볼릭 링크 연쇄 경로 탈출이 감지되었습니다(${path.relative(stagingDir, linkPath)}).`,
+              { retryable: false }
+            );
+          }
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+        }
+      }
+    }
   } finally {
     await fh.close();
   }
 }
 
-const inFlightRuntimeDownloads = new Map<ElectronTargetPlatform, Promise<string>>();
+interface InFlightRuntimeDownload {
+  promise: Promise<string>;
+  controller: AbortController;
+  waiters: number;
+  skipChecksumVerification: boolean;
+  expectedSha256: string;
+  fetchFn: typeof fetch | undefined;
+  shasumsFetchFn: typeof fetch | undefined;
+}
+
+const inFlightRuntimeDownloads = new Map<string, InFlightRuntimeDownload>();
 
 async function ensureCachedRuntime(
   platform: ElectronTargetPlatform,
@@ -1671,35 +1720,108 @@ async function ensureCachedRuntime(
   downloadOpts?: ElectronRuntimeDownloadOptions
 ): Promise<string> {
   checkExportAbort(signal);
-  const existing = inFlightRuntimeDownloads.get(platform);
-  if (existing) {
-    if (!signal) return existing;
-    return await new Promise<string>((resolve, reject) => {
-      const onAbort = () => { try { checkExportAbort(signal); } catch (err) { reject(err); return; } const e = new Error('내보내기가 취소되었습니다.') as NodeJS.ErrnoException; e.name = 'AbortError'; e.code = 'EXPORT_ABORTED'; reject(e); };
-      if (signal.aborted) {
-        onAbort();
+  const skipChecksum = Boolean(downloadOpts?.skipChecksumVerification);
+  const expectedSha256 = (downloadOpts?.expectedSha256 ?? '').trim().toLowerCase();
+  const key = `${platform}:${skipChecksum ? 'skip' : 'verify'}:${expectedSha256}`;
+  let record = inFlightRuntimeDownloads.get(key);
+  if (
+    record &&
+    (record.fetchFn !== downloadOpts?.fetchFn || record.shasumsFetchFn !== downloadOpts?.shasumsFetchFn)
+  ) {
+    // Do not coalesce across custom injected fetchers.
+    return await ensureCachedRuntimeInner(platform, signal, downloadOpts);
+  }
+  if (!record) {
+    const controller = new AbortController();
+    const created: InFlightRuntimeDownload = {
+      promise: Promise.resolve(''),
+      controller,
+      waiters: 0,
+      skipChecksumVerification: skipChecksum,
+      expectedSha256,
+      fetchFn: downloadOpts?.fetchFn,
+      shasumsFetchFn: downloadOpts?.shasumsFetchFn,
+    };
+    created.promise = ensureCachedRuntimeInner(platform, controller.signal, downloadOpts).finally(() => {
+      if (inFlightRuntimeDownloads.get(key) === created) {
+        inFlightRuntimeDownloads.delete(key);
+      }
+    });
+    inFlightRuntimeDownloads.set(key, created);
+    record = created;
+  }
+
+  record.waiters += 1;
+  let detached = false;
+  const detachWaiter = (abortIfLast: boolean): boolean => {
+    if (detached) return false;
+    detached = true;
+    record!.waiters = Math.max(0, record!.waiters - 1);
+    if (abortIfLast && record!.waiters === 0 && !record!.controller.signal.aborted) {
+      record!.controller.abort();
+      return true;
+    }
+    return false;
+  };
+
+  if (!signal) {
+    try {
+      return await record.promise;
+    } finally {
+      detachWaiter(false);
+    }
+  }
+
+  return await new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const rejectAborted = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        checkExportAbort(signal);
+      } catch (err) {
+        reject(err);
         return;
       }
-      signal.addEventListener('abort', onAbort, { once: true });
-      existing.then(
-        (dir) => {
-          signal.removeEventListener('abort', onAbort);
+      const e = new Error('내보내기가 취소되었습니다.') as NodeJS.ErrnoException;
+      e.name = 'AbortError';
+      e.code = 'EXPORT_ABORTED';
+      reject(e);
+    };
+    const onAbort = () => {
+      const abortedUnderlying = detachWaiter(true);
+      if (abortedUnderlying) {
+        // Wait for ensureCachedRuntimeInner's finally block to unlink partial temp downloads
+        // before rejecting the last waiter.
+        record!.promise.then(rejectAborted, rejectAborted);
+      } else {
+        rejectAborted();
+      }
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+    record!.promise.then(
+      (dir) => {
+        signal.removeEventListener('abort', onAbort);
+        detachWaiter(false);
+        if (!settled) {
+          settled = true;
           resolve(dir);
-        },
-        (err) => {
-          signal.removeEventListener('abort', onAbort);
+        }
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        detachWaiter(false);
+        if (!settled) {
+          settled = true;
           reject(err);
         }
-      );
-    });
-  }
-  const task = ensureCachedRuntimeInner(platform, signal, downloadOpts).finally(() => {
-    if (inFlightRuntimeDownloads.get(platform) === task) {
-      inFlightRuntimeDownloads.delete(platform);
-    }
+      }
+    );
   });
-  inFlightRuntimeDownloads.set(platform, task);
-  return task;
 }
 
 async function ensureCachedRuntimeInner(
@@ -1979,10 +2101,19 @@ export async function exportElectronApp(
     const STANDALONE_META_CSP =
       "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'";
     const injectStandaloneCspMeta = (docHtml: string): string => {
-      if (/http-equiv\s*=\s*["']?content-security-policy/i.test(docHtml)) return docHtml;
+      const withoutComments = docHtml.replace(/<!--[\s\S]*?-->/g, '');
+      if (/<meta\b[^>]*\bhttp-equiv\s*=\s*["']?content-security-policy\b/i.test(withoutComments)) {
+        return docHtml;
+      }
       const metaTag = `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_META_CSP}" />`;
       if (/<head\b[^>]*>/i.test(docHtml)) {
         return docHtml.replace(/<head\b[^>]*>/i, (m) => `${m}${metaTag}`);
+      }
+      if (/<html\b[^>]*>/i.test(docHtml)) {
+        return docHtml.replace(/<html\b[^>]*>/i, (m) => `${m}<head>${metaTag}</head>`);
+      }
+      if (/^\s*<!doctype\b[^>]*>/i.test(docHtml)) {
+        return docHtml.replace(/^\s*<!doctype\b[^>]*>/i, (m) => `${m}${metaTag}`);
       }
       return `${metaTag}${docHtml}`;
     };

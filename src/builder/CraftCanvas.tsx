@@ -79,6 +79,7 @@ import {
 } from './components';
 
 interface CraftCanvasProps {
+  projectId?: string;
   uiJson: string;
   widgetUiJson?: string;
   projectKind?: ProjectKind;
@@ -502,12 +503,13 @@ interface LayerTreeEntry {
 }
 
 const PaletteAndLayers: React.FC<{
+  projectId?: string;
   assets: CodockAsset[];
   onChangeAssets?: (next: CodockAsset[]) => void;
   onNotify?: (msg: string) => void;
   requestedTab?: 'layers' | 'palette' | 'assets' | null;
   onTabRequestHandled?: () => void;
-}> = ({ assets, onChangeAssets, onNotify, requestedTab, onTabRequestHandled }) => {
+}> = ({ projectId, assets, onChangeAssets, onNotify, requestedTab, onTabRequestHandled }) => {
   const [tab, setTab] = useState<'layers' | 'palette' | 'assets'>('layers');
   const [searchQuery, setSearchQuery] = useState('');
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
@@ -767,6 +769,7 @@ const PaletteAndLayers: React.FC<{
       >
         {tab === 'assets' ? (
           <AssetStudioPanel
+            projectId={projectId}
             assets={assets}
             onChangeAssets={(next) => onChangeAssets?.(next)}
             onApplyAsset={handleApplyAsset}
@@ -2047,6 +2050,7 @@ const StageAssetDropWrapper: React.FC<{
    Main CraftCanvas Component
    ========================================================================== */
 export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
+  projectId,
   uiJson,
   widgetUiJson,
   projectKind = 'electron-app',
@@ -2175,6 +2179,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
         ) : (
           <div className="fb-root">
             <PaletteAndLayers
+              projectId={projectId}
               assets={assets}
               onChangeAssets={onChangeAssets}
               onNotify={onNotify}

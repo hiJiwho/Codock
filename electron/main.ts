@@ -91,7 +91,22 @@ function sanitizeProjectId(raw?: string): string {
   return cleaned;
 }
 
+function assertValidProjectPayload(project: unknown, context: string): StoredCodockProject {
+  if (
+    !project ||
+    typeof project !== 'object' ||
+    Array.isArray(project) ||
+    !(project as { meta?: unknown }).meta ||
+    typeof (project as { meta?: unknown }).meta !== 'object' ||
+    Array.isArray((project as { meta?: unknown }).meta)
+  ) {
+    throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}).`);
+  }
+  return project as StoredCodockProject;
+}
+
 function getDefaultOutDir(project: StoredCodockProject): string {
+  assertValidProjectPayload(project, 'getDefaultOutDir');
   if (project.workspaceDir && project.workspaceDir !== '.') {
     return path.join(resolveSafeWorkspaceDir(project.workspaceDir), 'dist-export');
   }
@@ -103,6 +118,29 @@ const ALLOWED_CLI_COMMANDS = new Set(['antigravity', 'shell']);
 const CSP =
   "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; " +
   "img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ws://localhost:* http://localhost:* http://127.0.0.1:*";
+
+const PREVIEW_CSP =
+  "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+  "img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; " +
+  "connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'";
+
+function injectPreviewCspMeta(docHtml: string): string {
+  const withoutComments = docHtml.replace(/<!--[\s\S]*?-->/g, '');
+  if (/<meta\b[^>]*\bhttp-equiv\s*=\s*["']?content-security-policy\b/i.test(withoutComments)) {
+    return docHtml;
+  }
+  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}" />`;
+  if (/<head\b[^>]*>/i.test(docHtml)) {
+    return docHtml.replace(/<head\b[^>]*>/i, (m) => `${m}${metaTag}`);
+  }
+  if (/<html\b[^>]*>/i.test(docHtml)) {
+    return docHtml.replace(/<html\b[^>]*>/i, (m) => `${m}<head>${metaTag}</head>`);
+  }
+  if (/^\s*<!doctype\b[^>]*>/i.test(docHtml)) {
+    return docHtml.replace(/^\s*<!doctype\b[^>]*>/i, (m) => `${m}${metaTag}`);
+  }
+  return `${metaTag}${docHtml}`;
+}
 
 const PROD_DIST_DIR = path.resolve(__dirname, '..', '..', 'dist');
 
@@ -121,13 +159,16 @@ function isAppUrl(url: string): boolean {
 }
 
 function requireMainSender(event: Electron.IpcMainInvokeEvent, channel: string): void {
+  const frameUrl = event.senderFrame?.url;
   if (
     !mainWindow ||
     mainWindow.isDestroyed() ||
     event.sender !== mainWindow.webContents ||
     !event.senderFrame ||
     !event.sender.mainFrame ||
-    event.senderFrame !== event.sender.mainFrame
+    event.senderFrame !== event.sender.mainFrame ||
+    typeof frameUrl !== 'string' ||
+    !isAppUrl(frameUrl)
   ) {
     throw new Error(`허용되지 않은 IPC 호출 출처입니다 (${channel}).`);
   }
@@ -194,9 +235,6 @@ function createMainWindow(): void {
   mainWindow.webContents.on('will-redirect', (details) => {
     if (!isAppUrl(details.url)) {
       details.preventDefault();
-      if (details.isMainFrame && isSafeExternalHttpUrl(details.url)) {
-        void shell.openExternal(details.url);
-      }
     }
   });
   mainWindow.webContents.on('will-frame-navigate', (details) => {
@@ -295,6 +333,7 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
   }
   let createdPreviewDir: string | null = null;
   try {
+  assertValidProjectPayload(project, 'preview:open');
   const previewDir = fs.mkdtempSync(
     path.join(os.tmpdir(), `codock-preview-${sanitizeProjectId(project.meta.id)}-`)
   );
@@ -316,9 +355,11 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
       ? trimmedCustomHtml
       : `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtmlTitle(project.meta.name)}</title><link rel="stylesheet" href="./styles.css" /></head><body>${trimmedCustomHtml}<script src="./app.js"></script></body></html>`
     : html;
-  const finalHtml = inlineAssetDataUris(
-    injectWebTitlebar(rawHtml, project.meta.name, { isPreview: true }),
-    project.assets
+  const finalHtml = injectPreviewCspMeta(
+    inlineAssetDataUris(
+      injectWebTitlebar(rawHtml, project.meta.name, { isPreview: true }),
+      project.assets
+    )
   );
   const finalCss = inlineAssetDataUris(
     project.customCss?.trim() ? project.customCss : css,
@@ -356,6 +397,16 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
     });
     const createdPreviewWin = previewWindow;
     const previewSession = previewWindow.webContents.session;
+    previewSession.webRequest.onHeadersReceived((details, cb) => {
+      const responseHeaders = { ...(details.responseHeaders || {}) };
+      for (const key of Object.keys(responseHeaders)) {
+        if (key.toLowerCase() === 'content-security-policy') {
+          delete responseHeaders[key];
+        }
+      }
+      responseHeaders['Content-Security-Policy'] = [`${PREVIEW_CSP}; frame-ancestors 'none'`];
+      cb({ responseHeaders });
+    });
     const denyPreviewDownload = (event: Electron.Event) => {
       event.preventDefault();
     };
@@ -454,7 +505,11 @@ function registerIpcHandlers(): void {
       const isMainFrame = Boolean(
         event.senderFrame && event.sender.mainFrame && event.senderFrame === event.sender.mainFrame
       );
-      if ((!isMain && !isPreview) || !isMainFrame) {
+      const frameUrl = typeof event.senderFrame?.url === 'string' ? event.senderFrame.url : '';
+      const isAllowedOrigin = isMain
+        ? isAppUrl(frameUrl)
+        : isPreview && Boolean(activePreviewDir && isFileUrlWithinDir(frameUrl, activePreviewDir));
+      if ((!isMain && !isPreview) || !isMainFrame || !isAllowedOrigin) {
         throw new Error('허용되지 않은 IPC 호출 출처입니다 (window-controls).');
       }
       const win = BrowserWindow.fromWebContents(event.sender);
@@ -619,6 +674,7 @@ function registerIpcHandlers(): void {
     ) => {
       requireMainSender(event, 'export:webBdm');
       assertNotQuitting('export:webBdm');
+      assertValidProjectPayload(project, 'export:webBdm');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         const safeOutDir = typeof outDir === 'string' && outDir.trim() ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project);
@@ -644,6 +700,7 @@ function registerIpcHandlers(): void {
     ) => {
       requireMainSender(event, 'export:flutterBdm');
       assertNotQuitting('export:flutterBdm');
+      assertValidProjectPayload(project, 'export:flutterBdm');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         const safeOutDir = typeof outDir === 'string' && outDir.trim() ? resolveSafeWorkspaceDir(outDir) : getDefaultOutDir(project);
@@ -670,6 +727,7 @@ function registerIpcHandlers(): void {
     ) => {
       requireMainSender(event, 'export:electronApp');
       assertNotQuitting('export:electronApp');
+      assertValidProjectPayload(project, 'export:electronApp');
       const { signal, cleanup } = exportCancelRegistry.register(requestId);
       try {
         return await exportElectronApp(

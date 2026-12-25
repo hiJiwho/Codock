@@ -126,7 +126,7 @@ test('CA-2: 3-way tab sync guards (Blockly dispose/external sync, Monaco model i
   assert.match(ceSrc, /isValidUiJsonObject/);
 
   const appSrc = fs.readFileSync(path.join(repoRoot, 'src', 'App.tsx'), 'utf8');
-  assert.match(appSrc, /<PreviewPane\s+key=\{project\.meta\.id\}/);
+  assert.match(appSrc, /<PreviewPane\s+key=\{(?:projectSessionId|project\.meta\.id)\}/);
   assert.match(appSrc, /projectId=\{project\.meta\.id\}/);
   assert.match(appSrc, /migrateAndSanitizeProject\(loaded,\s*INITIAL_PROJECT\)/);
 });

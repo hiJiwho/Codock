@@ -115,11 +115,12 @@ describe('Codock Round 39 deep audit regressions (CDK-R39-01..11)', () => {
     assert.match(exporterSrc, /reader\.cancel\(\)\.catch/);
     assert.match(exporterSrc, /pipeline\(readStream,\s*limiter,\s*writeStream,\s*pipeOpts\)/);
 
-    // 3. flutterBdmExporter: lstatSync + assertWithinBundleSizeLimit before reading outEvc
-    const readEvcIdx = flutterSrc.indexOf('evcBytes = fs.readFileSync(outEvc);');
+    // 3. flutterBdmExporter: O_NOFOLLOW + fstatSync + assertWithinBundleSizeLimit before reading outEvc (upgraded in CDK-R40-03)
+    const readEvcIdx = flutterSrc.indexOf('evcBytes = fs.readFileSync(fd);');
     assert.ok(readEvcIdx > 0);
-    const preReadEvc = flutterSrc.slice(Math.max(0, readEvcIdx - 600), readEvcIdx);
-    assert.match(preReadEvc, /fs\.lstatSync\(outEvc\)/);
+    const preReadEvc = flutterSrc.slice(Math.max(0, readEvcIdx - 700), readEvcIdx);
+    assert.match(preReadEvc, /O_NOFOLLOW/);
+    assert.match(preReadEvc, /fs\.fstatSync\(fd\)/);
     assert.match(preReadEvc, /assertWithinBundleSizeLimit/);
   });
 
@@ -136,7 +137,9 @@ describe('Codock Round 39 deep audit regressions (CDK-R39-01..11)', () => {
   it('CDK-R39-07: MCP server rejects symlink/oversized project files, avoids symlink-following copyFileSync, and serializes/cancels exports', () => {
     const mcpSrc = fs.readFileSync(path.join(ROOT, 'electron/mcp/mcpServer.ts'), 'utf8');
     assert.match(mcpSrc, /function readRegularFileUtf8\(/);
-    assert.match(mcpSrc, /st\.isSymbolicLink\(\) \|\| !st\.isFile\(\)/);
+    assert.match(mcpSrc, /O_NOFOLLOW/);
+    assert.match(mcpSrc, /fs\.fstatSync\(fd\)/);
+    assert.match(mcpSrc, /!st\.isFile\(\)/);
     assert.match(mcpSrc, /MAX_WORKSPACE_PROJECT_BYTES/);
     assert.doesNotMatch(mcpSrc, /fs\.copyFileSync\(/);
     assert.match(mcpSrc, /private exportQueue: Promise<void>/);

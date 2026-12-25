@@ -628,51 +628,51 @@ class Parser {
   }
 
   private parseSwitchStmt(): Stmt {
-    this.expect('ident', 'switch');
-    this.expect('punc', '(');
-    const discriminant = this.parseExpression();
-    this.expect('punc', ')');
-    this.expect('punc', '{');
-    const cases: Array<{ test: Expr | null; body: Stmt[] }> = [];
-    while (!this.is('punc', '}') && !this.is('eof')) {
-      let test: Expr | null = null;
-      if (this.match('ident', 'case')) {
-        test = this.parseExpression();
-        this.expect('op', ':');
-      } else if (this.match('ident', 'default')) {
-        this.expect('op', ':');
-      } else {
-        this.next();
-        continue;
+    this.enterDepth();
+    try {
+      this.expect('ident', 'switch');
+      this.expect('punc', '(');
+      const discriminant = this.parseExpression();
+      this.expect('punc', ')');
+      this.expect('punc', '{');
+      const cases: Array<{ test: Expr | null; body: Stmt[] }> = [];
+      while (!this.is('punc', '}') && !this.is('eof')) {
+        let test: Expr | null = null;
+        if (this.match('ident', 'case')) {
+          test = this.parseExpression();
+          this.expect('op', ':');
+        } else if (this.match('ident', 'default')) {
+          this.expect('op', ':');
+        } else {
+          this.next();
+          continue;
+        }
+        const body: Stmt[] = [];
+        while (
+          !this.is('punc', '}') &&
+          !this.is('eof') &&
+          !this.is('ident', 'case') &&
+          !this.is('ident', 'default')
+        ) {
+          if (this.match('punc', ';')) continue;
+          const before = this.pos;
+          const items = this.parseStatementListItem();
+          if (items.length > 0) body.push(...items);
+          if (this.pos === before) this.next();
+        }
+        cases.push({ test, body });
       }
-      const body: Stmt[] = [];
-      while (
-        !this.is('punc', '}') &&
-        !this.is('eof') &&
-        !this.is('ident', 'case') &&
-        !this.is('ident', 'default')
-      ) {
-        if (this.match('punc', ';')) continue;
-        const before = this.pos;
-        const items = this.parseStatementListItem();
-        if (items.length > 0) body.push(...items);
-        if (this.pos === before) this.next();
-      }
-      cases.push({ test, body });
+      this.expect('punc', '}');
+      return { type: 'SwitchStmt', discriminant, cases };
+    } finally {
+      this.leaveDepth();
     }
-    this.expect('punc', '}');
-    return { type: 'SwitchStmt', discriminant, cases };
   }
 
   /* --- Expressions --- */
 
   parseExpression(): Expr {
-    this.enterDepth();
-    try {
-      return this.parseAssignment();
-    } finally {
-      this.leaveDepth();
-    }
+    return this.parseAssignment();
   }
 
   private parseAssignment(): Expr {

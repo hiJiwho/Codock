@@ -66,7 +66,10 @@ export function canExportTarget(
   }
 
   if (!Object.prototype.hasOwnProperty.call(ALLOWED_TARGETS_BY_KIND, projectKind)) {
-    return { allowed: true };
+    return {
+      allowed: false,
+      reason: `알 수 없는 프로젝트 유형입니다: ${String(projectKind)}`,
+    };
   }
   const allowedSet = ALLOWED_TARGETS_BY_KIND[projectKind];
 
@@ -113,7 +116,18 @@ export function canConvertProjectKind(
   fromKind: ConversionProjectKind | undefined,
   toKind: ConversionProjectKind,
 ): ConversionRuleCheck {
-  if (!fromKind || fromKind === toKind) {
+  if (!fromKind) {
+    return Object.prototype.hasOwnProperty.call(ALLOWED_TARGETS_BY_KIND, toKind)
+      ? { allowed: true }
+      : { allowed: false, reason: `알 수 없는 프로젝트 유형입니다: ${String(toKind)}` };
+  }
+  if (!Object.prototype.hasOwnProperty.call(ALLOWED_TARGETS_BY_KIND, fromKind)) {
+    return { allowed: false, reason: `알 수 없는 프로젝트 유형입니다: ${String(fromKind)}` };
+  }
+  if (!Object.prototype.hasOwnProperty.call(ALLOWED_TARGETS_BY_KIND, toKind)) {
+    return { allowed: false, reason: `알 수 없는 프로젝트 유형입니다: ${String(toKind)}` };
+  }
+  if (fromKind === toKind) {
     return { allowed: true };
   }
 

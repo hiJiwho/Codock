@@ -377,18 +377,21 @@ export const App: React.FC = () => {
   // Consume OAuth redirect query-param fallback on mount & load Drive files if signed in
   useEffect(() => {
     let cancelled = false;
+    const mountAuthGen = authGenRef.current;
     void (async () => {
-      const redirected = await consumeOAuthRedirectCallback();
-      if (cancelled) return;
+      const redirected = await consumeOAuthRedirectCallback({
+        shouldPersist: () => !cancelled && isMountedRef.current && authGenRef.current === mountAuthGen,
+      });
+      if (cancelled || !isMountedRef.current || authGenRef.current !== mountAuthGen) return;
       if (redirected) {
         setGoogleAuth(redirected);
         notify(`Google Drive 로그인 완료: ${redirected.email}`);
         await refreshDriveFiles(redirected);
-        if (cancelled) return;
+        if (cancelled || !isMountedRef.current || authGenRef.current !== mountAuthGen) return;
         maybeOfferDraftMigration();
       } else {
         const existing = loadGoogleAuth();
-        if (existing) {
+        if (existing && !cancelled && isMountedRef.current && authGenRef.current === mountAuthGen) {
           setGoogleAuth(existing);
           await refreshDriveFiles(existing);
         }
@@ -403,7 +406,9 @@ export const App: React.FC = () => {
   const handleGoogleLogin = useCallback(async () => {
     const loginAuthGen = ++authGenRef.current;
     try {
-      const session = await startGoogleOAuthLogin();
+      const session = await startGoogleOAuthLogin({
+        shouldPersist: () => isMountedRef.current && authGenRef.current === loginAuthGen,
+      });
       if (!session || !isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       setGoogleAuth(session);
       notify(`Google Drive 로그인 완료: ${session.email}`);
@@ -743,6 +748,7 @@ export const App: React.FC = () => {
       lastBlockGeneratedTsRef.current = '';
       tsDivergenceGuardRef.current.reset();
       latestProjectRef.current = sanitized;
+      resetDriveStateOnProjectSwitch(false);
       setProject(sanitized);
       notify('외부 MCP AI가 프로젝트를 업데이트했습니다.');
     });
@@ -820,12 +826,26 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [screen, mode, notify]);
 
+  const resetDriveStateOnProjectSwitch = useCallback((clearDriveLink = true) => {
+    syncGenRef.current += 1;
+    syncInFlightRef.current = false;
+    setDriveBusy(false);
+    setDriveSyncStatus('idle');
+    if (clearDriveLink) {
+      lastDriveModifiedTimeRef.current = undefined;
+      setActiveDriveFileId(undefined);
+      setDriveConflict(null);
+    }
+  }, []);
+
   const clearLocalDraft = useCallback(() => {
     clearLocalDraftStorage(window.localStorage);
     lastWrittenDraftHashRef.current = null;
     setHasLocalDraft(false);
     setLastAutoSavedAt(null);
     setAutoSaveStatus('idle');
+    projectLoadGenRef.current += 1;
+    resetDriveStateOnProjectSwitch();
     activeProjectSessionIdRef.current += 1;
     setProjectSessionId((n) => n + 1);
     lastBlockGeneratedTsRef.current = '';
@@ -876,6 +896,7 @@ export const App: React.FC = () => {
       meta: nextMeta,
     };
     latestProjectRef.current = nextProject;
+    resetDriveStateOnProjectSwitch();
     lastDriveModifiedTimeRef.current = undefined;
     setDriveConflict(null);
     setProject(nextProject);
@@ -901,8 +922,7 @@ export const App: React.FC = () => {
 
   const applySelectTemplate = (template: StarterTemplate) => {
     projectLoadGenRef.current += 1;
-    lastDriveModifiedTimeRef.current = undefined;
-    setDriveConflict(null);
+    resetDriveStateOnProjectSwitch();
     activeProjectSessionIdRef.current += 1;
     setProjectSessionId((n) => n + 1);
     lastBlockGeneratedTsRef.current = '';
@@ -974,6 +994,7 @@ export const App: React.FC = () => {
       setProjectSessionId((n) => n + 1);
       activeProjectSessionIdRef.current += 1;
       projectLoadGenRef.current += 1;
+      resetDriveStateOnProjectSwitch();
       setScreen('studio');
       setMode('visual');
       notify(`워크스페이스 열림: ${dir}`);
@@ -2241,6 +2262,7 @@ export const App: React.FC = () => {
               >
                 <CraftCanvas
                   key={projectSessionId}
+                  projectId={project.meta.id}
                   uiJson={project.uiJson}
                   widgetUiJson={project.widgetUiJson}
                   projectKind={project.meta.projectKind || 'electron-app'}
@@ -2341,6 +2363,7 @@ export const App: React.FC = () => {
                   >
                     <CraftCanvas
                       key={projectSessionId}
+                      projectId={project.meta.id}
                       compact
                       uiJson={project.uiJson}
                       widgetUiJson={project.widgetUiJson}
@@ -2383,7 +2406,7 @@ export const App: React.FC = () => {
                 <div className="split-pane split-pane--preview" style={{ borderRight: 'none' }}>
                   <PanelErrorBoundary panelName="미리보기" resetKey={projectSessionId}>
                     <PreviewPane
-                      key={project.meta.id}
+                      key={projectSessionId}
                       docked
                       project={project}
                       restartSignal={previewRestartSignal}
@@ -2810,8 +2833,10 @@ export const App: React.FC = () => {
                     latestProjectRef.current = sanitized.project;
                     setProject(sanitized.project);
                     activeProjectSessionIdRef.current += 1;
-    setProjectSessionId((n) => n + 1);
+                    setProjectSessionId((n) => n + 1);
                     lastBlockGeneratedTsRef.current = '';
+                    projectLoadGenRef.current += 1;
+                    resetDriveStateOnProjectSwitch();
                     lastWrittenDraftHashRef.current = computeProjectHash(sanitized.project);
                   } catch {
                     notify('다른 탭의 데이터를 불러오지 못했습니다.');

@@ -11,7 +11,7 @@ import {
   injectWebTitlebar,
 } from './titlebar-spec';
 import { compileTsToFlutterDart } from './flutter-logic-codegen';
-import { inlineAssetDataUris, type CodockAsset } from './asset-utils';
+import { inlineAssetDataUris, isSafeAssetDataUri, type CodockAsset } from './asset-utils';
 import type { PreviewScenarioId } from './preview-scenarios';
 
 export interface CraftSerializedNode {
@@ -133,11 +133,14 @@ function safeHtmlImageSrc(raw: unknown, fallback = ''): string {
   const trimmed = raw.trim().replace(/[\r\n]/g, '');
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return fallback;
   if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return fallback;
-  if (
-    /^data:/i.test(trimmed) &&
-    !/^data:image\/(?:svg\+xml|png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(trimmed)
-  ) {
-    return fallback;
+  if (/^data:/i.test(trimmed)) {
+    if (/^data:image\/svg\+xml/i.test(trimmed)) {
+      if (!isSafeAssetDataUri(trimmed)) return fallback;
+    } else if (
+      !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(trimmed)
+    ) {
+      return fallback;
+    }
   }
   return trimmed;
 }
@@ -146,11 +149,14 @@ export function formatBgImageCss(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.replace(/[\r\n]/g, '').trim() : '';
   if (!s || /[\u0000-\u001f\u007f]/.test(s)) return '';
   if (/^(?:javascript|vbscript|file):/i.test(s)) return '';
-  if (
-    /^data:/i.test(s) &&
-    !/^data:image\/(?:svg\+xml|png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s)
-  ) {
-    return '';
+  if (/^data:/i.test(s)) {
+    if (/^data:image\/svg\+xml/i.test(s)) {
+      if (!isSafeAssetDataUri(s)) return '';
+    } else if (
+      !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s)
+    ) {
+      return '';
+    }
   }
   const cssEscaped = s
     .replace(/\\/g, '\\\\')
