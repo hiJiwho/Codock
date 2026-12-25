@@ -124,6 +124,19 @@ export function pruneCorruptQuarantineFiles(
   }
 }
 
+const MAX_WORKSPACE_PROJECT_BYTES = 20 * 1024 * 1024;
+
+function readRegularFileUtf8(targetPath: string, maxBytes = MAX_WORKSPACE_PROJECT_BYTES): string {
+  const st = fs.lstatSync(targetPath);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`Refusing to read non-regular or symlink file: ${path.basename(targetPath)}`);
+  }
+  if (st.size > maxBytes) {
+    throw new Error(`Project file exceeds size limit (${maxBytes} bytes): ${path.basename(targetPath)}`);
+  }
+  return fs.readFileSync(targetPath, 'utf8');
+}
+
 export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
   const filePath = path.join(workspaceDir, PROJECT_FILE);
   const backupPath = path.join(workspaceDir, PROJECT_BACKUP_FILE);
@@ -131,8 +144,10 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
 
   if (fs.existsSync(filePath)) {
     let primaryCorrupt = false;
+    let primaryRawForQuarantine: string | null = null;
     try {
-      const raw = fs.readFileSync(filePath, 'utf8');
+      const raw = readRegularFileUtf8(filePath);
+      primaryRawForQuarantine = raw;
       const parsed = JSON.parse(raw) as Partial<StoredCodockProject>;
       const migrated = migrateAndSanitizeProject(parsed, defaults);
       if (!migrated.wasCorrupt) {
@@ -146,11 +161,11 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
       primaryCorrupt = true;
     }
 
-    if (primaryCorrupt) {
-      // Corrupt primary file (JSON parse error or structural corruption) — quarantine before fallback.
+    if (primaryCorrupt && primaryRawForQuarantine !== null) {
+      // Corrupt primary regular file — quarantine via atomic write (never follow symlinks).
       try {
         const quarantinePath = path.join(workspaceDir, `codock.project.json.corrupt.${Date.now()}-${crypto.randomBytes(3).toString('hex')}`);
-        fs.copyFileSync(filePath, quarantinePath);
+        writeFileAtomicSync(quarantinePath, primaryRawForQuarantine);
         pruneCorruptQuarantineFiles(workspaceDir);
       } catch {
         // ignore quarantine error
@@ -159,7 +174,7 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
 
     if (fs.existsSync(backupPath)) {
       try {
-        const bakRaw = fs.readFileSync(backupPath, 'utf8');
+        const bakRaw = readRegularFileUtf8(backupPath);
         const bakParsed = JSON.parse(bakRaw) as Partial<StoredCodockProject>;
         const migrated = migrateAndSanitizeProject(bakParsed, defaults);
         if (!migrated.wasCorrupt) {
@@ -189,11 +204,11 @@ export function saveProjectToDir(workspaceDir: string, project: StoredCodockProj
   );
   if (fs.existsSync(filePath)) {
     try {
-      const prevRaw = fs.readFileSync(filePath, 'utf8');
+      const prevRaw = readRegularFileUtf8(filePath);
       const prevParsed = JSON.parse(prevRaw) as Partial<StoredCodockProject>;
       const prevCheck = migrateAndSanitizeProject(prevParsed, createDefaultProject(workspaceDir));
       if (!prevCheck.wasCorrupt) {
-        fs.copyFileSync(filePath, backupPath);
+        writeFileAtomicSync(backupPath, prevRaw);
       }
     } catch {
       // Do not overwrite a potentially valid .bak with a corrupt primary file
@@ -229,7 +244,7 @@ export function loadRecoverySnapshotFromDir(
   const snapPath = path.join(workspaceDir, RECOVERY_SNAPSHOT_FILE);
   if (!fs.existsSync(snapPath)) return { ok: true, savedAt: null, project: null };
   try {
-    const raw = fs.readFileSync(snapPath, 'utf8');
+    const raw = readRegularFileUtf8(snapPath);
     const parsed = JSON.parse(raw) as { savedAt?: string; project?: unknown };
     const defaults = createDefaultProject(workspaceDir);
     const migrated = migrateAndSanitizeProject(parsed?.project, defaults);
@@ -480,6 +495,8 @@ export class CodockMcpServer {
   private lastError: string | null = null;
   private activeRequests = 0;
   private readonly maxConcurrentRequests = 32;
+  private exportAbortController: AbortController | null = null;
+  private exportQueue: Promise<void> = Promise.resolve();
   private onLog?: (msg: string) => void;
   private onProjectMutated?: (project: StoredCodockProject) => void;
 
@@ -506,6 +523,14 @@ export class CodockMcpServer {
   }
 
   private async stopInternal(): Promise<void> {
+    if (this.exportAbortController) {
+      try {
+        this.exportAbortController.abort();
+      } catch {
+        // ignore abort error
+      }
+      this.exportAbortController = null;
+    }
     this.tunnel.stop(this.onLog);
     this.token = null;
     this.workspaceDir = null;
@@ -964,10 +989,18 @@ export class CodockMcpServer {
           throw new Error(`Unsupported BDM kind: ${String(rawKind)} (expected web or flutter)`);
         }
         const enforceDualRuntime = args.enforceDualRuntime !== false;
-        const result =
-          rawKind === 'flutter'
-            ? await exportFlutterBdm(project, outDir, { enforceDualRuntime })
-            : await exportWebBdm(project, outDir, { enforceDualRuntime });
+        const runSerialized = async () => {
+          if (!this.exportAbortController || this.exportAbortController.signal.aborted) {
+            this.exportAbortController = new AbortController();
+          }
+          const signal = this.exportAbortController.signal;
+          return rawKind === 'flutter'
+            ? await exportFlutterBdm(project, outDir, { enforceDualRuntime, signal })
+            : await exportWebBdm(project, outDir, { enforceDualRuntime, signal });
+        };
+        const resultPromise = this.exportQueue.then(runSerialized, runSerialized);
+        this.exportQueue = resultPromise.then(() => undefined, () => undefined);
+        const result = await resultPromise;
         return wrap(result);
       }
 
@@ -987,7 +1020,16 @@ export class CodockMcpServer {
           platforms = Array.from(new Set(args.platforms as ElectronTargetPlatform[]));
         }
         const enforceDualRuntime = args.enforceDualRuntime !== false;
-        const results = await exportElectronApp(project, platforms, outDir, false, { enforceDualRuntime });
+        const runSerialized = async () => {
+          if (!this.exportAbortController || this.exportAbortController.signal.aborted) {
+            this.exportAbortController = new AbortController();
+          }
+          const signal = this.exportAbortController.signal;
+          return await exportElectronApp(project, platforms, outDir, false, { enforceDualRuntime, signal });
+        };
+        const resultsPromise = this.exportQueue.then(runSerialized, runSerialized);
+        this.exportQueue = resultsPromise.then(() => undefined, () => undefined);
+        const results = await resultsPromise;
         return wrap(results);
       }
 

@@ -15,7 +15,10 @@ export class ExportCancelRegistry {
 
   register(requestId?: string): ExportAbortRegistration {
     const normalized = typeof requestId === 'string' ? requestId.trim() : '';
-    const id = normalized || `__anon_export_${++this.anonSeq}`;
+    const isAnon = !normalized;
+    const seq = isAnon ? ++this.anonSeq : 0;
+    const publicId = isAnon ? `__anon_export_${seq}` : normalized;
+    const id = isAnon ? `anon:${seq}` : `req:${normalized}`;
     const existing = this.controllers.get(id);
     const controller = new AbortController();
     this.controllers.set(id, controller);
@@ -36,15 +39,16 @@ export class ExportCancelRegistry {
       }
     };
 
-    return { requestId: id, controller, signal: controller.signal, cleanup };
+    return { requestId: publicId, controller, signal: controller.signal, cleanup };
   }
 
   cancel(requestId: string): boolean {
     const normalized = typeof requestId === 'string' ? requestId.trim() : '';
     if (!normalized) return false;
-    const controller = this.controllers.get(normalized);
+    const mapKey = `req:${normalized}`;
+    const controller = this.controllers.get(mapKey);
     if (!controller) return false;
-    this.controllers.delete(normalized);
+    this.controllers.delete(mapKey);
     try {
       controller.abort();
     } catch {
@@ -55,7 +59,7 @@ export class ExportCancelRegistry {
 
   has(requestId: string): boolean {
     const normalized = typeof requestId === 'string' ? requestId.trim() : '';
-    return normalized ? this.controllers.has(normalized) : false;
+    return normalized ? this.controllers.has(`req:${normalized}`) : false;
   }
 
   get size(): number {

@@ -1,5 +1,6 @@
 import { ChildProcess, spawn, execFile } from 'child_process';
 import crypto from 'crypto';
+import { StringDecoder } from 'string_decoder';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -92,6 +93,9 @@ function resolveAntigravityBinary(): string | null {
  * Embedded Antigravity CLI & UTF-8 Shell session manager.
  * Auto-resolves bundled/installed `antigravity` CLI and `cloudflared`.
  */
+const MAX_CLI_SESSIONS = 16;
+const MAX_STDIN_BUFFER_BYTES = 1024 * 1024;
+
 export class AntigravityCliBridge {
   private sessions = new Map<string, ChildProcess>();
   private onOutput?: (ev: CliOutputPayload) => void;
@@ -117,6 +121,9 @@ export class AntigravityCliBridge {
   startSession(command: string, args: string[], cwd: string): { sessionId: string } {
     if (typeof command !== 'string' || !command.trim() || /[\r\n\0]/.test(command)) {
       throw new Error('실행할 CLI 명령어는 제어 문자가 없는 비어 있지 않은 문자열이어야 합니다.');
+    }
+    if (this.sessions.size >= MAX_CLI_SESSIONS) {
+      throw new Error(`동시 실행 가능한 CLI 세션 한도(${MAX_CLI_SESSIONS}개)를 초과했습니다.`);
     }
     const sessionId = `cli_${crypto.randomBytes(6).toString('hex')}`;
     let safeCwd = process.cwd();
@@ -217,14 +224,19 @@ export class AntigravityCliBridge {
       // Prevent unhandled EPIPE error events if child exits before stdin flush
     });
 
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
+
     child.stdout?.on('data', (chunk: Buffer) => {
       if (this.sessions.get(sessionId) !== child) return;
-      this.emit(sessionId, 'stdout', cleanAnsi(chunk.toString('utf8')));
+      const decoded = stdoutDecoder.write(chunk);
+      if (decoded) this.emit(sessionId, 'stdout', cleanAnsi(decoded));
     });
 
     child.stderr?.on('data', (chunk: Buffer) => {
       if (this.sessions.get(sessionId) !== child) return;
-      this.emit(sessionId, 'stderr', cleanAnsi(chunk.toString('utf8')));
+      const decoded = stderrDecoder.write(chunk);
+      if (decoded) this.emit(sessionId, 'stderr', cleanAnsi(decoded));
     });
 
     child.on('error', (err: NodeJS.ErrnoException) => {
@@ -243,8 +255,12 @@ export class AntigravityCliBridge {
       child.stderr?.removeAllListeners('data');
     });
 
-    child.on('exit', (code, signal) => {
+    child.on('close', (code, signal) => {
       if (this.sessions.get(sessionId) !== child) return;
+      const tailOut = stdoutDecoder.end();
+      if (tailOut) this.emit(sessionId, 'stdout', cleanAnsi(tailOut));
+      const tailErr = stderrDecoder.end();
+      if (tailErr) this.emit(sessionId, 'stderr', cleanAnsi(tailErr));
       this.sessions.delete(sessionId);
       child.stdout?.removeAllListeners('data');
       child.stderr?.removeAllListeners('data');
@@ -269,6 +285,13 @@ export class AntigravityCliBridge {
       return;
     }
     const line = input.endsWith('\n') ? input : `${input}\n`;
+    if (
+      typeof child.stdin.writableLength === 'number' &&
+      child.stdin.writableLength + Buffer.byteLength(line, 'utf8') > MAX_STDIN_BUFFER_BYTES
+    ) {
+      this.emit(sessionId, 'stderr', '[입력 버퍼 한도(1MB)를 초과했습니다. 프로세스가 입력을 소비한 뒤 다시 시도하세요.]\n');
+      return;
+    }
     try {
       child.stdin.write(line);
     } catch (err) {

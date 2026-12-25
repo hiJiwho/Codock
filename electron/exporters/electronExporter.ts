@@ -392,7 +392,10 @@ const path = require('path');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
 
-const APP_DIR = path.resolve(__dirname);
+const APP_DIR_RESOLVED = path.resolve(__dirname);
+const APP_DIR = (() => {
+  try { return fs.realpathSync(APP_DIR_RESOLVED); } catch { return APP_DIR_RESOLVED; }
+})();
 let mainWindow = null;
 
 function isPathWithinDir(targetPath, baseDir) {
@@ -404,7 +407,14 @@ function isAppFileUrl(rawUrl) {
   try {
     const parsed = new URL(String(rawUrl));
     if (parsed.protocol !== 'file:') return false;
-    return isPathWithinDir(fileURLToPath(parsed), APP_DIR);
+    const targetPath = fileURLToPath(parsed);
+    if (!isPathWithinDir(targetPath, APP_DIR)) return false;
+    try {
+      const realTarget = fs.realpathSync(targetPath);
+      return isPathWithinDir(realTarget, APP_DIR);
+    } catch {
+      return false;
+    }
   } catch {
     return false;
   }
@@ -501,7 +511,8 @@ function createWindow() {
   });
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     const responseHeaders = { ...(details.responseHeaders || {}) };
-    if (!responseHeaders['Content-Security-Policy'] && !responseHeaders['content-security-policy']) {
+    const hasCspHeader = Object.keys(responseHeaders).some((k) => k.toLowerCase() === 'content-security-policy');
+    if (!hasCspHeader) {
       responseHeaders['Content-Security-Policy'] = [
         "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
       ];
@@ -517,7 +528,6 @@ function createWindow() {
   win.webContents.on('will-redirect', (event, url) => {
     if (!isAppFileUrl(url)) {
       event.preventDefault();
-      if (isSafeExternalHttpUrl(url)) void shell.openExternal(String(url));
     }
   });
   win.webContents.on('will-frame-navigate', (details) => {
@@ -575,7 +585,8 @@ ipcMain.handle('codock:toast', (event, msg, level) => {
   requireMainSender(event);
   console.log('[App:' + level + ']', msg);
 });
-const ROOT_RESOLVED = path.resolve(app.getPath('userData'));
+const ROOT_RESOLVED = path.resolve(app.getPath('userData'), 'app-data');
+try { fs.mkdirSync(ROOT_RESOLVED, { recursive: true }); } catch {}
 const ROOT = (() => {
   try { return fs.realpathSync(ROOT_RESOLVED); } catch { return ROOT_RESOLVED; }
 })();
@@ -1340,21 +1351,27 @@ export async function fetchExpectedElectronSha256(
       const reader = resp.body.getReader();
       const chunks: Uint8Array[] = [];
       let totalBytes = 0;
+      let completed = false;
       try {
         while (true) {
           checkExportAbort(signal);
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            completed = true;
+            break;
+          }
           if (value) {
             totalBytes += value.byteLength;
             if (totalBytes > MAX_SHASUMS256_BYTES) {
-              await reader.cancel().catch(() => {});
               throw createDownloadError('SHASUMS256.txt 응답 크기가 허용 한도를 초과했습니다.', { retryable: false });
             }
             chunks.push(value);
           }
         }
       } finally {
+        if (!completed) {
+          await reader.cancel().catch(() => {});
+        }
         reader.releaseLock?.();
       }
       text = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString('utf8');
@@ -1568,6 +1585,22 @@ export async function extractZipFileToDir(
         if (resolvedLinkTarget !== resolvedStaging && !resolvedLinkTarget.startsWith(resolvedStaging + path.sep)) {
           throw createDownloadError(`ZIP 심볼릭 링크 경로 탈출이 감지되었습니다(${entry.fileName}).`, { retryable: false });
         }
+        // Guard against relative symlink chains traversing through another symlink out of stagingDir.
+        const rawSegments = linkTarget.split(/[\/]+/).filter(Boolean);
+        let walkCur = path.dirname(dest);
+        for (const seg of rawSegments) {
+          walkCur = path.resolve(walkCur, seg);
+          try {
+            const realCur = fs.realpathSync(walkCur);
+            const realStaging = fs.realpathSync(resolvedStaging);
+            if (realCur !== realStaging && !realCur.startsWith(realStaging + path.sep)) {
+              throw createDownloadError(`ZIP 심볼릭 링크 연쇄 경로 탈출이 감지되었습니다(${entry.fileName}).`, { retryable: false });
+            }
+            walkCur = realCur;
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+          }
+        }
         try {
           await fs.promises.unlink(dest);
         } catch {
@@ -1606,10 +1639,13 @@ export async function extractZipFileToDir(
             totalExtractedBytes += n;
           }
         );
+        const pipeOpts = signal ? { signal } : undefined;
         if (entry.compressionMethod === 0) {
-          await pipeline(readStream, limiter, writeStream);
+          await (pipeOpts ? pipeline(readStream, limiter, writeStream, pipeOpts) : pipeline(readStream, limiter, writeStream));
         } else {
-          await pipeline(readStream, zlib.createInflateRaw(), limiter, writeStream);
+          await (pipeOpts
+            ? pipeline(readStream, zlib.createInflateRaw(), limiter, writeStream, pipeOpts)
+            : pipeline(readStream, zlib.createInflateRaw(), limiter, writeStream));
         }
       }
 
@@ -1627,7 +1663,46 @@ export async function extractZipFileToDir(
   }
 }
 
+const inFlightRuntimeDownloads = new Map<ElectronTargetPlatform, Promise<string>>();
+
 async function ensureCachedRuntime(
+  platform: ElectronTargetPlatform,
+  signal?: AbortSignal,
+  downloadOpts?: ElectronRuntimeDownloadOptions
+): Promise<string> {
+  checkExportAbort(signal);
+  const existing = inFlightRuntimeDownloads.get(platform);
+  if (existing) {
+    if (!signal) return existing;
+    return await new Promise<string>((resolve, reject) => {
+      const onAbort = () => { try { checkExportAbort(signal); } catch (err) { reject(err); return; } const e = new Error('내보내기가 취소되었습니다.') as NodeJS.ErrnoException; e.name = 'AbortError'; e.code = 'EXPORT_ABORTED'; reject(e); };
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      existing.then(
+        (dir) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(dir);
+        },
+        (err) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+  const task = ensureCachedRuntimeInner(platform, signal, downloadOpts).finally(() => {
+    if (inFlightRuntimeDownloads.get(platform) === task) {
+      inFlightRuntimeDownloads.delete(platform);
+    }
+  });
+  inFlightRuntimeDownloads.set(platform, task);
+  return task;
+}
+
+async function ensureCachedRuntimeInner(
   platform: ElectronTargetPlatform,
   signal?: AbortSignal,
   downloadOpts?: ElectronRuntimeDownloadOptions
@@ -1901,7 +1976,17 @@ export async function exportElectronApp(
       assets: project.assets,
     });
 
-    const finalHtml = project.customHtml?.trim()
+    const STANDALONE_META_CSP =
+      "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'";
+    const injectStandaloneCspMeta = (docHtml: string): string => {
+      if (/http-equiv\s*=\s*["']?content-security-policy/i.test(docHtml)) return docHtml;
+      const metaTag = `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_META_CSP}" />`;
+      if (/<head\b[^>]*>/i.test(docHtml)) {
+        return docHtml.replace(/<head\b[^>]*>/i, (m) => `${m}${metaTag}`);
+      }
+      return `${metaTag}${docHtml}`;
+    };
+    const rawFinalHtml = project.customHtml?.trim()
       ? inlineAssetDataUris(
           injectWebTitlebar(
             /^\s*(?:<!doctype\s+html|<html\b)/i.test(project.customHtml)
@@ -1913,6 +1998,7 @@ export async function exportElectronApp(
           project.assets
         )
       : html;
+    const finalHtml = injectStandaloneCspMeta(rawFinalHtml);
     const finalCss = inlineAssetDataUris(project.customCss?.trim() ? project.customCss : css, project.assets);
     const dependencies = parseNpmDependencies(project.tsCode, project.npmDependencies);
     const safeVersion = (project.meta.version || '0.1.0').split('.').slice(0, 3).join('.');

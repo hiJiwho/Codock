@@ -186,6 +186,10 @@ export class CloudflareTunnelManager {
         const validUrl = match ? extractValidTryCloudflareUrl(combinedOutput) : null;
         if (validUrl && !this.url && this.proc === child) {
           this.url = validUrl;
+          child.stdout?.removeListener('data', onStdoutData);
+          child.stderr?.removeListener('data', onStderrData);
+          child.stdout?.resume();
+          child.stderr?.resume();
           onLog?.(`[Tunnel] Cloudflare 터널 연결 완료: ${this.url}`);
           finish();
         }
@@ -259,6 +263,8 @@ export class CloudflareTunnelManager {
     if (this.proc) {
       this.proc.stdout?.removeAllListeners('data');
       this.proc.stderr?.removeAllListeners('data');
+      this.proc.stdout?.resume();
+      this.proc.stderr?.resume();
       terminateProcessTree(this.proc);
       this.proc = null;
       this.url = null;

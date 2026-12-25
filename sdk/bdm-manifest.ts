@@ -857,13 +857,23 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
   ) {
     perms.add('ipc');
   }
-  if (/\bcodock\.node\.\w+/.test(code)) {
+  if (
+    /\bcodock(?:\??\.node(?:\??\.\w+|\s*\[)|\s*\[\s*['"]node['"]\s*\])/.test(code) ||
+    /\bcodockDesktop(?:\??\.node\w*|\s*\[\s*['"]node\w*['"]\s*\])/.test(code) ||
+    /\b(?:require|import)\s*\(\s*['"](?:node:)?(?:fs|path|child_process)['"]\s*\)/.test(code)
+  ) {
     perms.add('fs');
   }
-  if (/\bcodock\.net\.\w+/.test(code)) {
+  if (
+    /\bcodock(?:\??\.net(?:\??\.\w+|\s*\[)|\s*\[\s*['"]net['"]\s*\])/.test(code) ||
+    /\b(?:require|import)\s*\(\s*['"](?:node:)?(?:net|http|https)['"]\s*\)/.test(code)
+  ) {
     perms.add('net');
   }
-  if (/\bcodock\.os\.\w+/.test(code)) {
+  if (
+    /\bcodock(?:\??\.os(?:\??\.\w+|\s*\[)|\s*\[\s*['"]os['"]\s*\])/.test(code) ||
+    /\b(?:require|import)\s*\(\s*['"](?:node:)?os['"]\s*\)/.test(code)
+  ) {
     perms.add('os');
   }
 
@@ -874,10 +884,12 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
 export function detectPrivilegedApis(rawCode: string): string[] {
   const code = stripCodeComments(rawCode);
   const found = new Set<string>();
-  const re = /\bcodock\.(node|net|os)\.[A-Za-z_$][\w$]*/g;
+  const re = /\bcodock(?:\??\.(node|net|os)(?:\??\.[A-Za-z_$][\w$]*|\s*\[\s*['"][A-Za-z_$][\w$]*['"]\s*\])|\s*\[\s*['"](node|net|os)['"]\s*\])/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(code)) !== null) found.add(m[0]);
-  const nodeGlobalsRe = /\b(?:child_process|process\.env|require\s*\(\s*['"](?:fs|path|os|child_process|net|http|https)['"]\s*\))/g;
+  const desktopRe = /\bcodockDesktop(?:\??\.[A-Za-z_$][\w$]*|\s*\[\s*['"][A-Za-z_$][\w$]*['"]\s*\])/g;
+  while ((m = desktopRe.exec(code)) !== null) found.add(m[0]);
+  const nodeGlobalsRe = /\b(?:child_process|process\.env|(?:require|import)\s*\(\s*['"](?:node:)?(?:fs|path|os|child_process|net|http|https)['"]\s*\))/g;
   while ((m = nodeGlobalsRe.exec(code)) !== null) found.add(m[0]);
   return Array.from(found);
 }
@@ -893,7 +905,10 @@ export interface WebExportCompatibility {
 
 export function isElectronOnlyCode(tsCode: string): boolean {
   const code = stripCodeComments(tsCode ?? '');
-  return /\bcodock\.node\.\w+/.test(code) || inferPermissionsFromCode(code).includes('fs');
+  return (
+    /\bcodock(?:\??\.node(?:\??\.\w+|\s*\[)|\s*\[\s*['"]node['"]\s*\])/.test(code) ||
+    inferPermissionsFromCode(code).includes('fs')
+  );
 }
 
 export function getWebExportCompatibility(
