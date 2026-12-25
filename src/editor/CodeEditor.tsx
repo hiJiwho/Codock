@@ -504,7 +504,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
               type="button"
               className="btn btn-sm"
               style={{ padding: '1px 6px', fontSize: 11, whiteSpace: 'nowrap' }}
-              onClick={() => void navigator.clipboard?.writeText(c.compId).catch(() => {})}
+              onClick={() => void navigator.clipboard?.writeText?.(c.compId)?.catch?.(() => {})}
               title={`${c.type} (${c.label}) — 클릭해서 복사`}
               aria-label={`${c.compId} ID 복사`}
             >

@@ -81,6 +81,10 @@ let dynamicCompIdOptions: Array<[string, string]> = [...DEFAULT_COMP_ID_OPTIONS]
 export function setCodockCompIdOptions(
   entries: Array<{ compId: string; label?: string }>
 ): void {
+  if (!Array.isArray(entries)) {
+    dynamicCompIdOptions = [...DEFAULT_COMP_ID_OPTIONS];
+    return;
+  }
   const next: Array<[string, string]> = [];
   const seen = new Set<string>();
   for (const e of entries) {
@@ -789,10 +793,11 @@ export function registerCodockBlocks(): void {
   javascriptGenerator.forBlock['codock_npm_import'] = (block) => {
     const sanitizeComment = (v: unknown, fb: string) =>
       String(v || fb).replace(/[\r\n]+/g, ' ').trim() || fb;
-    const pkg = sanitizeComment(block.getFieldValue('PKG'), 'dayjs').replace(/[^@a-zA-Z0-9._/-]/g, '');
+    const rawPkg = sanitizeComment(block.getFieldValue('PKG'), 'dayjs').replace(/[^@a-zA-Z0-9._/-]/g, '');
+    const pkg = !rawPkg || rawPkg.includes('..') || rawPkg.startsWith('/') || rawPkg.startsWith('-') ? 'dayjs' : rawPkg;
     const ver = sanitizeComment(block.getFieldValue('VER'), 'latest').replace(/[^a-zA-Z0-9._^~+-]/g, '');
     const alias = sanitizeComment(block.getFieldValue('ALIAS'), 'mod').replace(/[^a-zA-Z0-9_$]/g, '');
-    return `// @codock-npm: ${pkg || 'dayjs'}@${ver || 'latest'}\n// Electron 빌드 시 dependencies에 자동 포함됩니다: ${alias || 'mod'}\n`;
+    return `// @codock-npm: ${pkg}@${ver || 'latest'}\n// Electron 빌드 시 dependencies에 자동 포함됩니다: ${alias || 'mod'}\n`;
   };
   javascriptGenerator.forBlock['codock_ui_set_style'] = (block, gen) => {
     const id = block.getFieldValue('COMP_ID') || 'card_main';

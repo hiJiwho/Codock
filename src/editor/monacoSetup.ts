@@ -62,6 +62,10 @@ export function createMonacoTsWorkerTranspiler(
   monacoApi: MonacoTsWorkerLike,
   timeoutMs = MONACO_TRANSPILE_TIMEOUT_MS
 ): ExternalTsTranspiler {
+  const safeTimeoutMs =
+    typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : MONACO_TRANSPILE_TIMEOUT_MS;
   let queue: Promise<void> = Promise.resolve();
   let requestSeq = 0;
 
@@ -102,7 +106,7 @@ export function createMonacoTsWorkerTranspiler(
         });
 
         const timeoutPromise = new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), timeoutMs);
+          timer = setTimeout(() => resolve(null), safeTimeoutMs);
         });
 
         const output = await Promise.race([emitPromise, timeoutPromise]);
