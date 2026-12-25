@@ -28,6 +28,15 @@ function useResolvedAssetUrl(raw?: string): string {
 
 export function toSafeCssBgUrl(url?: string): string | undefined {
   if (!url) return undefined;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.includes('\0')) return undefined;
+  if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return undefined;
+  if (
+    /^data:/i.test(trimmed) &&
+    !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+  ) {
+    return undefined;
+  }
   const escaped = url
     .replace(/[\r\n]/g, '')
     .replace(/\\/g, '\\\\')
