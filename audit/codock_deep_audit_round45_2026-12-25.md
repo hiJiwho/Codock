@@ -135,3 +135,6 @@
 - **위젯 활성화 · 크기(Span) 설정**: **지원됨** — `src/panels/ProjectSettingsModal.tsx`에서 `widgetEnabled` 토글과 `defaultSpanX` × `defaultSpanY` 그리드 크기 설정 및 시각적 그리드 배치를 지원하며, `sdk/bdm-manifest.ts`가 `hasWidget`, `widget.entry`(`widget.html` / `widget_ir.json`), `widget.defaultSpan`을 생성·검증.
 - **미니 뷰 UI 편집 · 내보내기**: **지원됨** — `src/builder/CraftCanvas.tsx`에서 `main` ↔ `widget` 서피스 전환으로 별도 위젯 UI 트리(`widgetUiJson`)를 편집하고, `.web.BDM`(`widget.html`) 및 `.flutter.BDM`(`widget_ir.json` + `buildWidget()`)으로 내보내기 가능.
 - **실행 미리보기 (`src/panels/PreviewPane.tsx`)**: **미지원(부분 지원)** — 현재 `PreviewPane.tsx`는 메인 앱(`uiJson`) 기준 `desktop / tablet / mobile` 뷰포트 프리셋만 제공하며, 위젯 미니 뷰(`widget.html` / `defaultSpanX×defaultSpanY` 타일 비율) 전용 실행 미리보기 전환은 미구현 → R46 UX/익스텐션 백로그에 포함.
+### 4.4 사용자 확정 R46 설계 백로그 (코드 범위 확장 없음)
+1. **새 프로젝트 타깃 분기 단순화**: `JS/TS` (`Node.js 사용` 토글 ON = Electron 전용으로 웹/모듈 잠금, OFF = 웹·모듈·Electron 가능) / `Flutter` (내보내기 단계에서만 `모듈(.BDM/소스)` vs `앱 빌드` 분기).
+2. **웹 코독 ↔ AI 리눅스 터미널 MCP 연결 설계**: `Cloudflare Worker + Durable Object` 기반 1회용 세션 중계(Relay) + 만료 토큰 + diff 확인/자동 반영 + 1줄 연결 커맨드(`read_file` / `patch_file` / `run_test`).
