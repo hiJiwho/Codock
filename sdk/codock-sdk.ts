@@ -704,11 +704,20 @@ export function createCodockSDK(): CodockRuntimeAPI {
       },
       setImage(id, url) {
         const el = document.getElementById(id);
-        if (!el) return;
+        if (!el || typeof url !== 'string') return;
+        const trimmed = url.trim();
+        if (!trimmed || /[\r\n\0]/.test(trimmed)) return;
+        if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return;
+        if (
+          /^data:/i.test(trimmed) &&
+          !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+        ) {
+          return;
+        }
         if (el instanceof HTMLImageElement) {
-          el.src = url;
+          el.src = trimmed;
         } else {
-          el.style.backgroundImage = `url(${JSON.stringify(url)})`;
+          el.style.backgroundImage = `url(${JSON.stringify(trimmed)})`;
         }
       },
       setStyle(id, prop, value) {
@@ -764,7 +773,16 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (data == null || typeof data !== 'object') return '';
         let current: unknown = data;
         for (const segment of trimmedKey.split('.')) {
-          if (!segment || current == null || typeof current !== 'object') return '';
+          if (
+            !segment ||
+            segment === '__proto__' ||
+            segment === 'constructor' ||
+            segment === 'prototype' ||
+            current == null ||
+            typeof current !== 'object'
+          ) {
+            return '';
+          }
           if (!Object.prototype.hasOwnProperty.call(current, segment)) return '';
           current = (current as Record<string, unknown>)[segment];
         }

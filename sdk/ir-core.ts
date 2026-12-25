@@ -39,7 +39,7 @@ export interface TranspileInput {
 }
 
 export function escapeHtml(s: string): string {
-  return s
+  return String(s ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -48,7 +48,7 @@ export function escapeHtml(s: string): string {
 }
 
 function escapeDart(s: string): string {
-  return s
+  return String(s ?? '')
     .replace(/\\/g, '\\\\')
     .replace(/'/g, "\\'")
     .replace(/\$/g, '\\$')

@@ -113,7 +113,8 @@ function createDownloadError(
 }
 
 function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) {
+  const safeMs = typeof ms === 'number' && Number.isFinite(ms) ? Math.max(0, ms) : 0;
+  if (safeMs <= 0) {
     checkExportAbort(signal);
     return Promise.resolve();
   }
@@ -137,7 +138,7 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
       resolve();
-    }, ms);
+    }, safeMs);
     signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
@@ -146,8 +147,16 @@ export async function retryFsOperation<T>(
   operation: () => Promise<T>,
   opts?: FsRetryOptions
 ): Promise<T> {
-  const maxAttempts = Math.max(1, opts?.attempts ?? DEFAULT_FS_RETRY_ATTEMPTS);
-  const delayMs = Math.max(0, opts?.delayMs ?? DEFAULT_FS_RETRY_DELAY_MS);
+  const rawAttempts = opts?.attempts;
+  const maxAttempts =
+    typeof rawAttempts === 'number' && Number.isFinite(rawAttempts)
+      ? Math.max(1, Math.floor(rawAttempts))
+      : DEFAULT_FS_RETRY_ATTEMPTS;
+  const rawDelay = opts?.delayMs;
+  const delayMs =
+    typeof rawDelay === 'number' && Number.isFinite(rawDelay)
+      ? Math.max(0, rawDelay)
+      : DEFAULT_FS_RETRY_DELAY_MS;
   const retryableCodes = opts?.retryableCodes ?? RETRYABLE_FS_ERROR_CODES;
 
   let lastErr: unknown;
