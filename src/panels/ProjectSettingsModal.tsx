@@ -311,6 +311,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
                 min={1}
                 max={6}
                 disabled={!meta.widgetEnabled}
+                    title={!meta.widgetEnabled ? '위젯 지원을 먼저 활성화해 주세요.' : undefined}
                 className="field-input"
                 value={meta.defaultSpanX}
                 onChange={(e) => patch('defaultSpanX', clampSpan(Number(e.target.value)))}
@@ -324,6 +325,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
                 min={1}
                 max={6}
                 disabled={!meta.widgetEnabled}
+                    title={!meta.widgetEnabled ? '위젯 지원을 먼저 활성화해 주세요.' : undefined}
                 className="field-input"
                 value={meta.defaultSpanY}
                 onChange={(e) => patch('defaultSpanY', clampSpan(Number(e.target.value)))}

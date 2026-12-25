@@ -313,7 +313,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
               lineHeight: 1.5,
             }}
           >
-            💡 <strong>Tip:</strong> {current.tip}
+            💡 <strong>팁:</strong> {current.tip}
           </div>
         </div>
 
@@ -326,6 +326,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
             disabled={isFirst}
             onClick={() => goToStep(stepIndex - 1)}
             aria-label="이전 단계"
+              title={isFirst ? '첫 번째 단계입니다.' : '이전 단계로 이동'}
             style={{ opacity: isFirst ? 0.45 : 1 }}
           >
             <ArrowLeft size={13} /> 이전

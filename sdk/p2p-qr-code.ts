@@ -467,11 +467,19 @@ export function renderP2pQrSvgPath(matrix: QrMatrixResult, quietZone = 4): {
   pathD: string;
   totalSize: number;
 } {
-  // CDK-R50-01: validate matrix dimensions & quietZone bounds
-  const { size, modules } = matrix;
-  if (!Number.isInteger(size) || size < 21 || size > 177 || !modules || modules.length < size * size) {
+  // CDK-R50-01 / CDK-R51-02: validate matrix object, QR version size (21 + 4*(v-1)), and exact square length
+  if (
+    !matrix ||
+    !Number.isInteger(matrix.size) ||
+    matrix.size < 21 ||
+    matrix.size > 177 ||
+    (matrix.size - 21) % 4 !== 0 ||
+    !matrix.modules ||
+    matrix.modules.length !== matrix.size * matrix.size
+  ) {
     throw new RangeError('Invalid QR matrix dimensions');
   }
+  const { size, modules } = matrix;
   const safeQuietZone =
     typeof quietZone === 'number' && Number.isFinite(quietZone)
       ? Math.max(0, Math.min(32, Math.floor(quietZone)))

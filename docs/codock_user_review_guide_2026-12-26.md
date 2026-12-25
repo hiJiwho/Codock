@@ -1,6 +1,6 @@
 # Codock Studio 사용자 전체 피드백용 릴리스 체크리스트 (2026-12-26)
 
-- **대상 버전 / 기준**: `feat/codock-round50-polish-900` (Round 50 마일스톤, R49 `09b81a6` + R50 교차 감사 마감)
+- **대상 버전 / 기준**: `feat/codock-round51-final-polish` (Round 51 최종 마감, R50 `d48d998` + R51 리뷰 가이드 gap·교차 엣지·UI 폴리시 반영)
 - **검증 상태 표기**:
   - `검증됨(테스트/코드 근거)`: 정적 코드 대조 및 `npm test` 단위/회귀 테스트 통과 확인
   - `실기 확인 필요`: 실제 브라우저·Electron 데스크톱 앱에서 클릭·네트워크·카메라·OS 다이얼로그 직접 확인 필요
@@ -15,7 +15,7 @@
 | ② | JS/TS `Node.js 사용` 토글 분기 & Flutter 내보내기 분기 | 분기 UI 지원 | 전체 지원 | `검증됨(테스트/코드 근거)` + `실기 확인 필요` |
 | ③ | 블록 툴박스 `+ 확장(SDK) 추가` (GitHub URL 임포트) | 지원 | 지원 | `검증됨(테스트/코드 근거)` + `실기 확인 필요` |
 | ④ | MCP WebRTC P2P 연결 (QR · 복사 · 원클릭 붙여넣기 · Answer) | 지원 | 지원 | `검증됨(테스트/코드 근거)` + `실기 확인 필요` |
-| ⑤ | Named Tunnel 고급 설정 & Quick Tunnel 게스트 모드 | Named UI만 | 전체 지원 | `검증됨(테스트/코드 근거)` + `실기 확인 필요` |
+| ⑤ | Named Tunnel 고급 설정 & Quick Tunnel 게스트 모드 | Named UI만 | Quick 전체 / Named UI만 | `검증됨(테스트/코드 근거)` + `실기 확인 필요` |
 | ⑥ | `ExportModal` 전 타깃 버튼 · 안내 · `Esc` 닫기 | 웹 타깃 지원 | 전체 지원 | `검증됨(테스트/코드 근거)` + `실기 확인 필요` |
 | ⑦ | 홈 다운로드 섹션 (Windows / Linux / 웹 에디터) | 지원 | 지원 | `검증됨(테스트/코드 근거)` + `실기 확인 필요` |
 
@@ -116,12 +116,13 @@
 
 ---
 
-## ⑦ 홈 다운로드 섹션 (Windows `.exe` / Linux `.AppImage`·`.deb` / 웹 에디터)
+## ⑦ 홈 다운로드 섹션 (Windows `.exe` / Linux `.AppImage`·`.tar.gz` / 웹 에디터)
 
 - **사전 조건**: 웹·Electron 홈 화면 하단 `Codock 다운로드 & 바로가기` 섹션
 - **단계별 클릭 시나리오**:
-  - [ ] `Windows .exe 다운로드` 클릭 → `https://github.com/hiJiwho/Codock/releases/latest` 정상 이동 확인 (`검증됨(테스트/코드 근거)` — HTTP 200, `Codock.Studio.Setup.0.5.1.exe` 확인 / `실기 확인 필요`)
-  - [ ] `Linux .AppImage / .deb 다운로드` 클릭 → `https://github.com/hiJiwho/Codock/releases/latest` 정상 이동 확인 (`검증됨(테스트/코드 근거)` — HTTP 200, `Codock.Studio-0.5.1.AppImage` 확인 / `실기 확인 필요`)
-  - [ ] `웹 에디터 열기` 클릭 → `https://edit.codock.753210.xyz/` 정상 로딩 확인 (`검증됨(테스트/코드 근거)` — HTTP 200 / `실기 확인 필요`)
+  - [ ] `Windows .exe 다운로드` 클릭 → `https://github.com/hiJiwho/Codock/releases/latest` 정상 이동 확인 (`검증됨(테스트/코드 근거)` — `Codock.Studio.Setup.0.5.1.exe`, `Codock.Studio-0.5.1-win.zip` 확인 / `실기 확인 필요`)
+  - [ ] `Linux .AppImage / .tar.gz 다운로드` 클릭 → `https://github.com/hiJiwho/Codock/releases/latest` 정상 이동 확인 (`검증됨(테스트/코드 근거)` — `Codock.Studio-0.5.1.AppImage`, `codock-studio-0.5.1.tar.gz` 확인 / `실기 확인 필요`)
+  - [ ] `웹 에디터 열기` 클릭 → `https://edit.codock.753210.xyz/` 정상 로딩 확인 (`실기 확인 필요`)
 - **알려진 제한 · 주의사항 (릴리스 점검 메모)**:
-  - **최신 GitHub Release (`v0.5.1`) 에셋 확인 결과**: `Codock.Studio.Setup.0.5.1.exe` 및 `Codock.Studio-0.5.1.AppImage`는 배포되어 있으나 **`.deb` 패키지는 `v0.5.1` 에셋에 아직 포함되어 있지 않습니다**. 또한 `package.json` 버전(`0.9.7`)과 GitHub `releases/latest`(`v0.5.1`) 간 버전 차이가 있으므로, Round 50 머지 후 새 데스크톱 릴리스 태그 발행 시 `.deb` 포함 여부를 함께 확인해 주세요.
+  - **Linux 배포 에셋 정합성 (Round 51 조치 완료)**: `scripts/electron-signing-config.cjs` 및 `.github/workflows/build.yml`의 Linux 타깃이 `AppImage` + `tar.gz`이므로, `HomeScreen.tsx` 다운로드 카드와 본 가이드의 `.deb` 표기를 실제 배포 에셋(`.AppImage / .tar.gz`)으로 일치시켰습니다.
+  - **버전·릴리스 절차 (`package.json` `0.9.7` vs GitHub `releases/latest` `v0.5.1`)**: `v0.5.1` 이후 `package.json` 버전만 `0.9.7`까지 올라갔고 `v*` 태그가 발행되지 않았습니다. Round 51 머지 후 새 데스크톱 릴리스를 배포할 때는 `v0.9.7` 태그를 푸시하거나 GitHub Actions **Build Codock Studio**를 수동 `workflow_dispatch`(`publish_release: true`, `release_tag` 빈칸 → 기본값 `v0.9.7`)로 실행하면 Windows(`.exe`/`.zip`), Linux(`.AppImage`/`.tar.gz`), macOS(`.dmg`/`.zip`, best-effort), 웹 BDM(`codock.web.BDM`)이 자동 첨부됩니다.

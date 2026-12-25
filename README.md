@@ -21,13 +21,14 @@
   - **임베드 Antigravity CLI**: `antigravity` / `gemini` / Shell 터미널 내장 실행
   - API 명세서: [docs/CODOCK_API_REFERENCE.md](docs/CODOCK_API_REFERENCE.md)
 
-## 다운로드 (GitHub Actions)
-`Actions` 탭의 **Build Codock Studio** 워크플로우에서 OS/아키텍처별 빌드 결과물을 다운로드할 수 있습니다.
-- `codock-Windows-x64` (`.zip`)
-- `codock-macOS-arm64` (Apple Silicon `.dmg` / `.zip`)
-- `codock-macOS-x64` (Intel Mac `.dmg` / `.zip`)
+## 다운로드 & 릴리스 절차 (GitHub Actions / Releases)
+`Actions` 탭의 **Build Codock Studio** 워크플로우 또는 GitHub Releases에서 OS/아키텍처별 빌드 결과물을 다운로드할 수 있습니다.
+- `codock-Windows-x64` (`.exe` / `.zip`)
+- `codock-macOS-arm64` (Apple Silicon `.dmg` / `.zip` — 태그 릴리스 / 수동 `workflow_dispatch` 시 빌드)
+- `codock-macOS-x64` (Intel Mac `.dmg` / `.zip` — 태그 릴리스 / 수동 `workflow_dispatch` 시 빌드)
 - `codock-Linux-x64` (`.AppImage` / `.tar.gz`)
 - `codock-web-bdm` (`codock.web.BDM`)
+- **릴리스 발행 절차**: `main` 푸시만으로는 GitHub Release가 자동 생성되지 않으므로(현재 `package.json` `0.9.7` vs 공개 `releases/latest` `v0.5.1`), 새 데스크톱 릴리스 발행 시 `vX.Y.Z` 태그를 푸시하거나 **Build Codock Studio**를 `workflow_dispatch`(`publish_release: true`, `release_tag` 미입력 시 `v<package.json version>`)로 실행합니다.
 - Electron 코드서명 · macOS 공증 · 자동 업데이트 활성화 가이드: [docs/SIGNING_AND_UPDATES.md](docs/SIGNING_AND_UPDATES.md)
 
 ## 로컬 개발 & 테스트

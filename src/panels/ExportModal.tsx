@@ -459,8 +459,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const storePrBlockedReason = !webBdmCheck.allowed
     ? (webBdmCheck.reason ?? 'Bo-dock Store PR 제출이 허용되지 않습니다.')
     : !webCompat.compatible
-      ? (webCompat.reason ?? '웹/보독 스토어와 호환되지 않는 API가 포함되어 있습니다.')
-      : dualRuntimeBlockedReason;
+      ? (webCompat.reason ?? '웹/Bo-dock 스토어와 호환되지 않는 API가 포함되어 있습니다.')
+      : !storeValidation.result.valid
+        ? (storeValidation.result.errors[0] ?? 'Store PR 사전 검증 오류를 먼저 해결해 주세요.')
+        : dualRuntimeBlockedReason;
 
   const resolveSafeStorePrCmd = (): string | null => {
     if (storePrBlockedReason) { onNotify(storePrBlockedReason); return null; }

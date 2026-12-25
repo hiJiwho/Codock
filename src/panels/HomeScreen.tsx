@@ -500,7 +500,7 @@ const LOCAL_MEMO_UI_JSON = JSON.stringify({
   memo_status: {
     type: { resolvedName: 'CodockText' },
     isCanvas: false,
-    props: { compId: 'txt_file_status', text: '파일을 불러오거나 새 메모를 저장해보세요.', fontSize: 13.5, bold: false, color: '#94A3B8', align: 'left' },
+    props: { compId: 'txt_file_status', text: '파일을 불러오거나 새 메모를 저장해 보세요.', fontSize: 13.5, bold: false, color: '#94A3B8', align: 'left' },
     displayName: '텍스트',
     custom: {},
     parent: 'memo_card',
@@ -1858,15 +1858,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <Layers size={20} color="#059669" />
                 <span className="home-template-badge" style={{ background: '#D1FAE5', color: '#047857' }}>
-                  Linux · .AppImage / .deb
+                  Linux · .AppImage / .tar.gz
                 </span>
               </div>
               <div style={{ fontSize: 14, fontWeight: 800, color: '#0F172A' }}>Linux 데스크톱 앱</div>
               <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
-                Ubuntu·Debian(.deb) 및 범용 리눅스(.AppImage) 최신 릴리스를 GitHub Releases에서 받으세요.
+                범용 리눅스(.AppImage) 및 압축 배포본(.tar.gz) 최신 릴리스를 GitHub Releases에서 받으세요.
               </div>
               <div style={{ marginTop: 'auto', paddingTop: 4, fontSize: 12, fontWeight: 700, color: '#047857', display: 'flex', alignItems: 'center', gap: 4 }}>
-                Linux .AppImage / .deb 다운로드 <ArrowRight size={12} />
+                Linux .AppImage / .tar.gz 다운로드 <ArrowRight size={12} />
               </div>
             </a>
 

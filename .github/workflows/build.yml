@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: 'Release tag (e.g. v0.5.0; defaults to v<package.json version>)'
+        description: 'Release tag (e.g. v0.9.7; defaults to v<package.json version>)'
         required: false
         type: string
         default: ''
