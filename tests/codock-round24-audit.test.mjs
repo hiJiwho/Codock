@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 const ROOT = path.resolve(import.meta.dirname, '..');
 
 function loadShouldEmitSaveToast() {
-  const src = fs.readFileSync(path.join(ROOT, 'src/utils/saveFeedback.ts'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'src/utils/saveFeedback.ts'), 'utf8').replace(/\r\n?/g, '\n');
   const start = src.indexOf('export const SAVE_TOAST_COOLDOWN_MS');
   const end = src.indexOf('\nexport function formatLocalSaveToastMessage', start);
   const code = src
