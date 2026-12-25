@@ -17,6 +17,7 @@ import {
 import type { CodockProject, McpStatus } from '../types/project';
 import {
   maskNamedTunnelToken,
+  redactNamedTunnelTokenInText,
   validateNamedTunnelConfig,
   validateNamedTunnelHostname,
   validateNamedTunnelToken,
@@ -81,6 +82,10 @@ function localizeNamedTunnelError(err: string): string {
   if (err.includes('ASCII characters')) return 'ASCII 도메인만 입력할 수 있습니다 (한글 도메인은 punycode xn-- 형식 사용).';
   if (err.includes('wildcards')) return '와일드카드(*), 인증 정보(@), 역슬래시 등은 사용할 수 없습니다.';
   if (err.includes('must use https://')) return 'Named Tunnel 주소는 반드시 https:// 프로토콜을 사용해야 합니다.';
+  if (err.includes('credentials')) return '도메인 주소에 사용자 인증 정보(@)를 포함할 수 없습니다.';
+  if (err.includes('query or fragment')) return '도메인 주소에 쿼리(?)나 프래그먼트(#)를 포함할 수 없습니다.';
+  if (err.includes('must not include a path') || err.includes('bare host')) return '도메인만 입력해 주세요 (경로·포트·쿼리는 제외).';
+  if (err.includes('leading, trailing, or consecutive dots')) return '도메인 앞뒤 또는 연속된 점(.)은 사용할 수 없습니다.';
   if (err.includes('non-443 port')) return 'Named Tunnel 주소에는 기본 포트(443) 외의 포트를 지정할 수 없습니다.';
   if (err.includes('IP literals')) return 'IP 주소가 아닌 고정 도메인(FQDN)을 입력해 주세요.';
   if (err.includes('trycloudflare.com')) return 'localhost·내부 도메인·trycloudflare.com 주소는 Named Tunnel로 사용할 수 없습니다.';
@@ -135,17 +140,26 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const projectRef = useRef<CodockProject>(project);
   projectRef.current = project;
   const p2pRef = useRef<P2pMcpTransport | null>(null);
+  const p2pOpGenRef = useRef(0);
   const p2pLocalCodeRef = useRef<HTMLDivElement | null>(null);
   const p2pSectionRef = useRef<HTMLDivElement | null>(null);
   const namedAccordionBtnRef = useRef<HTMLButtonElement | null>(null);
+  const namedHostnameInputRef = useRef<HTMLInputElement | null>(null);
+  const namedTokenRef = useRef('');
+  namedTokenRef.current = namedToken;
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const appendLogLine = (line: string) => {
     const MAX_MCP_LOG_LINE_CHARS = 8_192;
-    const safeLine =
+    const truncated =
       line.length > MAX_MCP_LOG_LINE_CHARS
         ? `${line.slice(0, MAX_MCP_LOG_LINE_CHARS)}...[생략됨]`
         : line;
+    const activeNamedToken = namedTokenRef.current.trim();
+    const safeLine =
+      activeNamedToken.length >= 8
+        ? redactNamedTunnelTokenInText(truncated, activeNamedToken)
+        : truncated;
     setLogs((prev) => [...prev.slice(-80), safeLine]);
   };
 
@@ -252,14 +266,18 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
 
   const handleCreateP2pOffer = async () => {
     if (p2pBusy) return;
+    const opGen = ++p2pOpGenRef.current;
     setP2pBusy(true);
     setP2pError(null);
     setP2pRpcResult('');
     setP2pShowQr(false);
+    setP2pLocalCode('');
+    setP2pLocalRole(null);
+    setP2pSessionId(null);
     try {
       const transport = ensureP2pTransport();
       const res = await transport.createOffer();
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
       if (!res.ok) {
         setP2pError(res.error);
         onNotify(`P2P Offer 생성 실패: ${res.error}`);
@@ -268,9 +286,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       setP2pLocalCode(res.code);
       setP2pLocalRole('offer');
       setP2pSessionId(res.sessionId);
-      onNotify(`P2P Offer 코드 생성 완료 (ICE ${res.iceCandidateCount}건) — 코드를 복사해 상대방에게 전달하세요.`);
+      onNotify(`P2P Offer 코드 생성 완료 (ICE ${res.iceCandidateCount}건) — 코드를 복사해 상대방에게 전달해 주세요.`);
     } finally {
-      if (isMountedRef.current) setP2pBusy(false);
+      if (isMountedRef.current && opGen === p2pOpGenRef.current) setP2pBusy(false);
     }
   };
 
@@ -286,6 +304,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       setP2pError(`시그널링 코드 검증 실패: ${inspected.error}`);
       return;
     }
+    if (inspected.role === 'offer' && p2pState === 'connected') {
+      setP2pError('이미 연결되어 있습니다. 새 Offer를 수락하려면 먼저 연결 해제 또는 초기화를 눌러 주세요.');
+      return;
+    }
     if (inspected.role === 'answer' && (p2pLocalRole !== 'offer' || p2pState !== 'awaiting-answer')) {
       setP2pError('Answer 코드를 적용하려면 먼저 [세션 시작 (Offer 생성)]으로 Offer를 생성해 주세요.');
       return;
@@ -295,13 +317,14 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       return;
     }
 
+    const opGen = ++p2pOpGenRef.current;
     setP2pBusy(true);
     setP2pError(null);
     try {
       const transport = ensureP2pTransport();
       if (inspected.role === 'offer') {
         const res = await transport.acceptOfferAndCreateAnswer(raw);
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
         if (!res.ok) {
           setP2pError(res.error);
           onNotify(`P2P Answer 생성 실패: ${res.error}`);
@@ -310,27 +333,34 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         setP2pLocalCode(res.code);
         setP2pLocalRole('answer');
         setP2pSessionId(res.sessionId);
+        setP2pRemoteCode('');
         setP2pShowQr(false);
-        onNotify('P2P Answer 코드 생성 완료 — 복사해 상대방에게 전달하세요.');
+        onNotify('P2P Answer 코드 생성 완료 — 복사해 상대방에게 전달해 주세요.');
       } else {
         const res = await transport.acceptAnswer(raw);
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
         if (!res.ok) {
           setP2pError(res.error);
           onNotify(`P2P Answer 적용 실패: ${res.error}`);
           return;
         }
+        setP2pRemoteCode('');
         onNotify('P2P Answer 적용 완료 — DataChannel 연결을 수립 중입니다.');
       }
     } finally {
-      if (isMountedRef.current) setP2pBusy(false);
+      if (isMountedRef.current && opGen === p2pOpGenRef.current) setP2pBusy(false);
     }
   };
 
   const handleDisconnectP2p = () => {
+    p2pOpGenRef.current += 1;
     p2pRef.current?.close();
     setP2pState('closed');
     setP2pDetail('사용자가 P2P 연결을 해제했습니다.');
+    setP2pLocalCode('');
+    setP2pLocalRole(null);
+    setP2pSessionId(null);
+    setP2pShowQr(false);
     setP2pRpcResult('');
     setP2pBusy(false);
     setP2pRpcBusy(false);
@@ -339,6 +369,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   };
 
   const handleResetP2p = () => {
+    p2pOpGenRef.current += 1;
     p2pRef.current?.reset();
     setP2pState('idle');
     setP2pDetail('');
@@ -467,8 +498,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       }
     }
     if (!copied && typeof document !== 'undefined') {
+      let ta: HTMLTextAreaElement | null = null;
       try {
-        const ta = document.createElement('textarea');
+        ta = document.createElement('textarea');
         ta.value = text;
         ta.setAttribute('readonly', 'true');
         ta.style.position = 'fixed';
@@ -477,9 +509,12 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         document.body.appendChild(ta);
         ta.select();
         copied = document.execCommand('copy');
-        document.body.removeChild(ta);
       } catch {
         copied = false;
+      } finally {
+        if (ta && ta.parentNode) {
+          ta.parentNode.removeChild(ta);
+        }
       }
     }
     if (!isMountedRef.current) return;
@@ -626,6 +661,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     if (p2pBusy) return '시그널링 코드를 처리 중입니다.';
     if (!p2pRemoteCode.trim()) return '상대방 시그널링 코드를 먼저 붙여넣어 주세요.';
     if (!remotePreview || !remotePreview.ok) return '유효한 codock-p2p:v1:... 코드를 입력해 주세요.';
+    if (remotePreview.role === 'offer' && p2pState === 'connected') {
+      return '이미 연결되어 있습니다. 새 Offer를 수락하려면 먼저 연결 해제 또는 초기화를 눌러 주세요.';
+    }
     if (remotePreview.role === 'answer' && (p2pLocalRole !== 'offer' || p2pState !== 'awaiting-answer')) {
       return 'Answer 코드는 먼저 [세션 시작 (Offer 생성)] 후 적용할 수 있습니다.';
     }
@@ -655,6 +693,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     }
     if (p2pLocalRole === 'answer' && p2pState === 'connecting') {
       return '다음 단계: 위 Answer 코드를 복사해 Offer 생성자에게 전달하면 자동으로 연결됩니다.';
+    }
+    if (p2pState === 'closed') {
+      return 'P2P 연결이 종료되었습니다. 다시 연결하려면 [세션 시작 (Offer 생성)]을 누르거나 새 Offer 코드를 붙여넣어 주세요.';
     }
     if (p2pState === 'failed') {
       return '연결에 실패했습니다. [재시도]로 새 Offer를 생성하거나 네트워크/방화벽 상태를 확인해 주세요.';
@@ -699,6 +740,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
           <div className="mcp-mode-row" role="listitem">
             <span className="mcp-mode-name">고급: Cloudflare Named Tunnel</span>
             <span
+              role="status"
+              aria-live="polite"
               className={`mcp-status-badge mcp-status-badge--${namedTunnelEvaluation.badgeTone}`}
               data-testid="badge-named-tunnel"
             >
@@ -709,7 +752,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       </div>
 
       {/* Track E: WebRTC P2P (무로그인·게스트, 웹+데스크톱) */}
-      <div className="status-card" ref={p2pSectionRef} data-testid="mcp-p2p-section">
+      <div className="status-card" ref={p2pSectionRef} tabIndex={-1} data-testid="mcp-p2p-section">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5 }}>
             <Link2 size={14} color="var(--cyan)" aria-hidden="true" />
@@ -846,10 +889,12 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                 ) : (
                   <>
                     <svg
+                      className="mcp-p2p-qr-svg"
                       viewBox={p2pQrData.svg.viewBox}
+                      shapeRendering="crispEdges"
                       role="img"
                       aria-label={`P2P ${p2pLocalRole === 'answer' ? 'Answer' : 'Offer'} QR 코드`}
-                      style={{ width: '100%', maxWidth: 200, height: 'auto', display: 'block', background: '#FFFFFF', borderRadius: 6 }}
+                      style={{ background: '#FFFFFF', borderRadius: 6 }}
                     >
                       <rect width="100%" height="100%" fill="#FFFFFF" />
                       <path d={p2pQrData.svg.pathD} fill="#0F172A" />
@@ -1002,7 +1047,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
               type="button"
               className="btn-link"
               style={{ fontSize: 11, padding: 0, textDecoration: 'underline', background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer' }}
-              onClick={() => p2pSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })}
+              onClick={() => {
+                p2pSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                p2pSectionRef.current?.focus();
+              }}
             >
               WebRTC P2P 게스트 모드
             </button>
@@ -1080,6 +1128,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                 고정 HTTPS 도메인 (FQDN)
               </label>
               <input
+                ref={namedHostnameInputRef}
                 id="named-tunnel-hostname"
                 type="text"
                 className="field-input"
@@ -1110,7 +1159,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                 onChange={(e) => setNamedToken(e.target.value)}
                 placeholder="32자 이상의 Named Tunnel 토큰"
                 spellCheck={false}
-                autoComplete="off"
+                autoComplete="new-password"
                 aria-invalid={Boolean(namedTunnelEvaluation.tokenError)}
                 aria-describedby={namedTunnelEvaluation.tokenError ? 'named-tunnel-token-error' : undefined}
               />
@@ -1141,6 +1190,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                   onClick={() => {
                     setNamedHostname('');
                     setNamedToken('');
+                    namedHostnameInputRef.current?.focus();
                   }}
                 >
                   입력 지우기

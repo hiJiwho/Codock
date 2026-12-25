@@ -1120,6 +1120,7 @@ textarea:focus-visible,
   width: 600px;
   max-width: 92vw;
   max-height: 90vh;
+  max-height: min(90dvh, calc(var(--vvh, 100dvh) - 24px));
   overflow-y: auto;
   background: #FFFFFF;
   border: 1px solid var(--border);

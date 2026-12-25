@@ -75,11 +75,24 @@ function InlineErrorAlert({
 }): React.ReactElement {
   const alertRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
+    const prevFocus =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     try {
       alertRef.current?.focus();
     } catch {
       // Ignore focus errors in headless environments
     }
+    return () => {
+      if (prevFocus && prevFocus.isConnected && prevFocus !== alertRef.current) {
+        try {
+          prevFocus.focus();
+        } catch {
+          // Ignore focus restore errors
+        }
+      }
+    };
   }, []);
 
   return (
@@ -239,27 +252,37 @@ export class PanelErrorBoundary extends React.Component<
   PanelErrorBoundaryState
 > {
   state: PanelErrorBoundaryState = { error: null, retryNonce: 0, retryCount: 0 };
+  private retryInFlight = false;
 
   static getDerivedStateFromError(error: Error): Partial<PanelErrorBoundaryState> {
     return { error };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    this.retryInFlight = false;
     console.error(`[PanelErrorBoundary:${this.props.panelName}]`, error, info.componentStack);
   }
 
   componentDidUpdate(prevProps: PanelErrorBoundaryProps): void {
-    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
-      resetFailedLazyModules();
-      this.setState((prev) => ({
-        error: null,
-        retryCount: 0,
-        retryNonce: prev.retryNonce + 1,
-      }));
+    this.retryInFlight = false;
+    if (prevProps.resetKey !== this.props.resetKey) {
+      if (this.state.error) {
+        resetFailedLazyModules();
+        this.setState((prev) => ({
+          error: null,
+          retryCount: 0,
+          retryNonce: prev.retryNonce + 1,
+        }));
+      } else if (this.state.retryCount > 0) {
+        this.setState({ retryCount: 0 });
+      }
     }
   }
 
   private handleRetry = (): void => {
+    // CDK-R50-03: guard rapid double-clicks & cap before triggering global lazy reset
+    if (this.retryInFlight || this.state.retryCount >= MAX_PANEL_MANUAL_RETRIES) return;
+    this.retryInFlight = true;
     resetFailedLazyModules();
     this.setState((prev) => {
       if (prev.retryCount >= MAX_PANEL_MANUAL_RETRIES) return prev;
@@ -278,6 +301,9 @@ export class PanelErrorBoundary extends React.Component<
   };
 
   private handleFallbackAction = (): void => {
+    if (this.state.error && isChunkLoadError(this.state.error)) {
+      resetFailedLazyModules();
+    }
     this.setState((prev) => ({
       error: null,
       retryCount: 0,

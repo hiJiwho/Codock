@@ -340,24 +340,118 @@ export function encodeP2pQrMatrix(text: string): QrMatrixResult | null {
     }
   }
 
-  const chosenMask = 0;
-  for (let r = 0; r < size; r += 1) {
+  const writeFormatInfo = (buf: Uint8Array, mask: number) => {
+    const fBits = bchFormatBits(mask);
+    const setF = (r: number, c: number, dark: boolean) => {
+      buf[r * size + c] = dark ? 1 : 0;
+    };
+    for (let i = 0; i <= 5; i += 1) setF(8, i, Boolean((fBits >>> (14 - i)) & 1));
+    setF(8, 7, Boolean((fBits >>> 8) & 1));
+    setF(8, 8, Boolean((fBits >>> 7) & 1));
+    setF(7, 8, Boolean((fBits >>> 6) & 1));
+    for (let i = 9; i < 15; i += 1) setF(14 - i, 8, Boolean((fBits >>> (14 - i)) & 1));
+    for (let i = 0; i < 8; i += 1) setF(8, size - 1 - i, Boolean((fBits >>> i) & 1));
+    for (let i = 8; i < 15; i += 1) setF(size - 15 + i, 8, Boolean((fBits >>> i) & 1));
+  };
+
+  // CDK-R50-01: ISO/IEC 18004 penalty evaluation (N1..N4) across all 8 masks (0..7)
+  const evaluateMaskPenalty = (buf: Uint8Array): number => {
+    let penalty = 0;
+    // N1: adjacent same-color runs >= 5 (rows & columns)
+    for (let r = 0; r < size; r += 1) {
+      let runColor = buf[r * size];
+      let runLen = 1;
+      for (let c = 1; c < size; c += 1) {
+        const v = buf[r * size + c];
+        if (v === runColor) {
+          runLen += 1;
+        } else {
+          if (runLen >= 5) penalty += 3 + (runLen - 5);
+          runColor = v;
+          runLen = 1;
+        }
+      }
+      if (runLen >= 5) penalty += 3 + (runLen - 5);
+    }
     for (let c = 0; c < size; c += 1) {
-      const idx = r * size + c;
-      if (!isFunc[idx] && maskBit(chosenMask, r, c)) {
-        modules[idx] ^= 1;
+      let runColor = buf[c];
+      let runLen = 1;
+      for (let r = 1; r < size; r += 1) {
+        const v = buf[r * size + c];
+        if (v === runColor) {
+          runLen += 1;
+        } else {
+          if (runLen >= 5) penalty += 3 + (runLen - 5);
+          runColor = v;
+          runLen = 1;
+        }
+      }
+      if (runLen >= 5) penalty += 3 + (runLen - 5);
+    }
+    // N2: 2x2 same-color blocks
+    for (let r = 0; r < size - 1; r += 1) {
+      const rowOff = r * size;
+      const nextOff = rowOff + size;
+      for (let c = 0; c < size - 1; c += 1) {
+        const v = buf[rowOff + c];
+        if (v === buf[rowOff + c + 1] && v === buf[nextOff + c] && v === buf[nextOff + c + 1]) {
+          penalty += 3;
+        }
       }
     }
-  }
+    // N3: finder-like 1:1:3:1:1 pattern with 4 light modules on either side
+    const isFinderLike = (vals: number[]): boolean =>
+      (vals[0] === 1 && vals[1] === 0 && vals[2] === 1 && vals[3] === 1 && vals[4] === 1 && vals[5] === 0 && vals[6] === 1 &&
+        vals[7] === 0 && vals[8] === 0 && vals[9] === 0 && vals[10] === 0) ||
+      (vals[0] === 0 && vals[1] === 0 && vals[2] === 0 && vals[3] === 0 && vals[4] === 1 && vals[5] === 0 && vals[6] === 1 &&
+        vals[7] === 1 && vals[8] === 1 && vals[9] === 0 && vals[10] === 1);
+    const win = new Array<number>(11);
+    for (let r = 0; r < size; r += 1) {
+      const rowOff = r * size;
+      for (let c = 0; c <= size - 11; c += 1) {
+        for (let k = 0; k < 11; k += 1) win[k] = buf[rowOff + c + k];
+        if (isFinderLike(win)) penalty += 40;
+      }
+    }
+    for (let c = 0; c < size; c += 1) {
+      for (let r = 0; r <= size - 11; r += 1) {
+        for (let k = 0; k < 11; k += 1) win[k] = buf[(r + k) * size + c];
+        if (isFinderLike(win)) penalty += 40;
+      }
+    }
+    // N4: dark module ratio deviation from 50%
+    let darkCount = 0;
+    for (let i = 0; i < buf.length; i += 1) darkCount += buf[i];
+    const total = buf.length;
+    const k = Math.floor(Math.abs(darkCount * 20 - total * 10) / total);
+    penalty += k * 10;
+    return penalty;
+  };
 
-  const fBits = bchFormatBits(chosenMask);
-  for (let i = 0; i <= 5; i += 1) setFunc(8, i, Boolean((fBits >>> (14 - i)) & 1));
-  setFunc(8, 7, Boolean((fBits >>> 8) & 1));
-  setFunc(8, 8, Boolean((fBits >>> 7) & 1));
-  setFunc(7, 8, Boolean((fBits >>> 6) & 1));
-  for (let i = 9; i < 15; i += 1) setFunc(14 - i, 8, Boolean((fBits >>> (14 - i)) & 1));
-  for (let i = 0; i < 8; i += 1) setFunc(8, size - 1 - i, Boolean((fBits >>> i) & 1));
-  for (let i = 8; i < 15; i += 1) setFunc(size - 15 + i, 8, Boolean((fBits >>> i) & 1));
+  let chosenMask = 0;
+  let bestPenalty = Number.POSITIVE_INFINITY;
+  let bestModules: Uint8Array = modules;
+  const scratch = new Uint8Array(size * size);
+  for (let mask = 0; mask < 8; mask += 1) {
+    scratch.set(modules);
+    for (let r = 0; r < size; r += 1) {
+      for (let c = 0; c < size; c += 1) {
+        const idx = r * size + c;
+        if (!isFunc[idx] && maskBit(mask, r, c)) {
+          scratch[idx] ^= 1;
+        }
+      }
+    }
+    writeFormatInfo(scratch, mask);
+    const penalty = evaluateMaskPenalty(scratch);
+    if (penalty < bestPenalty) {
+      bestPenalty = penalty;
+      chosenMask = mask;
+      bestModules = scratch.slice();
+    }
+  }
+  modules.set(bestModules);
+  writeFormatInfo(modules, chosenMask);
 
   return {
     version,
@@ -373,8 +467,16 @@ export function renderP2pQrSvgPath(matrix: QrMatrixResult, quietZone = 4): {
   pathD: string;
   totalSize: number;
 } {
+  // CDK-R50-01: validate matrix dimensions & quietZone bounds
   const { size, modules } = matrix;
-  const totalSize = size + quietZone * 2;
+  if (!Number.isInteger(size) || size < 21 || size > 177 || !modules || modules.length < size * size) {
+    throw new RangeError('Invalid QR matrix dimensions');
+  }
+  const safeQuietZone =
+    typeof quietZone === 'number' && Number.isFinite(quietZone)
+      ? Math.max(0, Math.min(32, Math.floor(quietZone)))
+      : 4;
+  const totalSize = size + safeQuietZone * 2;
   const parts: string[] = [];
   for (let r = 0; r < size; r += 1) {
     let c = 0;
@@ -383,7 +485,7 @@ export function renderP2pQrSvgPath(matrix: QrMatrixResult, quietZone = 4): {
         const start = c;
         while (c < size && modules[r * size + c] === 1) c += 1;
         const runLen = c - start;
-        parts.push(`M${start + quietZone},${r + quietZone}h${runLen}v1h-${runLen}z`);
+        parts.push(`M${start + safeQuietZone},${r + safeQuietZone}h${runLen}v1h-${runLen}z`);
       } else {
         c += 1;
       }
