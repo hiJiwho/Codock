@@ -703,7 +703,10 @@ export class CodockMcpServer {
         if (lang !== 'ts' && lang !== 'dart' && lang !== 'html' && lang !== 'css') {
           throw new Error(`Unsupported language: ${lang} (expected ts, dart, html, or css)`);
         }
-        const code = String(args.code ?? '');
+        if (typeof args.code !== 'string') {
+          throw new Error('Invalid code: string expected.');
+        }
+        const code = args.code;
         if (lang === 'dart') project.dartCode = code;
         else if (lang === 'html') project.customHtml = code;
         else if (lang === 'css') project.customCss = code;
@@ -788,11 +791,18 @@ export class CodockMcpServer {
 
       case 'update_manifest': {
         const m = project.meta;
-        if (typeof args.name === 'string') m.name = args.name;
-        if (typeof args.version === 'string') m.version = args.version;
-        if (typeof args.description === 'string') m.description = args.description;
-        if (typeof args.category === 'string') m.category = args.category;
-        if (typeof args.author === 'string') m.author = args.author;
+        const cleanSingleLine = (val: string, field: string) => {
+          if (val.includes('\0')) throw new Error(`Invalid ${field}: NUL byte is not allowed.`);
+          return val.replace(/[\r\n]+/g, ' ').trim();
+        };
+        if (typeof args.name === 'string') m.name = cleanSingleLine(args.name, 'name');
+        if (typeof args.version === 'string') m.version = cleanSingleLine(args.version, 'version');
+        if (typeof args.description === 'string') {
+          if (args.description.includes('\0')) throw new Error('Invalid description: NUL byte is not allowed.');
+          m.description = args.description;
+        }
+        if (typeof args.category === 'string') m.category = cleanSingleLine(args.category, 'category');
+        if (typeof args.author === 'string') m.author = cleanSingleLine(args.author, 'author');
         if (typeof args.widgetEnabled === 'boolean') m.widgetEnabled = args.widgetEnabled;
         saveProjectToDir(this.workspaceDir, project);
         this.onProjectMutated?.(project);
@@ -842,10 +852,18 @@ export class CodockMcpServer {
 if (require.main === module) {
   const argv = process.argv.slice(2);
   const wsIdx = argv.indexOf('--workspace');
-  const workspaceDir = wsIdx >= 0 && argv[wsIdx + 1] ? argv[wsIdx + 1] : process.cwd();
+  if (wsIdx >= 0 && (!argv[wsIdx + 1] || argv[wsIdx + 1].startsWith('-'))) {
+    console.error('[MCP] --workspace 뒤에 작업 폴더 경로를 지정하세요.');
+    process.exit(1);
+  }
+  const workspaceDir = wsIdx >= 0 ? argv[wsIdx + 1] : process.cwd();
   const withTunnel = argv.includes('--tunnel');
   const portIdx = argv.indexOf('--port');
-  const rawPort = portIdx >= 0 && argv[portIdx + 1] ? argv[portIdx + 1] : '47821';
+  if (portIdx >= 0 && (!argv[portIdx + 1] || argv[portIdx + 1].startsWith('-'))) {
+    console.error('[MCP] --port 뒤에 1~65535 범위의 포트 번호를 지정하세요.');
+    process.exit(1);
+  }
+  const rawPort = portIdx >= 0 ? argv[portIdx + 1] : '47821';
   const port = Number(rawPort);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     console.error(`[MCP] 잘못된 포트 번호입니다: ${rawPort} (1~65535 정수 필요)`);
@@ -859,8 +877,17 @@ if (require.main === module) {
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
-  void mcp.start(workspaceDir, withTunnel, port).then((status) => {
-    console.log('\n=== Codock MCP Server Ready ===');
-    console.log(JSON.stringify(status, null, 2));
-  });
+  void mcp
+    .start(workspaceDir, withTunnel, port)
+    .then((status) => {
+      console.log('\n=== Codock MCP Server Ready ===');
+      console.log(JSON.stringify(status, null, 2));
+      if (!status?.running) {
+        process.exitCode = 1;
+      }
+    })
+    .catch((err) => {
+      console.error(`[MCP] 서버 시작 실패: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    });
 }
