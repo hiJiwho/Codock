@@ -85,22 +85,35 @@ const HOST_API_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }>
   { category: 'dart-host', re: /\bbodockCall(?:Sync)?\s*\(/g },
 ];
 
+const makeBracketRe = (propPattern: string, includeBodock = true): RegExp => {
+  const sdk = includeBodock ? '(?:codock|BodockSDK)' : '(?:codock|codockDesktop)';
+  const glob = '(?:window|globalThis|self|frames|top|parent|global)';
+  const target = `(?:${glob}\\s*(?:\\?\\.)?(?:\\.\\s*${sdk}\\b|\\s*\\[\\s*['"\`]${sdk}['"\`]\\s*\\])|${sdk}\\b)`;
+  return new RegExp(
+    `\\b${sdk}\\s*(?:\\?\\.)?\\s*\\[\\s*['"\`]${propPattern}['"\`]\\s*\\]` +
+      `|\\b${glob}\\s*(?:\\?\\.)?\\s*\\[\\s*['"\`]${sdk}['"\`]\\s*\\]\\s*(?:\\??\\.\\s*${propPattern}\\b|(?:\\?\\.)?\\s*\\[\\s*['"\`]${propPattern}['"\`]\\s*\\])` +
+      `|\\{[^}]*\\b${propPattern}\\b[^}]*\\}\\s*=\\s*(?:${glob}\\s*(?:\\?\\.)?\\.)?${sdk}\\b` +
+      `|\\b(?:Reflect\\s*\\.\\s*get|Object\\s*\\.\\s*getOwnPropertyDescriptor)\\s*\\(\\s*${target}\\s*,\\s*['"\`]${propPattern}['"\`]`,
+    'g'
+  );
+};
+
 const HOST_BRACKET_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
-  { category: 'school', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]school['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*school\b|(?:\?\.)?\s*\[\s*['"`]school['"`]\s*\])|\{[^}]*\bschool\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
-  { category: 'neis', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]neis['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*neis\b|(?:\?\.)?\s*\[\s*['"`]neis['"`]\s*\])|\{[^}]*\bneis\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
-  { category: 'timetable', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]timetable['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*timetable\b|(?:\?\.)?\s*\[\s*['"`]timetable['"`]\s*\])|\{[^}]*\btimetable\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
-  { category: 'cloud', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]cloud['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*cloud\b|(?:\?\.)?\s*\[\s*['"`]cloud['"`]\s*\])|\{[^}]*\bcloud\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
-  { category: 'tbp', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`](?:tbp|sysApi)['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*(?:tbp|sysApi)\b|(?:\?\.)?\s*\[\s*['"`](?:tbp|sysApi)['"`]\s*\])|\{[^}]*\b(?:tbp|sysApi)\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
-  { category: 'widget', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]widget['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*widget\b|(?:\?\.)?\s*\[\s*['"`]widget['"`]\s*\])|\{[^}]*\bwidget\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
-  { category: 'module', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]module['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*module\b|(?:\?\.)?\s*\[\s*['"`]module['"`]\s*\])|\{[^}]*\bmodule\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
+  { category: 'school', re: makeBracketRe('school', true) },
+  { category: 'neis', re: makeBracketRe('neis', true) },
+  { category: 'timetable', re: makeBracketRe('timetable', true) },
+  { category: 'cloud', re: makeBracketRe('cloud', true) },
+  { category: 'tbp', re: makeBracketRe('(?:tbp|sysApi)', true) },
+  { category: 'widget', re: makeBracketRe('widget', true) },
+  { category: 'module', re: makeBracketRe('module', true) },
 ];
 
 const STANDALONE_ONLY_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
-  { category: 'node', re: /\bcodock\s*\??\.\s*node\s*\??\.\s*[A-Za-z_$][\w$]*/g },
+  { category: 'node', re: /\b(?:codock\s*\??\.\s*node\s*\??\.\s*[A-Za-z_$][\w$]*|codockDesktop\s*\??\.\s*node\w*)/g },
 ];
 
 const STANDALONE_BRACKET_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
-  { category: 'node', re: /\bcodock\s*(?:\?\.)?\s*\[\s*['"`]node['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*node\b|(?:\?\.)?\s*\[\s*['"`]node['"`]\s*\])|\{[^}]*\bnode\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?codock\b/g },
+  { category: 'node', re: makeBracketRe('node\\w*', false) },
 ];
 
 export const UNIVERSAL_COMMON_API_NAMESPACES = [
@@ -261,6 +274,12 @@ function buildMaskedCode(rawCode: string): MaskedCode {
         while (endId < len && /[a-zA-Z0-9_$]/.test(stripped[endId])) endId += 1;
         const word = stripped.slice(i, endId);
         canStartRegex = /^(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do)$/.test(word);
+        i = endId;
+        continue;
+      } else if ((ch === '+' && stripped[i + 1] === '+') || (ch === '-' && stripped[i + 1] === '-')) {
+        // Postfix `++`/`--` (when canStartRegex is false, e.g. `a++ / 2`) keeps canStartRegex = false
+        i += 2;
+        continue;
       } else {
         canStartRegex = /[({\[,;:?=!&|+\-*%^~<>]/.test(ch);
       }
@@ -555,7 +574,11 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
     if (!hasElse) {
       // One-sided `if (codock.env.isBdm) { ... }` without `else`: check if it uses host APIs
       const thenSlice = masked.slice(thenStart, thenEnd + 1);
-      const innerHostMatches = scanApiMatches(thenSlice, HOST_API_PATTERNS);
+      const thenRawSlice = stripped.slice(thenStart, thenEnd + 1);
+      const innerHostMatches = [
+        ...scanApiMatches(thenSlice, HOST_API_PATTERNS),
+        ...scanApiMatches(thenRawSlice, HOST_BRACKET_PATTERNS).filter((m) => thenSlice[m.start] !== ' '),
+      ];
       if (condMeansBdm && innerHostMatches.length > 0) {
         for (const hm of innerHostMatches) {
           violations.push({
@@ -619,7 +642,11 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
       // `if (codock.env.isBdm) { hostApi(); } else if (otherFlag) { ... }` without final `else`:
       // Standalone has an uncovered path when `otherFlag` is falsy.
       const thenSlice = masked.slice(thenStart, thenEnd + 1);
-      const innerHostMatches = scanApiMatches(thenSlice, HOST_API_PATTERNS);
+      const thenRawSlice = stripped.slice(thenStart, thenEnd + 1);
+      const innerHostMatches = [
+        ...scanApiMatches(thenSlice, HOST_API_PATTERNS),
+        ...scanApiMatches(thenRawSlice, HOST_BRACKET_PATTERNS).filter((m) => thenSlice[m.start] !== ' '),
+      ];
       for (const hm of innerHostMatches) {
         violations.push({
           api: hm.api,
@@ -822,13 +849,36 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
   }
 
   // 3. Scan all Host-Only and Standalone-Only API usages against branch spans
+  const foldConcatForBracket = (src: string): string => {
+    let cur = src.replace(/\\\r?\n/g, '')
+      .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (_, h) => { const cp = parseInt(h, 16); return Number.isFinite(cp) && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; })
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    for (let pass = 0; pass < 4; pass += 1) {
+      const nxt = cur.replace(/(['"`])([^'"`\r\n]*)\1\s*\+\s*(['"`])([^'"`\r\n]*)\3/g, "'$2$4'");
+      if (nxt === cur) break;
+      cur = nxt;
+    }
+    return cur;
+  };
+  const normStripped = foldConcatForBracket(stripped);
+  const hostBracketDirect = scanApiMatches(stripped, HOST_BRACKET_PATTERNS).filter((m) => masked[m.start] !== ' ');
+  const hostBracketNorm = normStripped !== stripped
+    ? scanApiMatches(normStripped, HOST_BRACKET_PATTERNS).filter((nm) => !hostBracketDirect.some((dm) => dm.category === nm.category))
+    : [];
   const hostMatches = [
     ...scanApiMatches(masked, HOST_API_PATTERNS),
-    ...scanApiMatches(stripped, HOST_BRACKET_PATTERNS).filter((m) => masked[m.start] !== ' '),
+    ...hostBracketDirect,
+    ...hostBracketNorm,
   ];
+  const nodeBracketDirect = scanApiMatches(stripped, STANDALONE_BRACKET_PATTERNS).filter((m) => masked[m.start] !== ' ');
+  const nodeBracketNorm = normStripped !== stripped
+    ? scanApiMatches(normStripped, STANDALONE_BRACKET_PATTERNS).filter((nm) => !nodeBracketDirect.some((dm) => dm.category === nm.category))
+    : [];
   const nodeMatches = [
     ...scanApiMatches(masked, STANDALONE_ONLY_PATTERNS),
-    ...scanApiMatches(stripped, STANDALONE_BRACKET_PATTERNS).filter((m) => masked[m.start] !== ' '),
+    ...nodeBracketDirect,
+    ...nodeBracketNorm,
   ];
 
   const hostApisUsed = Array.from(new Set(hostMatches.map((m) => m.api)));

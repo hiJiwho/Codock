@@ -161,7 +161,7 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     return false;
   }
   const UNSAFE_SVG_MARKUP_RE =
-    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)\b)|@import\b|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i;
+    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<\s*(?:[a-z0-9_.-]+:)?image\b[^>]*\b(?:xlink:)?href\s*=\s*['"]?\s*(?:https?:|\/\/)|<!(?:doctype|entity)\b|<\?xml-stylesheet\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)\b)|@import\b|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i;
   const decodeXmlEntities = (input: string): string => {
     let cur = input;
     for (let pass = 0; pass < 3; pass += 1) {
@@ -187,15 +187,27 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     }
     return cur;
   };
+  const decodeCssForSvgScan = (input: string): string =>
+    input
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_, hex) => {
+        const cp = parseInt(hex, 16);
+        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      });
   const hasUnsafeSvgContent = (svgText: string): boolean => {
     const noNul = svgText.replace(/\u0000+/g, '');
     const entityDecoded = decodeXmlEntities(noNul).replace(/\u0000+/g, '');
-    if (UNSAFE_SVG_MARKUP_RE.test(noNul) || UNSAFE_SVG_MARKUP_RE.test(entityDecoded)) {
+    const cssNormalized = decodeCssForSvgScan(entityDecoded).replace(/\u0000+/g, '');
+    if (
+      UNSAFE_SVG_MARKUP_RE.test(noNul) ||
+      UNSAFE_SVG_MARKUP_RE.test(entityDecoded) ||
+      UNSAFE_SVG_MARKUP_RE.test(cssNormalized)
+    ) {
       return true;
     }
     // Strip ASCII control/whitespace inside decoded text to catch schemes like `java\tscript:` or `data\n:text/html`
     // while keeping word boundaries before `data:` so text like `<text>Metadata: 2026</text>` is not falsely rejected.
-    const compact = entityDecoded.replace(/[\u0000-\u0020]+/g, '');
+    const compact = cssNormalized.replace(/[\u0000-\u0020]+/g, '');
     if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\/(?:png|jpe?g|webp|gif))/i.test(compact)) {
       return true;
     }
@@ -204,15 +216,18 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
 
   if (header.endsWith(';base64')) {
     // RFC 2397 / RFC 4648 §4 standard Base64 only (+, /, =); base64url (-, _) is rejected
-    if (!/^[A-Za-z0-9+/=\s]*$/.test(payload)) {
+    const cleanB64 = payload.replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(cleanB64)) {
       return false;
     }
     if (isSvg) {
       try {
-        const cleanB64 = payload.replace(/\s+/g, '');
         let decoded = '';
         if (typeof Buffer !== 'undefined') {
-          decoded = Buffer.from(cleanB64, 'base64').toString('utf8');
+          const bytes = Buffer.from(cleanB64, 'base64');
+          decoded = typeof TextDecoder !== 'undefined'
+            ? new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+            : bytes.toString('utf8');
         } else if (typeof atob === 'function') {
           const bin = atob(cleanB64);
           if (typeof TextDecoder !== 'undefined') {
@@ -302,9 +317,21 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
   if (!src) return '';
   const trimmed = src.trim();
   if (!trimmed) return '';
-  const compactScheme = trimmed.replace(/[\u0000-\u0020\u007f]+/g, '');
+  const entityDecodedScheme = trimmed
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#([0-9]+);?/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;/gi, '\t')
+    .replace(/&newline;/gi, '\n');
+  const compactScheme = entityDecodedScheme.replace(/[\u0000-\u0020\u007f]+/g, '');
   if (/^data:/i.test(compactScheme)) return isSafeAssetDataUri(trimmed) ? trimmed : '';
-  if (/^(?:javascript|vbscript):/i.test(compactScheme)) return '';
+  if (/^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(compactScheme)) return '';
   if (trimmed.startsWith('asset:')) {
     const id = trimmed.slice('asset:'.length);
     const hit = assets.find((a) => (a.id === id || a.name === id) && isSafeAssetDataUri(a.dataUri));

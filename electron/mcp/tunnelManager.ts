@@ -95,6 +95,10 @@ export class CloudflareTunnelManager {
   private startSeq = 0;
   private cancelPendingStart: (() => void) | null = null;
 
+  getUrl(): string | null {
+    return this.url;
+  }
+
   getState(): TunnelState {
     const { bundled } = resolveCloudflaredBinary();
     return {
@@ -201,6 +205,8 @@ export class CloudflareTunnelManager {
 
       const onStdoutData = (buf: Buffer) => handleChunk(buf, false);
       const onStderrData = (buf: Buffer) => handleChunk(buf, true);
+      child.stdout?.on('error', () => {});
+      child.stderr?.on('error', () => {});
       child.stdout?.on('data', onStdoutData);
       child.stderr?.on('data', onStderrData);
 

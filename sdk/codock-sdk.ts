@@ -1087,7 +1087,11 @@ export function createCodockSDK(): CodockRuntimeAPI {
           }
           return parsed as T;
         }
-        const url = `${this.getModuleUrl(sysModId)}/api/${encodeURIComponent(action)}`;
+        const cleanAction = String(action ?? '').trim();
+        if (!cleanAction || cleanAction === '.' || cleanAction === '..' || /[\/\\\u0000-\u001f\u007f]/.test(cleanAction)) {
+          throw new Error(`유효하지 않은 sysApi action입니다: ${action}`);
+        }
+        const url = `${this.getModuleUrl(sysModId)}/api/${encodeURIComponent(cleanAction)}`;
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

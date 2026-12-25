@@ -30,6 +30,16 @@ function cleanAnsi(text: string): string {
 
 function buildAugmentedEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (
+      key.startsWith('CODOCK_') ||
+      key === 'NODE_OPTIONS' ||
+      key === 'ELECTRON_RUN_AS_NODE' ||
+      key === 'CLOUDFLARED_BIN'
+    ) {
+      delete env[key];
+    }
+  }
   if (process.platform !== 'win32') {
     const home = os.homedir();
     const extraDirs = [
@@ -98,6 +108,7 @@ const MAX_STDIN_BUFFER_BYTES = 1024 * 1024;
 
 export class AntigravityCliBridge {
   private sessions = new Map<string, ChildProcess>();
+  private terminating = new Set<ChildProcess>();
   private onOutput?: (ev: CliOutputPayload) => void;
 
   setOutputHandler(cb: (ev: CliOutputPayload) => void): void {
@@ -122,7 +133,7 @@ export class AntigravityCliBridge {
     if (typeof command !== 'string' || !command.trim() || /[\r\n\0]/.test(command)) {
       throw new Error('실행할 CLI 명령어는 제어 문자가 없는 비어 있지 않은 문자열이어야 합니다.');
     }
-    if (this.sessions.size >= MAX_CLI_SESSIONS) {
+    if (this.sessions.size + this.terminating.size >= MAX_CLI_SESSIONS) {
       throw new Error(`동시 실행 가능한 CLI 세션 한도(${MAX_CLI_SESSIONS}개)를 초과했습니다.`);
     }
     const sessionId = `cli_${crypto.randomBytes(6).toString('hex')}`;
@@ -138,17 +149,24 @@ export class AntigravityCliBridge {
     }
     const trimmedCommand = command.trim();
     const isWin = process.platform === 'win32';
+    const rawArgsList = Array.isArray(args) ? args : [];
+    const needsShellSafeArgs = trimmedCommand === 'antigravity';
     const safeRawArgs =
       trimmedCommand === 'shell'
         ? []
-        : Array.isArray(args)
-          ? args.map((a) => {
-              if (typeof a !== 'string' || a.includes('\0')) {
-                throw new Error('CLI 인자는 NUL 문자가 없는 문자열이어야 합니다.');
+        : needsShellSafeArgs
+          ? validateCliArgs(rawArgsList)
+          : (() => {
+              if (rawArgsList.length > 64) {
+                throw new Error('CLI 인자는 최대 64개까지 허용됩니다.');
               }
-              return a;
-            })
-          : [];
+              return rawArgsList.map((a) => {
+                if (typeof a !== 'string' || a.length > 4096 || /[\r\n\0]/.test(a)) {
+                  throw new Error('CLI 인자는 제어 문자(CR/LF/NUL)가 없는 4096자 이하 문자열이어야 합니다.');
+                }
+                return a;
+              });
+            })();
 
     let actualCmd = trimmedCommand;
     let actualArgs = safeRawArgs;
@@ -224,6 +242,8 @@ export class AntigravityCliBridge {
     child.stdin?.on('error', () => {
       // Prevent unhandled EPIPE error events if child exits before stdin flush
     });
+    child.stdout?.on('error', () => {});
+    child.stderr?.on('error', () => {});
 
     const stdoutDecoder = new StringDecoder('utf8');
     const stderrDecoder = new StringDecoder('utf8');
@@ -319,6 +339,10 @@ export class AntigravityCliBridge {
     const child = this.sessions.get(sessionId);
     if (child) {
       this.sessions.delete(sessionId);
+      if (child.exitCode === null && !child.killed) {
+        this.terminating.add(child);
+        child.once('exit', () => { this.terminating.delete(child); });
+      }
       child.stdout?.removeAllListeners('data');
       child.stderr?.removeAllListeners('data');
       child.stdout?.resume();
@@ -336,6 +360,10 @@ export class AntigravityCliBridge {
   killAll(): void {
     for (const [id, child] of this.sessions.entries()) {
       this.sessions.delete(id);
+      if (child.exitCode === null && !child.killed) {
+        this.terminating.add(child);
+        child.once('exit', () => { this.terminating.delete(child); });
+      }
       child.stdout?.removeAllListeners('data');
       child.stderr?.removeAllListeners('data');
       child.stdout?.resume();

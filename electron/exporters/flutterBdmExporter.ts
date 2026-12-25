@@ -125,6 +125,10 @@ export function runCompilerProcessAsync(opts: RunCompilerOptions): Promise<void>
       abortFallbackTimer.unref?.();
     };
 
+    child.once('error', (err) => {
+      finish(() => reject(aborted ? createExportAbortedError() : err));
+    });
+
     if (opts.signal?.aborted) {
       aborted = true;
       terminateProcessTree(child, 500);
@@ -150,10 +154,6 @@ export function runCompilerProcessAsync(opts: RunCompilerOptions): Promise<void>
     });
     child.stderr?.on('data', (chunk: Buffer) => {
       stderrBytes = appendCapped(stderrChunks, stderrBytes, Buffer.from(chunk));
-    });
-
-    child.once('error', (err) => {
-      finish(() => reject(aborted ? createExportAbortedError() : err));
     });
 
     child.once('close', (code, signalCode) => {

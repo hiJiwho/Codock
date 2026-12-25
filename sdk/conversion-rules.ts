@@ -57,10 +57,24 @@ const ALLOWED_TARGETS_BY_KIND: Record<ConversionProjectKind, ReadonlySet<Convers
  * Checks whether a project of `projectKind` is allowed to export to `target`.
  * Legacy callers with `projectKind === undefined` are allowed for backwards compatibility.
  */
+const VALID_EXPORT_TARGETS = new Set<ConversionExportTarget>([
+  'web-bdm',
+  'web-deploy',
+  'electron',
+  'flutter-bdm',
+  'flutter-app',
+]);
+
 export function canExportTarget(
   projectKind: ConversionProjectKind | undefined,
   target: ConversionExportTarget,
 ): ConversionRuleCheck {
+  if (!VALID_EXPORT_TARGETS.has(target)) {
+    return {
+      allowed: false,
+      reason: `알 수 없는 내보내기 대상입니다: ${String(target)}`,
+    };
+  }
   if (projectKind === undefined) {
     return { allowed: true };
   }

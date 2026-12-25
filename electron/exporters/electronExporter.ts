@@ -468,8 +468,9 @@ function readKv() {
       if (!FORBIDDEN_KV_KEYS.has(k)) out[k] = v;
     }
     return out;
-  } catch {
-    return Object.create(null);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return Object.create(null);
+    throw err;
   }
 }
 const MAX_KV_BYTES = 1024 * 1024;
@@ -477,9 +478,10 @@ const MAX_NODE_FILE_BYTES = 5 * 1024 * 1024;
 function writeFileAtomic(targetPath, data) {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = targetPath + '.tmp-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8);
+  const randSuffix = require('crypto').randomBytes(8).toString('hex');
+  const tmpPath = targetPath + '.tmp-' + process.pid + '-' + Date.now() + '-' + randSuffix;
   try {
-    fs.writeFileSync(tmpPath, data, 'utf8');
+    fs.writeFileSync(tmpPath, data, { encoding: 'utf8', flag: 'wx' });
     fs.renameSync(tmpPath, targetPath);
   } catch (err) {
     try { fs.unlinkSync(tmpPath); } catch {}
@@ -531,7 +533,9 @@ function createWindow() {
   });
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     const responseHeaders = { ...(details.responseHeaders || {}) };
-    const hasCspHeader = Object.keys(responseHeaders).some((k) => k.toLowerCase() === 'content-security-policy');
+    const hasCspHeader = Object.entries(responseHeaders).some(
+      ([k, v]) => k.toLowerCase() === 'content-security-policy' && Array.isArray(v) && v.some((item) => typeof item === 'string' && item.trim().length > 0)
+    );
     if (!hasCspHeader) {
       responseHeaders['Content-Security-Policy'] = [
         "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
@@ -615,6 +619,15 @@ function safePath(p) {
   if (!raw || raw.includes('\\0')) throw new Error('path not allowed');
   const r = path.resolve(ROOT, raw);
   if (!isPathWithinDir(r, ROOT) || path.relative(ROOT, r) === '') throw new Error('path not allowed');
+  const relFromRoot = path.relative(ROOT, r);
+  if (process.platform === 'win32') {
+    const segs = relFromRoot.split(/[\\/]/).filter(Boolean);
+    for (const seg of segs) {
+      if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
+        throw new Error('path not allowed');
+      }
+    }
+  }
   let probe = r;
   while (true) {
     try {
@@ -730,8 +743,9 @@ function parseContentRange(headers: Headers | undefined): {
   const start = Number(match[1]);
   const end = Number(match[2]);
   const total = match[3] === '*' ? null : Number(match[3]);
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null;
-  return { start, end, total: total !== null && Number.isSafeInteger(total) ? total : null };
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null;
+  if (total !== null && (!Number.isSafeInteger(total) || end >= total)) return null;
+  return { start, end, total };
 }
 
 function createAbortRacePromise(signal: AbortSignal): {
@@ -925,6 +939,22 @@ async function downloadRuntimeArchiveToFile(
       // Reset stall timer once headers arrive; keep timers active through full body read!
       resetStallTimer();
 
+      if (typeof resp.url === 'string' && resp.url.trim()) {
+        let finalProto = '';
+        try {
+          finalProto = new URL(resp.url).protocol;
+        } catch {
+          finalProto = '';
+        }
+        if (finalProto !== 'https:') {
+          await resp.body?.cancel?.().catch(() => {});
+          throw createDownloadError(
+            `Electron 런타임 다운로드 리디렉트 프로토콜이 안전하지 않습니다(${resp.url}).`,
+            { retryable: false }
+          );
+        }
+      }
+
       if (resp.status === 416) {
         await resp.body?.cancel?.().catch(() => {});
         partialBytes = 0;
@@ -958,21 +988,29 @@ async function downloadRuntimeArchiveToFile(
 
       if (resp.status === 206 && partialBytes > 0) {
         const rangeInfo = parseContentRange(resp.headers);
-        if (rangeInfo) {
-          if (rangeInfo.start !== partialBytes) {
-            const localOffset = partialBytes;
-            await resp.body?.cancel?.().catch(() => {});
-            partialBytes = 0;
-            knownTotalBytes = null;
-            await removePathWithRetry(tempZipPath, fsRetryOpts).catch(() => {});
-            throw createDownloadError(
-              `Electron 런타임 이어받기 오프셋 불일치(서버 ${rangeInfo.start}B / 로컬 ${localOffset}B)`,
-              { retryable: true }
-            );
-          }
-          if (rangeInfo.total !== null) {
-            knownTotalBytes = rangeInfo.total;
-          }
+        if (!rangeInfo) {
+          await resp.body?.cancel?.().catch(() => {});
+          partialBytes = 0;
+          knownTotalBytes = null;
+          await removePathWithRetry(tempZipPath, fsRetryOpts).catch(() => {});
+          throw createDownloadError(
+            'Electron 런타임 이어받기 Content-Range 헤더가 누락되었거나 올바르지 않습니다.',
+            { retryable: true }
+          );
+        }
+        if (rangeInfo.start !== partialBytes) {
+          const localOffset = partialBytes;
+          await resp.body?.cancel?.().catch(() => {});
+          partialBytes = 0;
+          knownTotalBytes = null;
+          await removePathWithRetry(tempZipPath, fsRetryOpts).catch(() => {});
+          throw createDownloadError(
+            `Electron 런타임 이어받기 오프셋 불일치(서버 ${rangeInfo.start}B / 로컬 ${localOffset}B)`,
+            { retryable: true }
+          );
+        }
+        if (rangeInfo.total !== null) {
+          knownTotalBytes = rangeInfo.total;
         }
         isResuming = true;
       } else {
@@ -1382,6 +1420,21 @@ export async function fetchExpectedElectronSha256(
       fetchFn(shasumsUrl, { signal: abortController.signal }),
       abortRace.promise,
     ]);
+    if (typeof resp.url === 'string' && resp.url.trim()) {
+      let finalProto = '';
+      try {
+        finalProto = new URL(resp.url).protocol;
+      } catch {
+        finalProto = '';
+      }
+      if (finalProto !== 'https:') {
+        await resp.body?.cancel?.().catch(() => {});
+        throw createDownloadError(
+          `SHASUMS256.txt 리디렉트 프로토콜이 안전하지 않습니다(${resp.url}).`,
+          { retryable: false }
+        );
+      }
+    }
     if (!resp.ok) {
       await resp.body?.cancel?.().catch(() => {});
       throw createDownloadError(
@@ -1552,6 +1605,12 @@ export async function extractZipFileToDir(
       const rawRel = entry.fileName.replace(/\\/g, '/');
       if (!rawRel || rawRel.includes('\0') || rawRel.startsWith('/') || /^[a-zA-Z]:/.test(rawRel)) {
         throw createDownloadError(`안전하지 않은 ZIP 엔트리 경로입니다(${entry.fileName}).`, { retryable: false });
+      }
+      const relSegments = rawRel.split('/').filter(Boolean);
+      for (const seg of relSegments) {
+        if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
+          throw createDownloadError(`안전하지 않은 ZIP 엔트리 세그먼트입니다(${entry.fileName}).`, { retryable: false });
+        }
       }
       const normalizedRel = rawRel;
       const dest = path.resolve(stagingDir, normalizedRel);
@@ -2167,10 +2226,9 @@ export async function exportElectronApp(
     const STANDALONE_META_CSP =
       "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'";
     const injectStandaloneCspMeta = (docHtml: string): string => {
-      const masked = docHtml.replace(/<!--[\s\S]*?-->/g, (m) => ' '.repeat(m.length));
-      if (/<meta\b[^>]*\bhttp-equiv\s*=\s*["']?content-security-policy\b/i.test(masked)) {
-        return docHtml;
-      }
+      const masked = docHtml
+        .replace(/<!--[\s\S]*?-->|<!---?>/g, (m) => ' '.repeat(m.length))
+        .replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1>/gi, (m) => ' '.repeat(m.length));
       const metaTag = `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_META_CSP}" />`;
       const headMatch = /<head\b[^>]*>/i.exec(masked);
       if (headMatch) {

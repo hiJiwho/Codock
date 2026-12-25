@@ -245,58 +245,17 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     repairedFields.push('meta.version');
   }
 
-  // uiJson
-  let uiJson = fallback.uiJson;
-  if (typeof raw.uiJson === 'string') {
-    if (!raw.uiJson.trim() || isValidCraftJsonString(raw.uiJson)) {
-      uiJson = raw.uiJson;
-    } else {
-      repairedFields.push('uiJson');
-    }
-  } else if (raw.uiJson !== undefined) {
-    repairedFields.push('uiJson');
-  }
-
-  // widgetUiJson
-  let widgetUiJson = fallback.widgetUiJson ?? '';
-  if (typeof raw.widgetUiJson === 'string') {
-    if (!raw.widgetUiJson.trim() || isValidCraftJsonString(raw.widgetUiJson)) {
-      widgetUiJson = raw.widgetUiJson;
-    } else {
-      widgetUiJson = '';
-      repairedFields.push('widgetUiJson');
-    }
-  } else if (raw.widgetUiJson !== undefined) {
-    repairedFields.push('widgetUiJson');
-  }
-
-  // string code fields
-  const tsCode = typeof raw.tsCode === 'string' ? raw.tsCode : (raw.tsCode !== undefined ? (repairedFields.push('tsCode'), fallback.tsCode) : fallback.tsCode);
-  const blocksXml = typeof raw.blocksXml === 'string' ? raw.blocksXml : (raw.blocksXml !== undefined ? (repairedFields.push('blocksXml'), fallback.blocksXml) : fallback.blocksXml);
-  const dartCode = typeof raw.dartCode === 'string' ? raw.dartCode : (raw.dartCode !== undefined ? (repairedFields.push('dartCode'), fallback.dartCode) : fallback.dartCode);
-
-  let customHtml: string | undefined;
-  if (typeof raw.customHtml === 'string') {
-    customHtml = raw.customHtml;
-  } else if (raw.customHtml !== undefined) {
-    repairedFields.push('customHtml');
-  }
-  let customCss: string | undefined;
-  if (typeof raw.customCss === 'string') {
-    customCss = raw.customCss;
-  } else if (raw.customCss !== undefined) {
-    repairedFields.push('customCss');
-  }
-
   const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const MAX_SANITIZE_DEPTH = 64;
+  const MAX_SANITIZE_NODES = 10_000;
+  let visitedSanitizeNodes = 0;
   const stripForbiddenKeysDeep = (
     value: unknown,
     fieldPath: string,
     seen = new WeakSet<object>(),
     depth = 0,
   ): unknown => {
-    if (depth > MAX_SANITIZE_DEPTH) {
+    if (++visitedSanitizeNodes > MAX_SANITIZE_NODES || depth > MAX_SANITIZE_DEPTH) {
       repairedFields.push(fieldPath || 'root');
       return Array.isArray(value) ? [] : isPlainObject(value) ? {} : undefined;
     }
@@ -323,6 +282,64 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     }
     return value;
   };
+
+  const sanitizeCraftJsonField = (rawStr: string, fieldName: 'uiJson' | 'widgetUiJson'): string => {
+    if (!rawStr.trim()) return rawStr;
+    if (!/"(?:__proto__|constructor|prototype)"\s*:/.test(rawStr)) return rawStr;
+    try {
+      const parsed = JSON.parse(rawStr);
+      const beforeCount = repairedFields.length;
+      const sanitized = stripForbiddenKeysDeep(parsed, fieldName);
+      return repairedFields.length > beforeCount ? JSON.stringify(sanitized) : rawStr;
+    } catch {
+      return rawStr;
+    }
+  };
+
+  // uiJson
+  let uiJson = fallback.uiJson;
+  if (typeof raw.uiJson === 'string') {
+    if (!raw.uiJson.trim() || isValidCraftJsonString(raw.uiJson)) {
+      uiJson = sanitizeCraftJsonField(raw.uiJson, 'uiJson');
+    } else {
+      repairedFields.push('uiJson');
+    }
+  } else if (raw.uiJson !== undefined) {
+    repairedFields.push('uiJson');
+  }
+
+  // widgetUiJson
+  let widgetUiJson = fallback.widgetUiJson ?? '';
+  if (typeof raw.widgetUiJson === 'string') {
+    if (!raw.widgetUiJson.trim() || isValidCraftJsonString(raw.widgetUiJson)) {
+      widgetUiJson = sanitizeCraftJsonField(raw.widgetUiJson, 'widgetUiJson');
+    } else {
+      widgetUiJson = '';
+      repairedFields.push('widgetUiJson');
+    }
+  } else if (raw.widgetUiJson !== undefined) {
+    repairedFields.push('widgetUiJson');
+  }
+
+  // string code fields
+  const tsCode = typeof raw.tsCode === 'string' ? raw.tsCode : (raw.tsCode !== undefined ? (repairedFields.push('tsCode'), fallback.tsCode) : fallback.tsCode);
+  const blocksXml = typeof raw.blocksXml === 'string' ? raw.blocksXml : (raw.blocksXml !== undefined ? (repairedFields.push('blocksXml'), fallback.blocksXml) : fallback.blocksXml);
+  const dartCode = typeof raw.dartCode === 'string' ? raw.dartCode : (raw.dartCode !== undefined ? (repairedFields.push('dartCode'), fallback.dartCode) : fallback.dartCode);
+
+  let customHtml: string | undefined;
+  if (typeof raw.customHtml === 'string') {
+    customHtml = raw.customHtml;
+  } else if (raw.customHtml !== undefined) {
+    repairedFields.push('customHtml');
+  }
+  let customCss: string | undefined;
+  if (typeof raw.customCss === 'string') {
+    customCss = raw.customCss;
+  } else if (raw.customCss !== undefined) {
+    repairedFields.push('customCss');
+  }
+
+  // (stripForbiddenKeysDeep defined above so uiJson/widgetUiJson are also sanitized)
 
   // assets array
   let assets: any[] = Array.isArray(fallback.assets) ? [...fallback.assets] : [];

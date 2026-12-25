@@ -440,11 +440,15 @@ export const App: React.FC = () => {
     notify('Google 계정에서 로그아웃했습니다.');
   }, [notify]);
 
+  const popupRunGenRef = useRef(0);
+
   const handleOpenDriveProject = useCallback(
     async (file: DriveProjectFile) => {
       if (!googleAuth?.accessToken) return;
       const reqAuthGen = authGenRef.current;
       const reqLoadGen = ++projectLoadGenRef.current;
+      syncGenRef.current += 1;
+      syncInFlightRef.current = false;
       setDriveBusy(true);
       setDriveSyncStatus('syncing');
       try {
@@ -477,7 +481,7 @@ export const App: React.FC = () => {
           setDriveBusy(false);
           setDriveSyncStatus('error');
           notify('Google 세션이 만료되었습니다. 다시 로그인해주세요.');
-        } else {
+        } else if (projectLoadGenRef.current === reqLoadGen) {
           setDriveSyncStatus('error');
           notify(err instanceof Error ? err.message : 'Drive 프로젝트 불러오기 실패');
         }
@@ -540,12 +544,14 @@ export const App: React.FC = () => {
             });
           }
         }
-        setDriveSyncStatus('synced');
         setDriveFiles((prev) => {
           const rest = prev.filter((f) => f.id !== saved.id);
           return [saved, ...rest];
         });
-        notify(`Google Drive 저장 완료: ${saved.name}`);
+        if (projectLoadGenRef.current === reqLoadGen) {
+          setDriveSyncStatus('synced');
+          notify(`Google Drive 저장 완료: ${saved.name}`);
+        }
         return true;
       } catch (err) {
         if (!isMountedRef.current || authGenRef.current !== reqAuthGen) return false;
@@ -556,9 +562,9 @@ export const App: React.FC = () => {
               remoteModifiedTime: err.remoteModifiedTime,
               targetProject: target,
             });
+            setDriveSyncStatus('error');
+            notify('Google Drive 원격 버전과 충돌이 감지되었습니다. 해결 방식을 선택해 주세요.');
           }
-          setDriveSyncStatus('error');
-          notify('Google Drive 원격 버전과 충돌이 감지되었습니다. 해결 방식을 선택해 주세요.');
         } else if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
           authGenRef.current += 1;
           lastDriveModifiedTimeRef.current = undefined;
@@ -570,7 +576,7 @@ export const App: React.FC = () => {
           setDriveBusy(false);
           setDriveSyncStatus('error');
           notify('Google 세션이 만료되었습니다. 다시 로그인해주세요.');
-        } else {
+        } else if (projectLoadGenRef.current === reqLoadGen) {
           setDriveSyncStatus('error');
           notify(err instanceof Error ? err.message : 'Google Drive 저장 실패');
         }
@@ -775,6 +781,8 @@ export const App: React.FC = () => {
       resetDriveStateOnProjectSwitch(idChanged);
       setDriveConflict(null);
       setProject(sanitized);
+      activeProjectSessionIdRef.current += 1;
+      setProjectSessionId((n) => n + 1);
       notify('외부 MCP AI가 프로젝트를 업데이트했습니다.');
     });
   }, [notify]);
@@ -1023,6 +1031,7 @@ export const App: React.FC = () => {
     }
   };
   const handleSave = useCallback(async () => {
+    const reqLoadGen = projectLoadGenRef.current;
     const ws = window.codockElectron?.workspace;
     if (!ws) {
       const writeRes = safeWriteLocalDraft(window.localStorage, project);
@@ -1032,6 +1041,11 @@ export const App: React.FC = () => {
         notify(writeRes.message || '브라우저 저장 공간이 부족합니다. 프로젝트 백업을 내보내 주세요.');
         return;
       }
+      lastWrittenDraftHashRef.current = computeProjectHash(
+        project.schemaVersion === CODOCK_PROJECT_SCHEMA_VERSION
+          ? project
+          : { ...project, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION }
+      );
       const now = Date.now();
       try {
         localStorage.setItem('codock_draft_saved_at', String(now));
@@ -1044,7 +1058,7 @@ export const App: React.FC = () => {
       setAutoSaveStatus('saved');
       if (googleAuth?.accessToken) {
         const synced = await handleSyncToDrive(project);
-        if (synced && isMountedRef.current) {
+        if (synced && isMountedRef.current && projectLoadGenRef.current === reqLoadGen) {
           setJustSaved(true);
           if (saveFeedbackTimerRef.current !== null) {
             window.clearTimeout(saveFeedbackTimerRef.current);
@@ -1059,7 +1073,6 @@ export const App: React.FC = () => {
       }
       return;
     }
-    const reqLoadGen = projectLoadGenRef.current;
     try {
       const dir = project.workspaceDir || (await ws.getDefaultDir());
       if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
@@ -1122,6 +1135,7 @@ export const App: React.FC = () => {
       notify('브라우저 팝업 차단을 해제한 뒤 다시 실행해주세요.');
       return;
     }
+    const reqPopupGen = ++popupRunGenRef.current;
     try {
       const safeCustomCss = (project.customCss || '').replace(/<\/style/gi, '<\\/style');
       const safeTitle = project.meta.name
@@ -1147,9 +1161,10 @@ export const App: React.FC = () => {
             project.meta.projectKind,
             { assets: project.assets }
           );
-      if (!popup.closed) {
-        renderSandboxedPopupPreview(popup, project.meta.name, html);
+      if (popupRunGenRef.current !== reqPopupGen || popup.closed) {
+        return;
       }
+      renderSandboxedPopupPreview(popup, project.meta.name, html);
     } catch (err) {
       try {
         if (!popup.closed) popup.close();

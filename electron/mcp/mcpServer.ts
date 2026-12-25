@@ -220,6 +220,9 @@ export function saveProjectToDir(workspaceDir: string, project: StoredCodockProj
     null,
     2,
   );
+  if (Buffer.byteLength(payload, 'utf8') > MAX_WORKSPACE_PROJECT_BYTES) {
+    throw new Error(`Project file exceeds size limit (${MAX_WORKSPACE_PROJECT_BYTES} bytes).`);
+  }
   if (fs.existsSync(filePath)) {
     try {
       const prevRaw = readRegularFileUtf8(filePath);
@@ -678,7 +681,7 @@ export class CodockMcpServer {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     }
 
-    const tunnelBaseUrl = this.tunnel.getState().url;
+    const tunnelBaseUrl = this.tunnel.getUrl();
     if (!isAllowedHostHeader(req.headers.host, tunnelBaseUrl)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Host not allowed' }));
@@ -727,6 +730,8 @@ export class CodockMcpServer {
       res.end(JSON.stringify({ error: 'Unauthorized: Bearer token required' }));
       return;
     }
+    const authSeq = this.startSeq;
+    const authWorkspace = this.workspaceDir;
 
     if (req.method !== 'POST') {
       res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST, OPTIONS' });
@@ -829,6 +834,14 @@ export class CodockMcpServer {
         }
       };
       res.once('close', onClientClose);
+      if (authSeq !== this.startSeq || !authWorkspace || this.workspaceDir !== authWorkspace) {
+        res.removeListener('close', onClientClose);
+        if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Session changed or revoked' }));
+        }
+        return;
+      }
       try {
         const result = await this.dispatchRpc(
           typeof rpc.method === 'string' ? rpc.method : '',

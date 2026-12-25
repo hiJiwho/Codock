@@ -553,21 +553,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       } else {
         const bundle = await buildBrowserStorePrBundle(project, { signal, enforceDualRuntime });
         if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
         if (!bundle.ok) {
           setResults([{ ok: false, target: 'web-bdm', canceled: bundle.canceled, errorCode: bundle.errorCode, message: bundle.message }]);
           onNotify(bundle.message);
           return;
         }
         const blob = await bundle.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-        if (!isMountedRef.current || signal.aborted) return;
+        if (!isRunCurrent(requestId, signal, gen)) return;
         const dl = await downloadBlob(blob, bundle.filename);
-        if (!isMountedRef.current || signal.aborted) return;
+        if (!isRunCurrent(requestId, signal, gen)) return;
         const msg = `${bundle.filename} 다운로드 완료 (${(blob.size / 1024).toFixed(1)} KB · ${bundle.bundleDir}/)`;
         setResults([{ ok: true, target: 'web-bdm', outputPath: dl.outputPath, message: msg, warnings: bundle.warnings }]);
         onNotify(msg);
       }
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const msg = `Store PR 번들 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
@@ -618,21 +620,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       } else {
         const pkg = await buildBrowserWebBdmPackage(project, { signal, enforceDualRuntime });
         if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
         if (!pkg.ok) {
           setResults([{ ok: false, target: 'web-bdm', canceled: pkg.canceled, errorCode: pkg.errorCode, message: pkg.message }]);
           onNotify(pkg.message);
           return;
         }
         const blob = await pkg.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-        if (!isMountedRef.current || signal.aborted) return;
+        if (!isRunCurrent(requestId, signal, gen)) return;
         const dl = await downloadBlob(blob, `${pkg.manifest.id}.web.BDM`);
-        if (!isMountedRef.current || signal.aborted) return;
+        if (!isRunCurrent(requestId, signal, gen)) return;
         const msg = `${pkg.manifest.id}.web.BDM 다운로드 완료 (${(blob.size / 1024).toFixed(1)} KB)`;
         setResults([{ ok: true, target: 'web-bdm', outputPath: dl.outputPath, message: msg, warnings: pkg.warnings }]);
         onNotify(msg);
       }
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const msg = `.web.BDM 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
@@ -724,13 +728,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
         zip.file('lib/main.dart', generatedDart);
         const blob = await zip.generateAsync({ type: 'blob' });
-        if (!isMountedRef.current || signal.aborted) return;
+        if (!isRunCurrent(requestId, signal, gen)) return;
         const dl = await downloadBlob(blob, `${manifest.id}.flutter.BDM`);
-        if (!isMountedRef.current || signal.aborted) return;
+        if (!isRunCurrent(requestId, signal, gen)) return;
         setResults([{ ok: true, target: 'flutter-bdm', outputPath: dl.outputPath, message: `${manifest.id}.flutter.BDM 다운로드 완료` }]);
       }
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const msg = `.flutter.BDM 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
@@ -826,7 +831,7 @@ jobs:
 `,
       );
       const blob = await zip.generateAsync({ type: 'blob' });
-      if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const dl = await downloadBlob(blob, `${project.meta.id}-flutter-app.zip`);
       if (!isRunCurrent(requestId, signal, gen)) return;
       const msg = `${project.meta.id}-flutter-app.zip 다운로드 완료`;
@@ -834,6 +839,7 @@ jobs:
       onNotify(msg);
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const msg = `Flutter 독립 앱 패키지 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'flutter-app', message: msg }]);
       onNotify(msg);
@@ -873,13 +879,14 @@ jobs:
     try {
       const { files, warnings } = await buildWebDeployBundleFiles(project, { enforceDualRuntime });
       if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const zip = new JSZip();
       zip.file('index.html', files['index.html']);
       zip.file('app.js', files['app.js']);
       zip.file('styles.css', files['styles.css']);
       zip.file('wrangler.toml', files['wrangler.toml']);
       const blob = await zip.generateAsync({ type: 'blob' });
-      if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const dl = await downloadBlob(blob, `${project.meta.id}-web-deploy.zip`);
       if (!isRunCurrent(requestId, signal, gen)) return;
       const msg = `${project.meta.id}-web-deploy.zip 다운로드 완료 (HTML/JS 분리)`;
@@ -895,6 +902,7 @@ jobs:
       onNotify(msg);
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const errorCode =
         e && typeof e === 'object' && 'errorCode' in e && typeof (e as { errorCode?: unknown }).errorCode === 'string'
           ? (e as { errorCode: string }).errorCode
@@ -962,6 +970,7 @@ jobs:
       }
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const msg = `Electron 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
       setResults([{ ok: false, target: 'electron', message: msg }]);
       onNotify(msg);
