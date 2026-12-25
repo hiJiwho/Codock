@@ -11,6 +11,7 @@ const FLUTTER_SDK_RESERVED_PACKAGES = new Set<string>([
   'sky_engine',
   'test',
   'dart',
+  'http',
 ]);
 
 const DART_RESERVED_WORDS = new Set<string>([

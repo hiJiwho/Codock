@@ -385,6 +385,7 @@ export function resolveAllowedCorsOrigin(
 
 export class CodockMcpServer {
   private server: http.Server | null = null;
+  private startSeq = 0;
   private tunnel = new CloudflareTunnelManager();
   private port: number | null = null;
   private token: string | null = null;
@@ -417,54 +418,10 @@ export class CodockMcpServer {
     };
   }
 
-  async start(workspaceDir: string, withTunnel: boolean, preferredPort = 0): Promise<McpServerStatus> {
-    await this.stop();
-    this.workspaceDir = path.resolve(workspaceDir);
-    fs.mkdirSync(this.workspaceDir, { recursive: true });
-    this.token = `cdk_${crypto.randomBytes(18).toString('hex')}`;
-    this.lastError = null;
-
-    this.server = http.createServer((req, res) => {
-      void this.handleHttp(req, res).catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.onLog?.(`[MCP] HTTP 처리 오류: ${msg}`);
-        if (!res.headersSent && !res.writableEnded) {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Internal Server Error' }));
-        }
-      });
-    });
-    this.server.requestTimeout = 30_000;
-    this.server.headersTimeout = 15_000;
-    this.server.keepAliveTimeout = 5_000;
-    this.server.maxConnections = 64;
-
-    try {
-      await new Promise<void>((resolve, reject) => {
-        this.server!.once('error', reject);
-        this.server!.listen(preferredPort, '127.0.0.1', () => resolve());
-      });
-    } catch (err) {
-      this.server = null;
-      this.port = null;
-      this.lastError = `MCP 서버 시작 실패: ${err instanceof Error ? err.message : String(err)}`;
-      this.onLog?.(`[MCP] ${this.lastError}`);
-      throw err;
-    }
-
-    const addr = this.server.address() as AddressInfo;
-    this.port = addr.port;
-    this.onLog?.(`[MCP] 로컬 서버 시작됨: http://127.0.0.1:${this.port}/mcp`);
-
-    if (withTunnel && this.port) {
-      await this.tunnel.start(this.port, this.onLog);
-    }
-
-    return this.getStatus();
-  }
-
-  async stop(): Promise<McpServerStatus> {
+  private async stopInternal(): Promise<void> {
     this.tunnel.stop(this.onLog);
+    this.token = null;
+    this.workspaceDir = null;
     if (this.server) {
       const srv = this.server;
       this.server = null;
@@ -477,6 +434,83 @@ export class CodockMcpServer {
       });
       this.onLog?.('[MCP] 로컬 서버를 종료했습니다.');
     }
+  }
+
+  async start(workspaceDir: string, withTunnel: boolean, preferredPort = 0): Promise<McpServerStatus> {
+    const seq = ++this.startSeq;
+    await this.stopInternal();
+    if (seq !== this.startSeq) return this.getStatus();
+
+    const resolvedWorkspace = path.resolve(workspaceDir);
+    fs.mkdirSync(resolvedWorkspace, { recursive: true });
+    this.workspaceDir = resolvedWorkspace;
+    this.token = `cdk_${crypto.randomBytes(18).toString('hex')}`;
+    this.lastError = null;
+
+    const srv = http.createServer((req, res) => {
+      void this.handleHttp(req, res).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.onLog?.(`[MCP] HTTP 처리 오류: ${msg}`);
+        if (!res.headersSent && !res.writableEnded) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Internal Server Error' }));
+        }
+      });
+    });
+    this.server = srv;
+    this.server.requestTimeout = 30_000;
+    this.server.headersTimeout = 15_000;
+    this.server.keepAliveTimeout = 5_000;
+    this.server.maxConnections = 64;
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: Error) => reject(err);
+        srv.once('error', onError);
+        srv.listen(preferredPort, '127.0.0.1', () => {
+          srv.removeListener('error', onError);
+          resolve();
+        });
+      });
+    } catch (err) {
+      if (this.server === srv) {
+        this.server = null;
+        this.port = null;
+        this.token = null;
+        this.workspaceDir = null;
+      }
+      this.lastError = `MCP 서버 시작 실패: ${err instanceof Error ? err.message : String(err)}`;
+      this.onLog?.(`[MCP] ${this.lastError}`);
+      throw err;
+    }
+
+    if (seq !== this.startSeq || this.server !== srv) {
+      await new Promise<void>((resolve) => {
+        srv.close(() => resolve());
+        if (typeof srv.closeAllConnections === 'function') {
+          srv.closeAllConnections();
+        }
+      });
+      return this.getStatus();
+    }
+
+    const addr = srv.address() as AddressInfo | null;
+    if (!addr) {
+      return this.getStatus();
+    }
+    this.port = addr.port;
+    this.onLog?.(`[MCP] 로컬 서버 시작됨: http://127.0.0.1:${this.port}/mcp`);
+
+    if (withTunnel && this.port && seq === this.startSeq) {
+      await this.tunnel.start(this.port, this.onLog);
+    }
+
+    return this.getStatus();
+  }
+
+  async stop(): Promise<McpServerStatus> {
+    this.startSeq += 1;
+    await this.stopInternal();
     return this.getStatus();
   }
 

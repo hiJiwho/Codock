@@ -92,7 +92,7 @@ const LEGACY_TYPE_ALIASES: Record<string, string> = {
 
 function getTypeName(node: CraftSerializedNode): string {
   const raw = typeof node.type === 'string' ? node.type : node.type?.resolvedName || 'Container';
-  return LEGACY_TYPE_ALIASES[raw] ?? raw;
+  return Object.prototype.hasOwnProperty.call(LEGACY_TYPE_ALIASES, raw) ? LEGACY_TYPE_ALIASES[raw] : raw;
 }
 
 export function parseCraftTree(uiJson: string): CraftSerializedTree {
@@ -117,6 +117,15 @@ function toSafeFiniteNum(raw: unknown, fallback: number): number {
   if (raw === null || raw === undefined || raw === '') return fallback;
   const n = Number(raw);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function safeCssDeclValue(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (/[;{}\\\u0000-\u001f\u007f]/.test(trimmed)) return fallback;
+  if (/(?:url|expression|@import)\s*\(?/i.test(trimmed)) return fallback;
+  return trimmed;
 }
 
 function safeHtmlImageSrc(raw: unknown, fallback = ''): string {
@@ -154,6 +163,7 @@ export function formatBgImageCss(raw: unknown): string {
 
 export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visited = new Set<string>()): string {
   if (visited.has(nodeId)) return '';
+  if (!tree || typeof tree !== 'object' || !Object.prototype.hasOwnProperty.call(tree, nodeId)) return '';
   const node = tree[nodeId];
   if (!node || typeof node !== 'object') return '';
   const nextVisited = new Set(visited);
@@ -166,19 +176,19 @@ export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visi
 
   switch (type) {
     case 'PageContainer':
-      return `<main id="${compId}" class="cd-page" style="background:${escapeHtml(String(p.background || '#0A0D14'))};${formatBgImageCss(p.backgroundImage)}padding:${toSafeFiniteNum(p.padding, 24)}px;gap:${toSafeFiniteNum(p.gap, 14)}px;">\n${childrenHtml}\n</main>`;
+      return `<main id="${compId}" class="cd-page" style="background:${escapeHtml(safeCssDeclValue(p.background, '#0A0D14'))};${formatBgImageCss(p.backgroundImage)}padding:${toSafeFiniteNum(p.padding, 24)}px;gap:${toSafeFiniteNum(p.gap, 14)}px;">\n${childrenHtml}\n</main>`;
     case 'RowBox':
-      return `<div id="${compId}" class="cd-row" style="gap:${toSafeFiniteNum(p.gap, 12)}px;align-items:${escapeHtml(String(p.align || 'center'))};justify-content:${escapeHtml(String(p.justify || 'flex-start'))};">\n${childrenHtml}\n</div>`;
+      return `<div id="${compId}" class="cd-row" style="gap:${toSafeFiniteNum(p.gap, 12)}px;align-items:${escapeHtml(safeCssDeclValue(p.align, 'center'))};justify-content:${escapeHtml(safeCssDeclValue(p.justify, 'flex-start'))};">\n${childrenHtml}\n</div>`;
     case 'ColumnBox':
       return `<div id="${compId}" class="cd-col" style="gap:${toSafeFiniteNum(p.gap, 10)}px;">\n${childrenHtml}\n</div>`;
     case 'CardBox':
-      return `<section id="${compId}" class="cd-card" style="padding:${toSafeFiniteNum(p.padding, 18)}px;background:${escapeHtml(String(p.background || '#111827'))};${formatBgImageCss(p.backgroundImage)}border-radius:${toSafeFiniteNum(p.radius, 14)}px;">\n${p.title ? `<h3 class="cd-card-title">${escapeHtml(String(p.title))}</h3>` : ''}\n${childrenHtml}\n</section>`;
+      return `<section id="${compId}" class="cd-card" style="padding:${toSafeFiniteNum(p.padding, 18)}px;background:${escapeHtml(safeCssDeclValue(p.background, '#111827'))};${formatBgImageCss(p.backgroundImage)}border-radius:${toSafeFiniteNum(p.radius, 14)}px;">\n${p.title ? `<h3 class="cd-card-title">${escapeHtml(String(p.title))}</h3>` : ''}\n${childrenHtml}\n</section>`;
     case 'DividerBox':
-      return `<hr id="${compId}" class="cd-divider" style="border-color:${escapeHtml(String(p.color || '#1F2937'))};" />`;
+      return `<hr id="${compId}" class="cd-divider" style="border-color:${escapeHtml(safeCssDeclValue(p.color, '#1F2937'))};" />`;
     case 'SpacerBox':
       return `<div id="${compId}" style="height:${toSafeFiniteNum(p.height, 16)}px;"></div>`;
     case 'CodockText':
-      return `<p id="${compId}" class="cd-text" style="font-size:${toSafeFiniteNum(p.fontSize, 15)}px;font-weight:${p.bold ? 700 : 400};color:${escapeHtml(String(p.color || '#F1F5F9'))};text-align:${escapeHtml(String(p.align || 'left'))};">${escapeHtml(String(p.text ?? '텍스트'))}</p>`;
+      return `<p id="${compId}" class="cd-text" style="font-size:${toSafeFiniteNum(p.fontSize, 15)}px;font-weight:${p.bold ? 700 : 400};color:${escapeHtml(safeCssDeclValue(p.color, '#F1F5F9'))};text-align:${escapeHtml(safeCssDeclValue(p.align, 'left'))};">${escapeHtml(String(p.text ?? '텍스트'))}</p>`;
     case 'CodockButton': {
       const variant = String(p.variant || 'primary');
       const fullWidth = p.fullWidth ? 'width:100%;' : '';
@@ -199,7 +209,7 @@ export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visi
       return `<select id="${compId}" class="cd-input">${opts.map((o) => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('')}</select>`;
     }
     case 'CodockBadge':
-      return `<span id="${compId}" class="cd-badge" style="background:${escapeHtml(String(p.color || '#3B82F6'))};">${escapeHtml(String(p.text ?? 'LIVE'))}</span>`;
+      return `<span id="${compId}" class="cd-badge" style="background:${escapeHtml(safeCssDeclValue(p.color, '#3B82F6'))};">${escapeHtml(String(p.text ?? 'LIVE'))}</span>`;
     case 'CodockAlert': {
       const tone = String(p.tone || 'info');
       return `<div id="${compId}" class="cd-alert cd-alert-${escapeHtml(tone)}">${escapeHtml(String(p.text ?? '안내 메시지입니다.'))}</div>`;
@@ -209,20 +219,20 @@ export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visi
       return `<img id="${compId}" class="cd-img" src="${escapeHtml(safeHtmlImageSrc(p.src, defaultImg))}" alt="${escapeHtml(String(p.alt || 'image'))}" style="height:${toSafeFiniteNum(p.height, 180)}px;border-radius:${toSafeFiniteNum(p.radius, 10)}px;" />`;
     }
     case 'CodockStat':
-      return `<div id="${compId}" class="cd-stat"><span class="cd-stat-label">${escapeHtml(String(p.label ?? '오늘의 지표'))}</span><strong class="cd-stat-val" style="color:${escapeHtml(String(p.color || '#22D3EE'))};">${escapeHtml(String(p.value ?? '0'))}</strong></div>`;
+      return `<div id="${compId}" class="cd-stat"><span class="cd-stat-label">${escapeHtml(String(p.label ?? '오늘의 지표'))}</span><strong class="cd-stat-val" style="color:${escapeHtml(safeCssDeclValue(p.color, '#22D3EE'))};">${escapeHtml(String(p.value ?? '0'))}</strong></div>`;
     case 'CodockProgress': {
       const pct = Math.max(0, Math.min(100, toSafeFiniteNum(p.value, 60)));
       const labelText = String(p.label ?? '진행률');
-      return `<div class="cd-progress-wrap"><div class="cd-progress-head"><span>${escapeHtml(labelText)}</span><span id="${compId}_label">${pct}%</span></div><div class="cd-progress-track" role="progressbar" aria-label="${escapeHtml(labelText)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div id="${compId}" class="cd-progress-fill" style="width:${pct}%;background:${escapeHtml(String(p.color || '#3B82F6'))};"></div></div></div>`;
+      return `<div class="cd-progress-wrap"><div class="cd-progress-head"><span>${escapeHtml(labelText)}</span><span id="${compId}_label">${pct}%</span></div><div class="cd-progress-track" role="progressbar" aria-label="${escapeHtml(labelText)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div id="${compId}" class="cd-progress-fill" style="width:${pct}%;background:${escapeHtml(safeCssDeclValue(p.color, '#3B82F6'))};"></div></div></div>`;
     }
     case 'FreeCanvas':
-      return `<div id="${compId}" class="cd-free-board" style="position:relative;width:100%;height:${toSafeFiniteNum(p.height, 360)}px;background:${escapeHtml(String(p.background || '#0B1220'))};border-radius:${toSafeFiniteNum(p.radius, 14)}px;overflow:hidden;">\n${childrenHtml}\n</div>`;
+      return `<div id="${compId}" class="cd-free-board" style="position:relative;width:100%;height:${toSafeFiniteNum(p.height, 360)}px;background:${escapeHtml(safeCssDeclValue(p.background, '#0B1220'))};border-radius:${toSafeFiniteNum(p.radius, 14)}px;overflow:hidden;">\n${childrenHtml}\n</div>`;
     case 'FreeItem': {
       const tag = p.kind === 'button' ? 'button' : 'div';
-      const bg = p.kind === 'button' ? '#3B82F6' : p.kind === 'text' ? 'transparent' : String(p.background || '#1E293B');
+      const bg = p.kind === 'button' ? '#3B82F6' : p.kind === 'text' ? 'transparent' : safeCssDeclValue(p.background, '#1E293B');
       const justify = p.kind === 'text' ? 'flex-start' : 'center';
       const cursor = p.kind === 'button' ? 'cursor:pointer;' : '';
-      return `<${tag} id="${compId}" style="position:absolute;left:${toSafeFiniteNum(p.x, 0)}px;top:${toSafeFiniteNum(p.y, 0)}px;width:${toSafeFiniteNum(p.width, 180)}px;height:${toSafeFiniteNum(p.height, 56)}px;background:${escapeHtml(bg)};color:${escapeHtml(String(p.color || '#F8FAFC'))};font-size:${toSafeFiniteNum(p.fontSize, 14)}px;font-weight:${p.kind === 'button' ? 700 : 500};border-radius:${toSafeFiniteNum(p.radius, 10)}px;border:none;display:flex;align-items:center;justify-content:${justify};padding:6px 12px;${cursor}">${escapeHtml(String(p.text ?? ''))}</${tag}>`;
+      return `<${tag} id="${compId}" style="position:absolute;left:${toSafeFiniteNum(p.x, 0)}px;top:${toSafeFiniteNum(p.y, 0)}px;width:${toSafeFiniteNum(p.width, 180)}px;height:${toSafeFiniteNum(p.height, 56)}px;background:${escapeHtml(bg)};color:${escapeHtml(safeCssDeclValue(p.color, '#F8FAFC'))};font-size:${toSafeFiniteNum(p.fontSize, 14)}px;font-weight:${p.kind === 'button' ? 700 : 500};border-radius:${toSafeFiniteNum(p.radius, 10)}px;border:none;display:flex;align-items:center;justify-content:${justify};padding:6px 12px;${cursor}">${escapeHtml(String(p.text ?? ''))}</${tag}>`;
     }
     default:
       return `<div id="${compId}">${childrenHtml}</div>`;
@@ -357,7 +367,7 @@ const codock = (() => {
       try { return Boolean(rawBodock.can(feature)); } catch (_) { return false; }
     }
     if (Array.isArray(rawBodock.capabilities)) return rawBodock.capabilities.includes(feature);
-    if (rawBodock.capabilities && typeof rawBodock.capabilities === 'object') return Boolean(rawBodock.capabilities[feature]);
+    if (rawBodock.capabilities && typeof rawBodock.capabilities === 'object') return Object.prototype.hasOwnProperty.call(rawBodock.capabilities, feature) && Boolean(rawBodock.capabilities[feature]);
     return hasBodock;
   };
   const hasDesktop = typeof window !== 'undefined' && !!window.codockDesktop;
@@ -821,7 +831,7 @@ const codock = (() => {
       setBg: (id, color) => { const el = document.getElementById(id); if (el) el.style.background = String(color); },
       setImage: (id, url) => {
         const el = document.getElementById(id);
-        if (!el) return;
+        if (!el || String(el.tagName || '').toUpperCase() !== 'IMG') return;
         const s = typeof url === 'string' ? url.trim() : '';
         if (!s || /[\\u0000-\\u001f\\u007f]/.test(s) || /^(?:javascript|vbscript|file):/i.test(s)) return;
         if (/^data:/i.test(s) && !/^data:image\\/(?:svg\\+xml|png|jpe?g|webp|gif|bmp|x-icon|vnd\\.microsoft\\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s)) return;
@@ -928,7 +938,7 @@ const codock = (() => {
       jsonPick(objOrStr, key) {
         try {
           const o = typeof objOrStr === 'string' ? JSON.parse(objOrStr) : objOrStr;
-          return o && o[key] !== undefined ? String(o[key]) : '';
+          return o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, key) && o[key] !== undefined ? String(o[key]) : '';
         } catch { return ''; }
       },
     },
@@ -1177,7 +1187,7 @@ export function escapeInlineStyle(css: string): string {
 }
 
 export function escapeInlineScript(js: string): string {
-  return js.replace(/<\/script/gi, '<\\/script');
+  return js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
 }
 
 export function inlineHtmlAssets(
@@ -1627,14 +1637,17 @@ export function renderNodeToDart(
 ): string {
   const pad = ' '.repeat(indent);
   if (visited.has(nodeId)) return `${pad}const SizedBox.shrink()`;
+  if (!tree || typeof tree !== 'object' || !Object.prototype.hasOwnProperty.call(tree, nodeId)) {
+    return `${pad}const SizedBox.shrink()`;
+  }
   const node = tree[nodeId];
-  if (!node) return `${pad}const SizedBox.shrink()`;
+  if (!node || typeof node !== 'object') return `${pad}const SizedBox.shrink()`;
   const nextVisited = new Set(visited);
   nextVisited.add(nodeId);
   const type = getTypeName(node);
-  const p = node.props || {};
+  const p = node.props && typeof node.props === 'object' ? node.props : {};
   const compId = escapeDart(String(p.compId || nodeId));
-  const childIds = node.nodes || [];
+  const childIds = Array.isArray(node.nodes) ? node.nodes : [];
   const childrenDart = childIds.map((cid) => renderNodeToDart(tree, cid, indent + 4, nextVisited)).join(',\n');
 
   switch (type) {

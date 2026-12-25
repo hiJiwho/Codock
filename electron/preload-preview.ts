@@ -13,9 +13,12 @@ contextBridge.exposeInMainWorld('codockElectron', {
     isMaximized: () => ipcRenderer.invoke('window-controls', 'isMaximized'),
     close: () => ipcRenderer.invoke('window-controls', 'close'),
     onMaximizedChanged: (cb: (maximized: boolean) => void) => {
+      if (typeof cb !== 'function') return () => {};
       const listener = (_: unknown, maximized: boolean) => cb(Boolean(maximized));
       ipcRenderer.on('window-controls:maximized-changed', listener);
-      return () => ipcRenderer.removeListener('window-controls:maximized-changed', listener);
+      return () => {
+        ipcRenderer.removeListener('window-controls:maximized-changed', listener);
+      };
     },
   },
 });

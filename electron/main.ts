@@ -66,14 +66,22 @@ function resolveSafeWorkspaceDir(dir?: string): string {
   return resolved;
 }
 
+const WINDOWS_RESERVED_PROJECT_ID_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
 function sanitizeProjectId(raw?: string): string {
-  const cleaned = (raw || '')
+  const input = typeof raw === 'string' ? raw : '';
+  const cleaned = input
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9._-]/g, '-')
     .replace(/^\.+/, '')
-    .replace(/\.{2,}/g, '-');
-  return cleaned || 'codock-app';
+    .replace(/\.{2,}/g, '-')
+    .slice(0, 64)
+    .replace(/[.-]+$/, '');
+  if (!cleaned || WINDOWS_RESERVED_PROJECT_ID_RE.test(cleaned)) {
+    return 'codock-app';
+  }
+  return cleaned;
 }
 
 function getDefaultOutDir(project: StoredCodockProject): string {
@@ -93,12 +101,25 @@ const PROD_DIST_DIR = path.resolve(__dirname, '..', '..', 'dist');
 
 function isAppUrl(url: string): boolean {
   const devUrl = process.env.VITE_DEV_SERVER_URL;
-  if (devUrl) return url.startsWith(devUrl);
+  if (devUrl) {
+    try {
+      const parsedTarget = new URL(url);
+      const parsedDev = new URL(devUrl);
+      return parsedTarget.origin === parsedDev.origin;
+    } catch {
+      return false;
+    }
+  }
   return isFileUrlWithinDir(url, PROD_DIST_DIR);
 }
 
 function requireMainSender(event: Electron.IpcMainInvokeEvent, channel: string): void {
-  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    event.sender !== mainWindow.webContents ||
+    (event.senderFrame && event.sender.mainFrame && event.senderFrame !== event.sender.mainFrame)
+  ) {
     throw new Error(`허용되지 않은 IPC 호출 출처입니다 (${channel}).`);
   }
 }
@@ -207,7 +228,7 @@ function splitSafeArchiveFilename(rawName: string): { base: string; ext: string 
 
 function attachMainDownloadHandler(win: BrowserWindow): void {
   const sess = win.webContents.session;
-  sess.on('will-download', (event, item, webContents) => {
+  const onWillDownload = (event: Electron.Event, item: Electron.DownloadItem, webContents: Electron.WebContents) => {
     if (!mainWindow || mainWindow.isDestroyed() || webContents !== mainWindow.webContents) {
       event.preventDefault();
       return;
@@ -234,6 +255,10 @@ function attachMainDownloadHandler(win: BrowserWindow): void {
       event.preventDefault();
       console.error('[Codock] will-download setup failed:', err);
     }
+  };
+  sess.on('will-download', onWillDownload);
+  win.once('closed', () => {
+    sess.removeListener('will-download', onWillDownload);
   });
 }
 
@@ -383,7 +408,7 @@ function registerIpcHandlers(): void {
       if (!isMain && !isPreview) {
         throw new Error('허용되지 않은 IPC 호출 출처입니다 (window-controls).');
       }
-      const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+      const win = BrowserWindow.fromWebContents(event.sender);
       if (!win || win.isDestroyed()) return false;
       if (action === 'toggleMaximize') {
         if (win.isMaximized()) {
@@ -495,16 +520,19 @@ function registerIpcHandlers(): void {
       throw new Error(`허용된 경로 범위를 벗어난 열기 요청입니다: ${resolvedTarget}`);
     }
     try {
-      const stat = fs.existsSync(resolvedTarget) ? fs.statSync(resolvedTarget) : null;
-      if (!stat) return;
+      if (!fs.existsSync(resolvedTarget)) return;
       const realTarget = fs.realpathSync(resolvedTarget);
       if (!isPathWithinAllowedRoots(realTarget, allowedRoots)) {
         throw new Error(`허용된 경로 범위를 벗어난 심볼릭 링크입니다: ${realTarget}`);
       }
+      const stat = fs.statSync(realTarget);
       if (stat.isFile()) {
         shell.showItemInFolder(realTarget);
       } else if (stat.isDirectory()) {
-        await shell.openPath(realTarget);
+        const openErr = await shell.openPath(realTarget);
+        if (openErr) {
+          console.error('[Codock] shell:openPath error:', openErr);
+        }
       }
     } catch (err) {
       console.error('[Codock] shell:openPath failed:', err);

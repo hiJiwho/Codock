@@ -220,12 +220,9 @@ export async function exportWebBdm(
     assertWithinBundleSizeLimit(buf.length, opts?.maxBundleBytes);
     checkExportAbort(opts?.signal);
 
-    fs.mkdirSync(outDir, { recursive: true });
     const { filePath, renamed } = resolveCollisionSafePath(outDir, manifest.id, '.web.BDM', {
       avoidCollision: opts?.avoidCollision,
     });
-    writeBufferAtomic(filePath, buf, opts?.signal);
-
     let storePrDir: string | undefined;
     if (opts?.storePrFolder) {
       const resolvedOut = path.resolve(outDir);
@@ -236,6 +233,24 @@ export async function exportWebBdm(
         err.code = 'UNSAFE_PATH';
         throw err;
       }
+      for (const pCheck of [storePrRoot, storePrDir]) {
+        try {
+          if (fs.lstatSync(pCheck).isSymbolicLink()) {
+            const err = new Error(`심볼릭 링크 출력 경로는 허용되지 않습니다: ${pCheck}`) as NodeJS.ErrnoException;
+            err.code = 'UNSAFE_PATH';
+            throw err;
+          }
+        } catch (lstatErr) {
+          if ((lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+            throw lstatErr;
+          }
+        }
+      }
+    }
+    fs.mkdirSync(outDir, { recursive: true });
+    writeBufferAtomic(filePath, buf, opts?.signal);
+
+    if (opts?.storePrFolder && storePrDir) {
       const uniqueSuffix = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
       const stagingDir = `${storePrDir}.staging-${uniqueSuffix}`;
       const backupDir = `${storePrDir}.bak-${uniqueSuffix}`;
