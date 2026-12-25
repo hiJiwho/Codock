@@ -83,7 +83,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     const unsubscribe = cli.onOutput((ev) => {
       if (cancelled) return;
       if (!ev || typeof ev !== 'object') return;
-      if (sessionIdRef.current && ev.sessionId && ev.sessionId !== sessionIdRef.current) return;
+      if (ev.sessionId && ev.sessionId !== sessionIdRef.current) return;
       const safeStream: 'stdout' | 'stderr' | 'system' =
         ev.stream === 'stdout' || ev.stream === 'stderr' || ev.stream === 'system' ? ev.stream : 'stdout';
       const evData = typeof ev.data === 'string' ? ev.data : String(ev.data ?? '');
@@ -159,13 +159,15 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       setSessionId(res.sessionId);
       return true;
     } catch (err) {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && launchGenRef.current === gen) {
         onNotify(`CLI 실행 오류: ${err instanceof Error ? err.message : String(err)}`);
       }
       return false;
     } finally {
-      launchingRef.current = false;
-      if (isMountedRef.current) setLaunching(false);
+      if (launchGenRef.current === gen) {
+        launchingRef.current = false;
+        if (isMountedRef.current) setLaunching(false);
+      }
     }
   };
 
@@ -181,6 +183,8 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
 
   const stopSession = async () => {
     launchGenRef.current += 1;
+    launchingRef.current = false;
+    if (isMountedRef.current) setLaunching(false);
     const activeSessionId = sessionIdRef.current;
     if (!activeSessionId || !window.codockElectron?.cli) return;
     try {

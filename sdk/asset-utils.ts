@@ -157,8 +157,11 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
   const header = trimmed.slice(0, commaIdx).toLowerCase();
   const payload = trimmed.slice(commaIdx + 1);
   const isSvg = header.startsWith('data:image/svg+xml');
+  if (isSvg && !/^data:image\/svg\+xml(?:;charset=utf-8)?(?:;base64)?$/i.test(header)) {
+    return false;
+  }
   const UNSAFE_SVG_MARKUP_RE =
-    /<\s*(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|\bon[a-z]+\s*=|(?:javascript|vbscript)\s*:|data\s*:(?!image\/(?:png|jpe?g|webp|gif)\b)/i;
+    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)\b)|@import\b|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i;
   const decodeXmlEntities = (input: string): string => {
     let cur = input;
     for (let pass = 0; pass < 3; pass += 1) {
@@ -185,13 +188,15 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     return cur;
   };
   const hasUnsafeSvgContent = (svgText: string): boolean => {
-    const entityDecoded = decodeXmlEntities(svgText);
-    if (UNSAFE_SVG_MARKUP_RE.test(svgText) || UNSAFE_SVG_MARKUP_RE.test(entityDecoded)) {
+    const noNul = svgText.replace(/\u0000+/g, '');
+    const entityDecoded = decodeXmlEntities(noNul).replace(/\u0000+/g, '');
+    if (UNSAFE_SVG_MARKUP_RE.test(noNul) || UNSAFE_SVG_MARKUP_RE.test(entityDecoded)) {
       return true;
     }
     // Strip ASCII control/whitespace inside decoded text to catch schemes like `java\tscript:` or `data\n:text/html`
+    // while keeping word boundaries before `data:` so text like `<text>Metadata: 2026</text>` is not falsely rejected.
     const compact = entityDecoded.replace(/[\u0000-\u0020]+/g, '');
-    if (/(?:javascript|vbscript):|data:(?!image\/(?:png|jpe?g|webp|gif))/i.test(compact)) {
+    if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\/(?:png|jpe?g|webp|gif))/i.test(compact)) {
       return true;
     }
     return false;
@@ -205,12 +210,19 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     if (isSvg) {
       try {
         const cleanB64 = payload.replace(/\s+/g, '');
-        const decoded =
-          typeof Buffer !== 'undefined'
-            ? Buffer.from(cleanB64, 'base64').toString('utf8')
-            : typeof atob === 'function'
-              ? atob(cleanB64)
-              : '';
+        let decoded = '';
+        if (typeof Buffer !== 'undefined') {
+          decoded = Buffer.from(cleanB64, 'base64').toString('utf8');
+        } else if (typeof atob === 'function') {
+          const bin = atob(cleanB64);
+          if (typeof TextDecoder !== 'undefined') {
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+            decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+          } else {
+            decoded = bin;
+          }
+        }
         if (hasUnsafeSvgContent(decoded)) {
           return false;
         }
@@ -290,8 +302,9 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
   if (!src) return '';
   const trimmed = src.trim();
   if (!trimmed) return '';
-  if (/^data:/i.test(trimmed)) return isSafeAssetDataUri(trimmed) ? trimmed : '';
-  if (/^(?:javascript|vbscript):/i.test(trimmed)) return '';
+  const compactScheme = trimmed.replace(/[\u0000-\u0020\u007f]+/g, '');
+  if (/^data:/i.test(compactScheme)) return isSafeAssetDataUri(trimmed) ? trimmed : '';
+  if (/^(?:javascript|vbscript):/i.test(compactScheme)) return '';
   if (trimmed.startsWith('asset:')) {
     const id = trimmed.slice('asset:'.length);
     const hit = assets.find((a) => (a.id === id || a.name === id) && isSafeAssetDataUri(a.dataUri));

@@ -73,11 +73,11 @@ function writeFileAtomicSync(targetPath: string, content: string): void {
   const base = path.basename(targetPath);
   const tmpPath = path.join(dir, `.${base}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   try {
-    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.writeFileSync(tmpPath, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     fs.renameSync(tmpPath, targetPath);
   } catch (err) {
     try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      fs.unlinkSync(tmpPath);
     } catch {
       // ignore cleanup error
     }
@@ -464,7 +464,7 @@ export function isAuthorizedBearer(authHeader: string, token: string): boolean {
   return crypto.timingSafeEqual(actualHash, expectedHash);
 }
 
-const LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+const LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
 
 export function resolveAllowedCorsOrigin(
   origin: string | undefined,
@@ -472,7 +472,14 @@ export function resolveAllowedCorsOrigin(
 ): string | null {
   const trimmed = typeof origin === 'string' ? origin.trim() : '';
   if (!trimmed) return null;
-  if (LOOPBACK_ORIGIN_RE.test(trimmed)) return trimmed;
+  const loopbackMatch = LOOPBACK_ORIGIN_RE.exec(trimmed);
+  if (loopbackMatch) {
+    if (loopbackMatch[2] !== undefined) {
+      const portNum = Number(loopbackMatch[2]);
+      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
+    }
+    return trimmed;
+  }
   if (envAllowlist) {
     let normalizedOrigin = '';
     try {
@@ -513,6 +520,8 @@ export class CodockMcpServer {
   private lastError: string | null = null;
   private activeRequests = 0;
   private readonly maxConcurrentRequests = 32;
+  private readonly maxQueuedExports = 4;
+  private queuedExports = 0;
   private exportAbortController: AbortController | null = null;
   private exportQueue: Promise<void> = Promise.resolve();
   private onLog?: (msg: string) => void;
@@ -633,6 +642,19 @@ export class CodockMcpServer {
 
     if (withTunnel && this.port && seq === this.startSeq) {
       await this.tunnel.start(this.port, this.onLog);
+    }
+
+    if (seq !== this.startSeq) {
+      return {
+        running: false,
+        port: null,
+        localUrl: null,
+        tunnelUrl: null,
+        tunnelRunning: false,
+        token: null,
+        workspaceDir: null,
+        lastError: 'MCP 서버 시작이 최신 요청으로 대체되었습니다.',
+      };
     }
 
     return this.getStatus();
@@ -800,8 +822,19 @@ export class CodockMcpServer {
       return;
     }
     const rpcParams = (rpc.params ?? {}) as Record<string, unknown>;
+      const reqAbortController = new AbortController();
+      const onClientClose = () => {
+        if (!res.writableEnded) {
+          reqAbortController.abort();
+        }
+      };
+      res.once('close', onClientClose);
       try {
-        const result = await this.dispatchRpc(typeof rpc.method === 'string' ? rpc.method : '', rpcParams);
+        const result = await this.dispatchRpc(
+          typeof rpc.method === 'string' ? rpc.method : '',
+          rpcParams,
+          reqAbortController.signal,
+        );
         if (!res.headersSent && !res.writableEnded && !res.destroyed) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
@@ -813,13 +846,19 @@ export class CodockMcpServer {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: msg } }));
         }
+      } finally {
+        res.removeListener('close', onClientClose);
       }
     } finally {
       this.activeRequests = Math.max(0, this.activeRequests - 1);
     }
   }
 
-  private async dispatchRpc(method: string, params: Record<string, unknown>): Promise<unknown> {
+  private async dispatchRpc(
+    method: string,
+    params: Record<string, unknown>,
+    requestSignal?: AbortSignal,
+  ): Promise<unknown> {
     if (method === 'initialize') {
       return {
         protocolVersion: '2025-03-26',
@@ -846,20 +885,24 @@ export class CodockMcpServer {
         throw new Error('Invalid tool arguments: plain object expected.');
       }
       const args = (rawArgs ?? {}) as Record<string, unknown>;
-      return this.executeTool(toolName, args);
+      return this.executeTool(toolName, args, requestSignal);
     }
 
     throw new Error(`Unsupported MCP method: ${method}`);
   }
 
-  private async executeTool(name: string, args: Record<string, unknown>): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
+  private async executeTool(
+    name: string,
+    args: Record<string, unknown>,
+    requestSignal?: AbortSignal,
+  ): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
     if (!this.workspaceDir) {
       throw new Error('Workspace directory is not initialized.');
     }
 
     this.onLog?.(`[MCP] Tool 호출: ${name}`);
-    const project = loadProjectFromDir(this.workspaceDir);
-    const outDir = path.join(this.workspaceDir, 'dist-export');
+    const isExportTool = name === 'export_bdm' || name === 'export_electron';
+    const project = isExportTool ? (null as unknown as StoredCodockProject) : loadProjectFromDir(this.workspaceDir);
 
     const wrap = (data: unknown) => ({
       content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data, null, 2) }],
@@ -1010,22 +1053,43 @@ export class CodockMcpServer {
         if (rawKind !== 'web' && rawKind !== 'flutter') {
           throw new Error(`Unsupported BDM kind: ${String(rawKind)} (expected web or flutter)`);
         }
+        if (this.queuedExports >= this.maxQueuedExports) {
+          throw new Error(`동시 대기 가능한 내보내기 한도(${this.maxQueuedExports}개)를 초과했습니다.`);
+        }
         const enforceDualRuntime = args.enforceDualRuntime !== false;
         const runSeq = this.startSeq;
+        const capturedWorkspace = this.workspaceDir;
         if (!this.exportAbortController || this.exportAbortController.signal.aborted) {
           this.exportAbortController = new AbortController();
         }
         const controller = this.exportAbortController;
+        this.queuedExports += 1;
         const runSerialized = async () => {
-          if (runSeq !== this.startSeq || controller.signal.aborted || !this.workspaceDir) {
-            const err = new Error('내보내기가 취소되었습니다.') as NodeJS.ErrnoException;
-            err.name = 'AbortError';
-            err.code = 'EXPORT_ABORTED';
-            throw err;
+          const combined = new AbortController();
+          const onAbort = () => combined.abort();
+          if (controller.signal.aborted || requestSignal?.aborted) {
+            combined.abort();
+          } else {
+            controller.signal.addEventListener('abort', onAbort, { once: true });
+            requestSignal?.addEventListener('abort', onAbort, { once: true });
           }
-          return rawKind === 'flutter'
-            ? await exportFlutterBdm(project, outDir, { enforceDualRuntime, signal: controller.signal })
-            : await exportWebBdm(project, outDir, { enforceDualRuntime, signal: controller.signal });
+          try {
+            if (runSeq !== this.startSeq || combined.signal.aborted || !this.workspaceDir || this.workspaceDir !== capturedWorkspace) {
+              const err = new Error('내보내기가 취소되었습니다.') as NodeJS.ErrnoException;
+              err.name = 'AbortError';
+              err.code = 'EXPORT_ABORTED';
+              throw err;
+            }
+            const freshProject = loadProjectFromDir(capturedWorkspace);
+            const exportOutDir = path.join(capturedWorkspace, 'dist-export');
+            return rawKind === 'flutter'
+              ? await exportFlutterBdm(freshProject, exportOutDir, { enforceDualRuntime, signal: combined.signal })
+              : await exportWebBdm(freshProject, exportOutDir, { enforceDualRuntime, signal: combined.signal });
+          } finally {
+            controller.signal.removeEventListener('abort', onAbort);
+            requestSignal?.removeEventListener('abort', onAbort);
+            this.queuedExports = Math.max(0, this.queuedExports - 1);
+          }
         };
         const resultPromise = this.exportQueue.then(runSerialized, runSerialized);
         this.exportQueue = resultPromise.then(() => undefined, () => undefined);
@@ -1048,23 +1112,44 @@ export class CodockMcpServer {
           }
           platforms = Array.from(new Set(args.platforms as ElectronTargetPlatform[]));
         }
+        if (this.queuedExports >= this.maxQueuedExports) {
+          throw new Error(`동시 대기 가능한 내보내기 한도(${this.maxQueuedExports}개)를 초과했습니다.`);
+        }
         const enforceDualRuntime = args.enforceDualRuntime !== false;
         const runSeq = this.startSeq;
+        const capturedWorkspace = this.workspaceDir;
         if (!this.exportAbortController || this.exportAbortController.signal.aborted) {
           this.exportAbortController = new AbortController();
         }
         const controller = this.exportAbortController;
+        this.queuedExports += 1;
         const runSerialized = async () => {
-          if (runSeq !== this.startSeq || controller.signal.aborted || !this.workspaceDir) {
-            const err = new Error('내보내기가 취소되었습니다.') as NodeJS.ErrnoException;
-            err.name = 'AbortError';
-            err.code = 'EXPORT_ABORTED';
-            throw err;
+          const combined = new AbortController();
+          const onAbort = () => combined.abort();
+          if (controller.signal.aborted || requestSignal?.aborted) {
+            combined.abort();
+          } else {
+            controller.signal.addEventListener('abort', onAbort, { once: true });
+            requestSignal?.addEventListener('abort', onAbort, { once: true });
           }
-          return await exportElectronApp(project, platforms, outDir, false, {
-            enforceDualRuntime,
-            signal: controller.signal,
-          });
+          try {
+            if (runSeq !== this.startSeq || combined.signal.aborted || !this.workspaceDir || this.workspaceDir !== capturedWorkspace) {
+              const err = new Error('내보내기가 취소되었습니다.') as NodeJS.ErrnoException;
+              err.name = 'AbortError';
+              err.code = 'EXPORT_ABORTED';
+              throw err;
+            }
+            const freshProject = loadProjectFromDir(capturedWorkspace);
+            const exportOutDir = path.join(capturedWorkspace, 'dist-export');
+            return await exportElectronApp(freshProject, platforms, exportOutDir, false, {
+              enforceDualRuntime,
+              signal: combined.signal,
+            });
+          } finally {
+            controller.signal.removeEventListener('abort', onAbort);
+            requestSignal?.removeEventListener('abort', onAbort);
+            this.queuedExports = Math.max(0, this.queuedExports - 1);
+          }
         };
         const resultsPromise = this.exportQueue.then(runSerialized, runSerialized);
         this.exportQueue = resultsPromise.then(() => undefined, () => undefined);

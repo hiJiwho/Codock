@@ -86,13 +86,13 @@ const HOST_API_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }>
 ];
 
 const HOST_BRACKET_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
-  { category: 'school', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]school['"`]\s*\]/g },
-  { category: 'neis', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]neis['"`]\s*\]/g },
-  { category: 'timetable', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]timetable['"`]\s*\]/g },
-  { category: 'cloud', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]cloud['"`]\s*\]/g },
-  { category: 'tbp', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`](?:tbp|sysApi)['"`]\s*\]/g },
-  { category: 'widget', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]widget['"`]\s*\]/g },
-  { category: 'module', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]module['"`]\s*\]/g },
+  { category: 'school', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]school['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*school\b|(?:\?\.)?\s*\[\s*['"`]school['"`]\s*\])|\{[^}]*\bschool\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
+  { category: 'neis', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]neis['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*neis\b|(?:\?\.)?\s*\[\s*['"`]neis['"`]\s*\])|\{[^}]*\bneis\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
+  { category: 'timetable', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]timetable['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*timetable\b|(?:\?\.)?\s*\[\s*['"`]timetable['"`]\s*\])|\{[^}]*\btimetable\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
+  { category: 'cloud', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]cloud['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*cloud\b|(?:\?\.)?\s*\[\s*['"`]cloud['"`]\s*\])|\{[^}]*\bcloud\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
+  { category: 'tbp', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`](?:tbp|sysApi)['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*(?:tbp|sysApi)\b|(?:\?\.)?\s*\[\s*['"`](?:tbp|sysApi)['"`]\s*\])|\{[^}]*\b(?:tbp|sysApi)\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
+  { category: 'widget', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]widget['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*widget\b|(?:\?\.)?\s*\[\s*['"`]widget['"`]\s*\])|\{[^}]*\bwidget\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
+  { category: 'module', re: /\b(?:codock|BodockSDK)\s*(?:\?\.)?\s*\[\s*['"`]module['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*module\b|(?:\?\.)?\s*\[\s*['"`]module['"`]\s*\])|\{[^}]*\bmodule\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?(?:codock|BodockSDK)\b/g },
 ];
 
 const STANDALONE_ONLY_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
@@ -100,7 +100,7 @@ const STANDALONE_ONLY_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: Re
 ];
 
 const STANDALONE_BRACKET_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
-  { category: 'node', re: /\bcodock\s*\[\s*['"`]node['"`]\s*\]/g },
+  { category: 'node', re: /\bcodock\s*(?:\?\.)?\s*\[\s*['"`]node['"`]\s*\]|\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\s*\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*node\b|(?:\?\.)?\s*\[\s*['"`]node['"`]\s*\])|\{[^}]*\bnode\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?\.)?codock\b/g },
 ];
 
 export const UNIVERSAL_COMMON_API_NAMESPACES = [
@@ -641,7 +641,9 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
     let condStart = tm.index;
     let condEnd = tm.index + tm[0].length;
 
-    // Expand enclosing balanced parentheses around the condition, e.g. `(codock.env.isBdm)`
+    // Expand enclosing balanced parentheses and leading `!` negations around the condition,
+    // e.g. `!(codock.env.isBdm)` or `(!(!(codock.env.isBdm)))`.
+    let negated = Boolean(tm[1]);
     while (true) {
       let prevIdx = condStart - 1;
       while (prevIdx >= 0 && /\s/.test(masked[prevIdx])) prevIdx -= 1;
@@ -649,9 +651,29 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
       if (prevIdx >= 0 && masked[prevIdx] === '(' && masked[nextIdx] === ')') {
         condStart = prevIdx;
         condEnd = nextIdx + 1;
-      } else {
-        break;
+        continue;
       }
+      if (prevIdx >= 0 && masked[prevIdx] === '!' && masked[prevIdx - 1] !== '!' && masked[prevIdx - 1] !== '=') {
+        // Count consecutive `!` operators directly preceding condStart
+        let bangIdx = prevIdx;
+        while (bangIdx >= 0 && masked[bangIdx] === '!') {
+          negated = !negated;
+          condStart = bangIdx;
+          bangIdx -= 1;
+          while (bangIdx >= 0 && /\s/.test(masked[bangIdx])) bangIdx -= 1;
+        }
+        continue;
+      }
+      if (prevIdx >= 0 && masked[prevIdx] === '!' && masked[prevIdx - 1] === '!') {
+        let bangIdx = prevIdx;
+        while (bangIdx >= 0 && masked[bangIdx] === '!') {
+          negated = !negated;
+          condStart = bangIdx;
+          bangIdx -= 1;
+        }
+        continue;
+      }
+      break;
     }
 
     // Reject compound OR/nullish conditions like `foo || codock.env.isBdm ? ... : ...`
@@ -784,7 +806,6 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
       }
     }
 
-    const negated = Boolean(tm[1]);
     const prop = tm[2];
     const condMeansBdm = prop === 'isStandalone' ? negated : !negated;
     branchSpans.push({

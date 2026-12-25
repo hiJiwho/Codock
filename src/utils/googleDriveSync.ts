@@ -157,14 +157,24 @@ export function loadGoogleAuth(): GoogleAuthSession | null {
   try {
     const raw = window.localStorage.getItem(GOOGLE_AUTH_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<GoogleAuthSession>;
-      const trimmedToken = typeof parsed.accessToken === 'string' ? parsed.accessToken.trim() : '';
+      let parsed: Partial<GoogleAuthSession> | null = null;
+      try {
+        const candidate = JSON.parse(raw);
+        if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+          parsed = candidate as Partial<GoogleAuthSession>;
+        } else {
+          window.localStorage.removeItem(GOOGLE_AUTH_STORAGE_KEY);
+        }
+      } catch {
+        window.localStorage.removeItem(GOOGLE_AUTH_STORAGE_KEY);
+      }
+      const trimmedToken = typeof parsed?.accessToken === 'string' ? parsed.accessToken.trim() : '';
       if (trimmedToken) {
         const session: GoogleAuthSession = {
           accessToken: trimmedToken,
-          email: typeof parsed.email === 'string' ? parsed.email : '',
-          savedAt: typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : Date.now(),
-          ...(typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt)
+          email: typeof parsed?.email === 'string' ? parsed.email : '',
+          savedAt: typeof parsed?.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : Date.now(),
+          ...(typeof parsed?.expiresAt === 'number' && Number.isFinite(parsed.expiresAt)
             ? { expiresAt: parsed.expiresAt }
             : {}),
         };
@@ -542,9 +552,23 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
     .sort((a, b) => (b.modifiedTime || '').localeCompare(a.modifiedTime || ''));
 }
 
+function assertValidDriveFileId(fileId: string): string {
+  const trimmed = typeof fileId === 'string' ? fileId.trim() : '';
+  if (
+    !trimmed ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    /[/\\\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    throw new Error('올바르지 않은 Google Drive 파일 ID입니다.');
+  }
+  return trimmed;
+}
+
 export async function loadDriveProject(accessToken: string, fileId: string): Promise<CodockProject> {
   const token = assertNonEmptyAccessToken(accessToken);
-  const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`;
+  const safeFileId = assertValidDriveFileId(fileId);
+  const url = `${DRIVE_FILES_API}/${encodeURIComponent(safeFileId)}?alt=media`;
   const resp = await fetchDriveWithTimeout(url, {
     method: 'GET',
     headers: {
@@ -592,7 +616,8 @@ export async function getDriveFileMeta(
   fileId: string
 ): Promise<DriveProjectFile | null> {
   const token = assertNonEmptyAccessToken(accessToken);
-  const url = `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?fields=id,name,modifiedTime`;
+  const safeFileId = assertValidDriveFileId(fileId);
+  const url = `${DRIVE_FILES_API}/${encodeURIComponent(safeFileId)}?fields=id,name,modifiedTime`;
   const resp = await fetchDriveWithTimeout(url, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -620,7 +645,7 @@ export async function saveDriveProject(
     .slice(0, 64);
   const fileName = `${safeId || 'codock-project'}.codock.json`;
 
-  let targetFileId = existingFileId;
+  let targetFileId = existingFileId !== undefined ? assertValidDriveFileId(existingFileId) : undefined;
   let remoteMeta: DriveProjectFile | null = null;
   if (!targetFileId) {
     const existing = await listDriveProjects(accessToken);
@@ -632,16 +657,16 @@ export async function saveDriveProject(
         throw new DriveConflictError(match.id, match.modifiedTime || '');
       }
     }
-  } else if (options?.expectedModifiedTime && !options?.forceOverwrite) {
+  } else if (!options?.forceOverwrite) {
     remoteMeta = await getDriveFileMeta(accessToken, targetFileId);
     if (remoteMeta === null) {
       // Remote file was deleted externally; create a fresh file directly instead of sending a doomed PATCH.
       targetFileId = undefined;
     }
   }
-  if (targetFileId && options?.expectedModifiedTime && !options?.forceOverwrite) {
+  if (targetFileId && !options?.forceOverwrite) {
     const remoteMs = Date.parse(remoteMeta?.modifiedTime || '');
-    const expectedMs = Date.parse(options.expectedModifiedTime);
+    const expectedMs = Date.parse(options?.expectedModifiedTime || '');
     if (!Number.isFinite(remoteMs) || !Number.isFinite(expectedMs) || remoteMs > expectedMs + 1000) {
       throw new DriveConflictError(targetFileId, remoteMeta?.modifiedTime || '');
     }

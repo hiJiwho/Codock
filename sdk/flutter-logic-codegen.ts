@@ -160,6 +160,22 @@ function tokenize(src: string): Token[] {
               if (i < n) exprBuf += src[i++];
               continue;
             }
+            if (c === '/' && src[i + 1] === '/') {
+              while (i < n && src[i] !== '\n') {
+                exprBuf += src[i++];
+              }
+              continue;
+            }
+            if (c === '/' && src[i + 1] === '*') {
+              exprBuf += src[i++] + src[i++];
+              while (i < n && !(src[i] === '*' && src[i + 1] === '/')) {
+                exprBuf += src[i++];
+              }
+              if (i + 1 < n) {
+                exprBuf += src[i++] + src[i++];
+              }
+              continue;
+            }
             if (c === '{') depth++;
             else if (c === '}') {
               depth--;
@@ -778,7 +794,9 @@ class Parser {
 
   private parseNullish(): Expr {
     let left = this.parseLogicalOr();
+    let chain = 0;
     while (this.match('op', '??')) {
+      if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
       const right = this.parseLogicalOr();
       left = { type: 'LogicalExpr', op: '??', left, right };
     }
@@ -787,7 +805,9 @@ class Parser {
 
   private parseLogicalOr(): Expr {
     let left = this.parseLogicalAnd();
+    let chain = 0;
     while (this.match('op', '||')) {
+      if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
       const right = this.parseLogicalAnd();
       left = { type: 'LogicalExpr', op: '||', left, right };
     }
@@ -796,7 +816,9 @@ class Parser {
 
   private parseLogicalAnd(): Expr {
     let left = this.parseEquality();
+    let chain = 0;
     while (this.match('op', '&&')) {
+      if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
       const right = this.parseEquality();
       left = { type: 'LogicalExpr', op: '&&', left, right };
     }
@@ -805,12 +827,14 @@ class Parser {
 
   private parseEquality(): Expr {
     let left = this.parseRelational();
+    let chain = 0;
     while (
       this.is('op', '===') ||
       this.is('op', '!==') ||
       this.is('op', '==') ||
       this.is('op', '!=')
     ) {
+      if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
       const op = this.next().value;
       const right = this.parseRelational();
       left = { type: 'BinaryExpr', op, left, right };
@@ -820,12 +844,14 @@ class Parser {
 
   private parseRelational(): Expr {
     let left = this.parseAdditive();
+    let chain = 0;
     while (
       this.is('op', '<') ||
       this.is('op', '<=') ||
       this.is('op', '>') ||
       this.is('op', '>=')
     ) {
+      if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
       const op = this.next().value;
       const right = this.parseAdditive();
       left = { type: 'BinaryExpr', op, left, right };
@@ -835,7 +861,9 @@ class Parser {
 
   private parseAdditive(): Expr {
     let left = this.parseMultiplicative();
+    let chain = 0;
     while (this.is('op', '+') || this.is('op', '-')) {
+      if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
       const op = this.next().value;
       const right = this.parseMultiplicative();
       left = { type: 'BinaryExpr', op, left, right };
@@ -845,7 +873,9 @@ class Parser {
 
   private parseMultiplicative(): Expr {
     let left = this.parseUnary();
+    let chain = 0;
     while (this.is('op', '*') || this.is('op', '/') || this.is('op', '%')) {
+      if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
       const op = this.next().value;
       const right = this.parseUnary();
       left = { type: 'BinaryExpr', op, left, right };
@@ -886,18 +916,23 @@ class Parser {
 
   private parsePostfix(): Expr {
     let expr = this.parsePrimary();
+    let chain = 0;
     while (true) {
       if (this.match('punc', '.') || this.match('op', '?.')) {
+        if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
         const prop = this.is('ident') ? this.next().value : '';
         expr = { type: 'MemberExpr', object: expr, property: prop, computed: false };
       } else if (this.match('punc', '[')) {
+        if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
         const indexExpr = this.parseExpression();
         this.match('punc', ']');
         expr = { type: 'MemberExpr', object: expr, property: '', computed: true, indexExpr };
       } else if (this.is('punc', '(')) {
+        if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
         const args = this.parseCallArgs();
         expr = { type: 'CallExpr', callee: expr, args };
       } else if (this.is('op', '++') || this.is('op', '--')) {
+        if (++chain > MAX_PARSE_DEPTH) throw new Error('Expression nesting depth limit exceeded');
         const op = this.next().value as '++' | '--';
         expr = { type: 'UpdateExpr', op, arg: expr, prefix: false };
       } else if (this.is('ident', 'as')) {
@@ -1035,15 +1070,28 @@ const DART_RESERVED = new Set([
   'operator', 'part', 'required', 'rethrow', 'return', 'sealed', 'set', 'show',
   'static', 'super', 'switch', 'sync', 'this', 'throw', 'true', 'try', 'typedef',
   'var', 'void', 'when', 'while', 'with', 'yield',
-  // Flutter State member names to avoid shadowing
+  // Flutter State member names and generated Codock State internals to avoid shadowing
   'context', 'widget', 'mounted', 'setState', 'build', 'initState', 'dispose',
+  '_stateText', '_inputValues', '_switchValues', '_visibleMap', '_progressValues',
+  '_imageValues', '_bgValues', '_localKv', '_timers', '_eventListeners', '_onStart',
+  '_handleAction', '_handleChange', '_isVisible', '_toText', '_toNum', '_toBool',
+  '_safeMathRound', '_codockIsHost', '_codockEmit', '_codockOn', '_codockOff',
+  '_bodockHostCall', '_bodockHostCallSync', '_bodockShowToast', '_bodockShowAlert',
+  '_bodockOpenUrl', '_bodockCopyClipboard',
 ]);
 
 function safeDartIdent(name: string): string {
   if (typeof name !== 'string' || !name) return '_v';
   const clean = name.replace(/[^a-zA-Z0-9_$]/g, '_');
   if (!clean) return '_v';
-  if (/^[0-9]/.test(clean) || DART_RESERVED.has(clean)) return `_v_${clean}`;
+  if (
+    /^[0-9]/.test(clean) ||
+    DART_RESERVED.has(clean) ||
+    clean.startsWith('_onClick_') ||
+    clean.startsWith('_onChange_')
+  ) {
+    return `_v_${clean}`;
+  }
   return clean;
 }
 
@@ -1568,9 +1616,18 @@ class DartEmitter {
         if (fn === 'min' || fn === 'max') {
           this.flags.usesMath = true;
           this.flags.usesToNum = true;
-          const a = args[0] ? this.emitExpr(args[0]) : '0';
-          const b = args[1] ? this.emitExpr(args[1]) : '0';
-          return `_math.${fn}(_toNum(${a}), _toNum(${b}))`;
+          if (args.length === 0) {
+            return fn === 'min' ? 'double.infinity' : 'double.negativeInfinity';
+          }
+          if (args.length === 1) {
+            return `_toNum(${this.emitExpr(args[0])})`;
+          }
+          return args
+            .slice(1)
+            .reduce(
+              (acc, cur) => `_math.${fn}(${acc}, _toNum(${this.emitExpr(cur)}))`,
+              `_toNum(${this.emitExpr(args[0])})`,
+            );
         }
         if (fn === 'random') {
           this.flags.usesMath = true;

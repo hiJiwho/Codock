@@ -343,9 +343,13 @@ export const App: React.FC = () => {
         if (!isMountedRef.current || authGenRef.current !== reqAuthGen) return;
         if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
           authGenRef.current += 1;
+          lastDriveModifiedTimeRef.current = undefined;
           clearGoogleAuth();
           setGoogleAuth(null);
           setDriveFiles([]);
+          setActiveDriveFileId(undefined);
+          setDriveConflict(null);
+          setDriveBusy(false);
           setDriveSyncStatus('error');
           notify('Google 세션이 만료되었습니다. 다시 로그인해주세요.');
         } else {
@@ -455,6 +459,7 @@ export const App: React.FC = () => {
     setProjectSessionId((n) => n + 1);
         lastDriveModifiedTimeRef.current = file.modifiedTime;
         setActiveDriveFileId(file.id);
+        setDriveConflict(null);
         setMode('visual');
         setScreen('studio');
         setDriveSyncStatus('synced');
@@ -463,8 +468,14 @@ export const App: React.FC = () => {
         if (!isMountedRef.current || authGenRef.current !== reqAuthGen) return;
         if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
           authGenRef.current += 1;
+          lastDriveModifiedTimeRef.current = undefined;
           clearGoogleAuth();
           setGoogleAuth(null);
+          setDriveFiles([]);
+          setActiveDriveFileId(undefined);
+          setDriveConflict(null);
+          setDriveBusy(false);
+          setDriveSyncStatus('error');
           notify('Google 세션이 만료되었습니다. 다시 로그인해주세요.');
         } else {
           setDriveSyncStatus('error');
@@ -519,6 +530,15 @@ export const App: React.FC = () => {
           setActiveDriveFileId(saved.id);
           lastDriveModifiedTimeRef.current = saved.modifiedTime;
           setDriveConflict(null);
+          if (opts?.asNewCopy) {
+            const origId = (projToSave ?? project).meta.id;
+            setProject((prev) => {
+              if (prev.meta.id !== origId) return prev;
+              const nextProj = { ...prev, meta: { ...prev.meta, id: target.meta.id } };
+              latestProjectRef.current = nextProj;
+              return nextProj;
+            });
+          }
         }
         setDriveSyncStatus('synced');
         setDriveFiles((prev) => {
@@ -541,10 +561,13 @@ export const App: React.FC = () => {
           notify('Google Drive 원격 버전과 충돌이 감지되었습니다. 해결 방식을 선택해 주세요.');
         } else if (err instanceof Error && err.message === 'GOOGLE_AUTH_EXPIRED') {
           authGenRef.current += 1;
+          lastDriveModifiedTimeRef.current = undefined;
           clearGoogleAuth();
           setGoogleAuth(null);
           setDriveFiles([]);
           setActiveDriveFileId(undefined);
+          setDriveConflict(null);
+          setDriveBusy(false);
           setDriveSyncStatus('error');
           notify('Google 세션이 만료되었습니다. 다시 로그인해주세요.');
         } else {
@@ -744,11 +767,13 @@ export const App: React.FC = () => {
     if (!api) return;
     return api.onProjectMutated((updated) => {
       const sanitized = migrateAndSanitizeProject(updated, INITIAL_PROJECT).project;
-      projectLoadGenRef.current += 1;
+      const idChanged = sanitized.meta.id !== latestProjectRef.current.meta.id;
       lastBlockGeneratedTsRef.current = '';
       tsDivergenceGuardRef.current.reset();
       latestProjectRef.current = sanitized;
-      resetDriveStateOnProjectSwitch(false);
+      projectLoadGenRef.current += 1;
+      resetDriveStateOnProjectSwitch(idChanged);
+      setDriveConflict(null);
       setProject(sanitized);
       notify('외부 MCP AI가 프로젝트를 업데이트했습니다.');
     });
@@ -983,26 +1008,25 @@ export const App: React.FC = () => {
     if (!ws) return void notify('폴더 열기는 Electron 데스크톱 앱에서 지원됩니다.');
     try {
       const dir = await ws.pickFolder();
-      if (!dir) return;
+      if (!dir || !isMountedRef.current) return;
+      const g = ++projectLoadGenRef.current;
       const raw = await ws.loadProject(dir);
-      if (!raw) return;
+      if (!raw || !isMountedRef.current || projectLoadGenRef.current !== g) return;
       const loaded = migrateAndSanitizeProject(raw, INITIAL_PROJECT).project;
+      setProjectSessionId((n) => n + 1);
       lastBlockGeneratedTsRef.current = '';
       tsDivergenceGuardRef.current.reset();
       latestProjectRef.current = loaded;
-      setProject(loaded);
-      setProjectSessionId((n) => n + 1);
       activeProjectSessionIdRef.current += 1;
-      projectLoadGenRef.current += 1;
+      setProject(loaded);
       resetDriveStateOnProjectSwitch();
       setScreen('studio');
       setMode('visual');
       notify(`워크스페이스 열림: ${dir}`);
     } catch (err) {
-      notify(`워크스페이스 열기 실패: ${err instanceof Error ? err.message : String(err)}`);
+      if (isMountedRef.current) notify(`워크스페이스 열기 실패: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
-
   const handleSave = useCallback(async () => {
     const ws = window.codockElectron?.workspace;
     if (!ws) {
@@ -1040,14 +1064,17 @@ export const App: React.FC = () => {
       }
       return;
     }
+    const reqLoadGen = projectLoadGenRef.current;
     try {
       const dir = project.workspaceDir || (await ws.getDefaultDir());
+      if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
       const res = (await ws.saveProject(dir, { ...project, workspaceDir: dir })) as {
         ok?: boolean;
         path?: string;
         dir?: string;
         message?: string;
       };
+      if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
       if (res && res.ok === false) {
         setAutoSaveStatus('error');
         setAutoSaveError(res.message || '워크스페이스 저장에 실패했습니다.');
@@ -1061,7 +1088,7 @@ export const App: React.FC = () => {
       }
       if (googleAuth?.accessToken) {
         const synced = await handleSyncToDrive({ ...project, workspaceDir: res?.dir || dir });
-        if (synced && isMountedRef.current) {
+        if (synced && isMountedRef.current && projectLoadGenRef.current === reqLoadGen) {
           setJustSaved(true);
           if (saveFeedbackTimerRef.current !== null) {
             window.clearTimeout(saveFeedbackTimerRef.current);
@@ -1075,6 +1102,7 @@ export const App: React.FC = () => {
         triggerSaveFeedback(`저장 완료: ${res?.path || dir}`);
       }
     } catch (err) {
+      if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
       const msg = err instanceof Error ? err.message : String(err);
       setAutoSaveStatus('error');
       setAutoSaveError(`저장 실패: ${msg}`);

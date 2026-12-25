@@ -125,19 +125,24 @@ const PREVIEW_CSP =
   "connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'";
 
 function injectPreviewCspMeta(docHtml: string): string {
-  const withoutComments = docHtml.replace(/<!--[\s\S]*?-->/g, '');
-  if (/<meta\b[^>]*\bhttp-equiv\s*=\s*["']?content-security-policy\b/i.test(withoutComments)) {
-    return docHtml;
-  }
+  // Always inject PREVIEW_CSP outside HTML comments so untrusted customHtml
+  // cannot bypass preview CSP via <!-- <head> --> or a permissive <meta> CSP.
+  const masked = docHtml.replace(/<!--[\s\S]*?-->/g, (m) => ' '.repeat(m.length));
   const metaTag = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}" />`;
-  if (/<head\b[^>]*>/i.test(docHtml)) {
-    return docHtml.replace(/<head\b[^>]*>/i, (m) => `${m}${metaTag}`);
+  const headMatch = /<head\b[^>]*>/i.exec(masked);
+  if (headMatch) {
+    const idx = headMatch.index + headMatch[0].length;
+    return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
   }
-  if (/<html\b[^>]*>/i.test(docHtml)) {
-    return docHtml.replace(/<html\b[^>]*>/i, (m) => `${m}<head>${metaTag}</head>`);
+  const htmlMatch = /<html\b[^>]*>/i.exec(masked);
+  if (htmlMatch) {
+    const idx = htmlMatch.index + htmlMatch[0].length;
+    return `${docHtml.slice(0, idx)}<head>${metaTag}</head>${docHtml.slice(idx)}`;
   }
-  if (/^\s*<!doctype\b[^>]*>/i.test(docHtml)) {
-    return docHtml.replace(/^\s*<!doctype\b[^>]*>/i, (m) => `${m}${metaTag}`);
+  const doctypeMatch = /^\s*<!doctype\b[^>]*>/i.exec(masked);
+  if (doctypeMatch) {
+    const idx = doctypeMatch.index + doctypeMatch[0].length;
+    return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
   }
   return `${metaTag}${docHtml}`;
 }
@@ -150,6 +155,13 @@ function isAppUrl(url: string): boolean {
     try {
       const parsedTarget = new URL(url);
       const parsedDev = new URL(devUrl);
+      if (
+        (parsedDev.protocol !== 'http:' && parsedDev.protocol !== 'https:') ||
+        parsedDev.origin === 'null' ||
+        parsedTarget.origin === 'null'
+      ) {
+        return false;
+      }
       return parsedTarget.origin === parsedDev.origin;
     } catch {
       return false;
@@ -219,17 +231,23 @@ function createMainWindow(): void {
   });
 
   mainWindow.webContents.session.webRequest.onHeadersReceived((details, cb) => {
-    cb({
-      responseHeaders: {
-        ...details.responseHeaders,
-        'Content-Security-Policy': [CSP],
-      },
-    });
+    const responseHeaders = { ...(details.responseHeaders || {}) };
+    for (const key of Object.keys(responseHeaders)) {
+      if (key.toLowerCase() === 'content-security-policy') {
+        delete responseHeaders[key];
+      }
+    }
+    responseHeaders['Content-Security-Policy'] = [CSP];
+    cb({ responseHeaders });
+  });
+  mainWindow.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  mainWindow.webContents.session.setPermissionCheckHandler(() => false);
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
   });
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!isAppUrl(url)) {
       event.preventDefault();
-      if (isSafeExternalHttpUrl(url)) void shell.openExternal(url);
     }
   });
   mainWindow.webContents.on('will-redirect', (details) => {
@@ -413,6 +431,9 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
     previewSession.on('will-download', denyPreviewDownload);
     previewSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     previewSession.setPermissionCheckHandler(() => false);
+    previewWindow.webContents.on('will-attach-webview', (event) => {
+      event.preventDefault();
+    });
     previewWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     previewWindow.webContents.on('will-navigate', (event, targetUrl) => {
       if (!activePreviewDir || !isFileUrlWithinDir(targetUrl, activePreviewDir)) {
