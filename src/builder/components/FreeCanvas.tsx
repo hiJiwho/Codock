@@ -57,6 +57,11 @@ export const FreeCanvas: React.FC<{
   }, []);
   const contextValue = useMemo(() => ({ canvasRef, setGuides }), [setGuides]);
 
+  const safeHeight = Math.max(0, safeFiniteNumber(height, 360));
+  const safeRadius = Math.max(0, safeFiniteNumber(radius, 14));
+  const safeBorderWidth = Math.max(0, safeFiniteNumber(borderWidth, 1));
+  const safeMargin = Math.max(0, safeFiniteNumber(margin, 0));
+
   return (
     <FreeCanvasContext.Provider value={contextValue}>
       <div
@@ -68,17 +73,17 @@ export const FreeCanvas: React.FC<{
         style={{
           position: 'relative',
           width: '100%',
-          height: `${height}px`,
-          margin: margin ? `${margin}px 0` : undefined,
+          height: `${safeHeight}px`,
+          margin: safeMargin ? `${safeMargin}px 0` : undefined,
           background,
           backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px)',
           backgroundSize: '8px 8px',
-          borderRadius: `${radius}px`,
+          borderRadius: `${safeRadius}px`,
           border: selected
             ? '1.5px solid #0D99FF'
             : hovered
               ? '1px solid rgba(13, 153, 255, 0.7)'
-              : `${borderWidth}px solid ${borderColor}`,
+              : `${safeBorderWidth}px solid ${borderColor}`,
           overflow: 'hidden',
         }}
       >
@@ -388,6 +393,15 @@ export const FreeItem: React.FC<{
     });
   };
 
+  const safeX = Math.max(0, safeFiniteNumber(x, 0));
+  const safeY = Math.max(0, safeFiniteNumber(y, 0));
+  const safeWidth = Math.max(48, safeFiniteNumber(width, 180));
+  const safeHeight = Math.max(32, safeFiniteNumber(height, 56));
+  const safeFontSize = Math.max(8, safeFiniteNumber(fontSize, 14));
+  const safeRadius = Math.max(0, safeFiniteNumber(radius, 10));
+  const safeBorderWidth = Math.max(0, safeFiniteNumber(borderWidth, 1));
+  const safeZIndex = Math.round(safeFiniteNumber(zIndex, 1));
+
   const resolvedBg =
     kind === 'button' ? '#0D99FF' : kind === 'text' ? 'transparent' : background;
   const resolvedWeight = fontWeight ?? (kind === 'button' ? 700 : 500);
@@ -420,28 +434,29 @@ export const FreeItem: React.FC<{
       onMouseDown={startMove}
       onDoubleClick={(e) => {
         e.stopPropagation();
+        skipBlurCommitRef.current = false;
         setDraftText(text);
         setEditingText(true);
       }}
       style={{
         position: 'absolute',
-        left: `${x}px`,
-        top: `${y}px`,
-        width: `${width}px`,
-        height: `${height}px`,
-        zIndex,
+        left: `${safeX}px`,
+        top: `${safeY}px`,
+        width: `${safeWidth}px`,
+        height: `${safeHeight}px`,
+        zIndex: safeZIndex,
         background: resolvedBg,
         color,
-        fontSize: `${fontSize}px`,
+        fontSize: `${safeFontSize}px`,
         fontWeight: resolvedWeight,
-        borderRadius: `${radius}px`,
+        borderRadius: `${safeRadius}px`,
         border: selected
           ? '1.5px solid #0D99FF'
           : hovered
             ? '1px solid rgba(13, 153, 255, 0.75)'
             : kind === 'text'
               ? '1px dashed rgba(148,163,184,0.35)'
-              : `${borderWidth}px solid ${borderColor}`,
+              : `${safeBorderWidth}px solid ${borderColor}`,
         display: 'flex',
         alignItems: 'center',
         justifyContent: resolvedJustify,
@@ -464,7 +479,11 @@ export const FreeItem: React.FC<{
             e.stopPropagation();
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter') {
-              commitInlineText();
+              skipBlurCommitRef.current = true;
+              setEditingText(false);
+              setProp((props: Record<string, unknown>) => {
+                props.text = draftText;
+              });
             } else if (e.key === 'Escape') {
               skipBlurCommitRef.current = true;
               setDraftText(text);
@@ -477,7 +496,7 @@ export const FreeItem: React.FC<{
             border: '1px solid #0D99FF',
             borderRadius: 4,
             color,
-            fontSize: `${fontSize}px`,
+            fontSize: `${safeFontSize}px`,
             fontWeight: resolvedWeight,
             textAlign: (align as 'left' | 'center' | 'right') || (kind === 'text' ? 'left' : 'center'),
             padding: '1px 4px',
@@ -510,7 +529,7 @@ export const FreeItem: React.FC<{
               boxShadow: '0 2px 6px rgba(13, 153, 255, 0.3)',
             }}
           >
-            {compId} · {width}×{height} ({x},{y})
+            {compId} · {safeWidth}×{safeHeight} ({safeX},{safeY})
           </div>
           {/* Passive corner indicators (TL, TR, BL) */}
           <div aria-hidden="true" style={{ ...cornerHandleStyle, top: -4, left: -4, pointerEvents: 'none' }} />

@@ -731,12 +731,8 @@ export const App: React.FC = () => {
   }, [screen, mode, notify]);
 
   const clearLocalDraft = useCallback(() => {
-    try {
-      localStorage.removeItem('codock_draft_project');
-      localStorage.removeItem('codock_draft_saved_at');
-    } catch {
-      // ignore storage errors
-    }
+    clearLocalDraftStorage(window.localStorage);
+    lastWrittenDraftHashRef.current = null;
     setHasLocalDraft(false);
     setLastAutoSavedAt(null);
     setAutoSaveStatus('idle');
@@ -865,14 +861,13 @@ export const App: React.FC = () => {
 
   const handleOpenFolder = async () => {
     const ws = window.codockElectron?.workspace;
-    if (!ws) {
-      notify('폴더 열기는 Electron 데스크톱 앱에서 지원됩니다.');
-      return;
-    }
-    const dir = await ws.pickFolder();
-    if (!dir) return;
-    const loaded = await ws.loadProject(dir);
-    if (loaded) {
+    if (!ws) return void notify('폴더 열기는 Electron 데스크톱 앱에서 지원됩니다.');
+    try {
+      const dir = await ws.pickFolder();
+      if (!dir) return;
+      const raw = await ws.loadProject(dir);
+      if (!raw) return;
+      const loaded = migrateAndSanitizeProject(raw, INITIAL_PROJECT).project;
       lastBlockGeneratedTsRef.current = '';
       tsDivergenceGuardRef.current.reset();
       latestProjectRef.current = loaded;
@@ -881,6 +876,8 @@ export const App: React.FC = () => {
       setScreen('studio');
       setMode('visual');
       notify(`워크스페이스 열림: ${dir}`);
+    } catch (err) {
+      notify(`워크스페이스 열기 실패: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -962,8 +959,13 @@ export const App: React.FC = () => {
   // Run in a NEW POPUP WINDOW (Native Electron BrowserWindow or browser popup)
   const handleRunPopup = async () => {
     if (window.codockElectron?.preview) {
-      await window.codockElectron.preview.open(project);
-      notify(`새 팝업 창에서 '${project.meta.name}' 실행됨`);
+      try {
+        await window.codockElectron.preview.open(project);
+        notify(`새 팝업 창에서 '${project.meta.name}' 실행됨`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        notify(`팝업 실행 실패: ${msg}`);
+      }
       return;
     }
     const popup = window.open('', 'codock_live_popup', 'width=960,height=680,resizable=yes');
@@ -971,25 +973,42 @@ export const App: React.FC = () => {
       notify('브라우저 팝업 차단을 해제한 뒤 다시 실행해주세요.');
       return;
     }
-    const html = project.customHtml?.trim()
-      ? inlineAssetDataUris(
-          injectWebTitlebar(
-            `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${project.meta.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')}</title><style>${project.customCss || ''}</style></head><body>${project.customHtml}</body></html>`,
+    try {
+      const safeCustomCss = (project.customCss || '').replace(/<\/style/gi, '<\\/style');
+      const safeTitle = project.meta.name
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+      const html = project.customHtml?.trim()
+        ? inlineAssetDataUris(
+            injectWebTitlebar(
+              `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${safeTitle}</title><style>${safeCustomCss}</style></head><body>${project.customHtml}</body></html>`,
+              project.meta.name,
+              { isPreview: true }
+            ),
+            project.assets
+          )
+        : await buildLivePreviewHtml(
+            project.meta.id,
             project.meta.name,
-            { isPreview: true }
-          ),
-          project.assets
-        )
-      : await buildLivePreviewHtml(
-          project.meta.id,
-          project.meta.name,
-          project.uiJson,
-          project.tsCode,
-          project.meta.projectKind,
-          { assets: project.assets }
-        );
-    if (!popup.closed) {
-      renderSandboxedPopupPreview(popup, project.meta.name, html);
+            project.uiJson,
+            project.tsCode,
+            project.meta.projectKind,
+            { assets: project.assets }
+          );
+      if (!popup.closed) {
+        renderSandboxedPopupPreview(popup, project.meta.name, html);
+      }
+    } catch (err) {
+      try {
+        if (!popup.closed) popup.close();
+      } catch {
+        // ignore popup close errors
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      notify(`팝업 미리보기 생성 실패: ${msg}`);
     }
   };
 
@@ -1161,19 +1180,22 @@ export const App: React.FC = () => {
       : '';
 
   const kindLabel = formatProjectBranchLabel(project.meta);
-  const autoSaveStatusLabel =
-    autoSaveStatus === 'error'
-      ? '자동 저장 실패 — 다시 시도'
-      : autoSaveStatus === 'saving'
-      ? '자동 저장 중...'
-      : autoSaveStatus === 'saved'
-      ? lastAutoSavedAt && Date.now() - lastAutoSavedAt >= 60_000
-        ? `${new Date(lastAutoSavedAt).toLocaleTimeString('ko-KR', {
-            hour: '2-digit',
-            minute: '2-digit',
-          })} 자동 저장됨`
-        : '방금 자동 저장됨'
-      : '자동 저장 대기';
+  const autoSaveStatusLabel = (() => {
+    if (autoSaveStatus === 'error') return '자동 저장 실패 — 다시 시도';
+    if (autoSaveStatus === 'saving') return '자동 저장 중...';
+    if (autoSaveStatus === 'saved') {
+      if (typeof lastAutoSavedAt === 'number' && Number.isFinite(lastAutoSavedAt)) {
+        const ageMs = Date.now() - lastAutoSavedAt;
+        if (ageMs >= 0 && ageMs < 60_000) return '방금 자동 저장됨';
+        return `${new Date(lastAutoSavedAt).toLocaleTimeString('ko-KR', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })} 자동 저장됨`;
+      }
+      return '방금 자동 저장됨';
+    }
+    return '자동 저장 대기';
+  })();
   const syncStatusLabel =
     driveSyncStatus === 'syncing'
       ? '동기화 중...'
