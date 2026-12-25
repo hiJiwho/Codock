@@ -52,8 +52,9 @@ describe('Codock Round 26 tsDivergenceGuard, AntigravityPanel, exportResultHelpe
 
   it('CDK-R26-05: canExportTarget safely handles prototype keys like toString and constructor', () => {
     const { canExportTarget } = require(path.join(ROOT, 'dist-electron/sdk/conversion-rules.js'));
-    assert.deepEqual(canExportTarget('toString', 'web-bdm'), { allowed: true });
-    assert.deepEqual(canExportTarget('constructor', 'flutter-bdm'), { allowed: true });
+    // CDK-R40-08: unknown/prototype projectKind values now fail closed without crashing
+    assert.equal(canExportTarget('toString', 'web-bdm').allowed, false);
+    assert.equal(canExportTarget('constructor', 'flutter-bdm').allowed, false);
     assert.equal(canExportTarget('bodock-web', 'flutter-bdm').allowed, false);
     assert.equal(canExportTarget('bodock-flutter', 'web-bdm').allowed, false);
   });

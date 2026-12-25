@@ -490,6 +490,21 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
     }
   }
 
+  if (manifest.developer !== undefined) {
+    if (typeof manifest.developer === 'string') {
+      if (!manifest.developer.trim()) {
+        errors.push('developer 문자열이 비어 있습니다.');
+      }
+    } else if (manifest.developer && typeof manifest.developer === 'object' && !Array.isArray(manifest.developer)) {
+      const devUrl = (manifest.developer as { url?: unknown }).url;
+      if (devUrl !== undefined && (typeof devUrl !== 'string' || (devUrl.trim() && !isSafeHttpsUrlNoCredentials(devUrl.trim())))) {
+        errors.push('developer.url은 자격 증명이 없는 안전한 https:// URL이어야 합니다.');
+      }
+    } else {
+      errors.push('developer는 문자열 또는 객체여야 합니다.');
+    }
+  }
+
   return errors;
 }
 
@@ -844,35 +859,44 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
 
   // Flag privileged / host-only namespaces so validateForStorePr rejects them for 3rd-party Store PRs.
   if (
-    /\b(?:codock|BodockSDK)\.cloud\.\w+/.test(code) ||
-    /_bodockHostCall\s*\(\s*['"]cloud\./.test(code) ||
+    /\b(?:codock|BodockSDK)\s*(?:\??\.\s*cloud\b|\[\s*['"`]cloud['"`]\s*\])/.test(code) ||
+    /_bodockHostCall\s*\(\s*['"`]cloud\./.test(code) ||
     /['"]cloud-core(?:\.[\w-]+)?['"]/.test(code)
   ) {
     perms.add('cloud-core');
   }
   if (
-    /\b(?:codock|BodockSDK)\.(?:tbp|sysApi)\.\w+/.test(code) ||
-    /_bodockHostCall\s*\(\s*['"]tbp\./.test(code) ||
+    /\b(?:codock|BodockSDK)\s*(?:\??\.\s*(?:tbp|sysApi)\b|\[\s*['"`](?:tbp|sysApi)['"`]\s*\])/.test(code) ||
+    /_bodockHostCall\s*\(\s*['"`]tbp\./.test(code) ||
     /['"]sys-tbp(?:\.[\w-]+)?['"]/.test(code)
   ) {
     perms.add('ipc');
   }
   if (
-    /\bcodock(?:\??\.node(?:\??\.\w+|\s*\[)|\s*\[\s*['"]node['"]\s*\])/.test(code) ||
-    /\bcodockDesktop(?:\??\.node\w*|\s*\[\s*['"]node\w*['"]\s*\])/.test(code) ||
-    /\b(?:require|import)\s*\(\s*['"](?:node:)?(?:fs|path|child_process)['"]\s*\)/.test(code)
+    /\bcodock\s*(?:\??\.\s*node\b|\[\s*['"`]node['"`]\s*\]|\[[^\]]*['"`]no['"`]\s*\+\s*['"`]de['"`][^\]]*\])/.test(code) ||
+    /\{[^}]*\bnode\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self)\.)?codock\b/.test(code) ||
+    /\b(?:window|globalThis|self)\s*\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*node\b|\[\s*['"`]node['"`]\s*\])/.test(code) ||
+    /\bcodockDesktop\s*(?:\??\.\s*node\w*|\[\s*['"`]node\w*['"`]\s*\])/.test(code) ||
+    /\b(?:require|import)\s*\(\s*['"`](?:node:)?(?:fs|path|child_process)['"`]\s*\)/.test(code) ||
+    /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|child_process)['"`]/.test(code)
   ) {
     perms.add('fs');
   }
   if (
-    /\bcodock(?:\??\.net(?:\??\.\w+|\s*\[)|\s*\[\s*['"]net['"]\s*\])/.test(code) ||
-    /\b(?:require|import)\s*\(\s*['"](?:node:)?(?:net|http|https)['"]\s*\)/.test(code)
+    /\bcodock\s*(?:\??\.\s*net\b|\[\s*['"`]net['"`]\s*\])/.test(code) ||
+    /\{[^}]*\bnet\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self)\.)?codock\b/.test(code) ||
+    /\b(?:window|globalThis|self)\s*\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*net\b|\[\s*['"`]net['"`]\s*\])/.test(code) ||
+    /\b(?:require|import)\s*\(\s*['"`](?:node:)?(?:net|http|https)['"`]\s*\)/.test(code) ||
+    /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:net|http|https)['"`]/.test(code)
   ) {
     perms.add('net');
   }
   if (
-    /\bcodock(?:\??\.os(?:\??\.\w+|\s*\[)|\s*\[\s*['"]os['"]\s*\])/.test(code) ||
-    /\b(?:require|import)\s*\(\s*['"](?:node:)?os['"]\s*\)/.test(code)
+    /\bcodock\s*(?:\??\.\s*os\b|\[\s*['"`]os['"`]\s*\])/.test(code) ||
+    /\{[^}]*\bos\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self)\.)?codock\b/.test(code) ||
+    /\b(?:window|globalThis|self)\s*\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*os\b|\[\s*['"`]os['"`]\s*\])/.test(code) ||
+    /\b(?:require|import)\s*\(\s*['"`](?:node:)?os['"`]\s*\)/.test(code) ||
+    /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?os['"`]/.test(code)
   ) {
     perms.add('os');
   }
@@ -884,12 +908,16 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
 export function detectPrivilegedApis(rawCode: string): string[] {
   const code = stripCodeComments(rawCode);
   const found = new Set<string>();
-  const re = /\bcodock(?:\??\.(node|net|os)(?:\??\.[A-Za-z_$][\w$]*|\s*\[\s*['"][A-Za-z_$][\w$]*['"]\s*\])|\s*\[\s*['"](node|net|os)['"]\s*\])/g;
+  const re = /\bcodock\s*(?:\??\.\s*(node|net|os)\b(?:\s*\??\.\s*[A-Za-z_$][\w$]*|\s*\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])?|\[\s*['"`](node|net|os)['"`]\s*\]|\[[^\]]*['"`]no['"`]\s*\+\s*['"`]de['"`][^\]]*\])/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(code)) !== null) found.add(m[0]);
-  const desktopRe = /\bcodockDesktop(?:\??\.[A-Za-z_$][\w$]*|\s*\[\s*['"][A-Za-z_$][\w$]*['"]\s*\])/g;
+  const globalBracketRe = /\b(?:window|globalThis|self)\s*\[\s*['"`](?:codock|codockDesktop)['"`]\s*\]\s*(?:\??\.\s*(?:node|net|os)\w*|\[\s*['"`](?:node|net|os)\w*['"`]\s*\])/g;
+  while ((m = globalBracketRe.exec(code)) !== null) found.add(m[0]);
+  const destructureRe = /\{[^}]*\b(node|net|os)\b[^}]*\}\s*=\s*(?:(?:window|globalThis|self)\.)?codock\b/g;
+  while ((m = destructureRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
+  const desktopRe = /\bcodockDesktop\s*(?:\??\.\s*[A-Za-z_$][\w$]*|\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])/g;
   while ((m = desktopRe.exec(code)) !== null) found.add(m[0]);
-  const nodeGlobalsRe = /\b(?:child_process|process\.env|(?:require|import)\s*\(\s*['"](?:node:)?(?:fs|path|os|child_process|net|http|https)['"]\s*\))/g;
+  const nodeGlobalsRe = /\b(?:child_process|process\.env|(?:require|import)\s*\(\s*['"`](?:node:)?(?:fs|path|os|child_process|net|http|https)['"`]\s*\)|import\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|os|child_process|net|http|https)['"`])/g;
   while ((m = nodeGlobalsRe.exec(code)) !== null) found.add(m[0]);
   return Array.from(found);
 }
@@ -906,7 +934,7 @@ export interface WebExportCompatibility {
 export function isElectronOnlyCode(tsCode: string): boolean {
   const code = stripCodeComments(tsCode ?? '');
   return (
-    /\bcodock(?:\??\.node(?:\??\.\w+|\s*\[)|\s*\[\s*['"]node['"]\s*\])/.test(code) ||
+    /\bcodock\s*(?:\??\.\s*node\b|\[\s*['"`]node['"`]\s*\])/.test(code) ||
     inferPermissionsFromCode(code).includes('fs')
   );
 }

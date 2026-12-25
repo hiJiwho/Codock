@@ -172,6 +172,11 @@ Commands:
     for (let i = 0; i < rest.length; i += 1) {
       const token = rest[i];
       if (token === '--platforms' || token === '--out') {
+        const nextVal = rest[i + 1];
+        if (!nextVal || nextVal.startsWith('-')) {
+          console.error(`❌ ${token} 옵션에 값을 지정해 주세요.`);
+          process.exit(1);
+        }
         i += 1;
         continue;
       }
@@ -191,7 +196,8 @@ Commands:
       platArg = positionalArgs[0];
     }
     if (outFlagEq && !outFlagEq.slice('--out='.length).trim()) {
-      throw new Error('--out= 옵션에 출력 디렉터리 경로를 지정해 주세요.');
+      console.error('❌ --out= 옵션에 출력 디렉터리 경로를 지정해 주세요.');
+      process.exit(1);
     }
     const electronOutDir = outFlagEq
       ? path.resolve(outFlagEq.slice('--out='.length).trim())

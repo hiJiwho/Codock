@@ -616,17 +616,24 @@ export async function exportFlutterBdm(
           message: 'BDM 필수 파일(module.evc) 생성 실패: 컴파일러가 유효한 module.evc 파일을 출력하지 않았습니다.',
         };
       }
-      const evcStat = fs.lstatSync(outEvc);
-      if (!evcStat.isFile()) {
-        return {
-          ok: false,
-          target: 'flutter-bdm',
-          errorCode: 'EVC_MISSING',
-          message: 'BDM 필수 파일(module.evc)이 일반 파일이 아닙니다.',
-        };
+      const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+      const fd = fs.openSync(outEvc, openFlags);
+      try {
+        const evcStat = fs.fstatSync(fd);
+        if (!evcStat.isFile()) {
+          return {
+            ok: false,
+            target: 'flutter-bdm',
+            errorCode: 'EVC_MISSING',
+            message: 'BDM 필수 파일(module.evc)이 일반 파일이 아닙니다.',
+          };
+        }
+        assertWithinBundleSizeLimit(evcStat.size, opts?.maxBundleBytes);
+        evcBytes = fs.readFileSync(fd);
+        assertWithinBundleSizeLimit(evcBytes.length, opts?.maxBundleBytes);
+      } finally {
+        fs.closeSync(fd);
       }
-      assertWithinBundleSizeLimit(evcStat.size, opts?.maxBundleBytes);
-      evcBytes = fs.readFileSync(outEvc);
       if (evcBytes.length === 0) {
         return {
           ok: false,
@@ -636,7 +643,8 @@ export async function exportFlutterBdm(
         };
       }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'EXPORT_ABORTED') {
+      const errCode = (err as NodeJS.ErrnoException)?.code;
+      if (errCode === 'EXPORT_ABORTED' || errCode === 'BUNDLE_TOO_LARGE') {
         throw err;
       }
       return {

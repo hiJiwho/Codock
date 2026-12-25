@@ -233,7 +233,9 @@ async function fetchGoogleUserEmail(accessToken: string): Promise<string> {
  * persists the real token + email in localStorage, and strips sensitive params
  * via window.history.replaceState.
  */
-export async function consumeOAuthRedirectCallback(): Promise<GoogleAuthSession | null> {
+export async function consumeOAuthRedirectCallback(options?: {
+  shouldPersist?: () => boolean;
+}): Promise<GoogleAuthSession | null> {
   if (typeof window === 'undefined') return null;
 
   let url: URL;
@@ -301,7 +303,9 @@ export async function consumeOAuthRedirectCallback(): Promise<GoogleAuthSession 
     savedAt: now,
     ...(expiresInMs ? { expiresAt: now + expiresInMs } : {}),
   };
-  saveGoogleAuth(session);
+  if (!options?.shouldPersist || options.shouldPersist()) {
+    saveGoogleAuth(session);
+  }
   return session;
 }
 
@@ -322,7 +326,9 @@ export function isAllowedOAuthOrigin(origin: string): boolean {
  * in a popup and resolves when `bodock-oauth-result` postMessage arrives.
  * Falls back to full-page redirect if popups are blocked.
  */
-export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
+export function startGoogleOAuthLogin(options?: {
+  shouldPersist?: () => boolean;
+}): Promise<GoogleAuthSession | null> {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined') {
       resolve(null);
@@ -413,7 +419,9 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
         savedAt: now,
         ...(expiresInMs ? { expiresAt: now + expiresInMs } : {}),
       };
-      saveGoogleAuth(session);
+      if (!options?.shouldPersist || options.shouldPersist()) {
+        saveGoogleAuth(session);
+      }
       resolve(session);
     };
 
@@ -620,7 +628,7 @@ export async function saveDriveProject(
     if (match) {
       targetFileId = match.id;
       remoteMeta = match;
-      if (!options?.forceOverwrite && !options?.expectedModifiedTime) {
+      if (!options?.forceOverwrite) {
         throw new DriveConflictError(match.id, match.modifiedTime || '');
       }
     }
@@ -631,14 +639,12 @@ export async function saveDriveProject(
       targetFileId = undefined;
     }
   }
-  if (
-    targetFileId &&
-    remoteMeta?.modifiedTime &&
-    options?.expectedModifiedTime &&
-    !options?.forceOverwrite &&
-    Date.parse(remoteMeta.modifiedTime) > Date.parse(options.expectedModifiedTime) + 1000
-  ) {
-    throw new DriveConflictError(targetFileId, remoteMeta.modifiedTime);
+  if (targetFileId && options?.expectedModifiedTime && !options?.forceOverwrite) {
+    const remoteMs = Date.parse(remoteMeta?.modifiedTime || '');
+    const expectedMs = Date.parse(options.expectedModifiedTime);
+    if (!Number.isFinite(remoteMs) || !Number.isFinite(expectedMs) || remoteMs > expectedMs + 1000) {
+      throw new DriveConflictError(targetFileId, remoteMeta?.modifiedTime || '');
+    }
   }
 
   const boundary = `codock_drive_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;

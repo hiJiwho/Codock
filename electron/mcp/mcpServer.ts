@@ -127,14 +127,32 @@ export function pruneCorruptQuarantineFiles(
 const MAX_WORKSPACE_PROJECT_BYTES = 20 * 1024 * 1024;
 
 function readRegularFileUtf8(targetPath: string, maxBytes = MAX_WORKSPACE_PROJECT_BYTES): string {
-  const st = fs.lstatSync(targetPath);
-  if (st.isSymbolicLink() || !st.isFile()) {
-    throw new Error(`Refusing to read non-regular or symlink file: ${path.basename(targetPath)}`);
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+  const fd = fs.openSync(targetPath, flags);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) {
+      throw new Error(`Refusing to read non-regular or symlink file: ${path.basename(targetPath)}`);
+    }
+    if (st.size > maxBytes) {
+      throw new Error(`Project file exceeds size limit (${maxBytes} bytes): ${path.basename(targetPath)}`);
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    while (true) {
+      const bytesRead = fs.readSync(fd, buf, 0, buf.length, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new Error(`Project file exceeds size limit (${maxBytes} bytes): ${path.basename(targetPath)}`);
+      }
+      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+    }
+    return Buffer.concat(chunks, total).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
   }
-  if (st.size > maxBytes) {
-    throw new Error(`Project file exceeds size limit (${maxBytes} bytes): ${path.basename(targetPath)}`);
-  }
-  return fs.readFileSync(targetPath, 'utf8');
 }
 
 export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
@@ -784,13 +802,17 @@ export class CodockMcpServer {
     const rpcParams = (rpc.params ?? {}) as Record<string, unknown>;
       try {
         const result = await this.dispatchRpc(typeof rpc.method === 'string' ? rpc.method : '', rpcParams);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+        if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         this.onLog?.(`[MCP] 오류 (${rpc.method}): ${msg}`);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: msg } }));
+        if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: msg } }));
+        }
       }
     } finally {
       this.activeRequests = Math.max(0, this.activeRequests - 1);
@@ -989,14 +1011,21 @@ export class CodockMcpServer {
           throw new Error(`Unsupported BDM kind: ${String(rawKind)} (expected web or flutter)`);
         }
         const enforceDualRuntime = args.enforceDualRuntime !== false;
+        const runSeq = this.startSeq;
+        if (!this.exportAbortController || this.exportAbortController.signal.aborted) {
+          this.exportAbortController = new AbortController();
+        }
+        const controller = this.exportAbortController;
         const runSerialized = async () => {
-          if (!this.exportAbortController || this.exportAbortController.signal.aborted) {
-            this.exportAbortController = new AbortController();
+          if (runSeq !== this.startSeq || controller.signal.aborted || !this.workspaceDir) {
+            const err = new Error('내보내기가 취소되었습니다.') as NodeJS.ErrnoException;
+            err.name = 'AbortError';
+            err.code = 'EXPORT_ABORTED';
+            throw err;
           }
-          const signal = this.exportAbortController.signal;
           return rawKind === 'flutter'
-            ? await exportFlutterBdm(project, outDir, { enforceDualRuntime, signal })
-            : await exportWebBdm(project, outDir, { enforceDualRuntime, signal });
+            ? await exportFlutterBdm(project, outDir, { enforceDualRuntime, signal: controller.signal })
+            : await exportWebBdm(project, outDir, { enforceDualRuntime, signal: controller.signal });
         };
         const resultPromise = this.exportQueue.then(runSerialized, runSerialized);
         this.exportQueue = resultPromise.then(() => undefined, () => undefined);
@@ -1020,12 +1049,22 @@ export class CodockMcpServer {
           platforms = Array.from(new Set(args.platforms as ElectronTargetPlatform[]));
         }
         const enforceDualRuntime = args.enforceDualRuntime !== false;
+        const runSeq = this.startSeq;
+        if (!this.exportAbortController || this.exportAbortController.signal.aborted) {
+          this.exportAbortController = new AbortController();
+        }
+        const controller = this.exportAbortController;
         const runSerialized = async () => {
-          if (!this.exportAbortController || this.exportAbortController.signal.aborted) {
-            this.exportAbortController = new AbortController();
+          if (runSeq !== this.startSeq || controller.signal.aborted || !this.workspaceDir) {
+            const err = new Error('내보내기가 취소되었습니다.') as NodeJS.ErrnoException;
+            err.name = 'AbortError';
+            err.code = 'EXPORT_ABORTED';
+            throw err;
           }
-          const signal = this.exportAbortController.signal;
-          return await exportElectronApp(project, platforms, outDir, false, { enforceDualRuntime, signal });
+          return await exportElectronApp(project, platforms, outDir, false, {
+            enforceDualRuntime,
+            signal: controller.signal,
+          });
         };
         const resultsPromise = this.exportQueue.then(runSerialized, runSerialized);
         this.exportQueue = resultsPromise.then(() => undefined, () => undefined);

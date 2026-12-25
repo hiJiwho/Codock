@@ -75,18 +75,32 @@ interface MaskedCode {
 }
 
 const HOST_API_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
-  { category: 'school', re: /\b(?:codock|BodockSDK)\.school\.[A-Za-z_$][\w$]*/g },
-  { category: 'neis', re: /\b(?:codock|BodockSDK)\.neis\.[A-Za-z_$][\w$]*/g },
-  { category: 'timetable', re: /\b(?:codock|BodockSDK)\.timetable\.[A-Za-z_$][\w$]*/g },
-  { category: 'cloud', re: /\b(?:codock|BodockSDK)\.cloud\.[A-Za-z_$][\w$]*/g },
-  { category: 'tbp', re: /\b(?:codock|BodockSDK)\.(?:tbp|sysApi)\.[A-Za-z_$][\w$]*/g },
-  { category: 'widget', re: /\b(?:codock|BodockSDK)\.widget\.[A-Za-z_$][\w$]*/g },
-  { category: 'module', re: /\bcodock\.module\.open\b/g },
+  { category: 'school', re: /\b(?:codock|BodockSDK)\s*\??\.\s*school\s*\??\.\s*[A-Za-z_$][\w$]*/g },
+  { category: 'neis', re: /\b(?:codock|BodockSDK)\s*\??\.\s*neis\s*\??\.\s*[A-Za-z_$][\w$]*/g },
+  { category: 'timetable', re: /\b(?:codock|BodockSDK)\s*\??\.\s*timetable\s*\??\.\s*[A-Za-z_$][\w$]*/g },
+  { category: 'cloud', re: /\b(?:codock|BodockSDK)\s*\??\.\s*cloud\s*\??\.\s*[A-Za-z_$][\w$]*/g },
+  { category: 'tbp', re: /\b(?:codock|BodockSDK)\s*\??\.\s*(?:tbp|sysApi)\s*\??\.\s*[A-Za-z_$][\w$]*/g },
+  { category: 'widget', re: /\b(?:codock|BodockSDK)\s*\??\.\s*widget\s*\??\.\s*[A-Za-z_$][\w$]*/g },
+  { category: 'module', re: /\b(?:codock|BodockSDK)\s*\??\.\s*module\s*\??\.\s*open\b/g },
   { category: 'dart-host', re: /\bbodockCall(?:Sync)?\s*\(/g },
 ];
 
+const HOST_BRACKET_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
+  { category: 'school', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]school['"`]\s*\]/g },
+  { category: 'neis', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]neis['"`]\s*\]/g },
+  { category: 'timetable', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]timetable['"`]\s*\]/g },
+  { category: 'cloud', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]cloud['"`]\s*\]/g },
+  { category: 'tbp', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`](?:tbp|sysApi)['"`]\s*\]/g },
+  { category: 'widget', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]widget['"`]\s*\]/g },
+  { category: 'module', re: /\b(?:codock|BodockSDK)\s*\[\s*['"`]module['"`]\s*\]/g },
+];
+
 const STANDALONE_ONLY_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
-  { category: 'node', re: /\bcodock\.node\.[A-Za-z_$][\w$]*/g },
+  { category: 'node', re: /\bcodock\s*\??\.\s*node\s*\??\.\s*[A-Za-z_$][\w$]*/g },
+];
+
+const STANDALONE_BRACKET_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
+  { category: 'node', re: /\bcodock\s*\[\s*['"`]node['"`]\s*\]/g },
 ];
 
 export const UNIVERSAL_COMMON_API_NAMESPACES = [
@@ -647,7 +661,8 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
     if (
       beforeIdx >= 1 &&
       ((masked[beforeIdx] === '|' && masked[beforeIdx - 1] === '|') ||
-        (masked[beforeIdx] === '?' && masked[beforeIdx - 1] === '?'))
+        (masked[beforeIdx] === '?' && masked[beforeIdx - 1] === '?') ||
+        (masked[beforeIdx] === '&' && masked[beforeIdx - 1] === '&'))
     ) {
       continue;
     }
@@ -786,8 +801,14 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
   }
 
   // 3. Scan all Host-Only and Standalone-Only API usages against branch spans
-  const hostMatches = scanApiMatches(masked, HOST_API_PATTERNS);
-  const nodeMatches = scanApiMatches(masked, STANDALONE_ONLY_PATTERNS);
+  const hostMatches = [
+    ...scanApiMatches(masked, HOST_API_PATTERNS),
+    ...scanApiMatches(stripped, HOST_BRACKET_PATTERNS).filter((m) => masked[m.start] !== ' '),
+  ];
+  const nodeMatches = [
+    ...scanApiMatches(masked, STANDALONE_ONLY_PATTERNS),
+    ...scanApiMatches(stripped, STANDALONE_BRACKET_PATTERNS).filter((m) => masked[m.start] !== ' '),
+  ];
 
   const hostApisUsed = Array.from(new Set(hostMatches.map((m) => m.api)));
   const nodeApisUsed = Array.from(new Set(nodeMatches.map((m) => m.api)));

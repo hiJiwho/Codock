@@ -253,6 +253,8 @@ export class AntigravityCliBridge {
       this.sessions.delete(sessionId);
       child.stdout?.removeAllListeners('data');
       child.stderr?.removeAllListeners('data');
+      child.stdout?.resume();
+      child.stderr?.resume();
     });
 
     child.on('close', (code, signal) => {
@@ -309,6 +311,8 @@ export class AntigravityCliBridge {
       this.sessions.delete(sessionId);
       child.stdout?.removeAllListeners('data');
       child.stderr?.removeAllListeners('data');
+      child.stdout?.resume();
+      child.stderr?.resume();
       try {
         child.stdin?.end();
       } catch {
@@ -324,6 +328,8 @@ export class AntigravityCliBridge {
       this.sessions.delete(id);
       child.stdout?.removeAllListeners('data');
       child.stderr?.removeAllListeners('data');
+      child.stdout?.resume();
+      child.stderr?.resume();
       try {
         child.stdin?.end();
       } catch {

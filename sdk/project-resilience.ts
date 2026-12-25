@@ -158,11 +158,24 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     };
   }
 
-  const rawSchema =
-    typeof raw.schemaVersion === 'number' && Number.isFinite(raw.schemaVersion)
-      ? Math.floor(raw.schemaVersion)
-      : 1;
-  const migratedFrom = rawSchema < CODOCK_PROJECT_SCHEMA_VERSION ? rawSchema : null;
+  let rawSchema = 1;
+  let migratedFrom: number | null = null;
+  if (raw.schemaVersion === undefined) {
+    rawSchema = 1;
+    migratedFrom = 1;
+  } else if (
+    typeof raw.schemaVersion === 'number' &&
+    Number.isInteger(raw.schemaVersion) &&
+    raw.schemaVersion >= 1 &&
+    raw.schemaVersion <= CODOCK_PROJECT_SCHEMA_VERSION
+  ) {
+    rawSchema = raw.schemaVersion;
+    migratedFrom = rawSchema < CODOCK_PROJECT_SCHEMA_VERSION ? rawSchema : null;
+  } else {
+    repairedFields.push('schemaVersion');
+    rawSchema = CODOCK_PROJECT_SCHEMA_VERSION;
+    migratedFrom = null;
+  }
 
   const fallbackMeta = isPlainObject(fallback.meta) ? fallback.meta : {};
   const rawMeta = isPlainObject(raw.meta) ? raw.meta : null;
@@ -275,21 +288,46 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     repairedFields.push('customCss');
   }
 
+  const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const stripForbiddenKeysDeep = (value: unknown, fieldPath: string, seen = new WeakSet<object>()): unknown => {
+    if (Array.isArray(value)) {
+      if (seen.has(value)) return [];
+      seen.add(value);
+      return value.map((item, idx) => stripForbiddenKeysDeep(item, `${fieldPath}[${idx}]`, seen));
+    }
+    if (isPlainObject(value)) {
+      if (seen.has(value)) return {};
+      seen.add(value);
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (FORBIDDEN_KEYS.has(k)) {
+          repairedFields.push(fieldPath ? `${fieldPath}.${k}` : k);
+          continue;
+        }
+        out[k] = stripForbiddenKeysDeep(v, fieldPath ? `${fieldPath}.${k}` : k, seen);
+      }
+      return out;
+    }
+    return value;
+  };
+
   // assets array
   let assets: any[] = Array.isArray(fallback.assets) ? [...fallback.assets] : [];
   if (raw.assets !== undefined) {
     if (Array.isArray(raw.assets)) {
-      const validAssets = raw.assets.filter(
-        (a) =>
-          isPlainObject(a) &&
-          typeof a.id === 'string' &&
-          a.id.trim().length > 0 &&
-          typeof a.name === 'string' &&
-          typeof a.dataUri === 'string' &&
-          isSafeAssetDataUri(a.dataUri) &&
-          (a.kind === undefined || a.kind === 'image' || a.kind === 'audio' || a.kind === 'background') &&
-          (a.sizeBytes === undefined || (typeof a.sizeBytes === 'number' && Number.isFinite(a.sizeBytes) && a.sizeBytes >= 0)),
-      );
+      const validAssets = raw.assets
+        .filter(
+          (a) =>
+            isPlainObject(a) &&
+            typeof a.id === 'string' &&
+            a.id.trim().length > 0 &&
+            typeof a.name === 'string' &&
+            typeof a.dataUri === 'string' &&
+            isSafeAssetDataUri(a.dataUri) &&
+            (a.kind === undefined || a.kind === 'image' || a.kind === 'audio' || a.kind === 'background') &&
+            (a.sizeBytes === undefined || (typeof a.sizeBytes === 'number' && Number.isFinite(a.sizeBytes) && a.sizeBytes >= 0)),
+        )
+        .map((a, idx) => stripForbiddenKeysDeep(a, `assets[${idx}]`));
       if (validAssets.length !== raw.assets.length) {
         repairedFields.push('assets');
       }
@@ -300,7 +338,6 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
   }
 
   // npmDependencies
-  const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   let npmDependencies: Record<string, string> = isPlainObject(fallback.npmDependencies)
     ? { ...fallback.npmDependencies }
     : {};
@@ -320,13 +357,26 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     }
   }
 
+  const EXPLICIT_TOP_KEYS = new Set([
+    'schemaVersion',
+    'meta',
+    'uiJson',
+    'widgetUiJson',
+    'tsCode',
+    'blocksXml',
+    'dartCode',
+    'customHtml',
+    'customCss',
+    'assets',
+    'npmDependencies',
+  ]);
   const safeRaw: Record<string, any> = {};
   for (const [k, v] of Object.entries(raw)) {
     if (FORBIDDEN_KEYS.has(k)) {
       repairedFields.push(k);
       continue;
     }
-    safeRaw[k] = v;
+    safeRaw[k] = EXPLICIT_TOP_KEYS.has(k) ? v : stripForbiddenKeysDeep(v, k);
   }
 
   const project: T = {
