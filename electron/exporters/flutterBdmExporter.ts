@@ -162,7 +162,7 @@ export function findBuiltinEvcCompilerDir(options?: {
 
   const resourcesPath =
     options?.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (resourcesPath && resourcesPath.trim()) {
+  if (resourcesPath && resourcesPath.trim() && !resourcesPath.includes('\0')) {
     candidates.push(path.join(resourcesPath, 'evc_compiler'));
   }
 
@@ -204,7 +204,7 @@ export function findFlutterExecutable(options?: {
   const candidates: string[] = [];
 
   const flutterRoot = (options?.flutterRoot ?? process.env.FLUTTER_ROOT ?? '').trim();
-  if (flutterRoot) {
+  if (flutterRoot && !flutterRoot.includes('\0')) {
     for (const binName of binNames) {
       candidates.push(path.join(flutterRoot, 'bin', binName));
     }
@@ -214,7 +214,7 @@ export function findFlutterExecutable(options?: {
   if (pathValue) {
     for (const rawEntry of pathValue.split(pathSep)) {
       const entry = rawEntry.trim().replace(/^"(.*)"$/, '$1');
-      if (!entry) continue;
+      if (!entry || entry.includes('\0')) continue;
       for (const binName of binNames) {
         candidates.push(path.join(entry, binName));
       }
@@ -476,15 +476,23 @@ export async function exportFlutterBdm(
       } else {
         execFileSync(compilerBin, [srcFile, outEvc], { stdio: 'pipe', timeout: 30_000 });
       }
-      if (!fs.existsSync(outEvc)) {
+      if (!safeExists(fs.existsSync, outEvc) || !safeIsFile(fs.statSync, outEvc)) {
         return {
           ok: false,
           target: 'flutter-bdm',
           errorCode: 'EVC_MISSING',
-          message: 'BDM 필수 파일(module.evc) 생성 실패: 컴파일러가 module.evc를 출력하지 않았습니다.',
+          message: 'BDM 필수 파일(module.evc) 생성 실패: 컴파일러가 유효한 module.evc 파일을 출력하지 않았습니다.',
         };
       }
       evcBytes = fs.readFileSync(outEvc);
+      if (evcBytes.length === 0) {
+        return {
+          ok: false,
+          target: 'flutter-bdm',
+          errorCode: 'EVC_MISSING',
+          message: 'BDM 필수 파일(module.evc) 생성 실패: 컴파일된 module.evc 파일이 비어 있습니다.',
+        };
+      }
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === 'EXPORT_ABORTED') {
         throw err;

@@ -273,13 +273,18 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   ]);
 
   useEffect(() => {
+    const safeText = (raw: unknown, fallback = ''): string => {
+      if (typeof raw === 'string') return raw;
+      if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw);
+      return fallback;
+    };
     const onMsg = (ev: MessageEvent) => {
       if (!ev.data || typeof ev.data !== 'object' || ev.data.type !== 'codock-preview-log') return;
       const cw = iframeRef.current?.contentWindow;
       if (stoppedRef.current || !cw || ev.source !== cw) {
         return;
       }
-      const levelRaw = String(ev.data.level || 'info');
+      const levelRaw = safeText(ev.data.level, 'info');
       const level: PreviewLogEntry['level'] =
         levelRaw === 'success' || levelRaw === 'warn' || levelRaw === 'error' ? levelRaw : 'info';
       const kind = normalizeLogKind(ev.data.kind, level);
@@ -287,8 +292,8 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
         timestamp: typeof ev.data.timestamp === 'number' && Number.isFinite(ev.data.timestamp) ? ev.data.timestamp : Date.now(),
         kind,
         level,
-        source: String(ev.data.source || (kind === 'toast' ? 'toast' : 'runtime')).slice(0, 80),
-        msg: String(ev.data.msg || '').slice(0, 2000),
+        source: safeText(ev.data.source, kind === 'toast' ? 'toast' : 'runtime').slice(0, 80),
+        msg: safeText(ev.data.msg, '').slice(0, 2000),
       });
     };
     window.addEventListener('message', onMsg);
@@ -510,7 +515,10 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
             type="button"
             className="preview-log-clear"
             data-testid="codock-log-clear"
-            onClick={() => setLogs([])}
+            onClick={() => {
+              autoScrollLogsRef.current = true;
+              setLogs([]);
+            }}
             title="실행 로그 지우기"
             aria-label="실행 로그 지우기"
           >

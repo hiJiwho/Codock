@@ -43,6 +43,11 @@ export function resolveCollisionSafePath(
   ext: string,
   options?: { avoidCollision?: boolean }
 ): { filePath: string; renamed: boolean } {
+  if (typeof dir !== 'string' || !dir.trim() || dir.includes('\0')) {
+    const err = new Error('안전하지 않은 출력 디렉터리입니다.') as NodeJS.ErrnoException;
+    err.code = 'UNSAFE_PATH';
+    throw err;
+  }
   const safeExt = String(ext ?? '');
   if (/[\\/:*?"<>|\r\n\0]/.test(safeExt) || safeExt.includes('..')) {
     const err = new Error(`안전하지 않은 출력 확장자입니다: ${safeExt}`) as NodeJS.ErrnoException;
