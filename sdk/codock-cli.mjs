@@ -80,8 +80,15 @@ Commands:
     try {
       const { files, warnings } = await buildWebDeployBundleFiles(project, { enforceDualRuntime });
       fs.mkdirSync(outDir, { recursive: true });
+      const resolvedOut = path.resolve(outDir);
       for (const [name, content] of Object.entries(files)) {
-        fs.writeFileSync(path.join(outDir, name), content, 'utf8');
+        const dest = path.resolve(resolvedOut, name);
+        const rel = path.relative(resolvedOut, dest);
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+          throw new Error(`Unsafe output path in web deploy bundle: ${name}`);
+        }
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, content, 'utf8');
       }
       console.log(JSON.stringify({ ok: true, outDir, files: Object.keys(files), warnings }, null, 2));
     } catch (err) {
@@ -108,18 +115,30 @@ Commands:
     const platFlagEq = rest.find((a) => a.startsWith('--platforms='));
     const platFlagIdx = rest.indexOf('--platforms');
     const autoDownloadRuntime = rest.includes('--download-runtime');
+    const outFlagEq = rest.find((a) => a.startsWith('--out='));
     const outFlagIdx = rest.indexOf('--out');
+    const positionalArgs = [];
+    for (let i = 0; i < rest.length; i += 1) {
+      const token = rest[i];
+      if (token === '--platforms' || token === '--out') {
+        i += 1;
+        continue;
+      }
+      if (!token.startsWith('-')) {
+        positionalArgs.push(token);
+      }
+    }
     let platArg = 'win32-x64,darwin-arm64,linux-x64';
     if (platFlagEq) {
       platArg = platFlagEq.slice('--platforms='.length);
     } else if (platFlagIdx >= 0 && rest[platFlagIdx + 1] && !rest[platFlagIdx + 1].startsWith('-')) {
       platArg = rest[platFlagIdx + 1];
-    } else {
-      const firstPositional = rest.find((a) => !a.startsWith('-'));
-      if (firstPositional) platArg = firstPositional;
+    } else if (positionalArgs.length > 0) {
+      platArg = positionalArgs[0];
     }
-    const electronOutDir =
-      outFlagIdx >= 0 && rest[outFlagIdx + 1]
+    const electronOutDir = outFlagEq
+      ? path.resolve(outFlagEq.slice('--out='.length))
+      : outFlagIdx >= 0 && rest[outFlagIdx + 1] && !rest[outFlagIdx + 1].startsWith('-')
         ? path.resolve(rest[outFlagIdx + 1])
         : path.join(targetDir, 'dist-export');
     const platforms = platArg.split(',').map((s) => s.trim()).filter(Boolean);

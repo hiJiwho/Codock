@@ -22,6 +22,19 @@ function isTruthyFlag(value) {
   return normalized === '1' || normalized === 'true' || normalized === 'yes';
 }
 
+function sanitizeHttpsUpdateUrl(raw) {
+  const trimmed = nonEmpty(raw);
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return '';
+    if (parsed.username || parsed.password) return '';
+    return trimmed;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Resolve macOS signing, macOS notarization, Windows signing, and publish
  * capabilities purely from an environment dictionary.
@@ -110,7 +123,8 @@ function resolveSigningAndUpdateState(env = process.env) {
 
   // 4) Auto-update publish metadata (disabled by default until CDX-11 decision)
   const updateProvider = nonEmpty(env.CODOCK_AUTO_UPDATE_PROVIDER).toLowerCase();
-  const updateUrl = nonEmpty(env.CODOCK_AUTO_UPDATE_URL);
+  const rawUpdateUrl = nonEmpty(env.CODOCK_AUTO_UPDATE_URL);
+  const updateUrl = sanitizeHttpsUpdateUrl(rawUpdateUrl);
   const updateOptIn = isTruthyFlag(env.CODOCK_ENABLE_AUTO_UPDATE);
 
   /** @type {Array<Record<string, unknown>> | null} */
@@ -135,6 +149,10 @@ function resolveSigningAndUpdateState(env = process.env) {
         },
       ];
       publishMode = 'generic';
+    } else if (rawUpdateUrl) {
+      warnings.push(
+        'CODOCK_AUTO_UPDATE_URL must be a valid https:// URL without embedded credentials or control characters; keeping publish=null.'
+      );
     } else {
       warnings.push(
         'CODOCK_AUTO_UPDATE_PROVIDER=generic requires CODOCK_AUTO_UPDATE_URL; keeping publish=null.'
