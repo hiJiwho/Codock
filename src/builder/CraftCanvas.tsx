@@ -1393,7 +1393,11 @@ const Inspector: React.FC<{
               <button
                 type="button"
                 className="fb-icon-btn"
-                onClick={() => void navigator.clipboard.writeText(compIdStr)}
+                disabled={!compIdStr}
+                onClick={() => {
+                  if (!compIdStr || !navigator.clipboard?.writeText) return;
+                  void navigator.clipboard.writeText(compIdStr).catch(() => {});
+                }}
                 title="컴포넌트 ID 복사"
                 aria-label="컴포넌트 ID 복사"
               >

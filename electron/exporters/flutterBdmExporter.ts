@@ -111,7 +111,7 @@ export function resolveEvcCompilerStatus(
   deps?: EvcCompilerFsDeps
 ): EvcCompilerStatus {
   const trimmed = typeof envValue === 'string' ? envValue.trim() : '';
-  if (!trimmed) {
+  if (!trimmed || trimmed.includes('\0')) {
     return {
       configured: false,
       status: 'unset',

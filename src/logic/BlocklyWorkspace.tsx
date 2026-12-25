@@ -417,8 +417,15 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     setCanRedo(ws.getRedoStack().length > 0);
   };
 
-  const handleCopyCompId = (compId: string) => {
-    void navigator.clipboard?.writeText(compId).catch(() => {});
+  const handleCopyCompId = async (compId: string) => {
+    if (!compId || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(compId);
+    } catch {
+      return;
+    }
     setCopiedCompId(compId);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
