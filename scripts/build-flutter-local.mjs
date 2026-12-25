@@ -75,6 +75,9 @@ function parseArgs(argv) {
       }
       opts.target = next.trim().toLowerCase();
       i += 1;
+    } else if (arg.startsWith('-')) {
+      console.error(`[오류] 알 수 없는 옵션입니다: ${arg}`);
+      process.exit(1);
     }
   }
   if (!opts.target) {
