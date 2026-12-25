@@ -63,6 +63,8 @@ export function quoteWindowsCmdArg(value: string): string {
  * - POSIX: sends `SIGTERM` to process group `-pid` (falling back to `child.kill('SIGTERM')`)
  *   and escalates to `SIGKILL` after `graceMs` if still alive.
  */
+const activeEscalationTimers = new WeakMap<ChildProcess, ReturnType<typeof setTimeout>>();
+
 export function terminateProcessTree(child: ChildProcess | null | undefined, graceMs = 2000): void {
   if (!child) return;
   const pid = child.pid;
@@ -81,15 +83,23 @@ export function terminateProcessTree(child: ChildProcess | null | undefined, gra
         'taskkill',
         ['/T', '/F', '/PID', String(pid)],
         { windowsHide: true },
-        () => {
-          // ignore exit errors if process already exited
+        (err) => {
+          if (err && child.exitCode === null && child.signalCode === null) {
+            try {
+              child.kill('SIGKILL');
+            } catch {
+              // ignore
+            }
+          }
         }
       );
       killer.on('error', () => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // ignore
+        if (child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
         }
       });
     } catch {
@@ -117,16 +127,23 @@ export function terminateProcessTree(child: ChildProcess | null | undefined, gra
   sendPosixSignal('SIGTERM');
 
   if (child.exitCode !== null || child.signalCode !== null) return;
+  if (activeEscalationTimers.has(child)) return;
 
   const safeGrace = Number.isFinite(graceMs) ? Math.max(50, graceMs) : 2000;
   const escalationTimer = setTimeout(() => {
+    activeEscalationTimers.delete(child);
     if (child.exitCode === null && child.signalCode === null) {
       sendPosixSignal('SIGKILL');
     }
   }, safeGrace);
   escalationTimer.unref?.();
+  activeEscalationTimers.set(child, escalationTimer);
   child.once('exit', () => {
-    clearTimeout(escalationTimer);
+    const existing = activeEscalationTimers.get(child);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      activeEscalationTimers.delete(child);
+    }
   });
 }
 

@@ -46,7 +46,89 @@ const LOGIN_ORIGIN_BASE = 'https://login.bodock.753210.xyz/';
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
 
-export function buildGoogleLoginUrl(currentUrl?: string): string {
+export const OAUTH_STATE_STORAGE_KEY = 'codock_google_oauth_state';
+export const OAUTH_STATE_TTL_MS = 10 * 60_000;
+
+interface StoredOAuthState {
+  state: string;
+  createdAt: number;
+}
+
+export function generateOAuthState(): string {
+  const bytes = new Uint8Array(32);
+  if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== 'function') {
+    throw new Error('CSPRNG (crypto.getRandomValues) is unavailable.');
+  }
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function constantTimeEqualStrings(a: string, b: string): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const enc = new TextEncoder();
+  const bufA = enc.encode(a);
+  const bufB = enc.encode(b);
+  const len = Math.max(bufA.length, bufB.length);
+  let diff = bufA.length ^ bufB.length;
+  for (let i = 0; i < len; i += 1) {
+    diff |= (bufA[i] ?? 0) ^ (bufB[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+export function persistOAuthState(state: string, now = Date.now()): void {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  try {
+    const payload: StoredOAuthState = { state, createdAt: now };
+    window.sessionStorage.setItem(OAUTH_STATE_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore restricted storage
+  }
+}
+
+function clearPersistedOAuthState(): void {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  try {
+    window.sessionStorage.removeItem(OAUTH_STATE_STORAGE_KEY);
+  } catch {
+    // ignore restricted storage
+  }
+}
+
+export function consumeAndVerifyOAuthState(
+  receivedState: string | null | undefined,
+  now = Date.now()
+): boolean {
+  if (typeof window === 'undefined' || !window.sessionStorage) return false;
+  let raw: string | null = null;
+  try {
+    raw = window.sessionStorage.getItem(OAUTH_STATE_STORAGE_KEY);
+    window.sessionStorage.removeItem(OAUTH_STATE_STORAGE_KEY);
+  } catch {
+    return false;
+  }
+  if (!raw || typeof receivedState !== 'string' || !receivedState.trim()) return false;
+  let parsed: Partial<StoredOAuthState>;
+  try {
+    parsed = JSON.parse(raw) as Partial<StoredOAuthState>;
+  } catch {
+    return false;
+  }
+  if (
+    typeof parsed.state !== 'string' ||
+    !parsed.state ||
+    typeof parsed.createdAt !== 'number' ||
+    !Number.isFinite(parsed.createdAt)
+  ) {
+    return false;
+  }
+  if (now - parsed.createdAt > OAUTH_STATE_TTL_MS || now < parsed.createdAt - 60_000) {
+    return false;
+  }
+  return constantTimeEqualStrings(parsed.state, receivedState.trim());
+}
+
+export function buildGoogleLoginUrl(currentUrl?: string, state?: string): string {
   const targetUrl =
     currentUrl ||
     (typeof window !== 'undefined'
@@ -58,6 +140,9 @@ export function buildGoogleLoginUrl(currentUrl?: string): string {
     scope: 'drive.appdata',
     redirect: targetUrl,
   });
+  if (typeof state === 'string' && state.trim()) {
+    params.set('state', state.trim());
+  }
   return `${LOGIN_ORIGIN_BASE}?${params.toString()}`;
 }
 
@@ -172,6 +257,12 @@ export async function consumeOAuthRedirectCallback(): Promise<GoogleAuthSession 
       hashParams.get('expiresIn')
   );
 
+  const receivedState = (
+    searchParams.get('state') ||
+    hashParams.get('state') ||
+    ''
+  ).trim();
+
   let email = (
     searchParams.get('email') ||
     hashParams.get('email') ||
@@ -187,6 +278,10 @@ export async function consumeOAuthRedirectCallback(): Promise<GoogleAuthSession 
     window.history.replaceState({}, document.title, cleanUrl);
   } catch {
     // Ignore SecurityError in restricted/sandboxed WebViews
+  }
+
+  if (!consumeAndVerifyOAuthState(receivedState)) {
+    return null;
   }
 
   if (!email) {
@@ -228,7 +323,9 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
       return;
     }
     const currentUrl = `${window.location.origin}${window.location.pathname}`;
-    const loginUrl = buildGoogleLoginUrl(currentUrl);
+    const oauthState = generateOAuthState();
+    persistOAuthState(oauthState);
+    const loginUrl = buildGoogleLoginUrl(currentUrl, oauthState);
     const popup = window.open(
       loginUrl,
       'bodock_google_oauth',
@@ -236,7 +333,7 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
     );
 
     if (!popup) {
-      // Popup blocked -> redirect fallback
+      // Popup blocked -> redirect fallback (keep OAUTH_STATE_STORAGE_KEY in sessionStorage for callback)
       window.location.href = loginUrl;
       resolve(null);
       return;
@@ -246,6 +343,7 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
     const cleanup = () => {
       window.removeEventListener('message', onMessage);
       window.clearInterval(pollTimer);
+      clearPersistedOAuthState();
     };
 
     const onMessage = async (event: MessageEvent) => {
@@ -265,6 +363,12 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
 
       if (data.error) {
         reject(new Error(String(data.error)));
+        return;
+      }
+
+      const msgState = typeof data.state === 'string' ? data.state.trim() : '';
+      if (!msgState || !constantTimeEqualStrings(oauthState, msgState)) {
+        reject(new Error('Google OAuth state 검증에 실패했습니다. 다시 로그인해 주세요.'));
         return;
       }
 

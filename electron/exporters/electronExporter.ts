@@ -208,23 +208,60 @@ export async function renamePathWithRetry(
   );
 }
 
-async function cleanupStaleStagingEntries(
+const DEFAULT_STALE_STAGING_AGE_MS = 15 * 60_000;
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === 'EPERM';
+  }
+}
+
+export async function cleanupStaleStagingEntries(
   parentDir: string,
   platform: string,
   excludeNames: ReadonlySet<string>,
-  fsOpts?: FsRetryOptions
+  fsOpts?: FsRetryOptions,
+  staleAgeMs = DEFAULT_STALE_STAGING_AGE_MS
 ): Promise<void> {
   try {
     const entries = await fs.promises.readdir(parentDir);
     const stagingPrefix = `${platform}.staging-`;
     const downloadPrefix = `${platform}.download-`;
+    const backupPrefix = `${platform}.backup-`;
+    const cutoff = Date.now() - Math.max(0, staleAgeMs);
     for (const name of entries) {
       if (excludeNames.has(name)) continue;
-      if (name.startsWith(stagingPrefix) || name.startsWith(downloadPrefix)) {
-        await removePathWithRetry(path.join(parentDir, name), fsOpts).catch(() => {
-          // best-effort stale staging cleanup
-        });
+      const prefix = name.startsWith(stagingPrefix)
+        ? stagingPrefix
+        : name.startsWith(downloadPrefix)
+          ? downloadPrefix
+          : name.startsWith(backupPrefix)
+            ? backupPrefix
+            : '';
+      if (!prefix) continue;
+      const fullPath = path.join(parentDir, name);
+      const tokenPart = name.slice(prefix.length);
+      const pidMatch = /^(\d+)-/.exec(tokenPart);
+      const ownerPid = pidMatch ? Number(pidMatch[1]) : 0;
+      const ownerAlive = ownerPid > 0 ? isProcessAlive(ownerPid) : true;
+      if (ownerAlive && staleAgeMs > 0) {
+        try {
+          const st = await fs.promises.lstat(fullPath);
+          if (st.mtimeMs > cutoff) {
+            continue;
+          }
+        } catch {
+          continue;
+        }
       }
+      await removePathWithRetry(fullPath, fsOpts).catch(() => {
+        // best-effort stale staging cleanup
+      });
     }
   } catch {
     // parentDir may not exist yet
@@ -1198,35 +1235,50 @@ const MAX_ZIP_ENTRIES = 20_000;
 const MAX_ZIP_ENTRY_BYTES = 512 * 1024 * 1024;
 const MAX_ZIP_TOTAL_BYTES = 1024 * 1024 * 1024;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const MAX_SHASUMS256_BYTES = 1024 * 1024;
 
-export async function computeFileSha256(filePath: string): Promise<string> {
+export async function computeFileSha256(filePath: string, signal?: AbortSignal): Promise<string> {
+  checkExportAbort(signal);
   const hash = crypto.createHash('sha256');
-  for await (const chunk of fs.createReadStream(filePath)) {
-    hash.update(chunk);
+  const stream = fs.createReadStream(filePath);
+  try {
+    for await (const chunk of stream) {
+      checkExportAbort(signal);
+      hash.update(chunk);
+    }
+  } finally {
+    stream.destroy();
   }
+  checkExportAbort(signal);
   return hash.digest('hex');
 }
 
 export function parseElectronShasums256(shasumsText: string, archiveFileName: string): string | null {
   if (typeof shasumsText !== 'string' || !archiveFileName) return null;
   const lines = shasumsText.split(/\r?\n/);
+  let matchedHex: string | null = null;
   for (const line of lines) {
     const m = /^([0-9a-f]{64})\s+\*?(.+)$/i.exec(line.trim());
     if (!m) continue;
     if (m[2].trim() === archiveFileName) {
-      return m[1].toLowerCase();
+      const hex = m[1].toLowerCase();
+      if (matchedHex !== null && matchedHex !== hex) {
+        return null;
+      }
+      matchedHex = hex;
     }
   }
-  return null;
+  return matchedHex;
 }
 
-async function fetchExpectedElectronSha256(
+export async function fetchExpectedElectronSha256(
   version: string,
   platform: ElectronTargetPlatform,
   fetchFn: typeof fetch,
   signal?: AbortSignal,
   timeoutMs = DEFAULT_RUNTIME_STALL_TIMEOUT_MS
 ): Promise<string> {
+  checkExportAbort(signal);
   const archiveFileName = `electron-v${version}-${platform}.zip`;
   const shasumsUrl = `https://github.com/electron/electron/releases/download/v${version}/SHASUMS256.txt`;
   const abortController = new AbortController();
@@ -1236,12 +1288,16 @@ async function fetchExpectedElectronSha256(
   try {
     const resp = await fetchFn(shasumsUrl, { signal: abortController.signal });
     if (!resp.ok) {
+      await resp.body?.cancel?.().catch(() => {});
       throw createDownloadError(
         `Electron 런타임 SHASUMS256.txt 조회 실패(HTTP ${resp.status})`,
         { retryable: resp.status >= 500 || resp.status === 429 }
       );
     }
     const text = await resp.text();
+    if (Buffer.byteLength(text, 'utf8') > MAX_SHASUMS256_BYTES) {
+      throw createDownloadError('SHASUMS256.txt 응답 크기가 허용 한도를 초과했습니다.', { retryable: false });
+    }
     const expected = parseElectronShasums256(text, archiveFileName);
     if (!expected) {
       throw createDownloadError(
@@ -1263,12 +1319,16 @@ async function fetchExpectedElectronSha256(
   }
 }
 
-export async function verifyRuntimeArchiveSha256(filePath: string, expectedHex: string): Promise<void> {
+export async function verifyRuntimeArchiveSha256(
+  filePath: string,
+  expectedHex: string,
+  signal?: AbortSignal
+): Promise<void> {
   const normalizedExpected = typeof expectedHex === 'string' ? expectedHex.trim().toLowerCase() : '';
   if (!SHA256_HEX_RE.test(normalizedExpected)) {
     throw createDownloadError('유효하지 않은 SHA-256 체크섬 형식입니다.', { retryable: false });
   }
-  const actualHex = await computeFileSha256(filePath);
+  const actualHex = await computeFileSha256(filePath, signal);
   const a = Buffer.from(actualHex, 'hex');
   const b = Buffer.from(normalizedExpected, 'hex');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
@@ -1564,17 +1624,42 @@ async function ensureCachedRuntime(
     checkExportAbort(signal);
 
     if (downloadOpts?.expectedSha256) {
-      await verifyRuntimeArchiveSha256(tempZipPath, downloadOpts.expectedSha256);
+      await verifyRuntimeArchiveSha256(tempZipPath, downloadOpts.expectedSha256, signal);
     } else if (!downloadOpts?.skipChecksumVerification && (!downloadOpts?.fetchFn || downloadOpts?.shasumsFetchFn)) {
       const shasumsFetch = downloadOpts?.shasumsFetchFn ?? fetchFn;
-      const expectedHex = await fetchExpectedElectronSha256(
-        DEFAULT_ELECTRON_VERSION,
-        platform,
-        shasumsFetch,
-        signal,
-        stallTimeoutMs
-      );
-      await verifyRuntimeArchiveSha256(tempZipPath, expectedHex);
+      let expectedHex = '';
+      let lastShaErr: unknown;
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        checkExportAbort(signal);
+        const remainingMs = overallDeadline - Date.now();
+        if (remainingMs <= 0) {
+          throw createDownloadError('Electron 런타임 SHA-256 체크섬 조회 시간이 초과되었습니다.', { retryable: false });
+        }
+        try {
+          expectedHex = await fetchExpectedElectronSha256(
+            DEFAULT_ELECTRON_VERSION,
+            platform,
+            shasumsFetch,
+            signal,
+            Math.min(stallTimeoutMs, Math.max(1000, remainingMs))
+          );
+          lastShaErr = undefined;
+          break;
+        } catch (err) {
+          checkExportAbort(signal);
+          lastShaErr = err;
+          const retryable = Boolean((err as DownloadError)?.retryable);
+          if (!retryable || attempt >= maxRetries) {
+            throw err;
+          }
+          const backoffMs = Math.min(retryBaseDelayMs * Math.pow(2, attempt), Math.max(0, overallDeadline - Date.now()));
+          if (backoffMs > 0) {
+            await sleepWithAbort(backoffMs, signal);
+          }
+        }
+      }
+      if (lastShaErr) throw lastShaErr;
+      await verifyRuntimeArchiveSha256(tempZipPath, expectedHex, signal);
     }
 
     checkExportAbort(signal);

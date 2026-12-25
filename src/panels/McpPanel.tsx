@@ -30,6 +30,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   ]);
   const isMountedRef = useRef(true);
   const busyRef = useRef(false);
+  const statusVersionRef = useRef(0);
   const logRef = useRef<HTMLDivElement | null>(null);
   const autoScrollLogsRef = useRef(true);
 
@@ -44,16 +45,26 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     const api = window.codockElectron?.mcp;
     if (!api) return;
     let cancelled = false;
-    void api.status().then((s) => {
-      if (!cancelled) setStatus(s);
-    }).catch(() => {});
+    const reqVersion = ++statusVersionRef.current;
+    void api
+      .status()
+      .then((s) => {
+        if (!cancelled && statusVersionRef.current === reqVersion) {
+          setStatus(s);
+        }
+      })
+      .catch((err) => {
+        if (cancelled || statusVersionRef.current !== reqVersion) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        setStatus((prev) => ({ ...prev, lastError: `MCP 상태 조회 실패: ${msg}` }));
+      });
     const unsubscribe = api.onLog((msg) => {
       if (cancelled) return;
       setLogs((prev) => [...prev.slice(-80), msg]);
     });
     return () => {
       cancelled = true;
-      unsubscribe();
+      if (typeof unsubscribe === 'function') unsubscribe();
     };
   }, []);
 
@@ -79,14 +90,15 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     }
     busyRef.current = true;
     setBusy(true);
+    const actionVersion = ++statusVersionRef.current;
     try {
       if (status.running) {
         const next = await api.stop();
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
         setStatus(next);
       } else {
         const next = await api.start(workspaceDir, withTunnel, project);
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
         setStatus(next);
         if (!next.running) {
           onNotify(next.lastError ? `MCP 서버 시작 실패: ${next.lastError}` : 'MCP 서버를 시작하지 못했습니다.');
@@ -95,7 +107,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         }
       }
     } catch (err) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
       const msg = err instanceof Error ? err.message : String(err);
       setStatus((prev) => ({ ...prev, lastError: msg }));
       onNotify(`MCP 서버 오류: ${msg}`);

@@ -38,9 +38,12 @@ function loadDriveSyncModule(mockGlobals) {
 
 test('consumeOAuthRedirectCallback succeeds even when history.replaceState throws SecurityError', async () => {
   const store = new Map();
+  const sessionStore = new Map([
+    ['codock_google_oauth_state', JSON.stringify({ state: 'valid_state_abc', createdAt: Date.now() })],
+  ]);
   const mockWindow = {
     location: {
-      href: 'https://edit.codock.753210.xyz/?accessToken=tok_abc&email=teacher@example.com&keep=1',
+      href: 'https://edit.codock.753210.xyz/?accessToken=tok_abc&email=teacher@example.com&state=valid_state_abc&keep=1',
       origin: 'https://edit.codock.753210.xyz',
       pathname: '/',
     },
@@ -48,6 +51,11 @@ test('consumeOAuthRedirectCallback succeeds even when history.replaceState throw
       replaceState() {
         throw new Error('SecurityError: restricted frame');
       },
+    },
+    sessionStorage: {
+      getItem: (k) => (sessionStore.has(k) ? sessionStore.get(k) : null),
+      setItem: (k, v) => sessionStore.set(k, String(v)),
+      removeItem: (k) => sessionStore.delete(k),
     },
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -93,14 +101,22 @@ test('startGoogleOAuthLogin guards onMessage with early settled check against du
 
 test('consumeOAuthRedirectCallback parses expires_in and loadGoogleAuth auto-clears expired tokens', async () => {
   const store = new Map();
+  const sessionStore = new Map([
+    ['codock_google_oauth_state', JSON.stringify({ state: 'valid_state_exp', createdAt: Date.now() })],
+  ]);
   const mockWindow = {
     location: {
-      href: 'https://edit.codock.753210.xyz/?accessToken=%20tok_exp%20&email=user@example.com&expires_in=3600',
+      href: 'https://edit.codock.753210.xyz/?accessToken=%20tok_exp%20&email=user@example.com&expires_in=3600&state=valid_state_exp',
       origin: 'https://edit.codock.753210.xyz',
       pathname: '/',
     },
     history: {
       replaceState() {},
+    },
+    sessionStorage: {
+      getItem: (k) => (sessionStore.has(k) ? sessionStore.get(k) : null),
+      setItem: (k, v) => sessionStore.set(k, String(v)),
+      removeItem: (k) => sessionStore.delete(k),
     },
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -151,12 +167,17 @@ test('isAllowedOAuthOrigin requires HTTPS for external 753210.xyz origins and re
 
 test('startGoogleOAuthLogin ignores postMessage from foreign event.source and parses expires_in from popup', async () => {
   const store = new Map();
+  const sessionStore = new Map();
+  let openedUrl = '';
   let messageHandler = null;
   const popup = { closed: false, close() { this.closed = true; } };
   const foreignWindow = {};
   const mockWindow = {
     location: { origin: 'https://edit.codock.753210.xyz', pathname: '/' },
-    open: () => popup,
+    open: (url) => {
+      openedUrl = String(url);
+      return popup;
+    },
     addEventListener: (ev, fn) => {
       if (ev === 'message') messageHandler = fn;
     },
@@ -165,6 +186,11 @@ test('startGoogleOAuthLogin ignores postMessage from foreign event.source and pa
     },
     setInterval: () => 1,
     clearInterval: () => {},
+    sessionStorage: {
+      getItem: (k) => (sessionStore.has(k) ? sessionStore.get(k) : null),
+      setItem: (k, v) => sessionStore.set(k, String(v)),
+      removeItem: (k) => sessionStore.delete(k),
+    },
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
       setItem: (k, v) => store.set(k, String(v)),
@@ -198,11 +224,14 @@ test('startGoogleOAuthLogin ignores postMessage from foreign event.source and pa
   });
   assert.equal(store.has('codock_google_auth'), false);
 
+  const issuedState = new URL(openedUrl).searchParams.get('state');
+  assert.ok(issuedState && issuedState.length === 64);
+
   // Legitimate message from popup resolves with expiresAt
   await messageHandler({
     origin: 'https://login.bodock.753210.xyz',
     source: popup,
-    data: { type: 'bodock-oauth-result', accessToken: 'real_token', email: 'ok@example.com', expires_in: 1800 },
+    data: { type: 'bodock-oauth-result', accessToken: 'real_token', email: 'ok@example.com', expires_in: 1800, state: issuedState },
   });
   const session = await promise;
   assert.ok(session);

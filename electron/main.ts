@@ -380,6 +380,7 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
     previewWindow.maximize();
     previewWindow.on('closed', () => {
       previewSession.removeListener('will-download', denyPreviewDownload);
+      void previewSession.clearStorageData().catch(() => {});
       if (previewWindow === createdPreviewWin) {
         previewWindow = null;
         cleanupPreviewDir(activePreviewDir);
@@ -799,6 +800,13 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', (event) => {
+  if (previewWindow && !previewWindow.isDestroyed()) {
+    try {
+      previewWindow.close();
+    } catch {
+      // ignore close errors during shutdown
+    }
+  }
   cleanupPreviewDir(activePreviewDir);
   activePreviewDir = null;
   if (isQuitting) return;
