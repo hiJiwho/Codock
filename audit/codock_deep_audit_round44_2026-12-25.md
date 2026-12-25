@@ -25,14 +25,17 @@
 
 ## 2. Round 44 발견 및 수정 항목 (`CDK-R44-01..11`)
 
-### CDK-R44-01 (P1) — Standalone `main.js` `safePath` Windows 회귀·우회, 비제한 읽기, Atomic 쓰기 `EEXIST` 정리
+### CDK-R44-01 (P1, 최우선 — Sp11 실기 16차 Windows 실호출 회귀 포함) — Standalone `main.js` `safePath` Windows 회귀·우회, 비제한 읽기, Atomic 쓰기 `EEXIST` 정리
 - **파일**: `electron/exporters/electronExporter.ts`, `electron/exporters/exportSafety.ts`, `scripts/pack-self-bdm.mjs`
 - **원인**:
-  1. `buildStandaloneMainJs` 템플릿 리터럴 이스케이프 오류로 생성된 JS에 `split(/[\/]/)`와 `(.|$)`가 출력되어, Windows에서 중첩 예약명(`sub\CON`)이 우회되는 동시에 정상 파일(`config.json`, `console.log`)이 오차단됨.
+  1. `buildStandaloneMainJs` 템플릿 리터럴(기준 커밋 `7503ade8` 635·637행)의 백슬래시 이스케이프가 템플릿 평가 시 축약되어 생성된 `main.js`에 `split(/[\/]/)`(백슬래시 분리 소실)와 `(.|$)`(`\.`가 `.` 와일드카드로 변질)가 출력됨.
+     - **Sp11 실기 16차 Windows 실호출 피해**: 루트 정상 파일(`console.txt`, `config.json`, `console.log`, `nul-x.txt`, `aux1.txt`)이 `path not allowed`로 과차단되고, 반대로 Windows `path.relative`가 `\`를 반환하는 중첩 경로(`dir/CON.txt`, `dir/con.txt`, `sub/nul`, `sub/nul.any`, `sub\CON`)는 세그먼트 분리가 깨져 예약 장치명 검사를 우회해 디스크 쓰기까지 성공함(루트 `console.txt`는 막히고 `sub/console.txt`는 통과하는 비일관성 발생).
+     - **템플릿 리터럴 전수 스캔 결과 (`electron/exporters/electronExporter.ts` 전체 TypeScript AST 검사)**: `buildStandaloneMainJs` 549~550행(`/[\\u0000-\\u001f\\u007f]/`, `/^https?:\\/\\//i`, `/^https?:[\\\\/]{2}[^/?#]*@/i`) 및 `buildStandalonePreloadJs`·기타 템플릿 리터럴은 모두 정상. 647행(구 630행)의 `raw.includes('\\0')`는 생성 `main.js`에서 `raw.includes('\0')`로 평가되어 실제 NUL 바이트(`U+0000`, `\x00`) 차단을 수행하는 의도된 정상 동작임을 확인(만약 `'\\\\0'`로 바꾸면 생성 코드가 `raw.includes('\\0')`가 되어 2글자 `\`+`0`만 비교하고 실제 NUL 바이트를 놓치므로 `'\\0'` 유지 및 런타임 NUL 바이트 차단 회귀 테스트로 고정).
   2. `readRegularUtf8Bounded`가 `fs.readFileSync(fd)`로 상한 없이 메모리 전체를 읽었으며, `writeFileAtomic`은 상위 디렉터리 심볼릭 링크 containment 재검증 및 `EEXIST` 시 기존 `.tmp` 보존 가드가 부족함.
   3. `exportSafety.ts`의 `writeBufferAtomic`과 `pack-self-bdm.mjs`도 `EEXIST` 발생 시 기존 `.tmp` 파일을 `unlinkSync`할 수 있었음.
 - **조치**:
-  - `safePath` 정규식을 `split(/[\\/]/)`와 `(\.|$)`로 교정하고 `CONIN$`/`CONOUT$`/`COM0`/`LPT0`를 추가.
+  - `safePath` 템플릿 리터럴을 `split(/[\\\\/]/)` → 생성 `split(/[\\/]/)`, `(\\.|$)` → 생성 `(\.|$)`로 교정하고 `CONIN$`/`CONOUT$`/`COM0`/`LPT0`를 추가.
+  - VM에서 `process.platform = 'win32'`로 스텁해 생성된 standalone `main.js`를 실호출 검증하는 회귀 테스트 추가 (`console.txt`/`config.json`/`console.log`/`nul-x.txt`/`aux1.txt`/`sub/console.txt` 허용, `dir/CON.txt`/`dir/con.txt`/`dir\CON.txt`/`sub/nul`/`sub\nul`/`sub/nul.any`/`sub\nul.any`/`sub\CON`/`CONIN$`/`CONOUT$`/`COM0`/`LPT0`/`foo:stream`/`bad\x00name.txt` 차단).
   - `readRegularUtf8Bounded`를 `maxBytes + 1` 상한 청크 `fs.readSync` 루프로 교체.
   - `writeFileAtomic`에 `allowedRoot` 상위 `realpathSync` containment 검증 및 `createdTmp` 플래그 추가.
   - `writeBufferAtomic`(`exportSafety.ts`, `pack-self-bdm.mjs`)에 `createdTmp` 및 `EEXIST` 보호 적용.

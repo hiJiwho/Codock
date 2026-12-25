@@ -33,9 +33,14 @@ describe('Codock Round 44 deep audit regressions (CDK-R44-01..11)', () => {
     try {
       const appDataDir = path.join(tmpDir, 'app-data');
       fs.mkdirSync(path.join(appDataDir, 'sub'), { recursive: true });
+      fs.mkdirSync(path.join(appDataDir, 'dir'), { recursive: true });
       fs.writeFileSync(path.join(tmpDir, 'index.html'), '<html><body>ok</body></html>', 'utf8');
       fs.writeFileSync(path.join(appDataDir, 'config.json'), '{"ok":true}', 'utf8');
       fs.writeFileSync(path.join(appDataDir, 'console.log'), 'hello-log', 'utf8');
+      fs.writeFileSync(path.join(appDataDir, 'console.txt'), 'hello-console', 'utf8');
+      fs.writeFileSync(path.join(appDataDir, 'nul-x.txt'), 'hello-nul-x', 'utf8');
+      fs.writeFileSync(path.join(appDataDir, 'aux1.txt'), 'hello-aux1', 'utf8');
+      fs.writeFileSync(path.join(appDataDir, 'sub', 'console.txt'), 'nested-console', 'utf8');
       fs.writeFileSync(path.join(appDataDir, 'big.txt'), 'A'.repeat(5 * 1024 * 1024 + 32), 'utf8');
 
       const handlers = new Map();
@@ -104,16 +109,39 @@ describe('Codock Round 44 deep audit regressions (CDK-R44-01..11)', () => {
       assert.equal(typeof readHandler, 'function');
       assert.equal(typeof writeHandler, 'function');
 
-      // Legitimate files starting with con/com/aux prefixes must NOT be falsely blocked on win32
+      // Legitimate files starting with con/com/aux/nul prefixes must NOT be falsely blocked on win32 (Sp11 16th regression)
       assert.equal(await readHandler(ev, 'config.json'), '{"ok":true}');
       assert.equal(await readHandler(ev, 'console.log'), 'hello-log');
+      assert.equal(await readHandler(ev, 'console.txt'), 'hello-console');
+      assert.equal(await readHandler(ev, 'nul-x.txt'), 'hello-nul-x');
+      assert.equal(await readHandler(ev, 'aux1.txt'), 'hello-aux1');
+      assert.equal(await readHandler(ev, 'sub/console.txt'), 'nested-console');
+      await writeHandler(ev, 'console.txt', 'updated-console');
+      assert.equal(await readHandler(ev, 'console.txt'), 'updated-console');
+      await writeHandler(ev, 'sub/console.txt', 'updated-nested-console');
+      assert.equal(await readHandler(ev, 'sub/console.txt'), 'updated-nested-console');
 
-      // Nested Windows reserved names with backslash separator & CONIN$/COM0 must be blocked
+      // Nested Windows reserved names (both / and \ separators), CONIN$/CONOUT$/COM0/LPT0, ADS, and NUL bytes must be blocked
+      await assert.rejects(async () => writeHandler(ev, 'dir/CON.txt', 'x'), /path not allowed/i);
+      await assert.rejects(async () => writeHandler(ev, 'dir/con.txt', 'x'), /path not allowed/i);
+      await assert.rejects(async () => writeHandler(ev, 'dir\\CON.txt', 'x'), /path not allowed/i);
+      await assert.rejects(async () => writeHandler(ev, 'sub/nul', 'x'), /path not allowed/i);
+      await assert.rejects(async () => writeHandler(ev, 'sub\\nul', 'x'), /path not allowed/i);
+      await assert.rejects(async () => writeHandler(ev, 'sub/nul.any', 'x'), /path not allowed/i);
+      await assert.rejects(async () => writeHandler(ev, 'sub\\nul.any', 'x'), /path not allowed/i);
       await assert.rejects(async () => writeHandler(ev, 'sub\\CON', 'x'), /path not allowed/i);
       await assert.rejects(async () => writeHandler(ev, 'sub/CON.txt', 'x'), /path not allowed/i);
       await assert.rejects(async () => writeHandler(ev, 'CONIN$', 'x'), /path not allowed/i);
+      await assert.rejects(async () => writeHandler(ev, 'CONOUT$', 'x'), /path not allowed/i);
       await assert.rejects(async () => writeHandler(ev, 'COM0', 'x'), /path not allowed/i);
+      await assert.rejects(async () => writeHandler(ev, 'LPT0', 'x'), /path not allowed/i);
       await assert.rejects(async () => writeHandler(ev, 'foo:stream', 'x'), /path not allowed/i);
+      await assert.rejects(async () => writeHandler(ev, 'bad\x00name.txt', 'x'), /path not allowed/i);
+
+      // Generated main.js must preserve escaped regexes and NUL check verbatim
+      assert.ok(mainJs.includes(String.raw`relFromRoot.split(/[\\/]/)`), 'Generated main.js must split on both / and \\');
+      assert.ok(mainJs.includes(String.raw`(\.|$)/i.test(seg)`), 'Generated main.js must escape dot before extension/end');
+      assert.ok(mainJs.includes(String.raw`raw.includes('\0')`), 'Generated main.js must check for NUL byte');
 
       // Oversized file read must fail via bounded chunked read
       await assert.rejects(async () => readHandler(ev, 'big.txt'), /too large|exceed|limit|크기 제한|5MB/i);
