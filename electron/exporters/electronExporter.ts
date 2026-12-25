@@ -586,7 +586,7 @@ function createWindow() {
   });
   win.webContents.on('will-frame-navigate', (details) => {
     const targetUrl = String(details.url || '');
-    if (targetUrl === 'about:blank' || targetUrl === 'about:srcdoc') return;
+    if (!details.isMainFrame && (targetUrl === 'about:blank' || targetUrl === 'about:srcdoc')) return;
     if (!isAppFileUrl(targetUrl)) {
       details.preventDefault();
     }
@@ -2322,6 +2322,9 @@ export async function exportElectronApp(
     const mainJs = buildStandaloneMainJs(project.meta.name);
     const preloadJs = buildStandalonePreloadJs();
 
+    if (fs.existsSync(outDir) && fs.lstatSync(outDir).isSymbolicLink()) {
+      throw new Error('심볼릭 링크 출력 디렉터리에는 내보낼 수 없습니다.');
+    }
     fs.mkdirSync(outDir, { recursive: true });
     const results: ExporterResult[] = [];
     const fsRetryOpts: FsRetryOptions = {

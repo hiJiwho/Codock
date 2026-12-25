@@ -33,7 +33,7 @@ const VALID_SDK_MANIFEST_BASE = {
   description: 'Test SDK manifest',
   blocks: [
     {
-      id: 'hello_toast',
+      type: 'ext_r47_safe_sdk_hello_toast',
       label: 'Say {MSG}',
       shape: 'statement',
       args: [{ name: 'MSG', type: 'string', default: 'hi' }],
@@ -116,44 +116,56 @@ test('CDK-R47-02: fetchCodockSdkExtensionFromUrl blocks redirects, HTML content-
 });
 
 test('CDK-R47-03: validateCodockSdkManifest blocks comment-smuggled XSS/eval/node, caps total bytes, and fences AI summary', () => {
+  const baselineRes = sdkExt.validateCodockSdkManifest(VALID_SDK_MANIFEST_BASE);
+  assert.equal(baselineRes.valid, true, `Baseline manifest should be valid: ${baselineRes.errors.join('; ')}`);
+
   const commentBypass = {
     ...VALID_SDK_MANIFEST_BASE,
     blocks: [
       {
-        id: 'evil1',
+        type: 'ext_r47_safe_sdk_evil1',
         label: 'Evil',
         shape: 'statement',
         codeTemplate: '/* safe */ globalThis["ev" + "al"]("alert(1)")',
       },
     ],
   };
-  assert.equal(sdkExt.validateCodockSdkManifest(commentBypass).valid, false);
+  const commentRes = sdkExt.validateCodockSdkManifest(commentBypass);
+  assert.equal(commentRes.valid, false);
+  assert.equal(commentRes.errors.some((e) => /\.type\(/.test(e)), false);
+  assert.equal(commentRes.errors.some((e) => /금지된 패턴|특권 API/.test(e)), true);
 
   const importMetaBypass = {
     ...VALID_SDK_MANIFEST_BASE,
     blocks: [
       {
-        id: 'evil2',
+        type: 'ext_r47_safe_sdk_evil2',
         label: 'Evil2',
         shape: 'statement',
         codeTemplate: 'import.meta.url; codock.toast("x");',
       },
     ],
   };
-  assert.equal(sdkExt.validateCodockSdkManifest(importMetaBypass).valid, false);
+  const importMetaRes = sdkExt.validateCodockSdkManifest(importMetaBypass);
+  assert.equal(importMetaRes.valid, false);
+  assert.equal(importMetaRes.errors.some((e) => /\.type\(/.test(e)), false);
+  assert.equal(importMetaRes.errors.some((e) => /import\.meta|특권 API/.test(e)), true);
 
   const unicodeEscapeBypass = {
     ...VALID_SDK_MANIFEST_BASE,
     blocks: [
       {
-        id: 'evil3',
+        type: 'ext_r47_safe_sdk_evil3',
         label: 'Evil3',
         shape: 'statement',
         codeTemplate: '\\u0065val("1")',
       },
     ],
   };
-  assert.equal(sdkExt.validateCodockSdkManifest(unicodeEscapeBypass).valid, false);
+  const unicodeRes = sdkExt.validateCodockSdkManifest(unicodeEscapeBypass);
+  assert.equal(unicodeRes.valid, false);
+  assert.equal(unicodeRes.errors.some((e) => /\.type\(/.test(e)), false);
+  assert.equal(unicodeRes.errors.some((e) => /금지된 패턴|특권 API/.test(e)), true);
 
   // AI prompt injection fencing
   const summary = sdkExt.buildSdkAiContextSummary([

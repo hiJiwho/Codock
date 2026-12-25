@@ -306,7 +306,7 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
         return value;
       });
       if (!foundForbiddenKey) return rawStr;
-      repairedFields.push(fieldName);
+      repairedFields.push(`${fieldName}:sanitized`);
       const sanitized = stripForbiddenKeysDeep(parsed, fieldName);
       return JSON.stringify(sanitized);
     } catch {

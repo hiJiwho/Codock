@@ -26,18 +26,19 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-const CraftCanvas = lazy(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas })));
+import { retryDynamicImport } from './utils/lazyWithRetry';
+const CraftCanvas = lazy(() => retryDynamicImport(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas }))));
 import { STARTER_UI_JSON } from './builder/starterUiJson';
-const BlocklyWorkspace = lazy(() => import('./logic/BlocklyWorkspace').then((m) => ({ default: m.BlocklyWorkspace })));
+const BlocklyWorkspace = lazy(() => retryDynamicImport(() => import('./logic/BlocklyWorkspace').then((m) => ({ default: m.BlocklyWorkspace }))));
 import {
   createTsDivergenceGuard,
   isTsCodeDiverged,
   normalizeLineEndings,
 } from './logic/tsDivergenceGuard';
-const CodeEditor = lazy(() => import('./editor/CodeEditor').then((m) => ({ default: m.CodeEditor })));
-const ExportModal = lazy(() => import('./panels/ExportModal').then((m) => ({ default: m.ExportModal })));
-const McpPanel = lazy(() => import('./panels/McpPanel').then((m) => ({ default: m.McpPanel })));
-const AntigravityPanel = lazy(() => import('./panels/AntigravityPanel').then((m) => ({ default: m.AntigravityPanel })));
+const CodeEditor = lazy(() => retryDynamicImport(() => import('./editor/CodeEditor').then((m) => ({ default: m.CodeEditor }))));
+const ExportModal = lazy(() => retryDynamicImport(() => import('./panels/ExportModal').then((m) => ({ default: m.ExportModal }))));
+const McpPanel = lazy(() => retryDynamicImport(() => import('./panels/McpPanel').then((m) => ({ default: m.McpPanel }))));
+const AntigravityPanel = lazy(() => retryDynamicImport(() => import('./panels/AntigravityPanel').then((m) => ({ default: m.AntigravityPanel }))));
 import { MAX_EXTENSIONS_PER_PROJECT, MAX_TOTAL_DYNAMIC_BLOCKS, normalizeGitHubSdkUrl } from '../sdk/codock-sdk-extension';
 import {
   CODOCK_PROJECT_SCHEMA_VERSION,
@@ -77,18 +78,19 @@ import {
   type CreateProjectOptions,
   type StarterTemplate,
 } from './panels/HomeScreen';
-const ProjectSettingsModal = lazy(() => import('./panels/ProjectSettingsModal').then((m) => ({ default: m.ProjectSettingsModal })));
-const PreviewPane = lazy(() => import('./panels/PreviewPane').then((m) => ({ default: m.PreviewPane })));
-const AssetStudioPanel = lazy(() => import('./panels/AssetStudioPanel').then((m) => ({ default: m.AssetStudioPanel })));
+const ProjectSettingsModal = lazy(() => retryDynamicImport(() => import('./panels/ProjectSettingsModal').then((m) => ({ default: m.ProjectSettingsModal }))));
+const PreviewPane = lazy(() => retryDynamicImport(() => import('./panels/PreviewPane').then((m) => ({ default: m.PreviewPane }))));
+const AssetStudioPanel = lazy(() => retryDynamicImport(() => import('./panels/AssetStudioPanel').then((m) => ({ default: m.AssetStudioPanel }))));
 import {
   hasCompletedOnboarding,
   markOnboardingCompleted,
 } from './panels/onboardingStorage';
-const OnboardingOverlay = lazy(() => import('./panels/OnboardingOverlay').then((m) => ({ default: m.OnboardingOverlay })));
+const OnboardingOverlay = lazy(() => retryDynamicImport(() => import('./panels/OnboardingOverlay').then((m) => ({ default: m.OnboardingOverlay }))));
 import { inlineAssetDataUris } from '../sdk/asset-utils';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
 import { renderSandboxedPopupPreview } from './utils/sandboxedPopupPreview';
 import { PanelErrorBoundary } from './components/PanelErrorBoundary';
+import { ModalLoadingFallback, PanelLoadingFallback } from './components/PanelErrorBoundary';
 import {
   DriveConflictError,
   clearGoogleAuth,
@@ -1772,20 +1774,28 @@ export const App: React.FC = () => {
     ) : null;
 
   const onboardingOverlay = showOnboarding ? (
-    <Suspense fallback={null}>
-      <OnboardingOverlay
-        onComplete={() => {
-          setShowOnboarding(false);
-          notify('온보딩을 완료했습니다! 즐겁게 앱을 만들어 보세요.');
-        }}
-        onSkip={() => setShowOnboarding(false)}
-        onStepChange={(idx) => {
-          if (screen !== 'studio') return;
-          if (idx === 0) setMode('visual');
-          else if (idx === 1) setMode('blocks');
-        }}
-      />
-    </Suspense>
+    <PanelErrorBoundary
+      panelName="온보딩"
+      resetKey={`onboarding-${screen}-${String(showOnboarding)}`}
+      asModal
+      fallbackActionLabel="닫기"
+      onFallbackAction={() => setShowOnboarding(false)}
+    >
+      <Suspense fallback={<ModalLoadingFallback label="온보딩 안내를 불러오는 중..." onClose={() => setShowOnboarding(false)} />}>
+        <OnboardingOverlay
+          onComplete={() => {
+            setShowOnboarding(false);
+            notify('온보딩을 완료했습니다! 즐겁게 앱을 만들어 보세요.');
+          }}
+          onSkip={() => setShowOnboarding(false)}
+          onStepChange={(idx) => {
+            if (screen !== 'studio') return;
+            if (idx === 0) setMode('visual');
+            else if (idx === 1) setMode('blocks');
+          }}
+        />
+      </Suspense>
+    </PanelErrorBoundary>
   ) : null;
 
   useModalA11y(
@@ -2709,13 +2719,15 @@ export const App: React.FC = () => {
                 </div>
                 <div className="split-pane split-pane--preview" style={{ borderRight: 'none' }}>
                   <PanelErrorBoundary panelName="미리보기" resetKey={projectSessionId}>
-                    <PreviewPane
-                      key={projectSessionId}
-                      docked
-                      project={project}
-                      restartSignal={previewRestartSignal}
-                      stopSignal={previewStopSignal}
-                    />
+                    <Suspense fallback={<PanelLoadingFallback label="미리보기를 불러오는 중..." />}>
+                      <PreviewPane
+                        key={projectSessionId}
+                        docked
+                        project={project}
+                        restartSignal={previewRestartSignal}
+                        stopSignal={previewStopSignal}
+                      />
+                    </Suspense>
                   </PanelErrorBoundary>
                 </div>
               </div>
@@ -2741,15 +2753,22 @@ export const App: React.FC = () => {
               </button>
             </div>
             <div className="dock-content">
-              <Suspense fallback={null}>
-                <AssetStudioPanel
-                  projectId={project.meta.id}
-                  assets={project.assets || []}
-                  onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
-                  onNotify={notify}
-                  compact
-                />
-              </Suspense>
+              <PanelErrorBoundary
+                panelName="에셋 스튜디오"
+                resetKey={projectSessionId}
+                fallbackActionLabel="닫기"
+                onFallbackAction={() => setAssetDrawerOpen(false)}
+              >
+                <Suspense fallback={<PanelLoadingFallback label="에셋 스튜디오를 불러오는 중..." />}>
+                  <AssetStudioPanel
+                    projectId={project.meta.id}
+                    assets={project.assets || []}
+                    onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
+                    onNotify={notify}
+                    compact
+                  />
+                </Suspense>
+              </PanelErrorBoundary>
             </div>
           </aside>
         )}
@@ -2815,41 +2834,64 @@ export const App: React.FC = () => {
               </button>
             </div>
 
-            <Suspense fallback={null}>
-              {aiTab === 'mcp' ? (
-                <McpPanel
-                  project={project}
-                  workspaceDir={project.workspaceDir || ''}
-                  onNotify={notify}
-                />
-              ) : (
-                <AntigravityPanel workspaceDir={project.workspaceDir || ''} onNotify={notify} sdkExtensions={project.sdkExtensions ?? []} />
-              )}
-            </Suspense>
+            <PanelErrorBoundary
+              panelName={aiTab === 'mcp' ? 'MCP + 클플' : 'Antigravity CLI'}
+              resetKey={`${projectSessionId}-${aiTab}`}
+              fallbackActionLabel="도크 닫기"
+              onFallbackAction={() => setAiDockOpen(false)}
+            >
+              <Suspense fallback={<PanelLoadingFallback label={aiTab === 'mcp' ? 'MCP 패널을 불러오는 중...' : 'Antigravity CLI를 불러오는 중...'} />}>
+                {aiTab === 'mcp' ? (
+                  <McpPanel
+                    project={project}
+                    workspaceDir={project.workspaceDir || ''}
+                    onNotify={notify}
+                  />
+                ) : (
+                  <AntigravityPanel workspaceDir={project.workspaceDir || ''} onNotify={notify} sdkExtensions={project.sdkExtensions ?? []} />
+                )}
+              </Suspense>
+            </PanelErrorBoundary>
           </aside>
         )}
       </div>
 
       {showSettings && (
-        <Suspense fallback={null}>
-          <ProjectSettingsModal
-            meta={project.meta}
-            onChange={(meta) => setProject((p) => ({ ...p, meta }))}
-            onClose={() => setShowSettings(false)}
-          />
-        </Suspense>
+        <PanelErrorBoundary
+          panelName="프로젝트 설정"
+          resetKey={`settings-${projectSessionId}`}
+          asModal
+          fallbackActionLabel="닫기"
+          onFallbackAction={() => setShowSettings(false)}
+        >
+          <Suspense fallback={<ModalLoadingFallback label="프로젝트 설정을 불러오는 중..." onClose={() => setShowSettings(false)} />}>
+            <ProjectSettingsModal
+              meta={project.meta}
+              onChange={(meta) => setProject((p) => ({ ...p, meta }))}
+              onClose={() => setShowSettings(false)}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       )}
 
       {showExport && (
-        <Suspense fallback={null}>
-          <ExportModal
-            project={project}
-            onClose={() => setShowExport(false)}
-            onNotify={notify}
-            isSignedIn={Boolean(googleAuth)}
-            onRequireLogin={() => void handleGoogleLogin()}
-          />
-        </Suspense>
+        <PanelErrorBoundary
+          panelName="내보내기"
+          resetKey={`export-${projectSessionId}`}
+          asModal
+          fallbackActionLabel="닫기"
+          onFallbackAction={() => setShowExport(false)}
+        >
+          <Suspense fallback={<ModalLoadingFallback label="내보내기 창을 불러오는 중..." onClose={() => setShowExport(false)} />}>
+            <ExportModal
+              project={project}
+              onClose={() => setShowExport(false)}
+              onNotify={notify}
+              isSignedIn={Boolean(googleAuth)}
+              onRequireLogin={() => void handleGoogleLogin()}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       )}
 
       {showPalette && (() => {

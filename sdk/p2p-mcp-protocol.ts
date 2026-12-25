@@ -2,7 +2,7 @@
  * Codock Guest-Mode WebRTC P2P MCP Signaling Codec & Validator (Pure ES2022)
  *
  * Deterministic, side-effect-free signaling code encoder/decoder and payload
- * validator for future serverless guest-mode WebRTC P2P connections.
+ * validator for serverless guest-mode WebRTC P2P connections.
  * Intentionally performs NO network calls and instantiates NO RTCPeerConnection.
  */
 
@@ -11,6 +11,8 @@ export const P2P_SIGNALING_PREFIX = 'codock-p2p:v1:';
 export const P2P_MAX_CODE_BYTES = 16 * 1024;
 export const P2P_MAX_PAYLOAD_JSON_BYTES = 12 * 1024;
 export const P2P_MAX_SDP_BYTES = 8 * 1024;
+export const P2P_MAX_SDP_LINES = 128;
+export const P2P_MAX_SDP_LINE_LENGTH = 1024;
 export const P2P_MAX_ICE_CANDIDATES = 32;
 export const P2P_MAX_ICE_CANDIDATE_LENGTH = 512;
 export const P2P_MIN_TTL_MS = 10_000;
@@ -23,6 +25,15 @@ export const P2P_NONCE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/;
 const SDP_FORBIDDEN_CHAR_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+const PRINTABLE_ASCII_RE = /^[\x20-\x7e]+$/;
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const SDP_DATACHANNEL_MEDIA_RE = /^m=application \d{1,5} UDP\/DTLS\/SCTP webrtc-datachannel$/;
+const SDP_ICE_UFRAG_RE = /^a=ice-ufrag:[A-Za-z0-9+/]{4,256}$/;
+const SDP_ICE_PWD_RE = /^a=ice-pwd:[A-Za-z0-9+/]{22,256}$/;
+const SDP_FINGERPRINT_RE = /^a=fingerprint:sha-(?:256|384|512) (?:[0-9A-Fa-f]{2}:){31,63}[0-9A-Fa-f]{2}$/;
+const ICE_CANDIDATE_SYNTAX_RE =
+  /^candidate:[A-Za-z0-9+/]{1,32} [12] (?:udp|tcp|UDP|TCP) \d{1,10} [A-Za-z0-9.:_-]{1,255} \d{1,5} typ (?:host|srflx|prflx|relay)(?: .*)?$/;
+const ICE_SDP_MID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const P2P_FORBIDDEN_KEYS = new Set([
   '__proto__',
@@ -108,6 +119,107 @@ function hasForbiddenOwnKey(obj: Record<string, unknown>): boolean {
   return false;
 }
 
+/**
+ * Linear-time RFC 8259 JSON key scanner that rejects duplicate object keys
+ * (including Unicode-escaped duplicates like "\u006f" vs "o") at any nesting depth.
+ */
+function hasDuplicateJsonKeys(jsonText: string): boolean {
+  type Container = { kind: 'object'; keys: Set<string>; expectKey: boolean } | { kind: 'array' };
+  const stack: Container[] = [];
+  let i = 0;
+  const len = jsonText.length;
+
+  const skipWs = () => {
+    while (i < len) {
+      const ch = jsonText.charCodeAt(i);
+      if (ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d) {
+        i += 1;
+      } else {
+        break;
+      }
+    }
+  };
+
+  while (i < len) {
+    skipWs();
+    if (i >= len) break;
+    const ch = jsonText[i];
+
+    if (ch === '{') {
+      stack.push({ kind: 'object', keys: new Set<string>(), expectKey: true });
+      i += 1;
+      continue;
+    }
+    if (ch === '[') {
+      stack.push({ kind: 'array' });
+      i += 1;
+      continue;
+    }
+    if (ch === '}' || ch === ']') {
+      stack.pop();
+      i += 1;
+      continue;
+    }
+    if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top && top.kind === 'object') {
+        top.expectKey = true;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === ':') {
+      const top = stack[stack.length - 1];
+      if (top && top.kind === 'object') {
+        top.expectKey = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      const start = i;
+      i += 1;
+      while (i < len) {
+        const c = jsonText[i];
+        if (c === '\\') {
+          i += 2;
+          continue;
+        }
+        if (c === '"') {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      const top = stack[stack.length - 1];
+      if (top && top.kind === 'object' && top.expectKey) {
+        let decodedKey: string;
+        try {
+          decodedKey = JSON.parse(jsonText.slice(start, i)) as string;
+        } catch {
+          return false;
+        }
+        if (top.keys.has(decodedKey)) {
+          return true;
+        }
+        top.keys.add(decodedKey);
+        top.expectKey = false;
+      }
+      continue;
+    }
+
+    // Primitive literal (number, true, false, null)
+    while (i < len) {
+      const c = jsonText[i];
+      if (c === ',' || c === '}' || c === ']' || c === ':' || c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+        break;
+      }
+      i += 1;
+    }
+  }
+  return false;
+}
+
 function encodeBase64UrlBytes(bytes: Uint8Array): string {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   let out = '';
@@ -167,6 +279,8 @@ function decodeBase64UrlBytes(encoded: string): Uint8Array | null {
     const a = B64URL_LOOKUP[encoded.charCodeAt(i)];
     const b = B64URL_LOOKUP[encoded.charCodeAt(i + 1)];
     if (a < 0 || b < 0) return null;
+    // CDK-R48-01: reject non-canonical trailing bits (low 4 bits must be 0)
+    if ((b & 0x0f) !== 0) return null;
     const n = (a << 18) | (b << 12);
     out[outIdx++] = (n >>> 16) & 0xff;
   } else if (rem === 3) {
@@ -174,6 +288,8 @@ function decodeBase64UrlBytes(encoded: string): Uint8Array | null {
     const b = B64URL_LOOKUP[encoded.charCodeAt(i + 1)];
     const c = B64URL_LOOKUP[encoded.charCodeAt(i + 2)];
     if (a < 0 || b < 0 || c < 0) return null;
+    // CDK-R48-01: reject non-canonical trailing bits (low 2 bits must be 0)
+    if ((c & 0x03) !== 0) return null;
     const n = (a << 18) | (b << 12) | (c << 6);
     out[outIdx++] = (n >>> 16) & 0xff;
     out[outIdx++] = (n >>> 8) & 0xff;
@@ -191,6 +307,12 @@ export function canonicalizeP2pOrigin(
   if (!trimmed || trimmed !== raw || CONTROL_CHAR_RE.test(trimmed)) {
     return { ok: false, error: 'origin contains invalid whitespace or control characters' };
   }
+  if (trimmed.includes('@')) {
+    return { ok: false, error: 'origin must not include credentials' };
+  }
+  if (trimmed.includes('?') || trimmed.includes('#')) {
+    return { ok: false, error: 'origin must not include query or fragment' };
+  }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
@@ -207,6 +329,9 @@ export function canonicalizeP2pOrigin(
     return { ok: false, error: 'origin must not include a path' };
   }
   const host = parsed.hostname.toLowerCase();
+  if (host.endsWith('.')) {
+    return { ok: false, error: 'origin hostname must not end with a trailing dot' };
+  }
   const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
     return { ok: false, error: 'origin must use https: (or loopback http:)' };
@@ -227,50 +352,99 @@ export function validateSdpStructure(
   if (utf8ByteLength(sdp) > P2P_MAX_SDP_BYTES) {
     return { ok: false, error: `sdp exceeds max ${P2P_MAX_SDP_BYTES} bytes` };
   }
-  if (SDP_FORBIDDEN_CHAR_RE.test(sdp)) {
+  if (SDP_FORBIDDEN_CHAR_RE.test(sdp) || /\r(?!\n)/.test(sdp) || LONE_SURROGATE_RE.test(sdp)) {
     return { ok: false, error: 'sdp contains forbidden control characters' };
   }
 
-  const lines = sdp.replace(/\r\n/g, '\n').split('\n').filter((line) => line.length > 0);
+  let normalized = sdp.replace(/\r\n/g, '\n');
+  if (normalized.endsWith('\n')) {
+    normalized = normalized.slice(0, -1);
+  }
+  const lines = normalized.split('\n');
   if (lines.length < 6) {
     return { ok: false, error: 'sdp is structurally incomplete' };
+  }
+  if (lines.length > P2P_MAX_SDP_LINES) {
+    return { ok: false, error: `sdp exceeds max ${P2P_MAX_SDP_LINES} lines` };
   }
   if (lines[0] !== 'v=0') {
     return { ok: false, error: 'sdp must start with v=0' };
   }
 
-  let hasOrigin = false;
-  let hasSession = false;
-  let hasTiming = false;
-  let hasMedia = false;
+  let versionCount = 0;
+  let originCount = 0;
+  let sessionCount = 0;
+  let timingCount = 0;
+  let mediaCount = 0;
+  let setupCount = 0;
   let hasIceUfrag = false;
   let hasIcePwd = false;
   let hasFingerprint = false;
 
   for (const line of lines) {
+    if (line.length === 0) {
+      return { ok: false, error: 'sdp must not contain empty lines' };
+    }
+    if (line.length > P2P_MAX_SDP_LINE_LENGTH) {
+      return { ok: false, error: `sdp line exceeds max ${P2P_MAX_SDP_LINE_LENGTH} characters` };
+    }
+    if (!PRINTABLE_ASCII_RE.test(line)) {
+      return { ok: false, error: 'sdp must contain only printable ASCII characters' };
+    }
     if (!/^[a-z]=/.test(line)) {
       return { ok: false, error: 'sdp contains malformed line prefix' };
     }
-    if (line.startsWith('o=')) hasOrigin = true;
-    else if (line.startsWith('s=')) hasSession = true;
-    else if (line.startsWith('t=')) hasTiming = true;
-    else if (line.startsWith('m=')) hasMedia = true;
-    else if (line.startsWith('a=ice-ufrag:') && line.length > 'a=ice-ufrag:'.length) hasIceUfrag = true;
-    else if (line.startsWith('a=ice-pwd:') && line.length > 'a=ice-pwd:'.length) hasIcePwd = true;
-    else if (line.startsWith('a=fingerprint:') && line.length > 'a=fingerprint:'.length) hasFingerprint = true;
-    else if (line.startsWith('a=setup:')) {
-      const setupVal = line.slice('a=setup:'.length).trim();
-      if (!['actpass', 'active', 'passive'].includes(setupVal)) {
+    if (line.startsWith('v=')) {
+      if (line !== 'v=0' || mediaCount > 0) {
+        return { ok: false, error: 'sdp contains invalid or misplaced v= line' };
+      }
+      versionCount += 1;
+    } else if (line.startsWith('o=')) {
+      if (mediaCount > 0) return { ok: false, error: 'sdp session line o= must precede m=' };
+      originCount += 1;
+    } else if (line.startsWith('s=')) {
+      if (mediaCount > 0) return { ok: false, error: 'sdp session line s= must precede m=' };
+      sessionCount += 1;
+    } else if (line.startsWith('t=')) {
+      if (mediaCount > 0) return { ok: false, error: 'sdp session line t= must precede m=' };
+      timingCount += 1;
+    } else if (line.startsWith('m=')) {
+      if (!SDP_DATACHANNEL_MEDIA_RE.test(line)) {
+        return { ok: false, error: 'sdp must declare a single webrtc-datachannel application media section' };
+      }
+      mediaCount += 1;
+    } else if (line.startsWith('a=ice-ufrag:')) {
+      if (!SDP_ICE_UFRAG_RE.test(line)) {
+        return { ok: false, error: 'sdp contains invalid a=ice-ufrag attribute' };
+      }
+      hasIceUfrag = true;
+    } else if (line.startsWith('a=ice-pwd:')) {
+      if (!SDP_ICE_PWD_RE.test(line)) {
+        return { ok: false, error: 'sdp contains invalid a=ice-pwd attribute' };
+      }
+      hasIcePwd = true;
+    } else if (line.startsWith('a=fingerprint:')) {
+      if (!SDP_FINGERPRINT_RE.test(line)) {
+        return { ok: false, error: 'sdp contains invalid a=fingerprint attribute' };
+      }
+      hasFingerprint = true;
+    } else if (line.startsWith('a=setup:')) {
+      const setupVal = line.slice('a=setup:'.length);
+      if (setupVal !== 'actpass' && setupVal !== 'active' && setupVal !== 'passive') {
         return { ok: false, error: 'sdp contains invalid a=setup value' };
       }
       if (role === 'answer' && setupVal === 'actpass') {
         return { ok: false, error: 'answer sdp must not specify a=setup:actpass' };
       }
+      setupCount += 1;
     }
   }
 
-  if (!hasOrigin || !hasSession || !hasTiming || !hasMedia) {
-    return { ok: false, error: 'sdp missing required session/media sections (o=, s=, t=, m=)' };
+  if (versionCount !== 1 || originCount !== 1 || sessionCount !== 1 || timingCount !== 1 || mediaCount !== 1) {
+    return { ok: false, error: 'sdp missing or duplicated required session/media sections (v=0, o=, s=, t=, m=application)' };
+  }
+  if (setupCount !== 1) {
+    return { ok: false, error: 'sdp must contain exactly one a=setup attribute' };
   }
   if (!hasIceUfrag || !hasIcePwd || !hasFingerprint) {
     return { ok: false, error: 'sdp missing required ICE/DTLS attributes (ice-ufrag, ice-pwd, fingerprint)' };
@@ -281,8 +455,9 @@ export function validateSdpStructure(
 
 export function validateP2pSignalingPayload(
   input: unknown,
-  opts: P2pCodecOptions = {},
+  opts?: P2pCodecOptions | null,
 ): P2pValidationResult {
+  const safeOpts: P2pCodecOptions = opts && typeof opts === 'object' ? opts : {};
   if (!isPlainRecord(input)) {
     return { ok: false, error: 'payload must be a plain object' };
   }
@@ -309,16 +484,14 @@ export function validateP2pSignalingPayload(
   }
   if (
     typeof input.createdAt !== 'number' ||
-    !Number.isFinite(input.createdAt) ||
-    !Number.isInteger(input.createdAt) ||
+    !Number.isSafeInteger(input.createdAt) ||
     input.createdAt <= 0
   ) {
     return { ok: false, error: 'createdAt must be a positive integer epoch ms' };
   }
   if (
     typeof input.expiresAt !== 'number' ||
-    !Number.isFinite(input.expiresAt) ||
-    !Number.isInteger(input.expiresAt) ||
+    !Number.isSafeInteger(input.expiresAt) ||
     input.expiresAt <= input.createdAt
   ) {
     return { ok: false, error: 'expiresAt must be an integer greater than createdAt' };
@@ -332,9 +505,14 @@ export function validateP2pSignalingPayload(
     };
   }
 
-  const nowMs = opts.nowMs ?? Date.now();
-  const maxSkewMs = opts.maxClockSkewMs ?? P2P_MAX_CLOCK_SKEW_MS;
-  if (!Number.isFinite(nowMs) || !Number.isFinite(maxSkewMs) || maxSkewMs < 0) {
+  const nowMs = safeOpts.nowMs ?? Date.now();
+  const maxSkewMs = safeOpts.maxClockSkewMs ?? P2P_MAX_CLOCK_SKEW_MS;
+  if (
+    !Number.isFinite(nowMs) ||
+    !Number.isFinite(maxSkewMs) ||
+    maxSkewMs < 0 ||
+    maxSkewMs > P2P_MAX_CLOCK_SKEW_MS
+  ) {
     return { ok: false, error: 'invalid clock validation options' };
   }
   if (input.createdAt > nowMs + maxSkewMs) {
@@ -346,18 +524,24 @@ export function validateP2pSignalingPayload(
 
   let canonicalOrigin: string | undefined;
   if (input.origin !== undefined) {
-    const originRes = canonicalizeP2pOrigin(String(input.origin));
+    if (typeof input.origin !== 'string') {
+      return { ok: false, error: 'origin must be a string' };
+    }
+    const originRes = canonicalizeP2pOrigin(input.origin);
     if (!originRes.ok) {
       return { ok: false, error: originRes.error };
     }
     canonicalOrigin = originRes.origin;
   }
 
-  if (opts.allowedOrigins && opts.allowedOrigins.length > 0) {
+  if (safeOpts.allowedOrigins && safeOpts.allowedOrigins.length > 0) {
     const allowSet = new Set<string>();
-    for (const candidateOrigin of opts.allowedOrigins) {
+    for (const candidateOrigin of safeOpts.allowedOrigins) {
       const normalized = canonicalizeP2pOrigin(candidateOrigin);
-      if (normalized.ok) allowSet.add(normalized.origin);
+      if (!normalized.ok) {
+        return { ok: false, error: 'invalid allowedOrigins option' };
+      }
+      allowSet.add(normalized.origin);
     }
     if (!canonicalOrigin || !allowSet.has(canonicalOrigin)) {
       return { ok: false, error: 'payload origin is not in allowedOrigins' };
@@ -391,9 +575,10 @@ export function validateP2pSignalingPayload(
     }
     if (
       typeof rawIce.candidate !== 'string' ||
-      !rawIce.candidate.startsWith('candidate:') ||
       rawIce.candidate.length > P2P_MAX_ICE_CANDIDATE_LENGTH ||
-      CONTROL_CHAR_RE.test(rawIce.candidate)
+      !PRINTABLE_ASCII_RE.test(rawIce.candidate) ||
+      LONE_SURROGATE_RE.test(rawIce.candidate) ||
+      !ICE_CANDIDATE_SYNTAX_RE.test(rawIce.candidate)
     ) {
       return { ok: false, error: 'iceCandidate.candidate is invalid' };
     }
@@ -401,8 +586,8 @@ export function validateP2pSignalingPayload(
     if (rawIce.sdpMid !== undefined && rawIce.sdpMid !== null) {
       if (
         typeof rawIce.sdpMid !== 'string' ||
-        rawIce.sdpMid.length > 64 ||
-        CONTROL_CHAR_RE.test(rawIce.sdpMid)
+        LONE_SURROGATE_RE.test(rawIce.sdpMid) ||
+        !ICE_SDP_MID_RE.test(rawIce.sdpMid)
       ) {
         return { ok: false, error: 'iceCandidate.sdpMid is invalid' };
       }
@@ -447,7 +632,7 @@ export function validateP2pSignalingPayload(
 
 export function encodeP2pSignalingCode(
   payload: P2pSignalingPayload,
-  opts: P2pCodecOptions = {},
+  opts?: P2pCodecOptions | null,
 ): P2pEncodeResult {
   const validated = validateP2pSignalingPayload(payload, opts);
   if (!validated.ok) {
@@ -471,10 +656,14 @@ export function encodeP2pSignalingCode(
 
 export function decodeP2pSignalingCode(
   code: string,
-  opts: P2pCodecOptions = {},
+  opts?: P2pCodecOptions | null,
 ): P2pValidationResult {
   if (typeof code !== 'string') {
     return { ok: false, error: 'signaling code must be a string' };
+  }
+  // CDK-R48-01: enforce raw length cap before trim() to prevent oversized whitespace DoS
+  if (code.length > P2P_MAX_CODE_BYTES) {
+    return { ok: false, error: `signaling code exceeds max ${P2P_MAX_CODE_BYTES} bytes` };
   }
   const trimmed = code.trim();
   if (!trimmed.startsWith(P2P_SIGNALING_PREFIX)) {
@@ -499,6 +688,9 @@ export function decodeP2pSignalingCode(
     jsonText = utf8Decoder.decode(decodedBytes);
   } catch {
     return { ok: false, error: 'signaling code payload is not valid UTF-8' };
+  }
+  if (hasDuplicateJsonKeys(jsonText)) {
+    return { ok: false, error: 'signaling code JSON contains duplicate keys' };
   }
   let parsed: unknown;
   try {

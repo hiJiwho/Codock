@@ -78,6 +78,7 @@ const FORBIDDEN_EXECUTABLE_KEYS = new Set([
 ]);
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2066-\u2069\ufeff]/;
+const CONTROL_CHAR_GLOBAL_RE = new RegExp(CONTROL_CHAR_RE.source, 'g');
 const HTML_TAG_RE = /<\/?[a-zA-Z][^>]*>/;
 const HTML_ENTITY_RE = /&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]{1,15});/;
 const GITHUB_SEGMENT_RE = /^[A-Za-z0-9._-]{1,100}$/;
@@ -129,6 +130,7 @@ const DANGEROUS_TEMPLATE_PATTERNS: Array<{ re: RegExp; label: string }> = [
   { re: /`|\$\{/, label: 'template literal' },
   { re: /\brequire\s*(?:\?\.\s*)?\(/, label: 'require()' },
   { re: /\bimport\s*(?:\?\.\s*)?\(/, label: 'dynamic import()' },
+  { re: /\bimport\s*\.\s*meta\b/, label: 'import.meta' },
   { re: /\bprocess\s*(?:\?\.|\.|\[)/, label: 'process access' },
   { re: /\bchild_process\b/, label: 'child_process' },
 ];
@@ -698,8 +700,22 @@ export function validateCodockSdkManifest(raw: unknown): CodockSdkValidationResu
               continue;
             }
             const defVal = f.default;
-            if (typeof defVal !== 'string' && typeof defVal !== 'number' && typeof defVal !== 'boolean') {
+            if (typeof defVal === 'string') {
+              if (!isSafeText(defVal, 0, 120)) {
+                errors.push(`widgetSettings.fields[${i}].default 문자열이 안전하지 않거나 120자를 초과합니다.`);
+                continue;
+              }
+            } else if (typeof defVal === 'number') {
+              if (!Number.isFinite(defVal)) {
+                errors.push(`widgetSettings.fields[${i}].default는 유한한 숫자여야 합니다.`);
+                continue;
+              }
+            } else if (typeof defVal !== 'boolean') {
               errors.push(`widgetSettings.fields[${i}].default는 string/number/boolean이어야 합니다.`);
+              continue;
+            }
+            if (typeof f.min === 'number' && typeof f.max === 'number' && f.min > f.max) {
+              errors.push(`widgetSettings.fields[${i}].min은 max보다 클 수 없습니다.`);
               continue;
             }
             let opts: Array<[string, string]> | undefined;
@@ -973,11 +989,21 @@ export async function fetchCodockSdkExtensionFromUrl(
       };
     }
     if (typeof res.url === 'string' && res.url.trim()) {
-      const finalUrlCheck = normalizeGitHubSdkUrl(res.url);
+      let parsedFinalUrl: URL | null = null;
+      try {
+        parsedFinalUrl = new URL(res.url);
+      } catch {
+        parsedFinalUrl = null;
+      }
       if (
-        !finalUrlCheck.valid ||
-        !finalUrlCheck.rawUrl ||
-        !finalUrlCheck.rawUrl.startsWith('https://raw.githubusercontent.com/')
+        !parsedFinalUrl ||
+        parsedFinalUrl.protocol !== 'https:' ||
+        parsedFinalUrl.hostname.toLowerCase() !== 'raw.githubusercontent.com' ||
+        parsedFinalUrl.username ||
+        parsedFinalUrl.password ||
+        parsedFinalUrl.port ||
+        parsedFinalUrl.search ||
+        parsedFinalUrl.hash
       ) {
         return {
           ok: false,
@@ -1209,7 +1235,7 @@ export function sanitizeInstalledSdkExtensions(raw: unknown): {
 function sanitizeAiContextField(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
   const cleaned = value
-    .replace(CONTROL_CHAR_RE, ' ')
+    .replace(CONTROL_CHAR_GLOBAL_RE, ' ')
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/[\[\]<>`]/g, '')
     .replace(/\s{2,}/g, ' ')

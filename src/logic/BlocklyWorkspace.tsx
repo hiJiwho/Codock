@@ -97,6 +97,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     setExtLoading(true);
     try {
       const res = await fetchCodockSdkExtensionFromUrl(extUrlInput);
+      if (!isMountedRef.current) return;
       if (!res.ok) {
         setExtError(res.error);
         return;
@@ -121,7 +122,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       setExtUrlInput('');
       setExtModalOpen(false);
     } finally {
-      setExtLoading(false);
+      if (isMountedRef.current) setExtLoading(false);
     }
   };
 
@@ -729,6 +730,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         >
           <div
             ref={extModalRef}
+            tabIndex={-1}
             className="codock-sdk-modal"
             role="dialog"
             aria-modal="true"

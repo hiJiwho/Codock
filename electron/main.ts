@@ -841,6 +841,9 @@ function registerIpcHandlers(): void {
         }
         const safeOutDir = typeof outDir === 'string' && outDir.trim() ? resolveSafeWorkspaceDir(outDir) : app.getPath('downloads');
         const targetDir = safeOutDir;
+        if (fs.existsSync(targetDir) && fs.lstatSync(targetDir).isSymbolicLink()) {
+          return { ok: false, message: '심볼릭 링크 디렉터리에는 아카이브를 저장할 수 없습니다.' };
+        }
         fs.mkdirSync(targetDir, { recursive: true });
         const base = sanitizeExportFilename(allowedExt.baseRaw, 'codock-export');
         const ext = allowedExt.ext;

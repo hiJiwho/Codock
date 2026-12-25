@@ -1491,6 +1491,7 @@ export function toStarterProjectInput(preset: StarterPresetDefinition): StarterP
       widgetEnabled: preset.meta.widgetEnabled,
       defaultSpanX: preset.meta.defaultSpanX,
       defaultSpanY: preset.meta.defaultSpanY,
+      ...(preset.meta.useNodeJs !== undefined ? { useNodeJs: preset.meta.useNodeJs } : {}),
     },
     uiJson: preset.uiJson,
     widgetUiJson: preset.widgetUiJson,

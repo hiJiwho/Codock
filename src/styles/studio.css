@@ -2795,3 +2795,115 @@ textarea:focus-visible,
   border: 0;
   display: block;
 }
+
+/* ===== Round 48: MCP 4-Mode Status Badges, WebRTC P2P & Named Tunnel UI ===== */
+.mcp-panel-root {
+  min-width: 0;
+}
+
+.mcp-mode-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.mcp-mode-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.mcp-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+.mcp-status-badge--ok {
+  background: #ECFDF5;
+  color: #047857;
+  border-color: #A7F3D0;
+}
+
+.mcp-status-badge--warn {
+  background: #FFFBEB;
+  color: #B45309;
+  border-color: #FDE68A;
+}
+
+.mcp-status-badge--err {
+  background: #FEF2F2;
+  color: #B91C1C;
+  border-color: #FECACA;
+}
+
+.mcp-status-badge--muted {
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border-color: var(--border);
+}
+
+.mcp-p2p-code {
+  margin-top: 4px;
+  max-height: 88px;
+  overflow: auto;
+  word-break: break-all;
+  white-space: pre-wrap;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.mcp-p2p-textarea {
+  margin-top: 4px;
+  width: 100%;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.mcp-accordion-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  cursor: pointer;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.mcp-accordion-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@media (max-width: 720px) {
+  .mcp-mode-row {
+    flex-wrap: wrap;
+  }
+  .mcp-accordion-btn {
+    min-height: 44px;
+  }
+}

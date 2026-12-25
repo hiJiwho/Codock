@@ -967,7 +967,8 @@ export class CodockMcpServer {
       throw new Error('Session changed or revoked');
     }
 
-    this.onLog?.(`[MCP] Tool 호출: ${name}`);
+    const safeToolName = String(name).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64);
+    this.onLog?.(`[MCP] Tool 호출: ${safeToolName}`);
     const isExportTool = name === 'export_bdm' || name === 'export_electron';
     const project = isExportTool ? (null as unknown as StoredCodockProject) : loadProjectFromDir(activeWorkspace);
 
@@ -1126,18 +1127,21 @@ export class CodockMcpServer {
 
       case 'update_manifest': {
         const m = project.meta;
-        const cleanSingleLine = (val: string, field: string) => {
+        const cleanSingleLine = (val: string, field: string, maxLen: number) => {
           if (val.includes('\0')) throw new Error(`Invalid ${field}: NUL byte is not allowed.`);
-          return val.replace(/[\r\n]+/g, ' ').trim();
+          const cleaned = val.replace(/[\r\n]+/g, ' ').trim();
+          if (cleaned.length > maxLen) throw new Error(`Invalid ${field}: exceeds max ${maxLen} characters.`);
+          return cleaned;
         };
-        if (typeof args.name === 'string') m.name = cleanSingleLine(args.name, 'name');
-        if (typeof args.version === 'string') m.version = cleanSingleLine(args.version, 'version');
+        if (typeof args.name === 'string') m.name = cleanSingleLine(args.name, 'name', 120);
+        if (typeof args.version === 'string') m.version = cleanSingleLine(args.version, 'version', 64);
         if (typeof args.description === 'string') {
           if (args.description.includes('\0')) throw new Error('Invalid description: NUL byte is not allowed.');
+          if (args.description.length > 4096) throw new Error('Invalid description: exceeds max 4096 characters.');
           m.description = args.description;
         }
-        if (typeof args.category === 'string') m.category = cleanSingleLine(args.category, 'category');
-        if (typeof args.author === 'string') m.author = cleanSingleLine(args.author, 'author');
+        if (typeof args.category === 'string') m.category = cleanSingleLine(args.category, 'category', 64);
+        if (typeof args.author === 'string') m.author = cleanSingleLine(args.author, 'author', 120);
         if (typeof args.widgetEnabled === 'boolean') m.widgetEnabled = args.widgetEnabled;
         saveProjectToDir(activeWorkspace, project);
         this.onProjectMutated?.(project);

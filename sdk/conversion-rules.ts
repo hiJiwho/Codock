@@ -152,9 +152,13 @@ export function canConvertProjectKind(
   opts?: ConversionRuleOptions,
 ): ConversionRuleCheck {
   if (fromKind === undefined) {
-    return Object.prototype.hasOwnProperty.call(ALLOWED_TARGETS_BY_KIND, toKind)
-      ? { allowed: true }
-      : { allowed: false, reason: `알 수 없는 프로젝트 유형입니다: ${String(toKind)}` };
+    if (!Object.prototype.hasOwnProperty.call(ALLOWED_TARGETS_BY_KIND, toKind)) {
+      return { allowed: false, reason: `알 수 없는 프로젝트 유형입니다: ${String(toKind)}` };
+    }
+    if (opts?.useNodeJs === true && toKind === 'bodock-web') {
+      return { allowed: false, reason: NODEJS_ELECTRON_ONLY_BLOCKED_REASON };
+    }
+    return { allowed: true };
   }
   if (!Object.prototype.hasOwnProperty.call(ALLOWED_TARGETS_BY_KIND, fromKind)) {
     return { allowed: false, reason: `알 수 없는 프로젝트 유형입니다: ${String(fromKind)}` };
