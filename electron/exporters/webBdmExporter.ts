@@ -41,6 +41,8 @@ export interface ExporterProjectInput {
     widgetEnabled: boolean;
     defaultSpanX: number;
     defaultSpanY: number;
+    projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web';
+    useNodeJs?: boolean;
   };
   uiJson: string;
   widgetUiJson?: string;
@@ -80,8 +82,9 @@ export async function exportWebBdm(
   try {
     checkExportAbort(opts?.signal);
 
-    const projectKind = (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind;
-    const targetCheck = canExportTarget(projectKind, 'web-bdm');
+    const projectKind = project.meta.projectKind;
+    const useNodeJs = Boolean(project.meta.useNodeJs);
+    const targetCheck = canExportTarget(projectKind, 'web-bdm', { useNodeJs });
     if (!targetCheck.allowed) {
       return {
         ok: false,

@@ -32,6 +32,7 @@ export function toSafeCssBgUrl(url?: string): string | undefined {
   const trimmed = url.trim().replace(/[\r\n]/g, '');
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
   if (/^(?:javascript|vbscript|file|asset|blob|ftp|chrome|filesystem|electron):/i.test(trimmed)) return undefined;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^(?:https?|data):/i.test(trimmed)) return undefined;
   if (/^data:/i.test(trimmed)) {
     if (/^data:image\/svg\+xml/i.test(trimmed)) {
       if (typeof isSafeAssetDataUri !== 'function' || !isSafeAssetDataUri(trimmed)) {
@@ -61,6 +62,7 @@ export function toSafeImgSrc(url?: string): string {
   const trimmed = url.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return '';
   if (/^(?:javascript|vbscript|file|asset|blob|ftp|chrome|filesystem|electron):/i.test(trimmed)) return '';
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^(?:https?|data):/i.test(trimmed)) return '';
   if (/^data:/i.test(trimmed)) {
     if (/^data:image\/svg\+xml/i.test(trimmed)) {
       if (typeof isSafeAssetDataUri === 'function') {

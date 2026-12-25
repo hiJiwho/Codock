@@ -342,12 +342,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const projectKind = project.meta.projectKind;
   const isFlutterTarget = projectKind === 'bodock-flutter';
+  const useNodeJs = Boolean(project.meta.useNodeJs) && !isFlutterTarget;
 
-  const webBdmCheck = useMemo(() => canExportTarget(projectKind, 'web-bdm'), [projectKind]);
-  const flutterBdmCheck = useMemo(() => canExportTarget(projectKind, 'flutter-bdm'), [projectKind]);
-  const electronCheck = useMemo(() => canExportTarget(projectKind, 'electron'), [projectKind]);
-  const flutterAppCheck = useMemo(() => canExportTarget(projectKind, 'flutter-app'), [projectKind]);
-  const webDeployCheck = useMemo(() => canExportTarget(projectKind, 'web-deploy'), [projectKind]);
+  const webBdmCheck = useMemo(() => canExportTarget(projectKind, 'web-bdm', { useNodeJs }), [projectKind, useNodeJs]);
+  const flutterBdmCheck = useMemo(() => canExportTarget(projectKind, 'flutter-bdm', { useNodeJs }), [projectKind, useNodeJs]);
+  const electronCheck = useMemo(() => canExportTarget(projectKind, 'electron', { useNodeJs }), [projectKind, useNodeJs]);
+  const flutterAppCheck = useMemo(() => canExportTarget(projectKind, 'flutter-app', { useNodeJs }), [projectKind, useNodeJs]);
+  const webDeployCheck = useMemo(() => canExportTarget(projectKind, 'web-deploy', { useNodeJs }), [projectKind, useNodeJs]);
 
   const flutterBdmAvailability = useMemo(
     () =>
@@ -516,7 +517,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onRequireLogin();
       return;
     }
-    const check = canExportTarget(project.meta.projectKind, 'web-bdm');
+    const check = canExportTarget(project.meta.projectKind, 'web-bdm', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
       const msg = check.reason ?? '현재 프로젝트 유형에서는 Web BDM 내보내기를 지원하지 않습니다.';
@@ -583,7 +584,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const runWebBdm = async () => {
-    const check = canExportTarget(project.meta.projectKind, 'web-bdm');
+    const check = canExportTarget(project.meta.projectKind, 'web-bdm', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
       const msg = check.reason ?? '현재 프로젝트 유형에서는 .web.BDM 내보내기를 지원하지 않습니다.';
@@ -650,7 +651,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const runFlutterBdm = async () => {
-    const check = canExportTarget(project.meta.projectKind, 'flutter-bdm');
+    const check = canExportTarget(project.meta.projectKind, 'flutter-bdm', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
       const msg = check.reason ?? '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.';
@@ -749,7 +750,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const runFlutterStandaloneApp = async () => {
-    const check = canExportTarget(project.meta.projectKind, 'flutter-app');
+    const check = canExportTarget(project.meta.projectKind, 'flutter-app', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
       const msg = check.reason ?? '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.';
@@ -853,7 +854,7 @@ jobs:
   };
 
   const runWebDeployBundle = async () => {
-    const check = canExportTarget(project.meta.projectKind, 'web-deploy');
+    const check = canExportTarget(project.meta.projectKind, 'web-deploy', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
       const msg = check.reason ?? '현재 프로젝트 유형에서는 웹 배포 번들 내보내기를 지원하지 않습니다.';
@@ -926,7 +927,7 @@ jobs:
     platforms?: ElectronPlatform[];
     autoDownload?: boolean;
   }) => {
-    const check = canExportTarget(project.meta.projectKind, 'electron');
+    const check = canExportTarget(project.meta.projectKind, 'electron', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
       const msg = check.reason ?? '현재 프로젝트 유형에서는 Electron 내보내기를 지원하지 않습니다.';

@@ -582,3 +582,180 @@
     min-height: 44px;
   }
 }
+
+/* Round 46: Scratch-style + 확장(SDK) 추가 button & GitHub URL modal */
+.codock-blockly-canvas .blocklyToolbox,
+.codock-blockly-canvas .blocklyToolboxDiv {
+  padding-bottom: 54px !important;
+}
+
+.codock-blockly-add-ext-btn {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 152px;
+  z-index: 15;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px dashed #6366f1;
+  background: #eef2ff;
+  color: #3730a3;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.codock-blockly-add-ext-btn:hover {
+  background: #e0e7ff;
+  border-color: #4f46e5;
+}
+
+.codock-sdk-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.codock-sdk-modal {
+  width: min(520px, 100%);
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.25);
+  border: 1px solid #e2e8f0;
+}
+.codock-sdk-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.codock-sdk-modal-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.codock-sdk-modal-close {
+  border: none;
+  background: transparent;
+  font-size: 20px;
+  cursor: pointer;
+  color: #64748b;
+  padding: 2px 6px;
+}
+.codock-sdk-modal-desc {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #475569;
+}
+.codock-sdk-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.codock-sdk-modal-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+}
+.codock-sdk-modal-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  font-size: 13px;
+}
+.codock-sdk-url-preview {
+  font-size: 11.5px;
+  color: #0f766e;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 6px;
+  padding: 6px 8px;
+  word-break: break-all;
+}
+.codock-sdk-url-error {
+  font-size: 12px;
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.codock-sdk-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+.codock-sdk-btn-secondary {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.codock-sdk-btn-primary {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: none;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.codock-sdk-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.codock-sdk-installed-list {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.codock-sdk-installed-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+}
+.codock-sdk-installed-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.codock-sdk-installed-ver {
+  color: #64748b;
+  font-size: 11px;
+}
+.codock-sdk-remove-btn {
+  border: 1px solid #fca5a5;
+  background: #fff1f2;
+  color: #be123c;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}

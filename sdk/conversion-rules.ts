@@ -26,6 +26,17 @@ export const WEB_TO_FLUTTER_BLOCKED_REASON =
 export const FLUTTER_TO_WEB_BLOCKED_REASON =
   'Flutter 프로젝트는 웹(.web.BDM / 웹 배포 / Electron)으로 전환할 수 없습니다. Flutter 독립 앱 ↔ .flutter.BDM 내보내기를 사용하거나, 처음부터 웹 프로젝트로 생성해 주세요.';
 
+export const NODEJS_ELECTRON_ONLY_BLOCKED_REASON =
+  'Node.js 사용(Electron 전용) 프로젝트는 웹(.web.BDM / 웹 배포)으로 내보낼 수 없습니다. Electron 독립 앱으로 내보내거나 프로젝트 설정에서 Node.js 사용을 해제해 주세요.';
+
+export interface ConversionRuleOptions {
+  useNodeJs?: boolean;
+}
+
+export function isNodeJsElectronOnly(meta?: { projectKind?: string; useNodeJs?: boolean }): boolean {
+  return Boolean(meta?.useNodeJs === true && meta?.projectKind !== 'bodock-flutter');
+}
+
 export const CONVERSION_RULES_SUMMARY = [
   {
     id: 'web-to-electron',
@@ -68,6 +79,7 @@ const VALID_EXPORT_TARGETS = new Set<ConversionExportTarget>([
 export function canExportTarget(
   projectKind: ConversionProjectKind | undefined,
   target: ConversionExportTarget,
+  opts?: ConversionRuleOptions,
 ): ConversionRuleCheck {
   if (!VALID_EXPORT_TARGETS.has(target)) {
     return {
@@ -75,7 +87,11 @@ export function canExportTarget(
       reason: `알 수 없는 내보내기 대상입니다: ${String(target)}`,
     };
   }
+  const nodeJsLocked = Boolean(opts?.useNodeJs === true && projectKind !== 'bodock-flutter');
   if (projectKind === undefined) {
+    if (nodeJsLocked && (target === 'web-bdm' || target === 'web-deploy')) {
+      return { allowed: false, reason: NODEJS_ELECTRON_ONLY_BLOCKED_REASON };
+    }
     return { allowed: true };
   }
 
@@ -88,6 +104,9 @@ export function canExportTarget(
   const allowedSet = ALLOWED_TARGETS_BY_KIND[projectKind];
 
   if (allowedSet.has(target)) {
+    if (nodeJsLocked && (target === 'web-bdm' || target === 'web-deploy')) {
+      return { allowed: false, reason: NODEJS_ELECTRON_ONLY_BLOCKED_REASON };
+    }
     return { allowed: true };
   }
 
@@ -110,8 +129,9 @@ export function canExportTarget(
 export function assertExportTargetAllowed(
   projectKind: ConversionProjectKind | undefined,
   target: ConversionExportTarget,
+  opts?: ConversionRuleOptions,
 ): void {
-  const check = canExportTarget(projectKind, target);
+  const check = canExportTarget(projectKind, target, opts);
   if (!check.allowed) {
     throw new Error(
       check.reason ??
@@ -129,6 +149,7 @@ export function assertExportTargetAllowed(
 export function canConvertProjectKind(
   fromKind: ConversionProjectKind | undefined,
   toKind: ConversionProjectKind,
+  opts?: ConversionRuleOptions,
 ): ConversionRuleCheck {
   if (fromKind === undefined) {
     return Object.prototype.hasOwnProperty.call(ALLOWED_TARGETS_BY_KIND, toKind)
@@ -149,6 +170,12 @@ export function canConvertProjectKind(
   const isToWeb = toKind === 'bodock-web' || toKind === 'electron-app';
 
   if (isFromWeb && isToWeb) {
+    if (opts?.useNodeJs === true && toKind === 'bodock-web') {
+      return {
+        allowed: false,
+        reason: NODEJS_ELECTRON_ONLY_BLOCKED_REASON,
+      };
+    }
     return { allowed: true };
   }
 

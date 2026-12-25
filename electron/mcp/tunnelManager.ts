@@ -160,6 +160,17 @@ export class CloudflareTunnelManager {
       };
       this.cancelPendingStart = finish;
 
+      const allowedEnvKeys =
+        process.platform === 'win32'
+          ? ['PATH', 'Path', 'HOME', 'USERPROFILE', 'TMP', 'TEMP', 'SystemRoot', 'WINDIR', 'PATHEXT', 'ComSpec']
+          : ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL'];
+      const safeTunnelEnv: NodeJS.ProcessEnv = {};
+      for (const key of allowedEnvKeys) {
+        if (typeof process.env[key] === 'string') {
+          safeTunnelEnv[key] = process.env[key];
+        }
+      }
+
       let child: ChildProcess;
       try {
         if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin)) {
@@ -168,12 +179,14 @@ export class CloudflareTunnelManager {
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,
             windowsVerbatimArguments: true,
+            env: safeTunnelEnv,
           });
         } else {
           child = spawn(bin, ['tunnel', '--no-autoupdate', '--url', targetUrl], {
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,
             detached: process.platform !== 'win32',
+            env: safeTunnelEnv,
           });
         }
       } catch (err) {
@@ -299,5 +312,33 @@ export class CloudflareTunnelManager {
     const cancel = this.cancelPendingStart;
     this.cancelPendingStart = null;
     cancel?.();
+  }
+
+  async stopAsync(onLog?: (msg: string) => void, timeoutMs = 2000): Promise<void> {
+    const procToWait = this.proc;
+    this.stop(onLog);
+    if (!procToWait || procToWait.exitCode !== null || procToWait.signalCode !== null) {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        try {
+          procToWait.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+        finish();
+      }, Math.max(100, timeoutMs));
+      timer.unref?.();
+      procToWait.once('exit', finish);
+      procToWait.once('close', finish);
+    });
   }
 }

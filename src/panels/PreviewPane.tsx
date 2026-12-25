@@ -87,7 +87,17 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   );
   const [logs, setLogs] = useState<PreviewLogEntry[]>([]);
   const [logFilter, setLogFilter] = useState<'all' | PreviewLogKind>('all');
-  const [viewportPreset, setViewportPreset] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [viewportPreset, setViewportPreset] = useState<'desktop' | 'tablet' | 'mobile' | 'widget'>('desktop');
+  const clampWidgetSpan = (v: number) => (Number.isFinite(v) ? Math.max(1, Math.min(6, Math.round(v) || 1)) : 1);
+  const widgetSpanX = clampWidgetSpan(project.meta.defaultSpanX);
+  const widgetSpanY = clampWidgetSpan(project.meta.defaultSpanY);
+  const widgetEnabled = Boolean(project.meta.widgetEnabled);
+  const widgetEntryLabel =
+    project.meta.projectKind === 'bodock-flutter'
+      ? 'buildWidget'
+      : widgetEnabled && project.widgetUiJson?.trim()
+        ? 'widget.html'
+        : 'index.html';
   const [buildError, setBuildError] = useState<string | null>(null);
 
   const { requestedScenario: scenario, stopped, paused, restartCount } = previewState;
@@ -453,6 +463,17 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
           >
             375
           </button>
+          <button
+            type="button"
+            data-testid="codock-preview-vp-widget"
+            className={`preview-ctrl-btn ${viewportPreset === 'widget' ? 'active' : ''}`}
+            aria-label={`위젯 프리뷰 프레임 (${widgetSpanX}×${widgetSpanY} 그리드 비율)`}
+            aria-pressed={viewportPreset === 'widget'}
+            title="보독 홈 위젯 비율 프레임 시뮬레이션 (호스트 위젯 런타임 미포함)"
+            onClick={() => setViewportPreset('widget')}
+          >
+            위젯 {widgetSpanX}×{widgetSpanY}
+          </button>
         </div>
         <span className="preview-shortcut-hint">F5 / Shift+F5</span>
       </div>
@@ -502,15 +523,48 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
               </div>
             )}
             {shouldMount && iframeKey ? (
-              <iframe
-                ref={iframeRef}
-                key={iframeKey}
-                title="Codock Live Preview"
-                sandbox="allow-scripts"
-                srcDoc={srcDoc}
-                className={`preview-iframe vp-${viewportPreset}`}
-                style={{ pointerEvents: paused ? 'none' : 'auto' }}
-              />
+              viewportPreset === 'widget' ? (
+                <div className="preview-widget-frame-wrap" data-testid="codock-preview-widget-frame">
+                  <div className="preview-widget-frame-header">
+                    <span className={`preview-widget-frame-badge ${widgetEnabled ? 'is-on' : 'is-off'}`}>
+                      위젯 {widgetEnabled ? 'ON' : 'OFF'}
+                    </span>
+                    <span className="preview-widget-frame-meta">
+                      {widgetSpanX}×{widgetSpanY} 그리드 · 진입: <code>{widgetEntryLabel}</code> · 갱신 300s
+                    </span>
+                    <span className="preview-widget-frame-notice">
+                      비율 프레임 프리뷰 · 보독 호스트 위젯 런타임 미포함
+                    </span>
+                  </div>
+                  <div
+                    className="preview-widget-surface"
+                    style={{
+                      aspectRatio: `${widgetSpanX} / ${widgetSpanY}`,
+                      maxWidth: `min(100%, ${widgetSpanX * 140}px)`,
+                    }}
+                  >
+                    <iframe
+                      ref={iframeRef}
+                      key={iframeKey}
+                      title="Codock Widget Frame Preview"
+                      sandbox="allow-scripts"
+                      srcDoc={srcDoc}
+                      className="preview-iframe vp-widget"
+                      style={{ pointerEvents: paused ? 'none' : 'auto' }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <iframe
+                  ref={iframeRef}
+                  key={iframeKey}
+                  title="Codock Live Preview"
+                  sandbox="allow-scripts"
+                  srcDoc={srcDoc}
+                  className={`preview-iframe vp-${viewportPreset}`}
+                  style={{ pointerEvents: paused ? 'none' : 'auto' }}
+                />
+              )
             ) : !buildError ? (
               <div className="preview-stopped-state" data-testid="codock-preview-loading">
                 <span>프리뷰 문서를 준비하고 있습니다...</span>

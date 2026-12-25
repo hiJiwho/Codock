@@ -517,29 +517,33 @@ export function resolveAllowedCorsOrigin(
     }
     return trimmed;
   }
-  if (envAllowlist) {
-    let normalizedOrigin = '';
+  const parseCanonicalHttpOrigin = (raw: string): string => {
     try {
-      const parsedOrigin = new URL(trimmed);
-      if (parsedOrigin.origin && parsedOrigin.origin !== 'null') {
-        normalizedOrigin = parsedOrigin.origin.toLowerCase();
+      const parsed = new URL(raw);
+      if (
+        (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+        !parsed.origin ||
+        parsed.origin === 'null' ||
+        parsed.username ||
+        parsed.password ||
+        parsed.pathname !== '/' ||
+        parsed.search ||
+        parsed.hash
+      ) {
+        return '';
       }
+      const canonical = parsed.origin.toLowerCase();
+      return raw.toLowerCase().replace(/\/+$/, '') === canonical ? canonical : '';
     } catch {
-      normalizedOrigin = '';
+      return '';
     }
+  };
+  if (envAllowlist) {
+    const normalizedOrigin = parseCanonicalHttpOrigin(trimmed);
     if (normalizedOrigin) {
       const allowed = envAllowlist
         .split(',')
-        .map((s) => {
-          const entry = s.trim();
-          if (!entry) return '';
-          try {
-            const parsed = new URL(entry);
-            return parsed.origin && parsed.origin !== 'null' ? parsed.origin.toLowerCase() : '';
-          } catch {
-            return '';
-          }
-        })
+        .map((s) => parseCanonicalHttpOrigin(s.trim()))
         .filter(Boolean);
       if (allowed.includes(normalizedOrigin)) return trimmed;
     }
@@ -595,7 +599,7 @@ export class CodockMcpServer {
       }
       this.exportAbortController = null;
     }
-    this.tunnel.stop(this.onLog);
+    await this.tunnel.stopAsync(this.onLog);
     this.token = null;
     this.workspaceDir = null;
     if (this.server) {
@@ -891,7 +895,8 @@ export class CodockMcpServer {
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.onLog?.(`[MCP] 오류 (${rpc.method}): ${msg}`);
+        const safeMethod = String(rpc.method ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64);
+      this.onLog?.(`[MCP] 오류 (${safeMethod}): ${msg}`);
         if (!res.headersSent && !res.writableEnded && !res.destroyed) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: msg } }));

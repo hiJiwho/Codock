@@ -1,12 +1,13 @@
 import type { CodockAsset, CodockAssetKind } from '../../sdk/asset-utils';
-export type { CodockAsset, CodockAssetKind };
+import type { InstalledCodockSdkExtension } from '../../sdk/codock-sdk-extension';
+export type { CodockAsset, CodockAssetKind, InstalledCodockSdkExtension };
 
 export type RuntimeEngine = 'web' | 'flutter';
 export type PackagingMode = 'app' | 'bdm';
 export type DistributionMode = 'standalone-app' | 'bodock-bdm';
 export type PermissionScope = 'standalone-full' | 'bdm-sandbox';
 export type ProjectKind = 'electron-app' | 'bodock-flutter' | 'bodock-web';
-export type CodingPreference = 'blocks' | 'typescript';
+export type CodingPreference = 'blocks' | 'typescript' | 'ai';
 export type EditorMode = 'visual' | 'blocks' | 'code' | 'split';
 export type CodeLanguage = 'typescript' | 'dart' | 'html' | 'css' | 'json';
 export type ElectronPlatform = 'win32-x64' | 'darwin-arm64' | 'linux-x64';
@@ -15,14 +16,28 @@ export type ExportTarget = 'web-bdm' | 'flutter-bdm' | 'electron' | 'flutter-app
 export function resolveProjectBranch(
   engine: RuntimeEngine,
   distribution: DistributionMode,
+  useNodeJs?: boolean,
 ): {
   runtimeEngine: RuntimeEngine;
   distributionMode: DistributionMode;
   packagingMode: PackagingMode;
   projectKind: ProjectKind;
   permissionScope: PermissionScope;
+  useNodeJs: boolean;
   locked: true;
 } {
+  const effectiveNodeJs = engine === 'web' && useNodeJs === true;
+  if (effectiveNodeJs) {
+    return {
+      runtimeEngine: 'web',
+      distributionMode: 'standalone-app',
+      packagingMode: 'app',
+      projectKind: 'electron-app',
+      permissionScope: 'standalone-full',
+      useNodeJs: true,
+      locked: true,
+    };
+  }
   if (distribution === 'standalone-app') {
     return {
       runtimeEngine: engine,
@@ -30,6 +45,7 @@ export function resolveProjectBranch(
       packagingMode: 'app',
       projectKind: engine === 'flutter' ? 'bodock-flutter' : 'electron-app',
       permissionScope: 'standalone-full',
+      useNodeJs: false,
       locked: true,
     };
   }
@@ -39,6 +55,7 @@ export function resolveProjectBranch(
     packagingMode: 'bdm',
     projectKind: engine === 'flutter' ? 'bodock-flutter' : 'bodock-web',
     permissionScope: 'bdm-sandbox',
+    useNodeJs: false,
     locked: true,
   };
 }
@@ -57,6 +74,8 @@ export interface CodockProjectMeta {
   branchLocked?: boolean;
   projectKind?: ProjectKind;
   codingPreference?: CodingPreference;
+  /** JS/TS projects with Node.js APIs enabled are Electron-only (Web/Module targets disabled) */
+  useNodeJs?: boolean;
   widgetEnabled: boolean;
   defaultSpanX: number;
   defaultSpanY: number;
@@ -84,6 +103,8 @@ export interface CodockProject {
   dartCode: string;
   /** Project-level assets (images/audio/backgrounds) stored as data URIs */
   assets?: CodockAsset[];
+  /** Declarative Codock SDK extensions imported via GitHub URL (codock-sdk.json) */
+  sdkExtensions?: InstalledCodockSdkExtension[];
   /** Workspace directory path when opened in Electron */
   workspaceDir?: string;
 }

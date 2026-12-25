@@ -7,6 +7,7 @@
  */
 
 import { isSafeAssetDataUri } from './asset-utils';
+import { sanitizeInstalledSdkExtensions } from './codock-sdk-extension';
 
 export const CODOCK_PROJECT_SCHEMA_VERSION = 2;
 
@@ -209,7 +210,7 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
         repairedFields.push(`meta.${k}`);
       }
     }
-    const boolKeys = ['widgetEnabled', 'branchLocked'];
+    const boolKeys = ['widgetEnabled', 'branchLocked', 'useNodeJs'];
     for (const k of boolKeys) {
       if (typeof rawMeta[k] === 'boolean') {
         sanitizedMeta[k] = rawMeta[k];
@@ -389,6 +390,15 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     }
   }
 
+  let sdkExtensions: ReturnType<typeof sanitizeInstalledSdkExtensions>['extensions'] | undefined;
+  if (raw.sdkExtensions !== undefined) {
+    const sanitizedExt = sanitizeInstalledSdkExtensions(raw.sdkExtensions);
+    if (sanitizedExt.repaired) {
+      repairedFields.push('sdkExtensions');
+    }
+    sdkExtensions = sanitizedExt.extensions;
+  }
+
   const EXPLICIT_TOP_KEYS = new Set([
     'schemaVersion',
     'meta',
@@ -401,6 +411,7 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     'customCss',
     'assets',
     'npmDependencies',
+    'sdkExtensions',
   ]);
   const safeRaw: Record<string, any> = {};
   for (const [k, v] of Object.entries(raw)) {
@@ -433,6 +444,11 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     (project as Record<string, any>).customCss = customCss;
   } else if ('customCss' in project) {
     delete (project as Record<string, any>).customCss;
+  }
+  if (sdkExtensions !== undefined) {
+    (project as Record<string, any>).sdkExtensions = sdkExtensions;
+  } else if ('sdkExtensions' in project) {
+    delete (project as Record<string, any>).sdkExtensions;
   }
 
   return {

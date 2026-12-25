@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Send, Sparkles, Square, Terminal } from 'lucide-react';
-import type { CliOutputEvent } from '../types/project';
+import type { CliOutputEvent, InstalledCodockSdkExtension } from '../types/project';
+import { buildSdkAiContextSummary } from '../../sdk/codock-sdk-extension';
 
 interface AntigravityPanelProps {
   workspaceDir: string;
   onNotify: (msg: string) => void;
+  sdkExtensions?: InstalledCodockSdkExtension[];
 }
 
 const TERMINAL_AUTOSCROLL_THRESHOLD_PX = 24;
@@ -32,7 +34,12 @@ export function appendCappedTerminalLine(prev: CliOutputEvent[], ev: CliOutputEv
   return next;
 }
 
-export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir, onNotify }) => {
+export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({
+  workspaceDir,
+  onNotify,
+  sdkExtensions = [],
+}) => {
+  const isElectronCliAvailable = typeof window !== 'undefined' && Boolean(window.codockElectron?.cli);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [promptText, setPromptText] = useState('');
@@ -177,7 +184,9 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       onNotify('Antigravity CLI에 전달할 프롬프트를 입력하세요.');
       return;
     }
-    const started = await launch('antigravity', [text]);
+    const sdkContext = buildSdkAiContextSummary(sdkExtensions);
+    const fullPrompt = sdkContext ? `${sdkContext}\n\n${text}` : text;
+    const started = await launch('antigravity', [fullPrompt]);
     if (started && isMountedRef.current) setPromptText('');
   };
 
@@ -266,11 +275,24 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
           상태: antigravity({tools.antigravity ? '준비됨' : '미설치'}) · cloudflared(
           {tools.cloudflared ? '내장/준비됨' : '미감지'})
         </div>
+        {!isElectronCliAvailable && (
+          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }} data-testid="codock-ai-web-independence-note">
+            AI 바이브 코딩/임베드 CLI는 Electron 데스크톱 앱에서 실행됩니다. 웹에서도 AI 없이 블록 코딩 · 직접 코드 편집 · .web.BDM 내보내기가 모두 독립 동작합니다.
+          </div>
+        )}
       </div>
 
       <div className="status-card">
         <div className="panel-heading">
           <span>Antigravity 프롬프트 실행</span>
+          {sdkExtensions.length > 0 && (
+            <span
+              data-testid="codock-ai-sdk-context-badge"
+              style={{ fontSize: 10.5, padding: '2px 6px', borderRadius: 999, background: 'rgba(99, 102, 241, 0.2)', color: '#A5B4FC' }}
+            >
+              SDK 확장 {sdkExtensions.length}개 반영
+            </span>
+          )}
           <Sparkles size={12} color="#22D3EE" />
         </div>
         <textarea

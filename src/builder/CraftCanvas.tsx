@@ -571,7 +571,7 @@ const PaletteAndLayers: React.FC<{
         isDeletable: deletable,
       });
 
-      if (!collapsedIds[id]) {
+      if (!Object.prototype.hasOwnProperty.call(collapsedIds, id) || !collapsedIds[id]) {
         for (const cid of childIds) {
           walk(cid, depth + 1);
         }
@@ -1991,7 +1991,7 @@ const ExternalSyncBridge: React.FC<{
 
   useEffect(() => {
     if (uiJson && uiJson !== lastEmittedRef.current) {
-      if (uiJson.length > MAX_CRAFT_UI_JSON_BYTES || !isValidCraftUiJson(uiJson)) {
+      if (uiJson.length > MAX_CRAFT_UI_JSON_BYTES || !isValidCraftUiJson(uiJson) || new TextEncoder().encode(uiJson).byteLength > MAX_CRAFT_UI_JSON_BYTES) {
         return;
       }
       try {

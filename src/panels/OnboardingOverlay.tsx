@@ -34,7 +34,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepSpec[] = [
     subtitle: '블록 코딩 · TS 자동 변환',
     description:
       '블록 코딩 탭에 기본 스타터 블록(앱 시작 → 토스트 "안녕하세요")이 미리 놓여 있습니다. 블록을 클릭하면 자동으로 이어집니다.',
-    tip: '블록으로 조립한 로직은 TypeScript 코드로 실시간 변환되며 언제든 코드 탭에서 직접 편집할 수 있습니다.',
+    tip: '블록 코딩만, 직접 코드 타이핑만, AI 바이브 코딩(선택) 세 모드 모두 AI 없이도 독립적으로 작업하고 내보낼 수 있습니다.',
     accent: '#7C3AED',
     badgeBg: '#EDE9FE',
   },

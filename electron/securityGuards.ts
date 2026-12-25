@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
  * Shell metacharacters rejected in CLI arguments to prevent cmd.exe / shell
  * command injection (CDK-R2-02).
  */
-export const WINDOWS_SHELL_META_RE = /[&|<>^%()!\r\n"\0]/;
+export const WINDOWS_SHELL_META_RE = /[&|<>^%()!"\u0000-\u001f\u007f]/;
 
 export const MAX_CLI_ARGS = 64;
 export const MAX_CLI_ARG_LENGTH = 4096;
@@ -45,7 +45,7 @@ export function validateCliArgs(args: unknown): string[] {
  * Quotes a single Windows command/argument safely for `cmd.exe /d /s /c "..."`
  * executed with `windowsVerbatimArguments: true`.
  */
-export const WINDOWS_CMD_UNSAFE_EXPANSION_RE = /[\r\n\0"%!&|<>^]/;
+export const WINDOWS_CMD_UNSAFE_EXPANSION_RE = /[\u0000-\u001f\u007f"%!&|<>^]/;
 
 export function quoteWindowsCmdArg(value: string): string {
   if (/[\r\n\0]/.test(value)) {
@@ -227,9 +227,23 @@ export function isPathWithinAllowedRoots(
   }
   if (
     platform === 'win32' &&
-    (/^\\\\[?.]\\/.test(candidatePath) ||
+    (/^[\\/]{2}[?.][\\/]/.test(candidatePath) ||
+      /^\\\?\?[\\/]/.test(candidatePath) ||
       /^[a-zA-Z]:(?![\\/])/.test(candidatePath) ||
       hasUnsafeWin32PathSegment(candidatePath))
+  ) {
+    return false;
+  }
+  const rootsList: string[] = [];
+  for (const rawRoot of allowedRoots) {
+    if (typeof rawRoot === 'string' && rawRoot.trim() && !rawRoot.includes('\0')) {
+      rootsList.push(rawRoot);
+    }
+  }
+  if (
+    platform === 'win32' &&
+    /^[\\/]{2}[^\\/]/.test(candidatePath) &&
+    !rootsList.some((r) => /^[\\/]{2}[^\\/]/.test(r))
   ) {
     return false;
   }
@@ -244,8 +258,7 @@ export function isPathWithinAllowedRoots(
   }
   const normalizedCandidate = normalizeForPlatform(resolvedCandidate, platform);
 
-  for (const rawRoot of allowedRoots) {
-    if (typeof rawRoot !== 'string' || !rawRoot.trim() || rawRoot.includes('\0')) continue;
+  for (const rawRoot of rootsList) {
     const resolvedRoot =
       platform === 'win32' && process.platform !== 'win32'
         ? path.win32.resolve(rawRoot)

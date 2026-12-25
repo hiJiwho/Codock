@@ -2734,3 +2734,64 @@ textarea:focus-visible,
     min-width: 44px;
   }
 }
+
+/* Round 46: Safe .BDM Widget Preview Frame */
+.preview-widget-frame-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 12px;
+  box-sizing: border-box;
+  overflow: auto;
+}
+.preview-widget-frame-header {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary, #cbd5e1);
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.preview-widget-frame-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.preview-widget-frame-badge.is-on {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}
+.preview-widget-frame-badge.is-off {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+.preview-widget-frame-notice {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: #fbbf24;
+}
+.preview-widget-surface {
+  width: 100%;
+  max-height: calc(100% - 48px);
+  border-radius: 16px;
+  overflow: hidden;
+  border: 2px solid rgba(99, 102, 241, 0.45);
+  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.35);
+  background: #ffffff;
+}
+.preview-iframe.vp-widget {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}

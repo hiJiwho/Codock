@@ -114,6 +114,9 @@ export function consumeAndVerifyOAuthState(
   } catch {
     return false;
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return false;
+  }
   if (
     typeof parsed.state !== 'string' ||
     !parsed.state ||

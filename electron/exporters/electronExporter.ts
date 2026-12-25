@@ -1655,27 +1655,29 @@ export async function extractZipFileToDir(
       }
 
       const rawRel = entry.fileName.replace(/\\/g, '/');
-      if (!rawRel || rawRel.includes('\0') || rawRel.startsWith('/') || /^[a-zA-Z]:/.test(rawRel)) {
+      if (!rawRel || /[\u0000-\u001f\u007f]/.test(rawRel) || rawRel.startsWith('/') || /^[a-zA-Z]:/.test(rawRel)) {
         throw createDownloadError(`안전하지 않은 ZIP 엔트리 경로입니다(${entry.fileName}).`, { retryable: false });
       }
       const relSegments = rawRel.split('/').filter(Boolean);
       for (const seg of relSegments) {
-        if (/^(con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])(\.|$)/i.test(seg) || /^(con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9\u00b9\u00b2\u00b3])(\s*\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
+        if (seg === '.' || seg === '..' || /^(con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])(\.|$)/i.test(seg) || /^(con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9\u00b9\u00b2\u00b3])(\s*\.|$)/i.test(seg) || seg.includes(':') || /[ .]$/.test(seg)) {
           throw createDownloadError(`안전하지 않은 ZIP 엔트리 세그먼트입니다(${entry.fileName}).`, { retryable: false });
         }
       }
-      const canonicalRel = relSegments.join('/').toLowerCase();
+      const normalizedRel = relSegments.join('/');
+      const dest = path.resolve(stagingDir, normalizedRel);
+      const resolvedStaging = path.resolve(stagingDir);
+      const destCheck = process.platform === 'win32' ? dest.toLowerCase() : dest;
+      const stagingPrefix = process.platform === 'win32' ? (resolvedStaging + path.sep).toLowerCase() : (resolvedStaging + path.sep);
+      if (!destCheck.startsWith(stagingPrefix)) {
+        throw createDownloadError(`ZIP 경로 탈출이 감지되었습니다(${entry.fileName}).`, { retryable: false });
+      }
+      const canonicalRel = path.relative(resolvedStaging, dest).replace(/\\/g, '/').toLowerCase();
       if (canonicalRel && !rawRel.endsWith('/')) {
         if (seenLowerPaths.has(canonicalRel)) {
           throw createDownloadError(`ZIP 대소문자 충돌 엔트리가 감지되었습니다(${entry.fileName}).`, { retryable: false });
         }
         seenLowerPaths.add(canonicalRel);
-      }
-      const normalizedRel = rawRel;
-      const dest = path.resolve(stagingDir, normalizedRel);
-      const resolvedStaging = path.resolve(stagingDir);
-      if (!dest.startsWith(resolvedStaging + path.sep)) {
-        throw createDownloadError(`ZIP 경로 탈출이 감지되었습니다(${entry.fileName}).`, { retryable: false });
       }
       // Verify no existing ancestor directory inside stagingDir is a symlink
       {
@@ -2426,7 +2428,25 @@ export async function exportElectronApp(
               fs.promises.writeFile(path.join(appResDir, 'app.js'), js),
             ]);
             checkExportAbort(opts?.signal);
-            if (fs.existsSync(targetDir)) {
+            try {
+              const outSt = fs.lstatSync(outDir);
+              if (outSt.isSymbolicLink()) {
+                throw new Error('심볼릭 링크 출력 디렉터리에는 Electron 앱을 내보낼 수 없습니다.');
+              }
+            } catch (e) {
+              if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e;
+            }
+            let targetExists = false;
+            try {
+              const targetSt = fs.lstatSync(targetDir);
+              if (targetSt.isSymbolicLink()) {
+                throw new Error('심볼릭 링크 대상 경로에는 Electron 앱을 덮어쓸 수 없습니다.');
+              }
+              targetExists = true;
+            } catch (e) {
+              if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e;
+            }
+            if (targetExists) {
               await renamePathWithRetry(targetDir, backupDir, fsRetryOpts);
               movedExistingToBackup = true;
             }

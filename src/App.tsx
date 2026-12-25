@@ -148,6 +148,7 @@ function formatProjectBranchLabel(meta: CodockProjectMeta): string {
       ? 'app'
       : 'bdm');
 
+  if (runtime === 'web' && meta.useNodeJs) return 'Electron 전용 앱 (Node.js)';
   if (runtime === 'web' && packaging === 'app') return 'Web 독립 앱';
   if (runtime === 'web' && packaging === 'bdm') return 'Web 보독 모듈 (.web.BDM)';
   if (runtime === 'flutter' && packaging === 'app') return 'Flutter 독립 앱';
@@ -169,6 +170,7 @@ const INITIAL_PROJECT: CodockProject = {
     permissionScope: 'standalone-full',
     projectKind: 'electron-app',
     codingPreference: 'blocks',
+    useNodeJs: false,
     widgetEnabled: true,
     defaultSpanX: 2,
     defaultSpanY: 2,
@@ -182,6 +184,7 @@ const INITIAL_PROJECT: CodockProject = {
   tsCode: STARTER_TS_CODE,
   dartCode: '',
   assets: [],
+  sdkExtensions: [],
 };
 
 type DriveSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
@@ -748,6 +751,7 @@ export const App: React.FC = () => {
         setDriveConflict(null);
         setDriveBusy(false);
         if (accountChanged) {
+          setDriveFiles([]);
           setActiveDriveFileId(undefined);
           setDriveSyncStatus('idle');
         }
@@ -952,44 +956,99 @@ export const App: React.FC = () => {
     });
   }, [clearLocalDraft, notify]);
 
+  const buildCreatedProjectMeta = (opts: CreateProjectOptions): CodockProjectMeta => {
+    const useNodeJs = opts.runtimeEngine === 'web' && Boolean(opts.useNodeJs);
+    return {
+      ...INITIAL_PROJECT.meta,
+      id: opts.id,
+      name: opts.name,
+      runtimeEngine: opts.runtimeEngine,
+      distributionMode: useNodeJs ? 'standalone-app' : opts.distributionMode,
+      packagingMode: useNodeJs ? 'app' : opts.packagingMode,
+      permissionScope: useNodeJs ? 'standalone-full' : opts.permissionScope,
+      branchLocked: true,
+      projectKind: useNodeJs ? 'electron-app' : opts.kind,
+      codingPreference: opts.coding,
+      useNodeJs,
+      widgetEnabled: !useNodeJs && opts.packagingMode === 'bdm',
+    };
+  };
+
   const applyCreateProject = (opts: CreateProjectOptions) => {
     projectLoadGenRef.current += 1;
     setProjectSessionId((n) => n + 1);
     activeProjectSessionIdRef.current += 1;
     lastBlockGeneratedTsRef.current = '';
-    const nextMeta: CodockProjectMeta = {
-      ...INITIAL_PROJECT.meta,
-      id: opts.id,
-      name: opts.name,
-      runtimeEngine: opts.runtimeEngine,
-      distributionMode: opts.distributionMode,
-      packagingMode: opts.packagingMode,
-      permissionScope: opts.permissionScope,
-      branchLocked: true,
-      projectKind: opts.kind,
-      codingPreference: opts.coding,
-      widgetEnabled: opts.packagingMode === 'bdm',
-    };
-    setActiveDriveFileId(undefined);
     tsDivergenceGuardRef.current.reset();
-    const nextProject = {
+    const nextMeta = buildCreatedProjectMeta(opts);
+    setActiveDriveFileId(undefined);
+    const nextProject: CodockProject = {
       ...INITIAL_PROJECT,
       workspaceDir: latestProjectRef.current.workspaceDir,
       meta: nextMeta,
+      sdkExtensions: [],
     };
     latestProjectRef.current = nextProject;
+    if (opts.coding === 'blocks') {
+      lastBlockGeneratedTsRef.current = nextProject.tsCode;
+    }
     resetDriveStateOnProjectSwitch();
     lastDriveModifiedTimeRef.current = undefined;
     setDriveConflict(null);
     setProject(nextProject);
-    setMode('visual');
+    if (opts.coding === 'typescript') {
+      setSplitLogicPane('code');
+      setMode('code');
+      setAiDockOpen(false);
+    } else if (opts.coding === 'ai') {
+      setSplitLogicPane('blocks');
+      setMode('split');
+      setAiTab(window.codockElectron?.cli ? 'antigravity' : 'mcp');
+      setAiDockOpen(true);
+    } else {
+      setSplitLogicPane('blocks');
+      setMode('visual');
+      setAiDockOpen(false);
+    }
     setScreen('studio');
     notify(
-      `${formatProjectBranchLabel(nextMeta)} 프로젝트 시작! 먼저 화면을 꾸민 뒤 ${
-        opts.coding === 'blocks' ? '블록' : 'TS'
-      }으로 코딩하세요.`
+      `${formatProjectBranchLabel(nextMeta)} 프로젝트 시작! ${
+        opts.coding === 'blocks'
+          ? 'AI 없이 블록 코딩으로 바로 작업할 수 있습니다.'
+          : opts.coding === 'typescript'
+            ? 'AI 없이 직접 코드 에디터에서 바로 작성할 수 있습니다.'
+            : 'AI 바이브 코딩 패널과 함께 시작합니다.'
+      }`
     );
   };
+
+  const handleAddSdkExtension = useCallback(
+    (ext: NonNullable<CodockProject['sdkExtensions']>[number]) => {
+      setProject((prev) => {
+        const current = prev.sdkExtensions ?? [];
+        const filtered = current.filter((item) => item.manifest.id !== ext.manifest.id);
+        const nextExtensions = [...filtered, ext].slice(0, 8);
+        const nextProject = { ...prev, sdkExtensions: nextExtensions };
+        latestProjectRef.current = nextProject;
+        return nextProject;
+      });
+      notify(`확장(SDK) '${ext.manifest.name}' (${ext.manifest.blocks.length}개 블록)을 블록함에 추가했습니다.`);
+    },
+    [notify],
+  );
+
+  const handleRemoveSdkExtension = useCallback(
+    (extId: string) => {
+      setProject((prev) => {
+        const nextExtensions = (prev.sdkExtensions ?? []).filter((item) => item.manifest.id !== extId);
+        const nextProject = { ...prev, sdkExtensions: nextExtensions };
+        latestProjectRef.current = nextProject;
+        return nextProject;
+      });
+      notify(`확장(SDK) '${extId}'을(를) 프로젝트에서 제거했습니다.`);
+    },
+    [notify],
+  );
 
   const handleCreateProject = (opts: CreateProjectOptions) => {
     if (!window.codockElectron?.workspace && hasLocalDraft) {
@@ -2410,6 +2469,9 @@ export const App: React.FC = () => {
                     compIds={compIds}
                     tsDivergedFromBlocks={tsDivergedFromBlocks}
                     onSyncFromBlocks={handleSyncFromBlocks}
+                    sdkExtensions={project.sdkExtensions ?? []}
+                    onAddSdkExtension={handleAddSdkExtension}
+                    onRemoveSdkExtension={handleRemoveSdkExtension}
                   />
                 </PanelErrorBoundary>
               )}
@@ -2536,6 +2598,9 @@ export const App: React.FC = () => {
                           compIds={compIds}
                           tsDivergedFromBlocks={tsDivergedFromBlocks}
                           onSyncFromBlocks={handleSyncFromBlocks}
+                          sdkExtensions={project.sdkExtensions ?? []}
+                          onAddSdkExtension={handleAddSdkExtension}
+                          onRemoveSdkExtension={handleRemoveSdkExtension}
                         />
                       </PanelErrorBoundary>
                     ) : (
@@ -2679,7 +2744,7 @@ export const App: React.FC = () => {
                 onNotify={notify}
               />
             ) : (
-              <AntigravityPanel workspaceDir={project.workspaceDir || ''} onNotify={notify} />
+              <AntigravityPanel workspaceDir={project.workspaceDir || ''} onNotify={notify} sdkExtensions={project.sdkExtensions ?? []} />
             )}
           </aside>
         )}
@@ -2711,6 +2776,7 @@ export const App: React.FC = () => {
           { label: '블록 코딩 모드로 전환', shortcut: formatModShortcut('2', isMac), run: () => setMode('blocks') },
           { label: '코드 에디터(Monaco)로 전환', shortcut: formatModShortcut('3', isMac), run: () => setMode('code') },
           { label: 'UI + 블록 코딩 + 도킹 프리뷰 분할 뷰', shortcut: formatModShortcut('4', isMac), run: () => { setSplitLogicPane('blocks'); setMode('split'); } },
+          { label: 'UI + 직접 코드 + 도킹 프리뷰 분할 뷰', shortcut: '', run: () => { setSplitLogicPane('code'); setMode('split'); } },
           { label: '에셋 스튜디오 열기 (이미지/효과음/프리셋)', shortcut: '', run: () => openAssetStudio() },
           { label: '도킹 프리뷰 다시 시작', shortcut: 'F5', run: () => { setMode('split'); setPreviewRestartSignal((n) => n + 1); } },
           { label: '도킹 프리뷰 정지', shortcut: isMac ? '⇧F5' : 'Shift+F5', run: () => { setMode('split'); setPreviewStopSignal((n) => n + 1); } },
