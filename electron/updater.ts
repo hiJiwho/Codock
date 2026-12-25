@@ -58,10 +58,12 @@ function isTruthy(value?: string): boolean {
 function sanitizeUpdaterFeedUrl(raw?: string): string | null {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
-  if (/^https:\/\/[^/?#]*@/i.test(trimmed)) return null;
+  if (!/^https:\/\//i.test(trimmed)) return null;
+  if (/^https:[\\/]{2}[^/?#]*@/i.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname) return null;
     if (parsed.username || parsed.password) return null;
     return parsed.toString();
   } catch {

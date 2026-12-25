@@ -421,13 +421,16 @@ function isAppFileUrl(rawUrl) {
 }
 
 function requireMainSender(event) {
+  const frameUrl = event.senderFrame && event.senderFrame.url;
   if (
     !mainWindow ||
     mainWindow.isDestroyed() ||
     event.sender !== mainWindow.webContents ||
     !event.senderFrame ||
     !event.sender.mainFrame ||
-    event.senderFrame !== event.sender.mainFrame
+    event.senderFrame !== event.sender.mainFrame ||
+    typeof frameUrl !== 'string' ||
+    !isAppFileUrl(frameUrl)
   ) {
     throw new Error('Unauthorized IPC sender');
   }
@@ -441,11 +444,24 @@ function normalizeKvKey(k) {
 }
 
 const kvPath = path.join(app.getPath('userData'), 'codock-kv.json');
+function readRegularUtf8Bounded(filePath, maxBytes, limitErrMsg) {
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, openFlags);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw new Error('path not allowed');
+    if (st.size > maxBytes) throw new Error(limitErrMsg);
+    const content = fs.readFileSync(fd, 'utf8');
+    if (Buffer.byteLength(content, 'utf8') > maxBytes) throw new Error(limitErrMsg);
+    return content;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 function readKv() {
   try {
-    const st = fs.statSync(kvPath);
-    if (!st.isFile() || st.size > MAX_KV_BYTES) return Object.create(null);
-    const parsed = JSON.parse(fs.readFileSync(kvPath, 'utf8'));
+    const raw = readRegularUtf8Bounded(kvPath, MAX_KV_BYTES, 'KV storage size limit exceeded (1MB)');
+    const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return Object.create(null);
     const out = Object.create(null);
     for (const [k, v] of Object.entries(parsed)) {
@@ -498,11 +514,13 @@ function createWindow() {
   mainWindow = win;
   win.on('closed', () => { if (mainWindow === win) mainWindow = null; });
   const isSafeExternalHttpUrl = (raw) => {
-    const s = String(raw || '');
-    if (!/^https?:\\/\\//i.test(s) || /[\\u0000-\\u001f\\u007f]/.test(s)) return false;
+    if (typeof raw !== 'string') return false;
+    const s = raw.trim();
+    if (!s || /[\\u0000-\\u001f\\u007f]/.test(s)) return false;
+    if (!/^https?:\\/\\//i.test(s) || /^https?:[\\\\/]{2}[^/?#]*@/i.test(s)) return false;
     try {
       const parsed = new URL(s);
-      return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.username && !parsed.password;
+      return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname) && !parsed.username && !parsed.password;
     } catch {
       return false;
     }
@@ -630,12 +648,22 @@ function safePath(p) {
 ipcMain.handle('codock:nodeReadFile', (event, p) => {
   requireMainSender(event);
   const f = safePath(p);
-  const st = fs.statSync(f);
-  if (!st.isFile()) throw new Error('path not allowed');
-  if (st.size > MAX_NODE_FILE_BYTES) {
-    throw new Error('File size limit exceeded (5MB)');
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(f, openFlags);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw new Error('path not allowed');
+    if (st.size > MAX_NODE_FILE_BYTES) {
+      throw new Error('File size limit exceeded (5MB)');
+    }
+    const content = fs.readFileSync(fd, 'utf8');
+    if (Buffer.byteLength(content, 'utf8') > MAX_NODE_FILE_BYTES) {
+      throw new Error('File size limit exceeded (5MB)');
+    }
+    return content;
+  } finally {
+    fs.closeSync(fd);
   }
-  return fs.readFileSync(f, 'utf8');
 });
 ipcMain.handle('codock:nodeWriteFile', (event, p, c) => {
   requireMainSender(event);
@@ -1683,17 +1711,52 @@ export async function extractZipFileToDir(
     }
     if (createdSymlinks.length > 0) {
       const realStaging = fs.realpathSync(path.resolve(stagingDir));
-      for (const linkPath of createdSymlinks) {
-        try {
-          const resolved = fs.realpathSync(linkPath);
-          if (resolved !== realStaging && !resolved.startsWith(realStaging + path.sep)) {
-            throw createDownloadError(
-              `ZIP 심볼릭 링크 연쇄 경로 탈출이 감지되었습니다(${path.relative(stagingDir, linkPath)}).`,
-              { retryable: false }
-            );
+      const resolveSymlinkChainSafe = (startPath: string): string => {
+        let cur = path.resolve(startPath);
+        for (let hops = 0; hops < 40; hops += 1) {
+          try {
+            return fs.realpathSync(cur);
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
           }
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+          let lst: fs.Stats | null = null;
+          try {
+            lst = fs.lstatSync(cur);
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+          }
+          if (lst && lst.isSymbolicLink()) {
+            const target = fs.readlinkSync(cur);
+            cur = path.resolve(path.dirname(cur), target);
+            continue;
+          }
+          const tail: string[] = [];
+          let probe = cur;
+          while (true) {
+            try {
+              const realBase = fs.realpathSync(probe);
+              return tail.length > 0 ? path.resolve(realBase, ...tail.reverse()) : realBase;
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+              const parent = path.dirname(probe);
+              if (parent === probe) return cur;
+              tail.push(path.basename(probe));
+              probe = parent;
+            }
+          }
+        }
+        throw createDownloadError(
+          `ZIP 심볼릭 링크 연쇄 깊이가 한도를 초과했습니다(${path.relative(stagingDir, startPath)}).`,
+          { retryable: false }
+        );
+      };
+      for (const linkPath of createdSymlinks) {
+        const resolved = resolveSymlinkChainSafe(linkPath);
+        if (resolved !== realStaging && !resolved.startsWith(realStaging + path.sep)) {
+          throw createDownloadError(
+            `ZIP 심볼릭 링크 연쇄 경로 탈출이 감지되었습니다(${path.relative(stagingDir, linkPath)}).`,
+            { retryable: false }
+          );
         }
       }
     }
@@ -1758,6 +1821,9 @@ async function ensureCachedRuntime(
     detached = true;
     record!.waiters = Math.max(0, record!.waiters - 1);
     if (abortIfLast && record!.waiters === 0 && !record!.controller.signal.aborted) {
+      if (inFlightRuntimeDownloads.get(key) === record) {
+        inFlightRuntimeDownloads.delete(key);
+      }
       record!.controller.abort();
       return true;
     }
@@ -2101,19 +2167,25 @@ export async function exportElectronApp(
     const STANDALONE_META_CSP =
       "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'";
     const injectStandaloneCspMeta = (docHtml: string): string => {
-      const withoutComments = docHtml.replace(/<!--[\s\S]*?-->/g, '');
-      if (/<meta\b[^>]*\bhttp-equiv\s*=\s*["']?content-security-policy\b/i.test(withoutComments)) {
+      const masked = docHtml.replace(/<!--[\s\S]*?-->/g, (m) => ' '.repeat(m.length));
+      if (/<meta\b[^>]*\bhttp-equiv\s*=\s*["']?content-security-policy\b/i.test(masked)) {
         return docHtml;
       }
       const metaTag = `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_META_CSP}" />`;
-      if (/<head\b[^>]*>/i.test(docHtml)) {
-        return docHtml.replace(/<head\b[^>]*>/i, (m) => `${m}${metaTag}`);
+      const headMatch = /<head\b[^>]*>/i.exec(masked);
+      if (headMatch) {
+        const idx = headMatch.index + headMatch[0].length;
+        return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
       }
-      if (/<html\b[^>]*>/i.test(docHtml)) {
-        return docHtml.replace(/<html\b[^>]*>/i, (m) => `${m}<head>${metaTag}</head>`);
+      const htmlMatch = /<html\b[^>]*>/i.exec(masked);
+      if (htmlMatch) {
+        const idx = htmlMatch.index + htmlMatch[0].length;
+        return `${docHtml.slice(0, idx)}<head>${metaTag}</head>${docHtml.slice(idx)}`;
       }
-      if (/^\s*<!doctype\b[^>]*>/i.test(docHtml)) {
-        return docHtml.replace(/^\s*<!doctype\b[^>]*>/i, (m) => `${m}${metaTag}`);
+      const doctypeMatch = /^\s*<!doctype\b[^>]*>/i.exec(masked);
+      if (doctypeMatch) {
+        const idx = doctypeMatch.index + doctypeMatch[0].length;
+        return `${docHtml.slice(0, idx)}${metaTag}${docHtml.slice(idx)}`;
       }
       return `${metaTag}${docHtml}`;
     };

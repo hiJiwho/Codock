@@ -860,7 +860,24 @@ const codock = (() => {
         if (!el || String(el.tagName || '').toUpperCase() !== 'IMG') return;
         const s = typeof url === 'string' ? url.trim() : '';
         if (!s || /[\\u0000-\\u001f\\u007f]/.test(s) || /^(?:javascript|vbscript|file):/i.test(s)) return;
-        if (/^data:/i.test(s) && !/^data:image\\/(?:svg\\+xml|png|jpe?g|webp|gif|bmp|x-icon|vnd\\.microsoft\\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s)) return;
+        if (/^data:/i.test(s)) {
+          if (/^data:image\\/svg\\+xml/i.test(s)) {
+            const ci = s.indexOf(',');
+            const hdr = ci >= 0 ? s.slice(0, ci).toLowerCase() : '';
+            if (!/^data:image\\/svg\\+xml(?:;charset=utf-8)?(?:;base64)?$/i.test(hdr)) return;
+            const rawPayload = s.slice(ci + 1);
+            let svgDecoded = '';
+            try {
+              svgDecoded = hdr.endsWith(';base64') ? atob(rawPayload.replace(/\\s+/g, '')) : decodeURIComponent(rawPayload);
+            } catch {
+              return;
+            }
+            const cleanedSvg = svgDecoded.replace(/\\u0000+/g, '');
+            if (/<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)\\b)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))/i.test(cleanedSvg)) return;
+          } else if (!/^data:image\\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\\.microsoft\\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s)) {
+            return;
+          }
+        }
         el.src = s;
       },
       onClick: (id, fn) => {

@@ -61,7 +61,7 @@ export function canExportTarget(
   projectKind: ConversionProjectKind | undefined,
   target: ConversionExportTarget,
 ): ConversionRuleCheck {
-  if (!projectKind) {
+  if (projectKind === undefined) {
     return { allowed: true };
   }
 
@@ -116,7 +116,7 @@ export function canConvertProjectKind(
   fromKind: ConversionProjectKind | undefined,
   toKind: ConversionProjectKind,
 ): ConversionRuleCheck {
-  if (!fromKind) {
+  if (fromKind === undefined) {
     return Object.prototype.hasOwnProperty.call(ALLOWED_TARGETS_BY_KIND, toKind)
       ? { allowed: true }
       : { allowed: false, reason: `알 수 없는 프로젝트 유형입니다: ${String(toKind)}` };

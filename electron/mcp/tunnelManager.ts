@@ -123,6 +123,10 @@ export class CloudflareTunnelManager {
       `[Tunnel] ${bundled ? '내장된 cloudflared' : '시스템 cloudflared'} 터널 시작 중 -> ${targetUrl}`
     );
 
+    if (seq !== this.startSeq) {
+      return this.getState();
+    }
+
     return new Promise((resolve) => {
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -179,7 +183,7 @@ export class CloudflareTunnelManager {
             .map((l) => l.trim())
             .filter(Boolean);
           if (lines.length > 0) {
-            lastStderrLine = lines[lines.length - 1];
+            lastStderrLine = lines[lines.length - 1].slice(0, 512);
           }
         }
         const match = combinedOutput.match(TRY_CF_REGEX);

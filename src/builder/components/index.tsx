@@ -1,7 +1,7 @@
 import React, { createContext, useContext } from 'react';
 import { useNode } from '@craftjs/core';
 import { FreeCanvas, FreeItem } from './FreeCanvas';
-import { resolveAssetSrc, makeAssetRef, type CodockAsset } from '../../../sdk/asset-utils';
+import { resolveAssetSrc, makeAssetRef, isSafeAssetDataUri, type CodockAsset } from '../../../sdk/asset-utils';
 
 export { FreeCanvas, FreeItem };
 
@@ -55,9 +55,32 @@ export function toSafeImgSrc(url?: string): string {
   if (typeof url !== 'string') return '';
   const trimmed = url.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return '';
-  if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return '';
+  if (/^(?:javascript|vbscript|file|asset):/i.test(trimmed)) return '';
   if (/^data:/i.test(trimmed)) {
-    if (!/^data:image\/(?:svg\+xml|png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(trimmed)) {
+    if (/^data:image\/svg\+xml/i.test(trimmed)) {
+      if (typeof isSafeAssetDataUri === 'function') {
+        return isSafeAssetDataUri(trimmed) ? trimmed : '';
+      }
+      const ci = trimmed.indexOf(',');
+      const hdr = ci >= 0 ? trimmed.slice(0, ci).toLowerCase() : '';
+      if (!/^data:image\/svg\+xml(?:;charset=utf-8)?(?:;base64)?$/i.test(hdr)) return '';
+      const rawPayload = trimmed.slice(ci + 1);
+      let decoded = '';
+      try {
+        decoded = hdr.endsWith(';base64')
+          ? typeof Buffer !== 'undefined'
+            ? Buffer.from(rawPayload.replace(/\s+/g, ''), 'base64').toString('utf8')
+            : atob(rawPayload.replace(/\s+/g, ''))
+          : decodeURIComponent(rawPayload);
+      } catch {
+        return '';
+      }
+      if (/<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)\b)|@import\b|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i.test(decoded.replace(/\u0000+/g, ''))) {
+        return '';
+      }
+      return trimmed;
+    }
+    if (!/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(trimmed)) {
       return '';
     }
   }

@@ -136,9 +136,10 @@ export class AntigravityCliBridge {
         // fall back to process.cwd() when target directory is missing/inaccessible
       }
     }
+    const trimmedCommand = command.trim();
     const isWin = process.platform === 'win32';
     const safeRawArgs =
-      command === 'shell'
+      trimmedCommand === 'shell'
         ? []
         : Array.isArray(args)
           ? args.map((a) => {
@@ -149,11 +150,11 @@ export class AntigravityCliBridge {
             })
           : [];
 
-    let actualCmd = command;
+    let actualCmd = trimmedCommand;
     let actualArgs = safeRawArgs;
     let windowsVerbatimArguments = false;
 
-    if (command === 'antigravity') {
+    if (trimmedCommand === 'antigravity') {
       const validatedArgs = validateCliArgs(args);
       actualArgs = validatedArgs;
       const found = resolveAntigravityBinary();
@@ -164,7 +165,7 @@ export class AntigravityCliBridge {
         actualArgs = ['/d', '/s', '/c', cmdLine];
         windowsVerbatimArguments = true;
       }
-    } else if (command === 'shell') {
+    } else if (trimmedCommand === 'shell') {
       if (isWin) {
         actualCmd = process.env.COMSPEC || 'cmd.exe';
         actualArgs = ['/K', 'chcp 65001 >nul'];
@@ -183,11 +184,11 @@ export class AntigravityCliBridge {
     }
 
     const displayCmd =
-      command === 'shell'
+      trimmedCommand === 'shell'
         ? isWin
           ? 'cmd.exe (UTF-8)'
           : actualCmd
-        : `${command} ${safeRawArgs.join(' ')}`.trim();
+        : `${trimmedCommand} ${safeRawArgs.join(' ')}`.trim();
 
     this.emit(sessionId, 'system', `$ ${displayCmd}\n[작업 폴더: ${safeCwd}]\n`);
 
@@ -251,10 +252,19 @@ export class AntigravityCliBridge {
         this.emit(sessionId, 'stderr', `실행 오류: ${err.message}\n`);
       }
       this.sessions.delete(sessionId);
+      try {
+        child.stdin?.end();
+      } catch {
+        // ignore stdin close error
+      }
       child.stdout?.removeAllListeners('data');
       child.stderr?.removeAllListeners('data');
       child.stdout?.resume();
       child.stderr?.resume();
+      if (child.pid) {
+        terminateProcessTree(child);
+      }
+      this.emit(sessionId, 'system', `\n[세션 종료: error=${err.code ?? err.message}]\n`);
     });
 
     child.on('close', (code, signal) => {
