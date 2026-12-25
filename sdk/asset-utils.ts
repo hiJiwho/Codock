@@ -80,7 +80,7 @@ export function encodeSvgDataUri(svg: string): string {
 }
 
 export function inferAssetMimeType(fileName: string, providedMime = ''): string {
-  const lowerMime = providedMime.trim().toLowerCase();
+  const lowerMime = providedMime.trim().toLowerCase().split(';')[0].trim();
   if (lowerMime === 'image/svg+xml' || lowerMime === 'image/png') return lowerMime;
   if (lowerMime === 'audio/wav' || lowerMime === 'audio/x-wav' || lowerMime === 'audio/wave') {
     return 'audio/wav';
@@ -142,14 +142,24 @@ export function validateAssetFile(opts: {
   return { ok: true, kind, normalizedMime, warning };
 }
 
+export function isSafeAssetDataUri(uri: string | undefined): boolean {
+  if (typeof uri !== 'string') return false;
+  const trimmed = uri.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  return /^data:(?:image\/(?:svg\+xml|png|jpeg|jpg|webp|gif)|audio\/(?:wav|x-wav|wave|mpeg|mp3|ogg|mp4|webm))(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(
+    trimmed
+  );
+}
+
 export function estimateDataUriBytes(dataUri: string): number {
   const commaIdx = dataUri.indexOf(',');
   if (commaIdx === -1) return dataUri.length;
   const header = dataUri.slice(0, commaIdx);
   const payload = dataUri.slice(commaIdx + 1);
   if (header.includes(';base64')) {
-    const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
-    return Math.max(0, Math.floor((payload.length * 3) / 4) - padding);
+    const clean = payload.replace(/\s+/g, '');
+    const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+    return Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
   }
   return payload.length;
 }
@@ -197,7 +207,7 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
   if (trimmed.startsWith('data:')) return trimmed;
   if (trimmed.startsWith('asset:')) {
     const id = trimmed.slice('asset:'.length);
-    const hit = assets.find((a) => a.id === id || a.name === id);
+    const hit = assets.find((a) => (a.id === id || a.name === id) && isSafeAssetDataUri(a.dataUri));
     if (hit) return hit.dataUri;
   }
   const normalized = trimmed.replace(/^\.?\//, '').replace(/^assets\//, '');
@@ -208,7 +218,9 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
     // ignore malformed percent-encoding
   }
   const byName = assets.find(
-    (a) => a.id === normalized || a.name === normalized || a.id === decoded || a.name === decoded
+    (a) =>
+      isSafeAssetDataUri(a.dataUri) &&
+      (a.id === normalized || a.name === normalized || a.id === decoded || a.name === decoded)
   );
   return byName ? byName.dataUri : src;
 }
@@ -223,7 +235,7 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
 
   const lookup = new Map<string, string>();
   for (const asset of assets) {
-    if (!asset?.dataUri) continue;
+    if (!asset?.dataUri || !isSafeAssetDataUri(asset.dataUri)) continue;
     lookup.set(`asset:${asset.id}`, asset.dataUri);
     lookup.set(`asset:${asset.name}`, asset.dataUri);
     lookup.set(`assets/${asset.name}`, asset.dataUri);

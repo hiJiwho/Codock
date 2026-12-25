@@ -52,8 +52,13 @@ const ALL_PLATFORMS: Array<{ id: ElectronPlatform; label: string }> = [
   { id: 'linux-x64', label: 'Linux (x64)' },
 ];
 
+function sanitizeBuildScriptComment(value: string): string {
+  return String(value ?? '').replace(/[\r\n\u0000]/g, ' ').trim();
+}
+
 function buildLocalWindowsPs1(appName: string): string {
-  return `# Minimal Local Flutter Build Script (Windows) — ${appName}
+  const safeAppName = sanitizeBuildScriptComment(appName);
+  return `# Minimal Local Flutter Build Script (Windows) — ${safeAppName}
 param(
   [ValidateSet("windows", "apk", "web")]
   [string]$Target = "windows"
@@ -100,8 +105,9 @@ Write-Host "[Codock] 빌드 완료! 출력 경로: build\\" -ForegroundColor Gre
 }
 
 function buildLocalPosixSh(appName: string): string {
+  const safeAppName = sanitizeBuildScriptComment(appName);
   return `#!/usr/bin/env bash
-# Minimal Local Flutter Build Script (macOS / Linux) — ${appName}
+# Minimal Local Flutter Build Script (macOS / Linux) — ${safeAppName}
 set -euo pipefail
 
 OS_NAME="$(uname -s)"
