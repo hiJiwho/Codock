@@ -17,6 +17,7 @@ export const MAX_TRANSPILE_CACHE_ENTRIES = 16;
 
 let tsModulePromise: Promise<typeof import('typescript')> | null = null;
 let externalTsTranspiler: ExternalTsTranspiler | null = null;
+let transpilerGeneration = 0;
 const transpileCache = new Map<string, string>();
 
 function readCachedTranspile(tsCode: string): string | undefined {
@@ -49,6 +50,7 @@ export function registerExternalTsTranspiler(
   transpiler: ExternalTsTranspiler | null
 ): void {
   externalTsTranspiler = transpiler;
+  transpilerGeneration += 1;
   transpileCache.clear();
 }
 
@@ -61,11 +63,14 @@ export async function transpileCodockTsAsync(tsCode: string): Promise<string> {
   const cached = readCachedTranspile(tsCode);
   if (cached !== undefined) return cached;
 
+  const gen = transpilerGeneration;
   if (externalTsTranspiler) {
     try {
       const delegated = await externalTsTranspiler(tsCode);
       if (typeof delegated === 'string') {
-        writeCachedTranspile(tsCode, delegated);
+        if (gen === transpilerGeneration) {
+          writeCachedTranspile(tsCode, delegated);
+        }
         return delegated;
       }
     } catch {
@@ -88,7 +93,9 @@ export async function transpileCodockTsAsync(tsCode: string): Promise<string> {
       removeComments: false,
     },
   });
-  writeCachedTranspile(tsCode, out.outputText);
+  if (gen === transpilerGeneration) {
+    writeCachedTranspile(tsCode, out.outputText);
+  }
   return out.outputText;
 }
 
