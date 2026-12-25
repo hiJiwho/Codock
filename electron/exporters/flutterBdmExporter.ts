@@ -523,7 +523,14 @@ export async function exportFlutterBdm(
       warnings.push(`uiJson에 중복된 compId(${dupCompIds.join(', ')})가 있습니다.`);
     }
     if (Array.isArray(project.assets) && project.assets.length > 0) {
-      warnings.push(`.flutter.BDM은 현재 인라인 바이너리 에셋(${project.assets.length}개)을 번들하지 않습니다.`);
+      const previewNames = project.assets
+        .slice(0, 5)
+        .map((a) => String(a?.name || a?.id || 'unnamed').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 40));
+      const suffix = project.assets.length > 5 ? ` 외 ${project.assets.length - 5}개` : '';
+      const nameHint = previewNames.length > 0 ? ` [${previewNames.join(', ')}${suffix}]` : '';
+      warnings.push(
+        `.flutter.BDM은 현재 인라인 바이너리 에셋(${project.assets.length}개)을 번들하지 않습니다.${nameHint} 외부 HTTPS URL을 사용해 주세요.`
+      );
     }
     if (emptyCheck.empty && emptyCheck.reason) {
       warnings.push(emptyCheck.reason);

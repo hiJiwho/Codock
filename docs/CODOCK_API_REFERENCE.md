@@ -43,6 +43,8 @@ UI 빌더(Craft.js) 또는 직접 작성한 HTML의 `id` (`compId`)를 기준으
 - `codock.event.emit(topic: string, payload?: unknown): void` — 모듈 내부/전역 이벤트 발행
 - `codock.event.on(topic: string, handler: (payload: unknown) => void | Promise<void>): () => void` — 이벤트 구독 (해제 함수 반환)
 
+> **권장 (크로스 타깃 호환)**: 원시 JS `fetch()`는 `.flutter.BDM`(`dart_eval`/`flutter_eval`) 변환 대상이 아니므로, 3개 타깃에서 동작하는 앱은 `codock.net.fetchJson` / `codock.net.fetchText` 또는 `codock.dual` 패턴을 사용하세요. 또한 `codock.ui.setBg`, `setImage`, `setStyle`은 Web/Electron에서는 DOM 스타일을 즉시 반영하지만, `.flutter.BDM`에서는 안전한 진단 로그(`print`) no-op으로 축소됩니다.
+
 ---
 
 ## 2. Bo-dock BDM SDK v2.0 API (`bodock-web` / `bodock-flutter`)
@@ -111,6 +113,7 @@ UI 빌더(Craft.js) 또는 직접 작성한 HTML의 `id` (`compId`)를 기준으
 - `Widget buildApp(BuildContext context)` — 메인 앱 화면 진입점
 - `Widget buildWidget(Map<String, dynamic> params)` — 홈 위젯 진입점 (위젯 별도 설계 시 자동 생성, `manifest.hasWidget = true`)
 - Bo-dock 커널 바인딩: `BodockKernel.toast(...)`, `BodockKernel.kvGet(...)`, `BodockKernel.kvSet(...)`, `BodockKernel.getTodayMeals()`
+- 에셋 제한: `.flutter.BDM`은 현재 인라인 바이너리 에셋(`project.assets`)을 번들하지 않으며, 내보내기 시 경고로 제외된 에셋 목록을 알립니다. `CodockImage`에는 외부 HTTPS URL을 사용해 주세요.
 
 ---
 
