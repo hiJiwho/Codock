@@ -9,9 +9,14 @@
  * existing release pipelines are never disrupted.
  */
 
-const DEFAULT_WIN_TIMESTAMP_SERVER = 'http://timestamp.digicert.com';
+const DEFAULT_WIN_TIMESTAMP_SERVER = 'https://timestamp.digicert.com';
 const DEFAULT_GITHUB_OWNER = 'hiJiwho';
 const DEFAULT_GITHUB_REPO = 'Codock';
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const GITHUB_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+const GITHUB_REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
+const WIN_CERT_SHA1_RE = /^[0-9A-Fa-f]{40}$/;
+const SIGNING_NAME_RE = /^[A-Za-z0-9 .,:()'_+/-]{1,256}$/;
 
 function nonEmpty(value) {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
@@ -22,9 +27,14 @@ function isTruthyFlag(value) {
   return normalized === '1' || normalized === 'true' || normalized === 'yes';
 }
 
+function hasUserinfoMarker(raw) {
+  const match = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]*)/.exec(raw);
+  return Boolean(match && match[1].includes('@'));
+}
+
 function sanitizeHttpsUpdateUrl(raw) {
   const trimmed = nonEmpty(raw);
-  if (!trimmed || /[\r\n\0]/.test(trimmed)) return '';
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed) || hasUserinfoMarker(trimmed)) return '';
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:') return '';
@@ -37,15 +47,40 @@ function sanitizeHttpsUpdateUrl(raw) {
 
 function sanitizeTimestampServerUrl(raw) {
   const trimmed = nonEmpty(raw);
-  if (!trimmed || /[\r\n\0]/.test(trimmed)) return '';
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed) || hasUserinfoMarker(trimmed)) return '';
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (parsed.protocol !== 'https:') return '';
     if (parsed.username || parsed.password) return '';
     return trimmed;
   } catch {
     return '';
   }
+}
+
+function sanitizeWinCertSha1(raw) {
+  const trimmed = nonEmpty(raw);
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return '';
+  const normalized = trimmed.replace(/[\s:]/g, '');
+  return WIN_CERT_SHA1_RE.test(normalized) ? normalized.toUpperCase() : '';
+}
+
+function sanitizeSigningName(raw) {
+  const trimmed = nonEmpty(raw);
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return '';
+  return SIGNING_NAME_RE.test(trimmed) ? trimmed : '';
+}
+
+function sanitizeGithubOwner(raw) {
+  const trimmed = nonEmpty(raw);
+  return GITHUB_OWNER_RE.test(trimmed) && !trimmed.includes('--') ? trimmed : '';
+}
+
+function sanitizeGithubRepo(raw) {
+  const trimmed = nonEmpty(raw);
+  if (!GITHUB_REPO_RE.test(trimmed)) return '';
+  if (trimmed === '.' || trimmed === '..' || trimmed.includes('..')) return '';
+  return trimmed;
 }
 
 /**
@@ -60,7 +95,13 @@ function resolveSigningAndUpdateState(env = process.env) {
   // 1) macOS code signing
   const cscLink = nonEmpty(env.CSC_LINK);
   const cscKeyPassword = nonEmpty(env.CSC_KEY_PASSWORD);
-  const cscName = nonEmpty(env.CSC_NAME);
+  const rawCscName = nonEmpty(env.CSC_NAME);
+  const cscName = sanitizeSigningName(rawCscName);
+  if (rawCscName && !cscName) {
+    warnings.push(
+      'CSC_NAME contains invalid characters or exceeds length limit; ignoring CSC_NAME.'
+    );
+  }
 
   let macSigningEnabled = false;
   let macSigningMode = 'unsigned';
@@ -112,16 +153,28 @@ function resolveSigningAndUpdateState(env = process.env) {
   // 3) Windows code signing
   const winCscLink = nonEmpty(env.WIN_CSC_LINK);
   const winCscKeyPassword = nonEmpty(env.WIN_CSC_KEY_PASSWORD);
-  const winCertSha1 = nonEmpty(env.WIN_CERTIFICATE_SHA1);
+  const rawWinCertSha1 = nonEmpty(env.WIN_CERTIFICATE_SHA1);
+  const winCertSha1 = sanitizeWinCertSha1(rawWinCertSha1);
+  if (rawWinCertSha1 && !winCertSha1) {
+    warnings.push(
+      'WIN_CERTIFICATE_SHA1 must be a valid 40-character hexadecimal SHA-1 thumbprint; ignoring WIN_CERTIFICATE_SHA1.'
+    );
+  }
   const rawWinTimestampServer = nonEmpty(env.WIN_TIMESTAMP_SERVER);
   const sanitizedWinTimestampServer = sanitizeTimestampServerUrl(rawWinTimestampServer);
   if (rawWinTimestampServer && !sanitizedWinTimestampServer) {
     warnings.push(
-      'WIN_TIMESTAMP_SERVER must be a valid http(s):// URL without embedded credentials or control characters; falling back to default timestamp server.'
+      'WIN_TIMESTAMP_SERVER must be a valid https:// URL without embedded credentials or control characters; falling back to default timestamp server.'
     );
   }
   const winTimestampServer = sanitizedWinTimestampServer || DEFAULT_WIN_TIMESTAMP_SERVER;
-  const winPublisherName = nonEmpty(env.WIN_PUBLISHER_NAME);
+  const rawWinPublisherName = nonEmpty(env.WIN_PUBLISHER_NAME);
+  const winPublisherName = sanitizeSigningName(rawWinPublisherName);
+  if (rawWinPublisherName && !winPublisherName) {
+    warnings.push(
+      'WIN_PUBLISHER_NAME contains invalid characters or exceeds length limit; ignoring WIN_PUBLISHER_NAME.'
+    );
+  }
 
   let winSigningEnabled = false;
   let winSigningMode = 'unsigned';
@@ -151,14 +204,24 @@ function resolveSigningAndUpdateState(env = process.env) {
   let publishMode = 'disabled';
 
   if (updateProvider === 'github') {
-    publishConfig = [
-      {
-        provider: 'github',
-        owner: nonEmpty(env.CODOCK_UPDATE_GITHUB_OWNER) || DEFAULT_GITHUB_OWNER,
-        repo: nonEmpty(env.CODOCK_UPDATE_GITHUB_REPO) || DEFAULT_GITHUB_REPO,
-      },
-    ];
-    publishMode = 'github';
+    const rawOwner = nonEmpty(env.CODOCK_UPDATE_GITHUB_OWNER);
+    const rawRepo = nonEmpty(env.CODOCK_UPDATE_GITHUB_REPO);
+    const owner = rawOwner ? sanitizeGithubOwner(rawOwner) : DEFAULT_GITHUB_OWNER;
+    const repo = rawRepo ? sanitizeGithubRepo(rawRepo) : DEFAULT_GITHUB_REPO;
+    if (!owner || !repo) {
+      warnings.push(
+        'CODOCK_UPDATE_GITHUB_OWNER / CODOCK_UPDATE_GITHUB_REPO format is invalid; keeping publish=null.'
+      );
+    } else {
+      publishConfig = [
+        {
+          provider: 'github',
+          owner,
+          repo,
+        },
+      ];
+      publishMode = 'github';
+    }
   } else if (updateProvider === 'generic') {
     if (updateUrl) {
       publishConfig = [

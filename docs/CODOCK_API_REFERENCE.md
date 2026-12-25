@@ -61,7 +61,7 @@ UI 빌더(Craft.js) 또는 직접 작성한 HTML의 `id` (`compId`)를 기준으
 **추가 Store PR 필수 규칙 (`Bodock-store/scripts/validate_pr.mjs` v3 기준):**
 - `id`: 영문 소문자·숫자·하이픈(kebab-case) 2~64자 (`^[a-z0-9][a-z0-9-]{1,63}$`), 예약 접두사(`sys-`, `mod-`) 금지
 - `tier`: 외부 PR은 `"second"` 또는 `"third"`만 허용 (`"system"`, `"first"` 및 `"required": true` 자동 반려)
-- `url`: Tier-3 URL 모듈은 반드시 `https://`로 시작해야 함
+- `url`: 미지정(`undefined`) 시 선택 사항이며, 모든 티어에서 `url`을 지정하는 경우 인증정보·제어 문자가 없는 유효한 `https://` URL이어야 함
 - `widget` / `widgets`: `system` 티어에서 위젯 활성화 금지; `defaultSpanX/Y`, `minSpanX/Y`, `maxSpanX/Y`는 `1~6` 정수, `min <= max`, `refreshSec >= 0`, `widgets[].id` 중복 금지 및 kebab-case 필수
 - `modes`: 지정 시 `"classroom" | "teacher" | "student"` 중 하나 이상의 비어있지 않은 배열이어야 함
 

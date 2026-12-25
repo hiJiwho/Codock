@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { resolveCloudflaredBinary } from '../mcp/tunnelManager';
-import { buildWindowsCmdCommandLine, validateCliArgs } from '../securityGuards';
+import { buildWindowsCmdCommandLine, terminateProcessTree, validateCliArgs } from '../securityGuards';
 
 export interface CliOutputPayload {
   sessionId: string;
@@ -190,6 +190,7 @@ export class AntigravityCliBridge {
         cwd: safeCwd,
         shell: false,
         windowsHide: true,
+        detached: process.platform !== 'win32',
         ...(windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
         env: {
           ...buildAugmentedEnv(),
@@ -290,11 +291,7 @@ export class AntigravityCliBridge {
       } catch {
         // ignore
       }
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // ignore
-      }
+      terminateProcessTree(child);
       this.emit(sessionId, 'system', '[사용자가 세션을 종료했습니다]\n');
     }
   }
@@ -309,11 +306,7 @@ export class AntigravityCliBridge {
       } catch {
         // ignore
       }
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // ignore
-      }
+      terminateProcessTree(child);
     }
   }
 

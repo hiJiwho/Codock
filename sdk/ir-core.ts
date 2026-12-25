@@ -161,18 +161,32 @@ export function formatBgImageCss(raw: unknown): string {
   return `background-image:url('${escapeHtml(cssEscaped)}');background-size:cover;background-position:center;`;
 }
 
-export function renderNodeToHtml(tree: CraftSerializedTree, nodeId: string, visited = new Set<string>()): string {
-  if (visited.has(nodeId)) return '';
+const MAX_IR_RENDER_DEPTH = 128;
+const MAX_IR_RENDER_NODES = 5000;
+
+export function renderNodeToHtml(
+  tree: CraftSerializedTree,
+  nodeId: string,
+  visited = new Set<string>(),
+  depth = 0,
+  budget: { count: number } = { count: 0 }
+): string {
+  if (depth > MAX_IR_RENDER_DEPTH || budget.count >= MAX_IR_RENDER_NODES || visited.has(nodeId)) return '';
   if (!tree || typeof tree !== 'object' || !Object.prototype.hasOwnProperty.call(tree, nodeId)) return '';
   const node = tree[nodeId];
   if (!node || typeof node !== 'object') return '';
-  const nextVisited = new Set(visited);
-  nextVisited.add(nodeId);
+  budget.count += 1;
+  visited.add(nodeId);
+  let childrenHtml = '';
+  try {
+    const childIds = Array.isArray(node.nodes) ? node.nodes : [];
+    childrenHtml = childIds.map((cid) => renderNodeToHtml(tree, cid, visited, depth + 1, budget)).join('\n');
+  } finally {
+    visited.delete(nodeId);
+  }
   const type = getTypeName(node);
   const p = (node.props && typeof node.props === 'object') ? node.props : {};
   const compId = escapeHtml(String(p.compId || nodeId));
-  const childIds = Array.isArray(node.nodes) ? node.nodes : [];
-  const childrenHtml = childIds.map((cid) => renderNodeToHtml(tree, cid, nextVisited)).join('\n');
 
   switch (type) {
     case 'PageContainer':
@@ -1633,22 +1647,33 @@ export function renderNodeToDart(
   tree: CraftSerializedTree,
   nodeId: string,
   indent = 6,
-  visited = new Set<string>()
+  visited = new Set<string>(),
+  depth = 0,
+  budget: { count: number } = { count: 0 }
 ): string {
   const pad = ' '.repeat(indent);
-  if (visited.has(nodeId)) return `${pad}const SizedBox.shrink()`;
+  if (depth > MAX_IR_RENDER_DEPTH || budget.count >= MAX_IR_RENDER_NODES || visited.has(nodeId)) {
+    return `${pad}const SizedBox.shrink()`;
+  }
   if (!tree || typeof tree !== 'object' || !Object.prototype.hasOwnProperty.call(tree, nodeId)) {
     return `${pad}const SizedBox.shrink()`;
   }
   const node = tree[nodeId];
   if (!node || typeof node !== 'object') return `${pad}const SizedBox.shrink()`;
-  const nextVisited = new Set(visited);
-  nextVisited.add(nodeId);
+  budget.count += 1;
+  visited.add(nodeId);
+  let childrenDart = '';
+  try {
+    const childIds = Array.isArray(node.nodes) ? node.nodes : [];
+    childrenDart = childIds
+      .map((cid) => renderNodeToDart(tree, cid, indent + 4, visited, depth + 1, budget))
+      .join(',\n');
+  } finally {
+    visited.delete(nodeId);
+  }
   const type = getTypeName(node);
   const p = node.props && typeof node.props === 'object' ? node.props : {};
   const compId = escapeDart(String(p.compId || nodeId));
-  const childIds = Array.isArray(node.nodes) ? node.nodes : [];
-  const childrenDart = childIds.map((cid) => renderNodeToDart(tree, cid, indent + 4, nextVisited)).join(',\n');
 
   switch (type) {
     case 'PageContainer':

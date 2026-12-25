@@ -1,3 +1,4 @@
+import { ChildProcess, execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -44,11 +45,89 @@ export function validateCliArgs(args: unknown): string[] {
  * Quotes a single Windows command/argument safely for `cmd.exe /d /s /c "..."`
  * executed with `windowsVerbatimArguments: true`.
  */
+export const WINDOWS_CMD_UNSAFE_EXPANSION_RE = /[\r\n\0%!&|<>^]/;
+
 export function quoteWindowsCmdArg(value: string): string {
   if (/[\r\n\0]/.test(value)) {
     throw new Error('Windows 명령 인자에 제어 문자를 포함할 수 없습니다.');
   }
+  if (WINDOWS_CMD_UNSAFE_EXPANSION_RE.test(value)) {
+    throw new Error('Windows 명령 인자에 환경변수 확장(%) 또는 셸 메타문자를 포함할 수 없습니다.');
+  }
   return `"${value.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Terminates a child process and its descendant process tree safely:
+ * - Windows: invokes `taskkill /T /F /PID <pid>` (with `child.kill('SIGKILL')` fallback)
+ * - POSIX: sends `SIGTERM` to process group `-pid` (falling back to `child.kill('SIGTERM')`)
+ *   and escalates to `SIGKILL` after `graceMs` if still alive.
+ */
+export function terminateProcessTree(child: ChildProcess | null | undefined, graceMs = 2000): void {
+  if (!child) return;
+  const pid = child.pid;
+  if (!Number.isInteger(pid) || !pid || pid <= 0) {
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  if (process.platform === 'win32') {
+    try {
+      const killer = execFile(
+        'taskkill',
+        ['/T', '/F', '/PID', String(pid)],
+        { windowsHide: true },
+        () => {
+          // ignore exit errors if process already exited
+        }
+      );
+      killer.on('error', () => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+      });
+    } catch {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+    }
+    return;
+  }
+
+  const sendPosixSignal = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      try {
+        child.kill(sig);
+      } catch {
+        // ignore ESRCH / already exited
+      }
+    }
+  };
+
+  sendPosixSignal('SIGTERM');
+
+  if (child.exitCode !== null || child.signalCode !== null) return;
+
+  const safeGrace = Number.isFinite(graceMs) ? Math.max(50, graceMs) : 2000;
+  const escalationTimer = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) {
+      sendPosixSignal('SIGKILL');
+    }
+  }, safeGrace);
+  escalationTimer.unref?.();
+  child.once('exit', () => {
+    clearTimeout(escalationTimer);
+  });
 }
 
 /**

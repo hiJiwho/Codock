@@ -45,7 +45,11 @@ export class ExportCancelRegistry {
     const controller = this.controllers.get(normalized);
     if (!controller) return false;
     this.controllers.delete(normalized);
-    controller.abort();
+    try {
+      controller.abort();
+    } catch {
+      // isolate abort listener errors so cancel() stays consistent with register()/cancelAll()
+    }
     return true;
   }
 

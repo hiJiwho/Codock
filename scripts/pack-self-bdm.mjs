@@ -297,11 +297,14 @@ export async function runPackSelfBdm(root = process.cwd()) {
 
   const blocklyMediaDir = path.join(root, 'public', 'blockly', 'media');
   if (fs.existsSync(blocklyMediaDir)) {
+    const realMediaDir = fs.realpathSync(blocklyMediaDir);
     for (const entry of fs.readdirSync(blocklyMediaDir)) {
       const full = path.join(blocklyMediaDir, entry);
-      if (fs.statSync(full).isFile()) {
-        zip.file(`blockly/media/${entry}`, fs.readFileSync(full));
-      }
+      const lstat = fs.lstatSync(full);
+      if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
+      const realFull = fs.realpathSync(full);
+      if (!realFull.startsWith(realMediaDir + path.sep)) continue;
+      zip.file(`blockly/media/${entry}`, fs.readFileSync(realFull));
     }
   }
 

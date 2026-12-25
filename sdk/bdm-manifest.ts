@@ -245,7 +245,8 @@ function hasUnsafeRelativeEntryPath(entry: string): boolean {
 const SAFE_IMAGE_DATA_URI_RE = /^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i;
 
 function isSafeHttpsUrlNoCredentials(raw: string): boolean {
-  if (!raw || /[\r\n\0]/.test(raw)) return false;
+  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return false;
+  if (/^https:\/\/[^/?#]*@/i.test(raw)) return false;
   try {
     const parsed = new URL(raw);
     return parsed.protocol === 'https:' && Boolean(parsed.hostname) && !parsed.username && !parsed.password;
@@ -256,7 +257,7 @@ function isSafeHttpsUrlNoCredentials(raw: string): boolean {
 
 function isSafeManifestImageRef(raw: string): boolean {
   const s = raw.trim();
-  if (!s || /[\r\n\0]/.test(s)) return false;
+  if (!s || /[\u0000-\u001f\u007f]/.test(s)) return false;
   if (/^https:\/\//i.test(s)) return isSafeHttpsUrlNoCredentials(s);
   if (/^data:/i.test(s)) return SAFE_IMAGE_DATA_URI_RE.test(s);
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return false;
@@ -290,6 +291,9 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   }
   if (manifest.tier && manifest.kind && tierToKind(manifest.tier) !== manifest.kind) {
     errors.push(`tier("${manifest.tier}")와 kind("${manifest.kind}")가 일치하지 않습니다. (기대값: "${tierToKind(manifest.tier)}")`);
+  }
+  if (manifest.tier && manifest.format && `${tierToKind(manifest.tier)}.BDM` !== manifest.format) {
+    errors.push(`tier("${manifest.tier}")와 format("${manifest.format}")가 일치하지 않습니다. (기대값: "${tierToKind(manifest.tier)}.BDM")`);
   }
   if (manifest.permissions !== undefined && (!Array.isArray(manifest.permissions) || !manifest.permissions.every((p) => typeof p === 'string'))) {
     errors.push('permissions는 문자열 배열이어야 합니다.');
@@ -333,6 +337,11 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
     errors.push('entry 파일 경로 또는 url이 필요합니다.');
   } else if (typeof manifest.entry === 'string' && hasUnsafeRelativeEntryPath(manifest.entry)) {
     errors.push('entry 경로에 상위 디렉터리(..) 또는 절대 경로를 사용할 수 없습니다.');
+  }
+  if (manifest.url !== undefined) {
+    if (typeof manifest.url !== 'string' || !isSafeHttpsUrlNoCredentials(manifest.url.trim())) {
+      errors.push('모듈의 url은 인증정보와 제어 문자가 없는 유효한 "https://" URL이어야 합니다.');
+    }
   }
   if (manifest.minKernelVersion !== undefined && (typeof manifest.minKernelVersion !== 'string' || !BDM_SEMVER_REGEX.test(manifest.minKernelVersion))) {
     errors.push('minKernelVersion은 유효한 SemVer 형식이어야 합니다.');
@@ -514,8 +523,10 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
     errors.push('외부 Store PR에서는 "required": true를 설정할 수 없습니다.');
   }
 
-  if (manifest.url !== undefined && (typeof manifest.url !== 'string' || (manifest.url && !isSafeHttpsUrlNoCredentials(manifest.url.trim())))) {
-    errors.push('모듈의 url은 인증정보와 제어 문자가 없는 유효한 "https://" URL이어야 합니다.');
+  if (manifest.url !== undefined && (typeof manifest.url !== 'string' || !isSafeHttpsUrlNoCredentials(manifest.url.trim()))) {
+    if (!errors.includes('모듈의 url은 인증정보와 제어 문자가 없는 유효한 "https://" URL이어야 합니다.')) {
+      errors.push('모듈의 url은 인증정보와 제어 문자가 없는 유효한 "https://" URL이어야 합니다.');
+    }
   }
 
   const forbidden = perms.filter(isForbiddenPermission);

@@ -57,7 +57,8 @@ function isTruthy(value?: string): boolean {
 
 function sanitizeUpdaterFeedUrl(raw?: string): string | null {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  if (!trimmed || /[\r\n\0]/.test(trimmed)) return null;
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (/^https:\/\/[^/?#]*@/i.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:') return null;
@@ -70,7 +71,13 @@ function sanitizeUpdaterFeedUrl(raw?: string): string | null {
 
 function sanitizeUpdaterChannel(raw?: string): string {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  return /^[a-zA-Z0-9._-]{1,64}$/.test(trimmed) && trimmed !== '.' && !trimmed.includes('..')
+  return (
+    /^[a-zA-Z0-9._-]{1,64}$/.test(trimmed) &&
+    trimmed !== '.' &&
+    !trimmed.includes('..') &&
+    !trimmed.startsWith('-') &&
+    !trimmed.endsWith('.')
+  )
     ? trimmed
     : 'latest';
 }

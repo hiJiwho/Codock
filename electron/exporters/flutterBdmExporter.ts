@@ -476,7 +476,20 @@ export async function exportFlutterBdm(
       } else {
         execFileSync(compilerBin, [srcFile, outEvc], { stdio: 'pipe', timeout: 30_000 });
       }
-      if (!safeExists(fs.existsSync, outEvc) || !safeIsFile(fs.statSync, outEvc)) {
+      let outEvcSafe = false;
+      if (safeExists(fs.existsSync, outEvc) && safeIsFile(fs.statSync, outEvc)) {
+        try {
+          const lstat = fs.lstatSync(outEvc);
+          if (!lstat.isSymbolicLink() && lstat.isFile()) {
+            const realTmp = fs.realpathSync(tmpDir);
+            const realOutEvc = fs.realpathSync(outEvc);
+            outEvcSafe = realOutEvc.startsWith(realTmp + path.sep);
+          }
+        } catch {
+          outEvcSafe = false;
+        }
+      }
+      if (!safeExists(fs.existsSync, outEvc) || !safeIsFile(fs.statSync, outEvc) || !outEvcSafe) {
         return {
           ok: false,
           target: 'flutter-bdm',
