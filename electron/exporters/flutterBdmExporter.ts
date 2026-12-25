@@ -59,6 +59,9 @@ const BASE_SAFE_COMPILER_ENV_KEYS = new Set([
 const NETWORK_SAFE_COMPILER_ENV_KEYS = new Set([
   'PUB_HOSTED_URL', 'FLUTTER_STORAGE_BASE_URL', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
 ]);
+const SAFE_LC_ENV_KEYS = new Set([
+  'LC_ALL', 'LC_CTYPE', 'LC_COLLATE', 'LC_MESSAGES', 'LC_MONETARY', 'LC_NUMERIC', 'LC_TIME',
+]);
 
 export function buildSafeCompilerEnv(
   extra?: Record<string, string>,
@@ -73,12 +76,9 @@ export function buildSafeCompilerEnv(
     if (
       BASE_SAFE_COMPILER_ENV_KEYS.has(upper) ||
       (includeNetworkVars && NETWORK_SAFE_COMPILER_ENV_KEYS.has(upper)) ||
-      upper.startsWith('LC_')
+      SAFE_LC_ENV_KEYS.has(upper)
     ) {
-      const prevKey = seenUpper.get(upper);
-      if (prevKey && prevKey !== k) {
-        delete out[prevKey];
-      }
+      if (seenUpper.has(upper)) continue;
       seenUpper.set(upper, k);
       out[k] = v;
     }
@@ -756,6 +756,17 @@ export async function exportFlutterBdm(
     assertWithinBundleSizeLimit(buf.length, opts?.maxBundleBytes);
     checkExportAbort(opts?.signal);
 
+    try {
+      if (fs.lstatSync(outDir).isSymbolicLink()) {
+        const symErr = new Error(`심볼릭 링크 출력 경로는 허용되지 않습니다: ${outDir}`) as NodeJS.ErrnoException;
+        symErr.code = 'UNSAFE_PATH';
+        throw symErr;
+      }
+    } catch (lstatErr) {
+      if ((lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        throw lstatErr;
+      }
+    }
     fs.mkdirSync(outDir, { recursive: true });
     const { filePath, renamed } = resolveCollisionSafePath(outDir, manifest.id, '.flutter.BDM', {
       avoidCollision: opts?.avoidCollision,

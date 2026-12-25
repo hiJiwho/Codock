@@ -33,6 +33,9 @@ const BLOCKED_CLI_ENV_EXACT = new Set([
   'NODE_PATH',
   'NODE_REPL_EXTERNAL_MODULE',
   'NODE_EXTRA_CA_CERTS',
+  'NODE_V8_COVERAGE',
+  'NODE_TLS_REJECT_UNAUTHORIZED',
+  'NODE_COMPILE_CACHE',
   'ELECTRON_RUN_AS_NODE',
   'CLOUDFLARED_BIN',
   'LD_PRELOAD',
@@ -49,19 +52,42 @@ const BLOCKED_CLI_ENV_EXACT = new Set([
   'PYTHONHOME',
   'PYTHONINSPECT',
   'PYTHONUSERBASE',
+  'PYTHONEXECUTABLE',
+  'PYTHONBREAKPOINT',
+  'PYTHONWARNINGS',
+  'JAVA_TOOL_OPTIONS',
+  '_JAVA_OPTIONS',
+  'JDK_JAVA_OPTIONS',
   'PERL5OPT',
   'PERL5LIB',
+  'PERL5DB',
+  'PERL5DB_CMD',
   'PERLOPT',
   'RUBYOPT',
   'RUBYLIB',
+  'GEM_PATH',
+  'GEM_HOME',
+  'GCONV_PATH',
+  'LOCPATH',
   'BASH_ENV',
   'ENV',
+  'IFS',
   'ZDOTDIR',
   'PROMPT_COMMAND',
   'SHELLOPTS',
   'BASHOPTS',
   'PS4',
   'CDPATH',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'REQUESTS_CA_BUNDLE',
+  'CURL_CA_BUNDLE',
+  'CURL_HOME',
+  'WGETRC',
   'NPM_TOKEN',
   'GITHUB_TOKEN',
   'OPENAI_API_KEY',
@@ -79,6 +105,7 @@ function buildAugmentedEnv(): NodeJS.ProcessEnv {
   for (const key of Object.keys(env)) {
     const upper = key.toUpperCase();
     if (
+      key.startsWith('=') ||
       upper.startsWith('CODOCK_') ||
       BLOCKED_CLI_ENV_EXACT.has(key) ||
       BLOCKED_CLI_ENV_EXACT.has(upper) ||
@@ -88,6 +115,8 @@ function buildAugmentedEnv(): NodeJS.ProcessEnv {
       upper.startsWith('DYLD_') ||
       upper.startsWith('NPM_CONFIG_') ||
       upper.startsWith('GIT_') ||
+      upper.startsWith('BASH_FUNC_') ||
+      upper.startsWith('XDG_') ||
       upper.endsWith('_SECRET') ||
       upper.endsWith('_SECRET_KEY') ||
       upper.endsWith('_API_KEY') ||

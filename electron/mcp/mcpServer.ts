@@ -71,15 +71,20 @@ const RECOVERY_SNAPSHOT_FILE = '.codock.recovery.json';
 function writeFileAtomicSync(targetPath: string, content: string): void {
   const dir = path.dirname(targetPath);
   const base = path.basename(targetPath);
-  const tmpPath = path.join(dir, `.${base}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+  const tmpPath = path.join(dir, `.${base}.${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+  let createdTmp = false;
   try {
     fs.writeFileSync(tmpPath, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    createdTmp = true;
     fs.renameSync(tmpPath, targetPath);
   } catch (err) {
-    try {
-      fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup error
+    const errCode = (err as NodeJS.ErrnoException)?.code;
+    if (createdTmp || (errCode && errCode !== 'EEXIST' && (errCode === 'ENOSPC' || errCode === 'EIO'))) {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup error
+      }
     }
     throw err;
   }
@@ -742,15 +747,15 @@ export class CodockMcpServer {
       return;
     }
 
-    if (pathname !== '/mcp') {
-      res.writeHead(404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Not Found' }));
-      return;
-    }
-
     if (requestOrigin && !allowedOrigin) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Origin not allowed' }));
+      return;
+    }
+
+    if (pathname !== '/mcp') {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Not Found' }));
       return;
     }
 
@@ -991,7 +996,7 @@ export class CodockMcpServer {
         }
         const lang = args.language ?? 'ts';
         if (lang !== 'ts' && lang !== 'dart' && lang !== 'html' && lang !== 'css') {
-          throw new Error(`Unsupported language: ${lang} (expected ts, dart, html, or css)`);
+          throw new Error('Unsupported language (expected ts, dart, html, or css)');
         }
         if (lang === 'dart') return wrap(project.dartCode);
         if (lang === 'html') return wrap(project.customHtml ?? '');
@@ -1005,7 +1010,7 @@ export class CodockMcpServer {
         }
         const lang = args.language ?? 'ts';
         if (lang !== 'ts' && lang !== 'dart' && lang !== 'html' && lang !== 'css') {
-          throw new Error(`Unsupported language: ${lang} (expected ts, dart, html, or css)`);
+          throw new Error('Unsupported language (expected ts, dart, html, or css)');
         }
         if (typeof args.code !== 'string') {
           throw new Error('Invalid code: string expected.');
@@ -1069,7 +1074,11 @@ export class CodockMcpServer {
       case 'get_api_reference': {
         const refPath = resolveApiReferencePath();
         if (refPath) {
-          return wrap(readRegularFileUtf8(refPath, path.dirname(refPath), 2 * 1024 * 1024));
+          const baseRoot =
+            process.resourcesPath && refPath.startsWith(path.resolve(process.resourcesPath))
+              ? path.resolve(process.resourcesPath)
+              : path.resolve(__dirname, '..', '..', '..');
+          return wrap(readRegularFileUtf8(refPath, baseRoot, 2 * 1024 * 1024));
         }
         return wrap('CODOCK_API_REFERENCE.md 파일을 찾을 수 없습니다.');
       }

@@ -124,7 +124,13 @@ function safeCssDeclValue(raw: unknown, fallback: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
   if (/[;{}\\\u0000-\u001f\u007f]/.test(trimmed)) return fallback;
-  if (/(?:url|expression|@import)\s*\(?/i.test(trimmed)) return fallback;
+  const uncommented = trimmed.replace(/\/\*[\s\S]*?\*\//g, '');
+  if (
+    /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\s*\(?/i.test(uncommented) ||
+    /(?:javascript|vbscript|data|blob|filesystem|electron)\s*:/i.test(uncommented)
+  ) {
+    return fallback;
+  }
   return trimmed;
 }
 
@@ -855,7 +861,8 @@ const codock = (() => {
         const el = document.getElementById(id);
         const p = String(prop ?? '').trim().toLowerCase();
         const v = String(val ?? '').trim();
-        if (!el || !/^[a-z-]+$/.test(p) || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|expression|@import)\\s*\\(?/i.test(v)) return;
+        const vu = v.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
+        if (!el || !/^[a-z-]+$/.test(p) || p === 'behavior' || p === '-moz-binding' || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron)\\s*:/i.test(vu)) return;
         el.style.setProperty(p, v);
       },
       addClass: (id, cls) => {
@@ -882,7 +889,8 @@ const codock = (() => {
       setBg: (id, color) => {
         const el = document.getElementById(id);
         const v = String(color ?? '').trim();
-        if (!el || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|expression|@import)\\s*\\(?/i.test(v)) return;
+        const vu = v.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
+        if (!el || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron)\\s*:/i.test(vu)) return;
         el.style.background = v;
       },
       setImage: (id, url) => {
@@ -1199,7 +1207,7 @@ const codock = (() => {
     tbp: {
       async call(action, payload) {
         const cleanAction = String(action ?? '').trim();
-        if (!cleanAction || !/^[a-zA-Z0-9_-]+$/.test(cleanAction) || cleanAction === '__proto__' || cleanAction === 'constructor' || cleanAction === 'prototype') {
+        if (!cleanAction || !/^[a-zA-Z0-9_-]+$/.test(cleanAction) || /^(?:__proto__|constructor|prototype|tostring|valueof|hasownproperty)$/i.test(cleanAction)) {
           throw new Error('Invalid tbp action: ' + String(action));
         }
         emitPreviewLog('sdk', 'info', 'tbp.call', cleanAction);
@@ -1214,11 +1222,11 @@ const codock = (() => {
     sysApi: {
       async call(sysModId, action, payload) {
         const cleanModId = String(sysModId ?? '').trim().toLowerCase();
-        if (!cleanModId || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(cleanModId)) {
+        if (!cleanModId || cleanModId.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(cleanModId) || /^(?:constructor|prototype|tostring|valueof|hasownproperty)$/.test(cleanModId)) {
           throw new Error('Invalid sysModId: ' + String(sysModId));
         }
         const cleanAction = String(action ?? '').trim();
-        if (!cleanAction || !/^[a-zA-Z0-9_-]+$/.test(cleanAction) || cleanAction === '__proto__' || cleanAction === 'constructor' || cleanAction === 'prototype') {
+        if (!cleanAction || !/^[a-zA-Z0-9_-]+$/.test(cleanAction) || /^(?:__proto__|constructor|prototype|tostring|valueof|hasownproperty)$/i.test(cleanAction)) {
           throw new Error('Invalid sysApi action: ' + String(action));
         }
         const channel = cleanModId + '.' + cleanAction;

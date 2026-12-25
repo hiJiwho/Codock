@@ -75,14 +75,15 @@ interface MaskedCode {
 }
 
 const PROP_ACCESS = `(?:\\??\\.\\s*[A-Za-z_$][\\w$]*|(?:\\?\\.)?\\s*\\[[^\\]]*\\])`;
+const SDK_RECEIVER = `(?:\\(\\s*(?:(?:window|globalThis|self|frames|top|parent|global)\\s*\\??\\.\\s*)?(?:codock|BodockSDK)\\s*\\)|\\b(?:(?:window|globalThis|self|frames|top|parent|global)\\s*\\??\\.\\s*)?(?:codock|BodockSDK))`;
 const HOST_API_PATTERNS: Array<{ category: DualRuntimeApiCategory; re: RegExp }> = [
-  { category: 'school', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*school\\s*${PROP_ACCESS}`, 'g') },
-  { category: 'neis', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*neis\\s*${PROP_ACCESS}`, 'g') },
-  { category: 'timetable', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*timetable\\s*${PROP_ACCESS}`, 'g') },
-  { category: 'cloud', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*cloud\\s*${PROP_ACCESS}`, 'g') },
-  { category: 'tbp', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*(?:tbp|sysApi)\\s*${PROP_ACCESS}`, 'g') },
-  { category: 'widget', re: new RegExp(`\\b(?:codock|BodockSDK)\\s*\\??\\.\\s*widget\\s*${PROP_ACCESS}`, 'g') },
-  { category: 'module', re: /\b(?:codock|BodockSDK)\s*\??\.\s*module\s*(?:\??\.\s*open\b|(?:\?\.)?\s*\[\s*['"`]open['"`]\s*\])/g },
+  { category: 'school', re: new RegExp(`${SDK_RECEIVER}\\s*\\??\\.\\s*school\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'neis', re: new RegExp(`${SDK_RECEIVER}\\s*\\??\\.\\s*neis\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'timetable', re: new RegExp(`${SDK_RECEIVER}\\s*\\??\\.\\s*timetable\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'cloud', re: new RegExp(`${SDK_RECEIVER}\\s*\\??\\.\\s*cloud\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'tbp', re: new RegExp(`${SDK_RECEIVER}\\s*\\??\\.\\s*(?:tbp|sysApi)\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'widget', re: new RegExp(`${SDK_RECEIVER}\\s*\\??\\.\\s*widget\\s*${PROP_ACCESS}`, 'g') },
+  { category: 'module', re: new RegExp(`${SDK_RECEIVER}\\s*\\??\\.\\s*module\\s*(?:\\??\\.\\s*open\\b|(?:\\?\\.)?\\s*\\[\\s*['"\`]open['"\`]\\s*\\])`, 'g') },
   { category: 'dart-host', re: /\bbodockCall(?:Sync)?\s*\(/g },
 ];
 
@@ -164,7 +165,9 @@ function buildMaskedCode(rawCode: string): MaskedCode {
   let i = 0;
 
   const parenIsControlHeaderStack: boolean[] = [];
+  const braceIsExprStack: boolean[] = [];
   let prevWord = '';
+  let afterDot = false;
 
   while (i < len) {
     if (inTemplate) {
@@ -278,26 +281,50 @@ function buildMaskedCode(rawCode: string): MaskedCode {
         let endId = i;
         while (endId < len && /[a-zA-Z0-9_$]/.test(stripped[endId])) endId += 1;
         const word = stripped.slice(i, endId);
-        prevWord = word;
-        canStartRegex = /^(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do|default)$/.test(word);
+        prevWord = afterDot ? '' : word;
+        canStartRegex = !afterDot && /^(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do|default)$/.test(word);
+        afterDot = false;
         i = endId;
         continue;
       } else if ((ch === '+' && stripped[i + 1] === '+') || (ch === '-' && stripped[i + 1] === '-')) {
         // Postfix `++`/`--` (when canStartRegex is false, e.g. `a++ / 2`) keeps canStartRegex = false
         prevWord = '';
+        afterDot = false;
         i += 2;
         continue;
       } else if (ch === '(') {
         parenIsControlHeaderStack.push(/^(?:if|while|for|with)$/.test(prevWord));
         prevWord = '';
+        afterDot = false;
         canStartRegex = true;
       } else if (ch === ')') {
         const closedControlHeader = parenIsControlHeaderStack.pop() ?? false;
         prevWord = '';
+        afterDot = false;
         canStartRegex = closedControlHeader;
+      } else if (ch === '{') {
+        const prevNonWs = stripped.slice(0, i).trimEnd().slice(-1);
+        const isExprBrace =
+          prevWord !== ''
+            ? /^(?:return|throw|yield|await|typeof|void|delete|in|of|instanceof|new|case|default)$/.test(prevWord)
+            : canStartRegex && prevNonWs !== '' && prevNonWs !== ')' && prevNonWs !== ';' && prevNonWs !== '{' && prevNonWs !== '}';
+        braceIsExprStack.push(isExprBrace);
+        prevWord = '';
+        afterDot = false;
+        canStartRegex = true;
+      } else if (ch === '}') {
+        const closedExprBrace = braceIsExprStack.pop() ?? false;
+        prevWord = '';
+        afterDot = false;
+        canStartRegex = !closedExprBrace;
+      } else if (ch === '.') {
+        prevWord = '';
+        afterDot = true;
+        canStartRegex = false;
       } else {
         prevWord = '';
-        canStartRegex = /[{\[,;:?=!&|+\-*%^~<>]/.test(ch);
+        afterDot = false;
+        canStartRegex = /[\[,;:?=!&|+\-*%^~<>]/.test(ch);
       }
     }
     i += 1;

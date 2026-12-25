@@ -58,6 +58,14 @@ import {
 } from './utils/shortcutLabels';
 import { syncPaletteScrollToActiveOption } from './utils/commandPaletteScroll';
 import { writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
+
+function getLocalStorageSafe(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
 import {
   SAVE_BUTTON_FEEDBACK_MS,
   formatLocalSaveToastMessage,
@@ -194,6 +202,7 @@ export const App: React.FC = () => {
     targetProject: CodockProject;
   } | null>(null);
   const [mode, setMode] = useState<EditorMode>('visual');
+  const [splitLogicPane, setSplitLogicPane] = useState<'blocks' | 'code'>('blocks');
   const [aiDockOpen, setAiDockOpen] = useState(false);
   const [aiTab, setAiTab] = useState<'mcp' | 'antigravity'>('mcp');
   const [assetDrawerOpen, setAssetDrawerOpen] = useState(false);
@@ -645,8 +654,14 @@ export const App: React.FC = () => {
     if (tabConflictRaw) return;
     setAutoSaveStatus('saving');
     const timer = window.setTimeout(() => {
+      const storage = getLocalStorageSafe();
+      if (!storage) {
+        setAutoSaveStatus('error');
+        setAutoSaveError('브라우저 저장소에 접근할 수 없습니다.');
+        return;
+      }
       const writeRes = writeLocalDraftThrottled(
-        window.localStorage,
+        storage,
         project,
         autosaveBackupTrackerRef.current
       );
@@ -670,8 +685,14 @@ export const App: React.FC = () => {
     if (window.codockElectron?.workspace || screen !== 'studio') return;
     const flushNow = () => {
       if (!draftHydratedRef.current || tabConflictRaw) return;
+      const storage = getLocalStorageSafe();
+      if (!storage) {
+        setAutoSaveStatus('error');
+        setAutoSaveError('브라우저 저장소에 접근할 수 없습니다.');
+        return;
+      }
       const res = writeLocalDraftThrottled(
-        window.localStorage,
+        storage,
         latestProjectRef.current,
         autosaveBackupTrackerRef.current,
         { forceBackup: true }
@@ -714,6 +735,23 @@ export const App: React.FC = () => {
         } catch {
           // ignore malformed external storage payload
         }
+      } else if (e.key === null) {
+        const nextAuth = loadGoogleAuth();
+        const accountChanged =
+          !nextAuth ||
+          !googleAuthRef.current ||
+          nextAuth.email !== googleAuthRef.current.email;
+        authGenRef.current += 1;
+        syncGenRef.current += 1;
+        syncInFlightRef.current = false;
+        lastDriveModifiedTimeRef.current = undefined;
+        setDriveConflict(null);
+        setDriveBusy(false);
+        if (accountChanged) {
+          setActiveDriveFileId(undefined);
+          setDriveSyncStatus('idle');
+        }
+        setGoogleAuth(nextAuth);
       } else if (e.key === 'codock_google_auth') {
         const nextAuth = loadGoogleAuth();
         const accountChanged =
@@ -882,7 +920,7 @@ export const App: React.FC = () => {
   }, []);
 
   const clearLocalDraft = useCallback(() => {
-    clearLocalDraftStorage(window.localStorage);
+    try { clearLocalDraftStorage(window.localStorage); } catch {}
     lastWrittenDraftHashRef.current = null;
     setHasLocalDraft(false);
     setLastAutoSavedAt(null);
@@ -1046,7 +1084,14 @@ export const App: React.FC = () => {
     const reqAuthGen = authGenRef.current;
     const ws = window.codockElectron?.workspace;
     if (!ws) {
-      const writeRes = safeWriteLocalDraft(window.localStorage, project);
+      const storage = getLocalStorageSafe();
+      if (!storage) {
+        setAutoSaveStatus('error');
+        setAutoSaveError('브라우저 저장소에 접근할 수 없습니다.');
+        notify('브라우저 저장소에 접근할 수 없습니다. 프로젝트 백업을 내보내 주세요.');
+        return;
+      }
+      const writeRes = safeWriteLocalDraft(storage, project);
       if (!writeRes.ok) {
         setAutoSaveStatus('error');
         setAutoSaveError(writeRes.message || '브라우저 저장에 실패했습니다.');
@@ -1062,10 +1107,11 @@ export const App: React.FC = () => {
       const savedAtIso = writeRes.savedAt ?? new Date(now).toISOString();
       const parsedSavedMs = Date.parse(savedAtIso);
       try {
-        localStorage.setItem('codock_draft_saved_at', savedAtIso);
+        storage.setItem('codock_draft_saved_at', savedAtIso);
       } catch {
         // ignore
       }
+      setTabConflictRaw(null);
       setHasLocalDraft(true);
       setLastAutoSavedAt(Number.isFinite(parsedSavedMs) ? parsedSavedMs : now);
       setAutoSaveError(null);
@@ -1214,6 +1260,7 @@ export const App: React.FC = () => {
           return { ...p, tsCode: p.tsCode + snippet };
         });
       }
+      setSplitLogicPane('code');
       setMode('split');
       notify(`'${compId}'의 ${eventType === 'click' ? '클릭' : '변경'} 이벤트 핸들러로 이동했습니다.`);
     },
@@ -1820,7 +1867,7 @@ export const App: React.FC = () => {
                 className="btn btn-sm"
                 data-testid="codock-autosave-clear-backup-btn"
                 onClick={() => {
-                  clearLocalDraftStorage(window.localStorage);
+                  { const _s = getLocalStorageSafe(); if (_s) clearLocalDraftStorage(_s); }
                   void handleSave();
                 }}
               >
@@ -2073,7 +2120,7 @@ export const App: React.FC = () => {
             tabIndex={mode === 'split' ? 0 : -1}
             className={`mode-tab ${mode === 'split' ? 'active' : ''}`}
             onClick={() => setMode('split')}
-            title="분할 뷰 + 도킹 프리뷰 (⌘4)"
+            title="UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (⌘4)"
             aria-label="분할 뷰"
           >
             <Columns2 size={14} /> 분할
@@ -2248,8 +2295,8 @@ export const App: React.FC = () => {
               type="button"
               className={`ide-activity-btn ${mode === 'split' ? 'active' : ''}`}
               onClick={() => setMode('split')}
-              title="분할 뷰 + 도킹 프리뷰 (⌘4)"
-              aria-label="분할 뷰 + 도킹 프리뷰 (⌘4)"
+              title="UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (⌘4)"
+              aria-label="UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (⌘4)"
             >
               <Columns2 size={18} />
             </button>
@@ -2434,31 +2481,90 @@ export const App: React.FC = () => {
                     />
                   </PanelErrorBoundary>
                 </div>
-                <div className="split-pane">
-                  <PanelErrorBoundary
-                    panelName="코드"
-                    resetKey={projectSessionId}
-                    fallbackActionLabel="디자인 탭으로 이동"
-                    onFallbackAction={() => setMode('visual')}
+                <div className="split-pane" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                  <div
+                    role="tablist"
+                    aria-label="분할 뷰 로직 패널 선택"
+                    data-testid="codock-split-logic-tabs"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '6px 8px',
+                      borderBottom: '1px solid var(--border)',
+                      background: 'var(--bg-surface)',
+                      flexShrink: 0,
+                    }}
                   >
-                    <CodeEditor
-                      projectId={project.meta.id}
-                      projectSessionId={projectSessionId}
-                      projectKind={project.meta.projectKind || 'electron-app'}
-                      projectName={project.meta.name}
-                      tsCode={project.tsCode}
-                      dartCode={project.dartCode}
-                      uiJson={project.uiJson}
-                      customHtml={project.customHtml}
-                      customCss={project.customCss}
-                      compIds={compIds}
-                      onChangeTs={handleChangeTs}
-                      onChangeDart={handleChangeDart}
-                      onChangeUiJson={handleChangeUiJson}
-                      onChangeHtml={handleChangeHtml}
-                      onChangeCss={handleChangeCss}
-                    />
-                  </PanelErrorBoundary>
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid="codock-split-tab-blocks"
+                      aria-selected={splitLogicPane === 'blocks'}
+                      className={`mode-tab ${splitLogicPane === 'blocks' ? 'active' : ''}`}
+                      onClick={() => setSplitLogicPane('blocks')}
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                    >
+                      <Blocks size={13} /> 블록 코딩
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid="codock-split-tab-code"
+                      aria-selected={splitLogicPane === 'code'}
+                      className={`mode-tab ${splitLogicPane === 'code' ? 'active' : ''}`}
+                      onClick={() => setSplitLogicPane('code')}
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                    >
+                      <Code2 size={13} /> TS 코드
+                    </button>
+                  </div>
+                  <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+                    {splitLogicPane === 'blocks' ? (
+                      <PanelErrorBoundary
+                        panelName="블록 에디터"
+                        resetKey={projectSessionId}
+                        fallbackActionLabel="TS 코드로 전환"
+                        onFallbackAction={() => setSplitLogicPane('code')}
+                      >
+                        <BlocklyWorkspace
+                          key={`split-${projectSessionId}`}
+                          projectSessionId={projectSessionId}
+                          activeSessionIdRef={activeProjectSessionIdRef}
+                          projectKind={project.meta.projectKind || 'electron-app'}
+                          blocksXml={project.blocksXml}
+                          compIds={compIds}
+                          tsDivergedFromBlocks={tsDivergedFromBlocks}
+                          onSyncFromBlocks={handleSyncFromBlocks}
+                        />
+                      </PanelErrorBoundary>
+                    ) : (
+                      <PanelErrorBoundary
+                        panelName="코드"
+                        resetKey={projectSessionId}
+                        fallbackActionLabel="블록 코딩으로 전환"
+                        onFallbackAction={() => setSplitLogicPane('blocks')}
+                      >
+                        <CodeEditor
+                          projectId={project.meta.id}
+                          projectSessionId={projectSessionId}
+                          projectKind={project.meta.projectKind || 'electron-app'}
+                          projectName={project.meta.name}
+                          tsCode={project.tsCode}
+                          dartCode={project.dartCode}
+                          uiJson={project.uiJson}
+                          customHtml={project.customHtml}
+                          customCss={project.customCss}
+                          compIds={compIds}
+                          onChangeTs={handleChangeTs}
+                          onChangeDart={handleChangeDart}
+                          onChangeUiJson={handleChangeUiJson}
+                          onChangeHtml={handleChangeHtml}
+                          onChangeCss={handleChangeCss}
+                        />
+                      </PanelErrorBoundary>
+                    )}
+                  </div>
                 </div>
                 <div className="split-pane split-pane--preview" style={{ borderRight: 'none' }}>
                   <PanelErrorBoundary panelName="미리보기" resetKey={projectSessionId}>
@@ -2604,7 +2710,7 @@ export const App: React.FC = () => {
           { label: 'UI 설계 모드로 전환', shortcut: formatModShortcut('1', isMac), run: () => setMode('visual') },
           { label: '블록 코딩 모드로 전환', shortcut: formatModShortcut('2', isMac), run: () => setMode('blocks') },
           { label: '코드 에디터(Monaco)로 전환', shortcut: formatModShortcut('3', isMac), run: () => setMode('code') },
-          { label: 'UI + 코드 + 도킹 프리뷰 분할 뷰', shortcut: formatModShortcut('4', isMac), run: () => setMode('split') },
+          { label: 'UI + 블록 코딩 + 도킹 프리뷰 분할 뷰', shortcut: formatModShortcut('4', isMac), run: () => { setSplitLogicPane('blocks'); setMode('split'); } },
           { label: '에셋 스튜디오 열기 (이미지/효과음/프리셋)', shortcut: '', run: () => openAssetStudio() },
           { label: '도킹 프리뷰 다시 시작', shortcut: 'F5', run: () => { setMode('split'); setPreviewRestartSignal((n) => n + 1); } },
           { label: '도킹 프리뷰 정지', shortcut: isMac ? '⇧F5' : 'Shift+F5', run: () => { setMode('split'); setPreviewStopSignal((n) => n + 1); } },
@@ -2839,7 +2945,7 @@ export const App: React.FC = () => {
                 type="button"
                 className="btn btn-sm"
                 onClick={() => {
-                  clearLocalDraftStorage(window.localStorage);
+                  { const _s = getLocalStorageSafe(); if (_s) clearLocalDraftStorage(_s); }
                   void handleSave();
                 }}
               >

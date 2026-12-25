@@ -248,6 +248,8 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
   const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const MAX_SANITIZE_DEPTH = 64;
   const MAX_SANITIZE_NODES = 10_000;
+  const MAX_TOTAL_SANITIZE_NODES = 100_000;
+  let totalSanitizeNodes = 0;
   const stripForbiddenKeysDeep = (
     value: unknown,
     fieldPath: string,
@@ -255,7 +257,7 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     depth = 0,
     budget = { count: 0 },
   ): unknown => {
-    if (++budget.count > MAX_SANITIZE_NODES || depth > MAX_SANITIZE_DEPTH) {
+    if (++budget.count > MAX_SANITIZE_NODES || ++totalSanitizeNodes > MAX_TOTAL_SANITIZE_NODES || depth > MAX_SANITIZE_DEPTH) {
       repairedFields.push(fieldPath || 'root');
       return Array.isArray(value) ? [] : isPlainObject(value) ? {} : value;
     }

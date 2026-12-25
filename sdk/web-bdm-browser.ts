@@ -91,7 +91,9 @@ export type BrowserStorePrBundleResult =
     };
 
 function sanitizeShellDoubleQuoted(value: string): string {
-  return String(value ?? '').replace(/["`$%!\\\x00-\x1f\x7f]/g, '').trim();
+  return String(value ?? '')
+    .replace(/["'`$%!\\&|;^<>()\x00-\x1f\x7f\u0085\u2018-\u201f\u2028\u2029]/g, '')
+    .trim();
 }
 
 function estimateUtf8Bytes(text: string): number {

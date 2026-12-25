@@ -716,11 +716,13 @@ export function createCodockSDK(): CodockRuntimeAPI {
       setBg(id, color) {
         const el = document.getElementById(id);
         const v = String(color ?? '').trim();
+        const vu = v.replace(/\/\*[\s\S]*?\*\//g, '');
         if (
           !el ||
           !v ||
           /[;{}\\\u0000-\u001f\u007f]/.test(v) ||
-          /(?:url|image-set|-webkit-image-set|src|expression|@import)\s*\(?/i.test(v)
+          /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\s*\(?/i.test(vu) ||
+          /(?:javascript|vbscript|data|blob|filesystem|electron)\s*:/i.test(vu)
         ) {
           return;
         }
@@ -749,12 +751,16 @@ export function createCodockSDK(): CodockRuntimeAPI {
         const el = document.getElementById(id);
         const p = String(prop ?? '').trim().toLowerCase();
         const v = String(value ?? '').trim();
+        const vu = v.replace(/\/\*[\s\S]*?\*\//g, '');
         if (
           !el ||
           !/^[a-z-]+$/.test(p) ||
+          p === 'behavior' ||
+          p === '-moz-binding' ||
           !v ||
           /[;{}\\\u0000-\u001f\u007f]/.test(v) ||
-          /(?:url|image-set|-webkit-image-set|src|expression|@import)\s*\(?/i.test(v)
+          /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\s*\(?/i.test(vu) ||
+          /(?:javascript|vbscript|data|blob|filesystem|electron)\s*:/i.test(vu)
         ) {
           return;
         }
@@ -1079,24 +1085,23 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (sysModId === 'store') return 'https://store.753210.xyz';
         const clean = String(sysModId ?? '').trim().toLowerCase();
         if (clean === 'store') return 'https://store.753210.xyz';
-        if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(clean)) {
+        if (
+          clean.length > 63 ||
+          !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(clean) ||
+          /^(?:constructor|prototype|tostring|valueof|hasownproperty)$/.test(clean)
+        ) {
           throw new Error(`유효하지 않은 sysModId입니다: ${sysModId}`);
         }
         return `https://${clean}.sys.mod.bodock.753210.xyz`;
       },
       async call<T = unknown>(sysModId: string, action: string, payload?: Record<string, unknown>): Promise<T> {
         const cleanModId = String(sysModId ?? '').trim().toLowerCase();
-        if (!cleanModId || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(cleanModId)) {
+        const bannedKeys = /^(?:__proto__|constructor|prototype|tostring|valueof|hasownproperty)$/i;
+        if (!cleanModId || cleanModId.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(cleanModId) || bannedKeys.test(cleanModId)) {
           throw new Error(`유효하지 않은 sysModId입니다: ${sysModId}`);
         }
         const cleanAction = String(action ?? '').trim();
-        if (
-          !cleanAction ||
-          !/^[a-zA-Z0-9_-]+$/.test(cleanAction) ||
-          cleanAction === '__proto__' ||
-          cleanAction === 'constructor' ||
-          cleanAction === 'prototype'
-        ) {
+        if (!cleanAction || !/^[a-zA-Z0-9_-]+$/.test(cleanAction) || bannedKeys.test(cleanAction)) {
           throw new Error(`유효하지 않은 sysApi action입니다: ${action}`);
         }
         const channel = `${cleanModId}.${cleanAction}`;

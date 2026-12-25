@@ -4,7 +4,8 @@ import path from 'path';
 
 export const MAX_EXPORT_BUNDLE_BYTES = 50 * 1024 * 1024; // 50 MB
 
-const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+const WINDOWS_RESERVED_NAMES =
+  /^(con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9\u00b9\u00b2\u00b3])(\s*\.|$)/i;
 
 export function sanitizeExportFilename(raw: string, fallback = 'codock-app'): string {
   const cleaned = String(raw ?? '')
@@ -135,7 +136,7 @@ export function writeBufferAtomic(
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
     const errCode = (err as NodeJS.ErrnoException)?.code;
-    if (createdTmp || (errCode && errCode !== 'EEXIST' && errCode !== 'EXPORT_ABORTED')) {
+    if (createdTmp || (errCode && errCode !== 'EEXIST' && (errCode === 'ENOSPC' || errCode === 'EIO'))) {
       try {
         fs.unlinkSync(tmpPath);
       } catch {

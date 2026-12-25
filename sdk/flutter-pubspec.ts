@@ -67,18 +67,20 @@ export function sanitizeDartPackageName(raw: string): string {
   }
 
   if (/^[0-9]/.test(normalized)) {
-    return `app_${normalized}`;
+    return `app_${normalized}`.slice(0, 64).replace(/_+$/, '');
   }
+
+  const bounded = normalized.slice(0, 64).replace(/_+$/, '') || 'codock_app';
 
   if (
-    FLUTTER_SDK_RESERVED_PACKAGES.has(normalized) ||
-    DART_RESERVED_WORDS.has(normalized) ||
-    /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(normalized)
+    FLUTTER_SDK_RESERVED_PACKAGES.has(bounded) ||
+    DART_RESERVED_WORDS.has(bounded) ||
+    /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(bounded)
   ) {
-    return `codock_${normalized}`;
+    return `codock_${bounded}`.slice(0, 64).replace(/_+$/, '');
   }
 
-  return normalized;
+  return bounded;
 }
 
 /**
@@ -87,7 +89,7 @@ export function sanitizeDartPackageName(raw: string): string {
  */
 export function formatYamlScalar(raw: string): string {
   return JSON.stringify(String(raw ?? ''))
-    .replace(/\u0085/g, '\\u0085')
+    .replace(/[\x7f\u0080-\u009f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
 }
