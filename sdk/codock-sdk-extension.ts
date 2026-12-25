@@ -130,6 +130,7 @@ const DANGEROUS_TEMPLATE_PATTERNS: Array<{ re: RegExp; label: string }> = [
   { re: /`|\$\{/, label: 'template literal' },
   { re: /\brequire\s*(?:\?\.\s*)?\(/, label: 'require()' },
   { re: /\bimport\s*(?:\?\.\s*)?\(/, label: 'dynamic import()' },
+  { re: /\bimport\s*\.\s*meta\b/, label: 'import.meta' },
   { re: /\bprocess\s*(?:\?\.|\.|\[)/, label: 'process access' },
   { re: /\bchild_process\b/, label: 'child_process' },
 ];

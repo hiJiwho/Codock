@@ -584,3 +584,79 @@ test('Track F & G: McpPanel renders 4-mode badges, P2P flow, Named Tunnel valida
     'afeb5ee31c0883e5aff71653a392c8a7c7d5b2773e7b4271c9ba4261983fbfb8',
   );
 });
+
+// =========================================================================
+// CDK-R48-11 (R47-AK9): Broad import.meta Guard & Valid-Type SDK Regression
+// =========================================================================
+test('CDK-R48-11: detectPrivilegedApis and validateCodockSdkManifest block all import.meta forms and bypass variants', () => {
+  const blockedSnippets = [
+    'import.meta.url; codock.toast("x");',
+    'const e = import.meta.env.MODE;',
+    'const mods = import.meta.glob("./*.ts");',
+    'import.meta.resolve("fs");',
+    'const u = import.meta["url"];',
+    'const m = import.meta;',
+    'import   .   meta . url;',
+    'import/*comment*/.meta.url;',
+    'import./*comment*/meta.env;',
+    'import//line-comment\n.meta.url;',
+    '\\u0069mport.meta.url;',
+    'import.\\u006deta.env;',
+    '\\u{69}mport/*c*/.\\u{6d}eta.glob("./*.ts");',
+  ];
+  for (const snippet of blockedSnippets) {
+    const apis = bdmManifest.detectPrivilegedApis(snippet);
+    assert.ok(apis.length > 0, `Expected detectPrivilegedApis to block: ${snippet}`);
+  }
+
+  // Benign code and similarly named identifiers must remain allowed
+  assert.deepEqual(bdmManifest.detectPrivilegedApis('codock.toast("ok");'), []);
+  assert.deepEqual(bdmManifest.detectPrivilegedApis('const myimport = { meta: 1 }; myimport.meta;'), []);
+
+  // End-to-end validateCodockSdkManifest with valid block type (no false type-prefix rejection)
+  const makeManifest = (codeTemplate, extra = {}) => ({
+    schemaVersion: 1,
+    id: 'r48-meta-guard',
+    name: 'R48 Meta Guard',
+    version: '1.0.0',
+    blocks: [
+      {
+        type: 'ext_r48_meta_guard_probe',
+        label: 'Probe',
+        shape: 'statement',
+        codeTemplate,
+      },
+    ],
+    ...extra,
+  });
+
+  const okRes = sdkExt.validateCodockSdkManifest(makeManifest('codock.toast("ok");'));
+  assert.equal(okRes.valid, true, `Baseline should pass: ${okRes.errors.join('; ')}`);
+
+  for (const tpl of [
+    'import.meta.url; codock.toast("x");',
+    'import.meta.env; codock.toast("x");',
+    'import.meta.glob("./*");',
+    'import/*x*/.meta.url; codock.toast("x");',
+    '\\u0069mport.meta.url; codock.toast("x");',
+    'import.\\u006deta.url; codock.toast("x");',
+  ]) {
+    const res = sdkExt.validateCodockSdkManifest(makeManifest(tpl));
+    assert.equal(res.valid, false, `Expected manifest rejection for: ${tpl}`);
+    assert.equal(res.errors.some((e) => /\.type\(/.test(e)), false, `Must not fail on type prefix: ${res.errors.join('; ')}`);
+    assert.equal(
+      res.errors.some((e) => /import\.meta|특권 API/.test(e)),
+      true,
+      `Expected import.meta / privileged API error, got: ${res.errors.join('; ')}`,
+    );
+  }
+
+  // Even for Electron-only SDK extensions, import.meta must remain blocked
+  const electronRes = sdkExt.validateCodockSdkManifest(
+    makeManifest('import.meta.url; codock.toast("x");', {
+      exportTarget: { targets: ['electron'] },
+    }),
+  );
+  assert.equal(electronRes.valid, false);
+  assert.equal(electronRes.errors.some((e) => /import\.meta|특권 API/.test(e)), true);
+});

@@ -6,7 +6,7 @@
 
 ---
 
-## 1. Cross-Audit Findings & Remediations (`CDK-R48-01..10`)
+## 1. Cross-Audit Findings & Remediations (`CDK-R48-01..11`)
 
 | ID | Scope | Finding | Fix Applied |
 | --- | --- | --- | --- |
@@ -20,6 +20,7 @@
 | **CDK-R48-08** | `sdk/conversion-rules.ts`, `sdk/starter-templates.ts`, `src/panels/ProjectSettingsModal.tsx` | `canConvertProjectKind(undefined, 'bodock-web', { useNodeJs: true })` skipped the Node.js Electron-only lock; `toStarterProjectInput` dropped `preset.meta.useNodeJs`; widget checkbox remained enabled for `electron-app`/`useNodeJs` projects. | Enforced `useNodeJs === true` lock for `fromKind === undefined`, preserved `useNodeJs` in `toStarterProjectInput`, and disabled widget checkbox on Electron/Node.js-only projects. |
 | **CDK-R48-09** | `src/builder/CraftCanvas.tsx`, `src/logic/BlocklyWorkspace.tsx`, `src/utils/useModalA11y.ts` | `CraftCanvas` `activeJson` memo checked `.length` instead of UTF-8 byte length, updated `lastEmittedRef` before `deserialize` succeeded, and missed IME guard on `ArtboardHeader`; `BlocklyWorkspace` lacked `isMountedRef` check after `await fetchCodockSdkExtensionFromUrl` and `tabIndex={-1}` on modal; `useModalA11y` overrode already-focused inner inputs. | Applied UTF-8 byte cap + `TextEncoder` guard + post-deserialize ref update + IME guard in `CraftCanvas`, added `isMountedRef` guard & `tabIndex={-1}` in `BlocklyWorkspace`, and preserved inner focus in `useModalA11y`. |
 | **CDK-R48-10** | `electron/securityGuards.ts`, `electron/exporters/electronExporter.ts`, `electron/mcp/mcpServer.ts`, `electron/main.ts` | `maskHtmlForCspInjection` treated `<script/>` as self-closing outside foreign content; standalone `will-frame-navigate` allowed `about:blank`/`about:srcdoc` on main frame; `exportElectronApp` & `export:saveArchive` lacked pre-`mkdirSync` `lstatSync` symlink check; `mcpServer.ts` logged raw tool name and lacked `update_manifest` field length caps. | Restricted raw-tag self-closing to `foreignDepth > 0`, restricted `about:blank`/`about:srcdoc` to `!details.isMainFrame`, added pre-`mkdirSync` symlink guards, sanitized tool name in logs, and capped `update_manifest` field lengths. |
+| **CDK-R48-11** (`R47-AK9`) | `sdk/bdm-manifest.ts`, `sdk/codock-sdk-extension.ts`, `tests/codock-round47-deep-audit.test.mjs`, `tests/codock-round48-deep-audit.test.mjs` | Live browser verification found `detectPrivilegedApis` only blocked `import.meta.resolve(` and allowed `import.meta.url`/`import.meta.env`/`import.meta.glob`; R47 `importMetaBypass` test omitted required `type` and failed on `type` prefix instead (false coverage). | Broadened `detectPrivilegedApis` to block all `import\s*\.\s*meta\b` (covering whitespace, comments, and Unicode escapes via `stripCodeComments` + `normalizeCodeForSecurityScan`), added defense-in-depth `import.meta` rule to `DANGEROUS_TEMPLATE_PATTERNS`, and replaced R47/R48 tests with valid block `type` asserting explicit privileged-API/`import.meta` rejection. |
 
 ---
 
