@@ -146,7 +146,8 @@ export class CloudflareTunnelManager {
       const handleChunk = (buf: Buffer, isStderr: boolean) => {
         if (seq !== this.startSeq || this.proc !== child) return;
         const text = buf.toString('utf8');
-        rollingOutput = (rollingOutput + text).slice(-2048);
+        const combinedOutput = rollingOutput + text;
+        rollingOutput = combinedOutput.slice(-2048);
         if (isStderr) {
           const lines = text
             .split(/\r?\n/)
@@ -156,7 +157,7 @@ export class CloudflareTunnelManager {
             lastStderrLine = lines[lines.length - 1];
           }
         }
-        const match = rollingOutput.match(TRY_CF_REGEX);
+        const match = combinedOutput.match(TRY_CF_REGEX);
         if (match && !this.url && this.proc === child) {
           this.url = match[0];
           onLog?.(`[Tunnel] Cloudflare 터널 연결 완료: ${this.url}`);
