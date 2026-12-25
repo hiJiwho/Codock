@@ -23,7 +23,8 @@ export function isGoogleAuthExpired(
   if (!session || typeof session.expiresAt !== 'number' || !Number.isFinite(session.expiresAt)) {
     return false;
   }
-  return Date.now() >= session.expiresAt - Math.max(0, skewMs);
+  const safeSkewMs = Number.isFinite(skewMs) ? Math.max(0, skewMs) : DEFAULT_EXPIRY_SKEW_MS;
+  return Date.now() >= session.expiresAt - safeSkewMs;
 }
 
 export interface DriveProjectFile {
@@ -266,20 +267,25 @@ export function startGoogleOAuthLogin(): Promise<GoogleAuthSession | null> {
         return;
       }
 
-      const accessToken = String(
-        data.accessToken || data.access_token || data.token || ''
-      ).trim();
+      const rawToken =
+        typeof data.accessToken === 'string'
+          ? data.accessToken
+          : typeof data.access_token === 'string'
+            ? data.access_token
+            : typeof data.token === 'string'
+              ? data.token
+              : '';
+      const accessToken = rawToken.trim();
       if (!accessToken) {
         reject(new Error('Google OAuth accessToken을 받지 못했습니다.'));
         return;
       }
 
-      let email = String(
-        data.email ||
-          (typeof data.user === 'object' && data.user !== null
-            ? (data.user as Record<string, unknown>).email || ''
-            : '')
-      ).trim();
+      const rawUserEmail =
+        typeof data.user === 'object' && data.user !== null && typeof (data.user as Record<string, unknown>).email === 'string'
+          ? ((data.user as Record<string, unknown>).email as string)
+          : '';
+      let email = (typeof data.email === 'string' ? data.email : rawUserEmail).trim();
 
       if (!email) {
         email = await fetchGoogleUserEmail(accessToken);

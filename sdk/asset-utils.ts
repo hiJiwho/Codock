@@ -146,9 +146,20 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
   if (typeof uri !== 'string') return false;
   const trimmed = uri.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
-  return /^data:(?:image\/(?:svg\+xml|png|jpeg|jpg|webp|gif)|audio\/(?:wav|x-wav|wave|mpeg|mp3|ogg|mp4|webm))(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(
-    trimmed
-  );
+  if (
+    !/^data:(?:image\/(?:svg\+xml|png|jpeg|jpg|webp|gif)|audio\/(?:wav|x-wav|wave|mpeg|mp3|ogg|mp4|webm))(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(
+      trimmed
+    )
+  ) {
+    return false;
+  }
+  const commaIdx = trimmed.indexOf(',');
+  const header = trimmed.slice(0, commaIdx).toLowerCase();
+  const payload = trimmed.slice(commaIdx + 1);
+  if (!header.includes(';base64') && /["')]/.test(payload)) {
+    return false;
+  }
+  return true;
 }
 
 export function estimateDataUriBytes(dataUri: string): number {

@@ -246,7 +246,12 @@ export async function buildBrowserWebBdmPackage(
   const manifestJson = serializeBdmManifest(manifest);
   const inlinedCss = inlineAssetDataUris(finalCss, project.assets);
 
-  const maxBytes = options?.maxBundleBytes ?? MAX_BROWSER_BUNDLE_BYTES;
+  const maxBytes =
+    typeof options?.maxBundleBytes === 'number' &&
+    Number.isFinite(options.maxBundleBytes) &&
+    options.maxBundleBytes > 0
+      ? options.maxBundleBytes
+      : MAX_BROWSER_BUNDLE_BYTES;
   let totalRawBytes =
     estimateUtf8Bytes(manifestJson) +
     estimateUtf8Bytes(finalHtml) +
