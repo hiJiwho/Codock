@@ -154,6 +154,7 @@ jobs:
           ls -lh vendor/bin/
 
       - name: Build & Package Electron App
+        shell: bash
         env:
           NPM_SCRIPT: ${{ matrix.script }}
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.WIN_CSC_LINK != '' && secrets.WIN_CSC_KEY_PASSWORD != '' && 'true' || 'false' }}
@@ -252,6 +253,7 @@ jobs:
           ls -lh vendor/bin/
 
       - name: Build & Package Electron App
+        shell: bash
         env:
           NPM_SCRIPT: ${{ matrix.script }}
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' && 'true' || 'false' }}

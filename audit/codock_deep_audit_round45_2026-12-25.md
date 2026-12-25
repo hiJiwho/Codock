@@ -107,3 +107,31 @@
 - `npm test`: **846 / 846 PASS** (`144` suites, `0` failures — baseline `831` + `15` new Round 45 regression tests in `tests/codock-round45-audit.test.mjs`)
 - `CDK-R37-03` OAuth state transition compatibility: **Preserved** (`state` 미에코 시 `console.warn` 후 계속)
 - Fixture SHA-256: **Match**
+---
+
+## 4. R46 Architecture Backlog — Codock 완전 독립 & Bodock SDK 익스텐션화
+
+> 사용자 방향: *"코독을 아예 별도 프로젝트로 떼고 싶다. 별개 앱이지만 보독 SDK를 VS Code 익스텐션처럼 추가적으로 불러오는 느낌"*
+> (이번 R45에서는 대규모 리팩터링 없이 결합 지점·분리 경계·위젯 지원 현황만 기록하며, 이후 설계에서 Codock 코어 ↔ Bodock SDK 강결합을 늘리지 않도록 기준선으로 삼습니다.)
+
+### 4.1 현재 Codock 코어 ↔ Bodock SDK 결합 지점 (코드 기준)
+1. **매니페스트 · 스토어 정책**: `sdk/bdm-manifest.ts` (`.web.BDM`/`.flutter.BDM` 매니페스트 스키마, 권한 추론, Bo-dock Store PR 검증·자체 제출 차단), `sdk/conversion-rules.ts` (`bodock-web` / `bodock-flutter` / `electron-app` 2×2 분기 규칙).
+2. **듀얼 런타임 가드**: `sdk/dual-runtime-guard.ts` (`BodockSDK` 호스트 전용 API인 `school`/`neis`/`timetable`/`cloud`/`tbp`/`sysApi`/`widget`/`module.open` 분기 정적 검사).
+3. **웹 IR · 런타임 심 · 블록 · Monaco 타입**: `sdk/ir-core.ts`, `sdk/codock-sdk.ts`, `src/logic/codockBlocks.ts` (`codock_bodock_*` / `codock_neis_*` 블록 정의), `src/editor/codockMonacoTypes.ts` (`BodockSDK` / `codock.neis` / `codock.sysApi` 타입 선언).
+4. **Flutter 코드젠**: `sdk/flutter-logic-codegen.ts` (`_bodockSync` / `_bodockIpcCall` 브리지 호출, `codock.neis`/`sysApi`/`kv`/`toast` Dart 변환).
+5. **패키징 · 익스포터**: `electron/exporters/webBdmExporter.ts`, `electron/exporters/flutterBdmExporter.ts`, `sdk/web-bdm-browser.ts`, `src/panels/ExportModal.tsx` (Store PR 번들, `.web.BDM` / `.flutter.BDM` 타깃).
+6. **인증 · 타이틀바 · 프리셋**: `src/utils/googleDriveSync.ts` (`login.bodock.753210.xyz` OAuth 브로커), `sdk/titlebar-spec.ts` (Bo-dock 임베드 시 타이틀바 자동 숨김), `src/panels/HomeScreen.tsx` & `sdk/starter-templates.ts` (교실/Bo-dock 특화 프리셋).
+
+### 4.2 선택형 익스텐션 경계(VS Code Extension 스타일) 분리 제안
+- **Core (`codock-core`)**: UI 캔버스(Craft.js), 범용 Blockly/Monaco 에디터, 범용 웹/Electron/Flutter 독립 앱 코드젠 및 로컬/클라우드 프로젝트 저장소.
+- **Extension Manifest & Registry (`CodockExtension`)**:
+  1. `targets` / `exporters`: `.web.BDM`, `.flutter.BDM`, Store PR 번들러를 코어 하드코딩 대신 플러그인 타깃 레지스트리로 등록.
+  2. `blocks` / `toolbox`: `codock_bodock_*`, `codock_neis_*` 블록 및 툴박스 카테고리를 익스텐션 기여(contribution)로 주입.
+  3. `runtimeShims` & `typeDefs`: `BodockSDK` 웹 심(`ir-core`), Flutter 브리지 코드젠 훅(`flutter-logic-codegen`), Monaco `.d.ts`를 익스텐션 프로바이더로 분리.
+  4. `validators`: `bdm-manifest` 및 `dual-runtime-guard` 정적 검사를 익스텐션 사전 빌드 훅(`beforeExport`)으로 연결.
+  5. `authProvider` / `templates`: OAuth 브로커 URL 및 Bo-dock 전용 스타터 프리셋을 익스텐션 설정으로 주입.
+
+### 4.3 `.BDM` 위젯(크기 / 미니 뷰 엔트리) 설정·미리보기 현재 지원 현황
+- **위젯 활성화 · 크기(Span) 설정**: **지원됨** — `src/panels/ProjectSettingsModal.tsx`에서 `widgetEnabled` 토글과 `defaultSpanX` × `defaultSpanY` 그리드 크기 설정 및 시각적 그리드 배치를 지원하며, `sdk/bdm-manifest.ts`가 `hasWidget`, `widget.entry`(`widget.html` / `widget_ir.json`), `widget.defaultSpan`을 생성·검증.
+- **미니 뷰 UI 편집 · 내보내기**: **지원됨** — `src/builder/CraftCanvas.tsx`에서 `main` ↔ `widget` 서피스 전환으로 별도 위젯 UI 트리(`widgetUiJson`)를 편집하고, `.web.BDM`(`widget.html`) 및 `.flutter.BDM`(`widget_ir.json` + `buildWidget()`)으로 내보내기 가능.
+- **실행 미리보기 (`src/panels/PreviewPane.tsx`)**: **미지원(부분 지원)** — 현재 `PreviewPane.tsx`는 메인 앱(`uiJson`) 기준 `desktop / tablet / mobile` 뷰포트 프리셋만 제공하며, 위젯 미니 뷰(`widget.html` / `defaultSpanX×defaultSpanY` 타일 비율) 전용 실행 미리보기 전환은 미구현 → R46 UX/익스텐션 백로그에 포함.
