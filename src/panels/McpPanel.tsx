@@ -104,6 +104,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   };
 
   const copyText = async (text: string, label: string) => {
+    if (!text) {
+      onNotify(`복사할 ${label} 값이 없습니다.`);
+      return;
+    }
     if (!navigator.clipboard?.writeText) {
       onNotify(`${label} 복사에 실패했습니다.`);
       return;
@@ -207,6 +211,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
               <button
                 type="button"
                 className="btn btn-sm"
+                disabled={!activeEndpoint}
                 onClick={() => copyText(activeEndpoint, 'MCP URL')}
                 title="MCP URL 복사"
                 aria-label="MCP URL 복사"
@@ -225,6 +230,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
               <button
                 type="button"
                 className="btn btn-sm"
+                disabled={!status.token}
                 onClick={() => copyText(status.token || '', 'Bearer Token')}
                 title="Bearer Token 복사"
                 aria-label="Bearer Token 복사"
@@ -240,6 +246,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
               <button
                 type="button"
                 className="btn btn-sm"
+                disabled={!clientConfigSnippet}
                 onClick={() => copyText(clientConfigSnippet, 'MCP 설정 JSON')}
                 title="MCP 설정 JSON 복사"
                 aria-label="MCP 설정 JSON 복사"

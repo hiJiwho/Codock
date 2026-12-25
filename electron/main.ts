@@ -484,20 +484,29 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('shell:openPath', async (event, targetPath: string) => {
     requireMainSender(event, 'shell:openPath');
-    if (typeof targetPath !== 'string' || !targetPath.trim()) return;
+    if (typeof targetPath !== 'string' || !targetPath.trim() || targetPath.includes('\0')) return;
+    const allowedRoots = [...allowedWorkspaceRoots, path.resolve(os.tmpdir()), path.resolve(app.getPath('downloads'))];
     const resolvedTarget = path.resolve(targetPath);
-    if (!isPathWithinAllowedRoots(resolvedTarget, [...allowedWorkspaceRoots, path.resolve(os.tmpdir()), path.resolve(app.getPath('downloads'))])) {
+    if (!isPathWithinAllowedRoots(resolvedTarget, allowedRoots)) {
       throw new Error(`허용된 경로 범위를 벗어난 열기 요청입니다: ${resolvedTarget}`);
     }
     try {
       const stat = fs.existsSync(resolvedTarget) ? fs.statSync(resolvedTarget) : null;
-      if (stat?.isFile()) {
-        shell.showItemInFolder(resolvedTarget);
-      } else if (stat?.isDirectory()) {
-        await shell.openPath(resolvedTarget);
+      if (!stat) return;
+      const realTarget = fs.realpathSync(resolvedTarget);
+      if (!isPathWithinAllowedRoots(realTarget, allowedRoots)) {
+        throw new Error(`허용된 경로 범위를 벗어난 심볼릭 링크입니다: ${realTarget}`);
+      }
+      if (stat.isFile()) {
+        shell.showItemInFolder(realTarget);
+      } else if (stat.isDirectory()) {
+        await shell.openPath(realTarget);
       }
     } catch (err) {
       console.error('[Codock] shell:openPath failed:', err);
+      if (err instanceof Error && err.message.includes('심볼릭 링크')) {
+        throw err;
+      }
     }
   });
 

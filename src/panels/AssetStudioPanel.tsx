@@ -19,6 +19,7 @@ import {
   BUILTIN_CODOCK_ASSETS,
   formatAssetBytes,
   getAssetUsageSummary,
+  isSafeAssetDataUri,
   validateAssetFile,
   type CodockAsset,
   type CodockAssetKind,
@@ -118,6 +119,11 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
       return;
     }
     stopAudio();
+    if (!isSafeAssetDataUri(asset.dataUri)) {
+      setPlayingId(null);
+      onNotify?.(`안전하지 않거나 지원하지 않는 오디오 데이터 URI입니다: ${asset.name}`);
+      return;
+    }
     try {
       const audio = new Audio(asset.dataUri);
       audioRef.current = audio;
