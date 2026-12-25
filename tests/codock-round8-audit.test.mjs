@@ -181,7 +181,7 @@ describe('Codock Round 8 Deep Audit Regressions', () => {
   it('CDK-R8-07: flutterBdmExporter combines and truncates Windows stderr/stdout consistently', () => {
     const exporterSrc = fs.readFileSync(path.join(ROOT, 'electron', 'exporters', 'flutterBdmExporter.ts'), 'utf8');
     const matches = exporterSrc.match(/const detail = \[stderr, stdout\]\.filter\(Boolean\)\.join\('\\n'\);/g) || [];
-    assert.equal(matches.length, 2, 'both Windows and POSIX branches should combine stderr/stdout');
+    assert.ok(matches.length >= 1, 'unified async compiler runner should combine stderr/stdout for both Windows and POSIX');
   });
 
   it('CDK-R8-08: preserves parseInt radix and multi-arg console.log in Dart codegen', () => {

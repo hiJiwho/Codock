@@ -149,7 +149,7 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
     if (primaryCorrupt) {
       // Corrupt primary file (JSON parse error or structural corruption) — quarantine before fallback.
       try {
-        const quarantinePath = path.join(workspaceDir, `codock.project.json.corrupt.${Date.now()}`);
+        const quarantinePath = path.join(workspaceDir, `codock.project.json.corrupt.${Date.now()}-${crypto.randomBytes(3).toString('hex')}`);
         fs.copyFileSync(filePath, quarantinePath);
         pruneCorruptQuarantineFiles(workspaceDir);
       } catch {
@@ -404,7 +404,14 @@ export function isAllowedHostHeader(
 ): boolean {
   const raw = typeof hostHeader === 'string' ? hostHeader.trim() : '';
   if (!raw || /[\s,@/\\]/.test(raw)) return false;
-  if (LOOPBACK_HOST_RE.test(raw)) return true;
+  if (LOOPBACK_HOST_RE.test(raw)) {
+    const portMatch = /:(\d+)$/.exec(raw);
+    if (portMatch) {
+      const portNum = Number(portMatch[1]);
+      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return false;
+    }
+    return true;
+  }
   if (tunnelUrl) {
     try {
       const tunnelHost = new URL(tunnelUrl).host.toLowerCase();
@@ -434,11 +441,31 @@ export function resolveAllowedCorsOrigin(
   if (!trimmed) return null;
   if (LOOPBACK_ORIGIN_RE.test(trimmed)) return trimmed;
   if (envAllowlist) {
-    const allowed = envAllowlist
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (allowed.includes(trimmed)) return trimmed;
+    let normalizedOrigin = '';
+    try {
+      const parsedOrigin = new URL(trimmed);
+      if (parsedOrigin.origin && parsedOrigin.origin !== 'null') {
+        normalizedOrigin = parsedOrigin.origin.toLowerCase();
+      }
+    } catch {
+      normalizedOrigin = '';
+    }
+    if (normalizedOrigin) {
+      const allowed = envAllowlist
+        .split(',')
+        .map((s) => {
+          const entry = s.trim();
+          if (!entry) return '';
+          try {
+            const parsed = new URL(entry);
+            return parsed.origin && parsed.origin !== 'null' ? parsed.origin.toLowerCase() : '';
+          } catch {
+            return '';
+          }
+        })
+        .filter(Boolean);
+      if (allowed.includes(normalizedOrigin)) return trimmed;
+    }
   }
   return null;
 }
@@ -586,6 +613,13 @@ export class CodockMcpServer {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     }
 
+    const tunnelBaseUrl = this.tunnel.getState().url;
+    if (!isAllowedHostHeader(req.headers.host, tunnelBaseUrl)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Host not allowed' }));
+      return;
+    }
+
     if (req.method === 'OPTIONS') {
       if (requestOrigin && !allowedOrigin) {
         res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -594,13 +628,6 @@ export class CodockMcpServer {
       }
       res.writeHead(204);
       res.end();
-      return;
-    }
-
-    const tunnelBaseUrl = this.tunnel.getState().url;
-    if (!isAllowedHostHeader(req.headers.host, tunnelBaseUrl)) {
-      res.writeHead(403, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Host not allowed' }));
       return;
     }
 
@@ -724,10 +751,12 @@ export class CodockMcpServer {
       res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid Request' } }));
       return;
     }
-    const rpcParams =
-      rpc.params && typeof rpc.params === 'object' && !Array.isArray(rpc.params)
-        ? rpc.params
-        : {};
+    if (rpc.params !== undefined && (rpc.params === null || typeof rpc.params !== 'object' || Array.isArray(rpc.params))) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid params' } }));
+      return;
+    }
+    const rpcParams = (rpc.params ?? {}) as Record<string, unknown>;
       try {
         const result = await this.dispatchRpc(typeof rpc.method === 'string' ? rpc.method : '', rpcParams);
         res.writeHead(200, { 'Content-Type': 'application/json' });

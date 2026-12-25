@@ -2,7 +2,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
-import { execFileSync, spawnSync } from 'child_process';
+import { spawn } from 'child_process';
+import { buildWindowsCmdCommandLine, terminateProcessTree } from '../securityGuards';
 import JSZip from 'jszip';
 import {
   buildBdmManifest,
@@ -28,6 +29,147 @@ import {
   resolveCollisionSafePath,
   writeBufferAtomic,
 } from './exportSafety';
+
+const MAX_CAPTURED_OUTPUT_BYTES = 256 * 1024;
+
+interface RunCompilerOptions {
+  bin: string;
+  args: readonly string[];
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  combineStdout?: boolean;
+  maxErrorChars?: number;
+}
+
+function createExportAbortedError(): NodeJS.ErrnoException {
+  const err = new Error('내보내기가 사용자에 의해 취소되었습니다.') as NodeJS.ErrnoException;
+  err.name = 'AbortError';
+  err.code = 'EXPORT_ABORTED';
+  return err;
+}
+
+function appendCapped(chunks: Buffer[], totalBytes: number, chunk: Buffer): number {
+  if (totalBytes >= MAX_CAPTURED_OUTPUT_BYTES) return totalBytes;
+  const remaining = MAX_CAPTURED_OUTPUT_BYTES - totalBytes;
+  const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+  chunks.push(slice);
+  return totalBytes + slice.length;
+}
+
+export function runCompilerProcessAsync(opts: RunCompilerOptions): Promise<void> {
+  checkExportAbort(opts.signal);
+
+  const isWinCmd = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(opts.bin);
+  const spawnBin = isWinCmd ? process.env.ComSpec || 'cmd.exe' : opts.bin;
+  const spawnArgs = isWinCmd
+    ? ['/d', '/s', '/c', buildWindowsCmdCommandLine(opts.bin, opts.args)]
+    : [...opts.args];
+
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let timedOut = false;
+    let aborted = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let abortFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+
+    const child = spawn(spawnBin, spawnArgs, {
+      cwd: opts.cwd,
+      env: opts.env,
+      stdio: 'pipe',
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+      windowsVerbatimArguments: isWinCmd ? true : undefined,
+    });
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (abortFallbackTimer !== null) {
+        clearTimeout(abortFallbackTimer);
+        abortFallbackTimer = null;
+      }
+      opts.signal?.removeEventListener('abort', onAbort);
+    };
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn();
+    };
+
+    const onAbort = () => {
+      if (aborted || settled) return;
+      aborted = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      terminateProcessTree(child, 500);
+      abortFallbackTimer = setTimeout(() => {
+        finish(() => reject(createExportAbortedError()));
+      }, 1500);
+      abortFallbackTimer.unref?.();
+    };
+
+    if (opts.signal?.aborted) {
+      aborted = true;
+      terminateProcessTree(child, 500);
+      finish(() => reject(createExportAbortedError()));
+      return;
+    }
+
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
+
+    timer = setTimeout(() => {
+      if (settled || aborted) return;
+      timedOut = true;
+      terminateProcessTree(child, 500);
+    }, opts.timeoutMs);
+    timer.unref?.();
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutBytes = appendCapped(stdoutChunks, stdoutBytes, Buffer.from(chunk));
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderrBytes = appendCapped(stderrChunks, stderrBytes, Buffer.from(chunk));
+    });
+
+    child.once('error', (err) => {
+      finish(() => reject(aborted ? createExportAbortedError() : err));
+    });
+
+    child.once('close', (code, signalCode) => {
+      if (aborted || opts.signal?.aborted) {
+        finish(() => reject(createExportAbortedError()));
+        return;
+      }
+      if (timedOut) {
+        finish(() => reject(new Error(`ETIMEDOUT: 컴파일러 실행 시간 초과 (${opts.timeoutMs}ms)`)));
+        return;
+      }
+      if (code !== 0) {
+        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
+        const stdout = opts.combineStdout ? Buffer.concat(stdoutChunks).toString('utf8').trim() : '';
+        const detail = [stderr, stdout].filter(Boolean).join('\n');
+        const msg = detail
+          ? (opts.maxErrorChars ? detail.slice(0, opts.maxErrorChars) : detail)
+          : `Command failed with exit code ${String(code)}${signalCode ? ` (signal ${signalCode})` : ''}`;
+        finish(() => reject(new Error(msg)));
+        return;
+      }
+      finish(() => resolve());
+    });
+  });
+}
 
 export type EvcCompilerStatusKind = 'ready' | 'unset' | 'not-found' | 'not-file';
 export type EvcCompilerMode = 'external-bin' | 'builtin-flutter';
@@ -412,10 +554,6 @@ export async function exportFlutterBdm(
       const outEvc = path.join(tmpDir, 'module.evc');
       fs.writeFileSync(srcFile, dartSource, 'utf8');
       checkExportAbort(opts?.signal);
-      const quoteWinCmdArg = (v: string) => {
-        if (/[\r\n\0]/.test(v)) throw new Error('Invalid control character in Windows compiler argument');
-        return `"${v.replace(/"/g, '""')}"`;
-      };
       if (compilerStatus.mode === 'builtin-flutter' && compilerStatus.compilerDir) {
         const compilerDir = compilerStatus.compilerDir;
         const pkgConfigExists = fs.existsSync(path.join(compilerDir, '.dart_tool', 'package_config.json'));
@@ -428,54 +566,26 @@ export async function exportFlutterBdm(
           CODOCK_EVC_OUT: outEvc,
           CODOCK_EVC_PKG: buildEvcPkgName(manifest.id),
         };
-        if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(compilerBin)) {
-          const cmdLine = `"${[compilerBin, ...flutterArgs].map(quoteWinCmdArg).join(' ')}"`;
-          const res = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine], {
-            cwd: compilerDir,
-            env: childEnv,
-            stdio: 'pipe',
-            timeout: 120_000,
-            windowsHide: true,
-            windowsVerbatimArguments: true,
-          });
-          if (res.error) throw res.error;
-          if (res.status !== 0) {
-            const stderr = res.stderr ? res.stderr.toString('utf8').trim() : '';
-            const stdout = res.stdout ? res.stdout.toString('utf8').trim() : '';
-            const detail = [stderr, stdout].filter(Boolean).join('\n');
-            throw new Error(detail ? detail.slice(0, 1200) : `Command failed with exit code ${String(res.status)}`);
-          }
-        } else {
-          const res = spawnSync(compilerBin, flutterArgs, {
-            cwd: compilerDir,
-            env: childEnv,
-            stdio: 'pipe',
-            timeout: 120_000,
-          });
-          if (res.error) throw res.error;
-          if (res.status !== 0) {
-            const stderr = res.stderr ? res.stderr.toString('utf8').trim() : '';
-            const stdout = res.stdout ? res.stdout.toString('utf8').trim() : '';
-            const detail = [stderr, stdout].filter(Boolean).join('\n');
-            throw new Error(detail ? detail.slice(0, 1200) : `Command failed with exit code ${String(res.status)}`);
-          }
-        }
-      } else if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(compilerBin)) {
-        const cmdLine = `"${quoteWinCmdArg(compilerBin)} ${quoteWinCmdArg(srcFile)} ${quoteWinCmdArg(outEvc)}"`;
-        const res = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine], {
-          stdio: 'pipe',
-          timeout: 30_000,
-          windowsHide: true,
-          windowsVerbatimArguments: true,
+        await runCompilerProcessAsync({
+          bin: compilerBin,
+          args: flutterArgs,
+          cwd: compilerDir,
+          env: childEnv,
+          timeoutMs: 120_000,
+          signal: opts?.signal,
+          combineStdout: true,
+          maxErrorChars: 1200,
         });
-        if (res.error) throw res.error;
-        if (res.status !== 0) {
-          const stderr = res.stderr ? res.stderr.toString('utf8').trim() : '';
-          throw new Error(stderr || `Command failed with exit code ${String(res.status)}`);
-        }
       } else {
-        execFileSync(compilerBin, [srcFile, outEvc], { stdio: 'pipe', timeout: 30_000 });
+        await runCompilerProcessAsync({
+          bin: compilerBin,
+          args: [srcFile, outEvc],
+          timeoutMs: 30_000,
+          signal: opts?.signal,
+          combineStdout: false,
+        });
       }
+      checkExportAbort(opts?.signal);
       let outEvcSafe = false;
       if (safeExists(fs.existsSync, outEvc) && safeIsFile(fs.statSync, outEvc)) {
         try {

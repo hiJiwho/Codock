@@ -242,6 +242,7 @@ export const App: React.FC = () => {
     tsDivergenceGuardRef.current.reset();
   }, [projectSessionId]);
   const lastDriveModifiedTimeRef = useRef<string | undefined>(undefined);
+  const syncInFlightRef = useRef<boolean>(false);
   const lastWrittenDraftHashRef = useRef<string | null>(null);
   const autosaveBackupTrackerRef = useRef<AutosaveBackupTracker>({ lastBackupAt: 0 });
   const latestProjectRef = useRef<CodockProject>(project);
@@ -442,6 +443,11 @@ export const App: React.FC = () => {
         await handleGoogleLogin();
         return false;
       }
+      if (syncInFlightRef.current) {
+        notify('Google Drive 동기화가 이미 진행 중입니다.');
+        return false;
+      }
+      syncInFlightRef.current = true;
       const target = opts?.asNewCopy
         ? {
             ...(projToSave ?? project),
@@ -495,6 +501,7 @@ export const App: React.FC = () => {
         }
         return false;
       } finally {
+        syncInFlightRef.current = false;
         setDriveBusy(false);
       }
     },
@@ -1392,6 +1399,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             data-testid="codock-draft-migrate-confirm"
+            disabled={driveBusy}
             onClick={() => void handleMigrateDraftToDrive()}
             style={{
               padding: '7px 12px',
@@ -2735,6 +2743,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-sm"
+                  disabled={driveBusy}
                   onClick={() => {
                     const fileId = driveConflict.fileId;
                     setDriveConflict(null);
@@ -2751,6 +2760,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-sm"
+                  disabled={driveBusy}
                   onClick={() => void handleSyncToDrive(driveConflict.targetProject, { asNewCopy: true })}
                 >
                   새 사본으로 저장
@@ -2758,6 +2768,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  disabled={driveBusy}
                   onClick={() => void handleSyncToDrive(driveConflict.targetProject, { forceOverwrite: true })}
                 >
                   로컬로 덮어쓰기

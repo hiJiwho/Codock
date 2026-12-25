@@ -220,17 +220,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [evcCompilerConfigured, setEvcCompilerConfigured] = useState<boolean>(false);
   const [evcCompilerReason, setEvcCompilerReason] = useState<string | undefined>(undefined);
   const [evcCompilerMode, setEvcCompilerMode] = useState<'external-bin' | 'builtin-flutter' | undefined>(undefined);
+  type LastExportAction =
+    | { kind: 'store-pr' }
+    | { kind: 'web-bdm' }
+    | { kind: 'flutter-bdm' }
+    | { kind: 'flutter-app' }
+    | { kind: 'web-deploy' }
+    | { kind: 'electron'; override?: { platforms?: ElectronPlatform[]; autoDownload?: boolean } };
+
   const isMountedRef = useRef(true);
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeRequestIdRef = useRef<string | null>(null);
   const activeTargetRef = useRef<ExportResult['target']>('web-bdm');
-  const lastActionRef = useRef<(() => Promise<void>) | null>(null);
+  const runGenerationRef = useRef(0);
+  const lastActionRef = useRef<LastExportAction | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
       abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
       const pendingId = activeRequestIdRef.current;
       activeRequestIdRef.current = null;
       if (pendingId && window.codockElectron?.export?.cancel) {
@@ -250,12 +260,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const beginExportSignal = (target: ExportResult['target'] = 'web-bdm'): AbortSignal => {
     abortControllerRef.current?.abort();
     cancelActiveElectronRequest();
+    runGenerationRef.current += 1;
     const controller = new AbortController();
     abortControllerRef.current = controller;
     activeRequestIdRef.current = createExportRequestId();
     activeTargetRef.current = target;
     return controller.signal;
   };
+
+  const isRunCurrent = (requestId: string | null, signal: AbortSignal, gen: number): boolean =>
+    isMountedRef.current &&
+    !signal.aborted &&
+    runGenerationRef.current === gen &&
+    (!requestId || activeRequestIdRef.current === requestId);
 
   const finishExportRun = (requestId: string | null, signal: AbortSignal) => {
     const isLatest =
@@ -473,25 +490,30 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
     const check = canExportTarget(project.meta.projectKind, 'web-bdm');
     if (!check.allowed) {
+      lastActionRef.current = null;
       const msg = check.reason ?? '현재 프로젝트 유형에서는 Web BDM 내보내기를 지원하지 않습니다.';
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
       return;
     }
     if (!webCompat.compatible) {
+      lastActionRef.current = null;
       const msg = webCompat.reason ?? 'Electron 데스크톱 전용 기능으로 인해 Store PR 번들을 생성할 수 없습니다.';
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
       return;
     }
     if (dualRuntimeBlockedReason) {
+      lastActionRef.current = null;
       setResults([{ ok: false, target: 'web-bdm', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
       onNotify(dualRuntimeBlockedReason);
       return;
     }
-    lastActionRef.current = runStorePrFolder;
+    lastActionRef.current = { kind: 'store-pr' };
     const signal = beginExportSignal('web-bdm');
+    const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
+    setResults([]);
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -501,7 +523,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           { storePrFolder: true, enforceDualRuntime },
           requestId ?? undefined
         );
-        if (!isMountedRef.current || signal.aborted) return;
+        if (!isRunCurrent(requestId, signal, gen)) return;
         setResults([res]);
         onNotify(res.message);
       } else {
@@ -533,25 +555,30 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const runWebBdm = async () => {
     const check = canExportTarget(project.meta.projectKind, 'web-bdm');
     if (!check.allowed) {
+      lastActionRef.current = null;
       const msg = check.reason ?? '현재 프로젝트 유형에서는 .web.BDM 내보내기를 지원하지 않습니다.';
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
       return;
     }
     if (!webCompat.compatible) {
+      lastActionRef.current = null;
       const msg = webCompat.reason ?? 'Electron 데스크톱 전용 기능으로 인해 .web.BDM으로 변환할 수 없습니다.';
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
       return;
     }
     if (dualRuntimeBlockedReason) {
+      lastActionRef.current = null;
       setResults([{ ok: false, target: 'web-bdm', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
       onNotify(dualRuntimeBlockedReason);
       return;
     }
-    lastActionRef.current = runWebBdm;
+    lastActionRef.current = { kind: 'web-bdm' };
     const signal = beginExportSignal('web-bdm');
+    const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
+    setResults([]);
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -561,7 +588,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           { enforceDualRuntime },
           requestId ?? undefined
         );
-        if (!isMountedRef.current || signal.aborted) return;
+        if (!isRunCurrent(requestId, signal, gen)) return;
         setResults([res]);
         onNotify(res.message);
       } else {
@@ -593,31 +620,37 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const runFlutterBdm = async () => {
     const check = canExportTarget(project.meta.projectKind, 'flutter-bdm');
     if (!check.allowed) {
+      lastActionRef.current = null;
       const msg = check.reason ?? '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.';
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
       return;
     }
     if (!window.codockElectron) {
+      lastActionRef.current = null;
       const msg = FLUTTER_BDM_WEB_UNAVAILABLE_REASON;
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
       return;
     }
     if (!evcCompilerConfigured) {
+      lastActionRef.current = null;
       const msg = evcCompilerReason || FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON;
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
       return;
     }
     if (dualRuntimeBlockedReason) {
+      lastActionRef.current = null;
       setResults([{ ok: false, target: 'flutter-bdm', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
       onNotify(dualRuntimeBlockedReason);
       return;
     }
-    lastActionRef.current = runFlutterBdm;
+    lastActionRef.current = { kind: 'flutter-bdm' };
     const signal = beginExportSignal('flutter-bdm');
+    const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
+    setResults([]);
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -627,7 +660,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           requestId ?? undefined,
           { enforceDualRuntime }
         );
-        if (!isMountedRef.current || signal.aborted) return;
+        if (!isRunCurrent(requestId, signal, gen)) return;
         setResults([res]);
         onNotify(res.message);
       } else {
@@ -685,19 +718,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const runFlutterStandaloneApp = async () => {
     const check = canExportTarget(project.meta.projectKind, 'flutter-app');
     if (!check.allowed) {
+      lastActionRef.current = null;
       const msg = check.reason ?? '웹 프로젝트는 Flutter(.flutter.BDM / Flutter 독립 앱)로 전환할 수 없습니다.';
       setResults([{ ok: false, target: 'flutter-app', message: msg }]);
       onNotify(msg);
       return;
     }
     if (dualRuntimeBlockedReason) {
+      lastActionRef.current = null;
       setResults([{ ok: false, target: 'flutter-app', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
       onNotify(dualRuntimeBlockedReason);
       return;
     }
-    lastActionRef.current = runFlutterStandaloneApp;
+    lastActionRef.current = { kind: 'flutter-app' };
     const signal = beginExportSignal('flutter-app');
+    const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
+    setResults([]);
     setBusy(true);
     try {
       const dart = buildLiveFlutterStandaloneDartPreview(
@@ -767,7 +804,7 @@ jobs:
       const blob = await zip.generateAsync({ type: 'blob' });
       if (!isMountedRef.current || signal.aborted) return;
       const dl = await downloadBlob(blob, `${project.meta.id}-flutter-app.zip`);
-      if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const msg = `${project.meta.id}-flutter-app.zip 다운로드 완료`;
       setResults([{ ok: true, target: 'flutter-app', outputPath: dl.outputPath, message: msg }]);
       onNotify(msg);
@@ -784,25 +821,30 @@ jobs:
   const runWebDeployBundle = async () => {
     const check = canExportTarget(project.meta.projectKind, 'web-deploy');
     if (!check.allowed) {
+      lastActionRef.current = null;
       const msg = check.reason ?? '현재 프로젝트 유형에서는 웹 배포 번들 내보내기를 지원하지 않습니다.';
       setResults([{ ok: false, target: 'web-deploy', message: msg }]);
       onNotify(msg);
       return;
     }
     if (!webCompat.compatible) {
+      lastActionRef.current = null;
       const msg = webCompat.reason ?? 'Electron 데스크톱 전용 기능으로 인해 웹 배포 번들을 생성할 수 없습니다.';
       setResults([{ ok: false, target: 'web-deploy', message: msg }]);
       onNotify(msg);
       return;
     }
     if (dualRuntimeBlockedReason) {
+      lastActionRef.current = null;
       setResults([{ ok: false, target: 'web-deploy', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
       onNotify(dualRuntimeBlockedReason);
       return;
     }
-    lastActionRef.current = runWebDeployBundle;
+    lastActionRef.current = { kind: 'web-deploy' };
     const signal = beginExportSignal('web-deploy');
+    const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
+    setResults([]);
     setBusy(true);
     try {
       const { files, warnings } = await buildWebDeployBundleFiles(project, { enforceDualRuntime });
@@ -815,7 +857,7 @@ jobs:
       const blob = await zip.generateAsync({ type: 'blob' });
       if (!isMountedRef.current || signal.aborted) return;
       const dl = await downloadBlob(blob, `${project.meta.id}-web-deploy.zip`);
-      if (!isMountedRef.current || signal.aborted) return;
+      if (!isRunCurrent(requestId, signal, gen)) return;
       const msg = `${project.meta.id}-web-deploy.zip 다운로드 완료 (HTML/JS 분리)`;
       setResults([
         {
@@ -850,12 +892,14 @@ jobs:
   }) => {
     const check = canExportTarget(project.meta.projectKind, 'electron');
     if (!check.allowed) {
+      lastActionRef.current = null;
       const msg = check.reason ?? '현재 프로젝트 유형에서는 Electron 내보내기를 지원하지 않습니다.';
       setResults([{ ok: false, target: 'electron', message: msg }]);
       onNotify(msg);
       return;
     }
     if (dualRuntimeBlockedReason) {
+      lastActionRef.current = null;
       setResults([{ ok: false, target: 'electron', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
       onNotify(dualRuntimeBlockedReason);
       return;
@@ -863,9 +907,11 @@ jobs:
     const targetPlatforms = override?.platforms?.length ? override.platforms : selectedPlatforms;
     const useAutoDownload = override?.autoDownload ?? autoDownloadRuntime;
     if (targetPlatforms.length === 0) return;
-    lastActionRef.current = () => runElectronExport(override);
+    lastActionRef.current = { kind: 'electron', override };
     const signal = beginExportSignal('electron');
+    const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
+    setResults([]);
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -877,7 +923,7 @@ jobs:
           requestId ?? undefined,
           { enforceDualRuntime }
         );
-        if (!isMountedRef.current || signal.aborted) return;
+        if (!isRunCurrent(requestId, signal, gen)) return;
         setResults(resList);
         const failedCount = resList.filter((r) => !r.ok).length;
         onNotify(
@@ -897,6 +943,48 @@ jobs:
       onNotify(msg);
     } finally {
       finishExportRun(requestId, signal);
+    }
+  };
+
+  const latestHandlersRef = useRef({
+    runStorePrFolder,
+    runWebBdm,
+    runFlutterBdm,
+    runFlutterStandaloneApp,
+    runWebDeployBundle,
+    runElectronExport,
+  });
+  latestHandlersRef.current = {
+    runStorePrFolder,
+    runWebBdm,
+    runFlutterBdm,
+    runFlutterStandaloneApp,
+    runWebDeployBundle,
+    runElectronExport,
+  };
+
+  const retryLastAction = () => {
+    const action = lastActionRef.current;
+    if (!action || busy) return;
+    switch (action.kind) {
+      case 'store-pr':
+        void latestHandlersRef.current.runStorePrFolder();
+        break;
+      case 'web-bdm':
+        void latestHandlersRef.current.runWebBdm();
+        break;
+      case 'flutter-bdm':
+        void latestHandlersRef.current.runFlutterBdm();
+        break;
+      case 'flutter-app':
+        void latestHandlersRef.current.runFlutterStandaloneApp();
+        break;
+      case 'web-deploy':
+        void latestHandlersRef.current.runWebDeployBundle();
+        break;
+      case 'electron':
+        void latestHandlersRef.current.runElectronExport(action.override);
+        break;
     }
   };
 
@@ -1324,7 +1412,7 @@ jobs:
               type="button"
               data-testid="codock-export-store-pr-bundle-btn"
               className="btn btn-sm"
-              disabled={!storeValidation.result.valid || busy || !webBdmCheck.allowed || !webCompat.compatible}
+              disabled={!storeValidation.result.valid || busy || !webBdmCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason)}
               aria-busy={busy}
               onClick={runStorePrFolder}
               aria-label={
@@ -1412,7 +1500,7 @@ jobs:
                           data-testid="codock-export-retry-btn"
                           className="btn btn-sm"
                           disabled={busy}
-                          onClick={() => void lastActionRef.current?.()}
+                          onClick={retryLastAction}
                           title="실패한 내보내기 다시 시도"
                           aria-label="실패한 내보내기 다시 시도"
                         >

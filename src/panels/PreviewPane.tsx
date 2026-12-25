@@ -88,6 +88,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   const [logs, setLogs] = useState<PreviewLogEntry[]>([]);
   const [logFilter, setLogFilter] = useState<'all' | PreviewLogKind>('all');
   const [viewportPreset, setViewportPreset] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [buildError, setBuildError] = useState<string | null>(null);
 
   const { requestedScenario: scenario, stopped, paused, restartCount } = previewState;
   const { shouldMount, key: iframeKey, srcDoc } = getIframeMountProps(previewState);
@@ -107,6 +108,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
 
   const handleRestart = useCallback(() => {
     stoppedRef.current = false;
+    setBuildError(null);
     setLogs([
       {
         id: nextLogIdRef.current++,
@@ -144,6 +146,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   const handleStop = useCallback(() => {
     stoppedRef.current = true;
     activeBuildVersionRef.current += 1;
+    setBuildError(null);
     setPreviewState((prev) => requestStop(prev));
     appendLog({
       timestamp: Date.now(),
@@ -157,6 +160,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   const handleScenarioChange = useCallback(
     (nextScenario: PreviewScenarioId) => {
       stoppedRef.current = false;
+      setBuildError(null);
       setPreviewState((prev) => requestScenarioSwitch(prev, nextScenario));
       const meta = getPreviewScenarioById(nextScenario);
       appendLog({
@@ -197,6 +201,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
       setLogs([]);
       setLogFilter('all');
       setPreviewState((prev) => createInitialPreviewState(prev.requestedScenario));
+      setBuildError(null);
     }
   }, [project.meta.id]);
 
@@ -214,6 +219,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
 
     const timerId = window.setTimeout(() => {
       if (!active || activeBuildVersionRef.current !== docVersion) return;
+      setBuildError(null);
       void (async () => {
         try {
           let doc = await buildLivePreviewHtml(
@@ -230,9 +236,22 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
             }
           );
           if (!active || activeBuildVersionRef.current !== docVersion) return;
+          if (!doc || !doc.trim()) {
+            const emptyMsg = '프리뷰 HTML 생성 결과가 비어 있습니다.';
+            setBuildError(emptyMsg);
+            appendLog({
+              timestamp: Date.now(),
+              kind: 'error',
+              level: 'error',
+              source: 'preview',
+              msg: emptyMsg,
+            });
+            return;
+          }
           if (project.customHtml?.trim() && !doc.includes('data-codock-titlebar=')) {
             doc = injectWebTitlebar(doc, project.meta.name, { isPreview: true, includeStyleTag: false });
           }
+          setBuildError(null);
           setPreviewState((prev) =>
             commitCompiledPreview(
               prev,
@@ -242,12 +261,14 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
           );
         } catch (err) {
           if (!active || activeBuildVersionRef.current !== docVersion) return;
+          const detail = err instanceof Error ? err.message : String(err);
+          setBuildError(detail);
           appendLog({
             timestamp: Date.now(),
             kind: 'error',
             level: 'error',
             source: 'preview',
-            msg: '프리뷰 트랜스파일 오류: ' + (err instanceof Error ? err.message : String(err)),
+            msg: '프리뷰 트랜스파일 오류: ' + detail,
           });
         }
       })();
@@ -452,6 +473,32 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
           </div>
         ) : (
           <div className="preview-iframe-wrap">
+            {buildError && (
+              <div
+                role="alert"
+                className="preview-stopped-state"
+                data-testid="codock-preview-build-error"
+                style={{
+                  flex: shouldMount ? '0 0 auto' : 1,
+                  borderColor: '#DC2626',
+                  color: '#FCA5A5',
+                  background: 'rgba(127, 29, 29, 0.28)',
+                  marginBottom: shouldMount ? 8 : 0,
+                  padding: shouldMount ? '10px 12px' : 20,
+                }}
+              >
+                <strong>프리뷰 빌드 오류</strong>
+                <span style={{ wordBreak: 'break-word', maxHeight: 96, overflow: 'auto' }}>{buildError}</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={handleRestart}
+                  aria-label="프리뷰 다시 시도 (F5)"
+                >
+                  <RotateCcw size={12} aria-hidden="true" /> 다시 시도 (F5)
+                </button>
+              </div>
+            )}
             {shouldMount && iframeKey ? (
               <iframe
                 ref={iframeRef}
@@ -462,11 +509,11 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
                 className={`preview-iframe vp-${viewportPreset}`}
                 style={{ pointerEvents: paused ? 'none' : 'auto' }}
               />
-            ) : (
+            ) : !buildError ? (
               <div className="preview-stopped-state" data-testid="codock-preview-loading">
                 <span>프리뷰 문서를 준비하고 있습니다...</span>
               </div>
-            )}
+            ) : null}
             {paused && shouldMount && (
               <div className="preview-paused-overlay" data-testid="codock-preview-paused">
                 <Pause size={18} aria-hidden="true" />
