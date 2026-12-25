@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useModalA11y } from '../utils/useModalA11y';
+import { isEscapeKey, isTopActiveModal, useModalA11y } from '../utils/useModalA11y';
 import JSZip from 'jszip';
 import {
   buildLiveFlutterDartPreview,
@@ -1031,11 +1031,12 @@ jobs:
   onCloseRef.current = onClose;
   useModalA11y(dialogRef, onClose);
 
-  // CDK-R45-14: 포커스 위치와 무관하게 Escape 키로 ExportModal을 항상 닫음 (IME 조합 중 제외)
+  // CDK-R45-14 / CDK-R46-10: 포커스 위치 및 비모달 preventDefault와 무관하게 최상단 ExportModal을 Escape로 항상 닫음 (IME 조합 중 제외)
   useEffect(() => {
     const handleEscapeKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (!isEscapeKey(e)) return;
       if (e.isComposing || e.keyCode === 229) return;
+      if (!isTopActiveModal(dialogRef)) return;
       e.preventDefault();
       e.stopPropagation();
       onCloseRef.current();
@@ -1047,7 +1048,11 @@ jobs:
   }, []);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div
+      className="modal-backdrop"
+      data-testid="codock-export-modal-backdrop"
+      onClick={onClose}
+    >
       <div
         ref={dialogRef}
         tabIndex={-1}
@@ -1057,7 +1062,7 @@ jobs:
         className="modal-card"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && !e.nativeEvent?.isComposing) {
+          if (isEscapeKey(e) && !e.nativeEvent?.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             e.stopPropagation();
             onClose();

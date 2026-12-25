@@ -48,7 +48,7 @@ import {
   safeWriteLocalDraft,
   clearLocalDraftStorage,
 } from '../sdk/project-resilience';
-import { useModalA11y } from './utils/useModalA11y';
+import { isEscapeKey, useModalA11y } from './utils/useModalA11y';
 import {
   formatModShortcut,
   getCommandPaletteShortcutLabel,
@@ -81,6 +81,7 @@ import { PreviewPane } from './panels/PreviewPane';
 import { AssetStudioPanel } from './panels/AssetStudioPanel';
 import {
   hasCompletedOnboarding,
+  markOnboardingCompleted,
   OnboardingOverlay,
 } from './panels/OnboardingOverlay';
 import { buildLivePreviewHtml } from './utils/liveTranspiler';
@@ -837,11 +838,34 @@ export const App: React.FC = () => {
     });
   }, [notify]);
 
+  // CDK-R46-10: ExportModal 열기 시 경쟁 비필수 모달(팔레트/설정/단축키 도움말/온보딩)을 닫아
+  // 중첩 .modal-backdrop 및 activeModalStack 경합으로 Escape 닫기가 막히지 않도록 보장
+  const openExportModal = useCallback(() => {
+    setShowPalette(false);
+    setShowSettings(false);
+    setShowShortcutHelp(false);
+    setShowOnboarding((open) => {
+      if (open) {
+        markOnboardingCompleted();
+        return false;
+      }
+      return open;
+    });
+    setShowExport(true);
+  }, []);
+
   // Global IDE keyboard shortcuts
   useEffect(() => {
     if (screen !== 'studio') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
+      // CDK-R46-10: ExportModal lazy 마운트 직후 또는 포커스 이탈 상태에서도 최상단 ExportModal을 Escape로 즉시 닫음
+      if (showExport && !driveConflict && !pendingDraftOverwrite && isEscapeKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowExport(false);
+        return;
+      }
       // Split-view docked preview shortcuts: F5 = restart, Shift+F5 = stop
       if (mode === 'split' && e.key === 'F5' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -902,12 +926,12 @@ export const App: React.FC = () => {
         setAiDockOpen((v) => !v);
       } else if (key === 'e') {
         e.preventDefault();
-        setShowExport(true);
+        openExportModal();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [screen, mode, notify]);
+  }, [screen, mode, notify, showExport, driveConflict, pendingDraftOverwrite, openExportModal]);
 
   const resetDriveStateOnProjectSwitch = useCallback((clearDriveLink = true) => {
     syncGenRef.current += 1;
@@ -2301,7 +2325,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={() => setShowExport(true)}
+            onClick={openExportModal}
             title="Export / BDM 패키징"
             aria-label="Export / BDM 패키징"
           >
@@ -2395,7 +2419,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="ide-activity-btn"
-              onClick={() => setShowExport(true)}
+              onClick={openExportModal}
               title="Export / BDM 패키징"
               aria-label="Export / BDM 패키징"
             >
@@ -2783,7 +2807,7 @@ export const App: React.FC = () => {
           { label: '프로젝트 저장', shortcut: formatModShortcut('S', isMac), run: () => void handleSave() },
           { label: 'Google Drive에 동기화', shortcut: '', run: () => void handleSyncToDrive() },
           { label: '앱 실행 (라이브 팝업)', shortcut: formatModShortcut('R', isMac), run: () => void handleRunPopup() },
-          { label: '5종 타겟 Export 열기 (.BDM / 앱 / 웹)', shortcut: formatModShortcut('E', isMac), run: () => setShowExport(true) },
+          { label: '5종 타겟 Export 열기 (.BDM / 앱 / 웹)', shortcut: formatModShortcut('E', isMac), run: openExportModal },
           { label: '프로젝트 · 매니페스트 설정', shortcut: formatModShortcut(',', isMac), run: () => setShowSettings(true) },
           { label: 'AI · MCP / Antigravity 패널 토글', shortcut: formatModShortcut('B', isMac), run: () => setAiDockOpen((v) => !v) },
           { label: '첫 실행 온보딩 가이드 다시 보기', shortcut: '', run: () => setShowOnboarding(true) },

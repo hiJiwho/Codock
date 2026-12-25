@@ -500,3 +500,124 @@ test('R46-Invariants: CDK-R37-03 preserved verbatim, fixture SHA-256 unchanged, 
     assert.ok(fs.existsSync(path.join(ROOT, docPath)), `Required artifact exists: ${docPath}`);
   }
 });
+
+test('CDK-R46-10: App + ExportModal Escape closes .modal-backdrop cleanly without competing overlay/stack/defaultPrevented interference', async () => {
+  const ts = await import('typescript');
+  const appSrc = readLf('src/App.tsx');
+  const exportSrc = readLf('src/panels/ExportModal.tsx');
+  const a11ySrc = readLf('src/utils/useModalA11y.ts');
+
+  // 1. App.tsx routes all ExportModal entry points through openExportModal() which clears competing overlays
+  assert.match(appSrc, /const openExportModal = useCallback\(\(\) => \{/);
+  assert.match(appSrc, /setShowPalette\(false\);[\s\S]*?setShowSettings\(false\);[\s\S]*?setShowShortcutHelp\(false\);[\s\S]*?setShowExport\(true\);/);
+  assert.match(appSrc, /markOnboardingCompleted\(\);/);
+  assert.match(appSrc, /if \(showExport && !driveConflict && !pendingDraftOverwrite && isEscapeKey\(e\)\) \{/);
+  assert.doesNotMatch(appSrc, /onClick=\{\(\) => setShowExport\(true\)\}/, 'Header/Activity export buttons must use openExportModal');
+
+  // 2. ExportModal.tsx uses isEscapeKey + isTopActiveModal (not blocked by non-modal e.defaultPrevented) and exposes backdrop testid
+  assert.match(exportSrc, /data-testid="codock-export-modal-backdrop"/);
+  assert.match(exportSrc, /if \(!isEscapeKey\(e\)\) return;/);
+  assert.match(exportSrc, /if \(!isTopActiveModal\(dialogRef\)\) return;/);
+  assert.doesNotMatch(exportSrc, /if \(e\.key !== 'Escape' \|\| e\.defaultPrevented\) return;/);
+
+  // 3. Runtime execution of useModalA11y: stale disconnected modal pruning, IME guard, Escape variants & top-modal close
+  const transpiled = ts.default.transpileModule(a11ySrc, {
+    compilerOptions: { module: ts.default.ModuleKind.CommonJS, target: ts.default.ScriptTarget.ES2022 },
+  }).outputText;
+
+  const listeners = [];
+  const mockWin = {
+    addEventListener: (type, fn, capture) => listeners.push({ type, fn, capture }),
+    removeEventListener: (type, fn, capture) => {
+      const idx = listeners.findIndex((l) => l.type === type && l.fn === fn && l.capture === capture);
+      if (idx >= 0) listeners.splice(idx, 1);
+    },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', position: 'static' }),
+  };
+  const mockDoc = { activeElement: null };
+  const cleanups = [];
+  const mockReact = {
+    useRef: (init) => ({ current: init }),
+    useEffect: (effect) => {
+      const cleanup = effect();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    },
+  };
+
+  const mod = { exports: {} };
+  const fn = new Function('exports', 'require', 'module', 'window', 'document', 'HTMLElement', transpiled);
+  fn(
+    mod.exports,
+    (id) => {
+      if (id === 'react') return mockReact;
+      throw new Error(`unexpected require: ${id}`);
+    },
+    mod,
+    mockWin,
+    mockDoc,
+    class FakeHTMLElement {},
+  );
+
+  const { isEscapeKey, isTopActiveModal, useModalA11y } = mod.exports;
+  assert.equal(isEscapeKey({ key: 'Escape', code: 'Escape', keyCode: 27 }), true);
+  assert.equal(isEscapeKey({ key: 'Esc', code: '', keyCode: 0 }), true);
+  assert.equal(isEscapeKey({ key: '', code: 'Escape', keyCode: 0 }), true);
+  assert.equal(isEscapeKey({ key: '', code: '', keyCode: 27 }), true);
+  assert.equal(isEscapeKey({ key: 'Enter', code: 'Enter', keyCode: 13 }), false);
+
+  const makeEl = (connected = true) => ({
+    isConnected: connected,
+    offsetParent: {},
+    focus: () => {},
+    contains: () => false,
+    querySelectorAll: () => [],
+    closest: () => null,
+  });
+
+  // Mount ExportModal, then push a stale disconnected overlay on top to simulate uncleaned/detached modal
+  const exportRef = { current: makeEl(true) };
+  const staleOverlayRef = { current: makeEl(true) };
+  let exportClosed = 0;
+  let staleClosed = 0;
+
+  useModalA11y(exportRef, () => { exportClosed += 1; }, true);
+  useModalA11y(staleOverlayRef, () => { staleClosed += 1; }, true);
+  assert.equal(isTopActiveModal(exportRef), false);
+
+  // Detach stale overlay node without running cleanup
+  staleOverlayRef.current.isConnected = false;
+  assert.equal(isTopActiveModal(exportRef), true, 'Disconnected stale modal must be pruned so ExportModal becomes top');
+
+  // IME composing Escape must be ignored
+  for (const l of [...listeners]) {
+    l.fn({
+      key: 'Escape',
+      code: 'Escape',
+      keyCode: 229,
+      isComposing: true,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+  }
+  assert.equal(exportClosed, 0, 'IME composing Escape must not close ExportModal');
+
+  // Real Escape closes ExportModal cleanly (and does not trigger stale overlay)
+  let prevented = false;
+  let stopped = false;
+  for (const l of [...listeners]) {
+    l.fn({
+      key: 'Escape',
+      code: 'Escape',
+      keyCode: 27,
+      isComposing: false,
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+    });
+  }
+  assert.equal(exportClosed, 1, 'Escape must close ExportModal once');
+  assert.equal(staleClosed, 0, 'Detached overlay must not receive Escape');
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+
+  while (cleanups.length) cleanups.pop()();
+});

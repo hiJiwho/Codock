@@ -3,13 +3,13 @@
 - **Repository**: `hiJiwho/Codock`
 - **Base Commit**: `027075d98dcfc098db7b3eea53bebec9e2c0e5d1` (`main` after PR #187 / R45 squash merge)
 - **Branch**: `feat/codock-round46-architecture`
-- **Scope**: 10-track parallel architecture verification & post-R45 security/regression audit (`CDK-R46-01` .. `CDK-R46-09`)
+- **Scope**: 10-track parallel architecture verification & post-R45 security/regression audit (`CDK-R46-01` .. `CDK-R46-10`)
   - 3-Mode Independence (Vibe Coding AI / Block Coding Only / Direct Code Only)
   - New Project Target Branching (JS/TS `Node.js 사용` Electron-only toggle & Flutter export-stage branching + backward compatibility)
   - Scratch-style Declarative `+ 확장(SDK) 추가` (`codock-sdk.json` GitHub URL import, NO store/marketplace UI) + `docs/codock_sdk_guide.md` + `examples/bodock-sdk/codock-sdk.json`
   - MCP Connection Matrix (`docs/mcp_connection_matrix.md`) verified against live code
   - `.BDM` Widget Preview Frame (`defaultSpanX × defaultSpanY` aspect-ratio frame & Bodock host runtime gap documentation)
-  - Post-R45 Deep Security & Regression Audit (`CDK-R46-01` .. `CDK-R46-09`)
+  - Post-R45 Deep Security & Regression Audit (`CDK-R46-01` .. `CDK-R46-10`)
 
 ---
 
@@ -57,7 +57,7 @@
 
 ---
 
-## 2. Post-R45 Deep Security & Regression Findings (`CDK-R46-01` .. `CDK-R46-09`)
+## 2. Post-R45 Deep Security & Regression Findings (`CDK-R46-01` .. `CDK-R46-10`)
 
 ### `CDK-R46-01` (Medium-High) — `electron/securityGuards.ts` Win32 Device Namespace & Control-Char Hardening
 - **Finding**: `isPathWithinAllowedRoots()` only matched strict backslashes `/^\\\\[?.]\\/` on Windows, allowing forward/mixed-slash device paths (`//?/UNC/server/share`, `\/?/UNC/...`, `\??\UNC\...`) and unapproved UNC paths to reach `resolveExistingRealPath()` before root rejection. `WINDOWS_SHELL_META_RE` and `WINDOWS_CMD_UNSAFE_EXPANSION_RE` also permitted non-CR/LF/NUL ASCII control characters (e.g., `\x1a`).
@@ -95,6 +95,17 @@
 - **Finding**: `collapsedIds[id]` traversed `Object.prototype`; `MAX_CRAFT_UI_JSON_BYTES` checked only UTF-16 `.length` instead of UTF-8 byte length; `toSafeCssBgUrl`/`toSafeImgSrc` relied solely on a scheme blocklist rather than an allowlist.
 - **Fix**: Guarded `collapsedIds` with `Object.prototype.hasOwnProperty.call`, added `TextEncoder` UTF-8 byte checks alongside the existing `.length` fast path, and enforced a strict `http:`/`https:`/`data:`/relative URL allowlist after the explicit dangerous-scheme check.
 
+### `CDK-R46-10` (P1, 실기 19차 발견) — `src/App.tsx`, `src/panels/ExportModal.tsx`, & `src/utils/useModalA11y.ts` Real-App `ExportModal` Escape Close Hardening
+- **Finding (실기 19차, Chrome 159 / PR #187)**: Standalone `export.html` closed `ExportModal` on `Escape`, but in the full `App` build (`dist`), opening `ExportModal` and sending `Escape` could leave `.modal-backdrop` open (`closed: false`):
+  1. `App.tsx` entry points (`Ctrl+E`, Header/Activity Bar Export buttons, Command Palette) called raw `setShowExport(true)` without dismissing competing overlays (`showOnboarding`, `showSettings`, `showShortcutHelp`, `showPalette`). On fresh profiles where `OnboardingOverlay` (`z-index: 1300`, `.modal-backdrop`) remained mounted or when another modal was open, pressing `Escape` closed `ExportModal` while leaving the competing `.modal-backdrop` open in the DOM.
+  2. `ExportModal`'s capture `handleEscapeKeyDown` checked `e.defaultPrevented`, allowing non-modal `preventDefault()` listeners to block Escape, and `useModalA11y` did not prune stale disconnected modal refs from `activeModalStack` or accept `Esc`/`code === 'Escape'`/`keyCode === 27` fallback properties.
+  3. During `React.lazy` `<Suspense>` mount of `ExportModal`, `App.tsx`'s global capture `keydown` did not close `showExport` on `Escape`.
+- **Fix**:
+  - `src/App.tsx`: Added `openExportModal()` (dismisses `showPalette`, `showSettings`, `showShortcutHelp`, and `showOnboarding` with `markOnboardingCompleted()` before `setShowExport(true)`) and routed all 4 Export entry points through it; added App-level capture `Escape` close for `showExport` when no higher-priority conflict/overwrite dialog is active.
+  - `src/utils/useModalA11y.ts`: Exported `isEscapeKey()` and `isTopActiveModal()`, and added `pruneDisconnectedModals()` so detached/stale refs never block Escape on the visible top modal.
+  - `src/panels/ExportModal.tsx`: Replaced `e.defaultPrevented` short-circuit with `isEscapeKey(e)` + `isTopActiveModal(dialogRef)` (preserving IME `isComposing || keyCode === 229` guard) and added `data-testid="codock-export-modal-backdrop"`.
+  - Verified in real headless Chrome against `dist/` across 7 scenarios (fresh onboarding-active + Monaco Code mode, Blockly mode, Split mode + iframe, `body.focus()`, synthetic `document.dispatchEvent`, Command Palette, and Settings + `Ctrl+E` — all 7/7 `backdrops: 1 → 0`, `exportOpen: true → false`), plus added App/runtime regression test in `tests/codock-round46-architecture.test.mjs`.
+
 ---
 
 ## 3. Invariants & Verification
@@ -102,7 +113,7 @@
 - **Local Verification (100% PASS)**:
   - `npm run typecheck`: **PASS** (0 errors)
   - `npm run build`: **PASS** (Web production bundle + Electron main/preload build)
-  - `npm test`: **861 / 861 PASS** (144 suites, 0 failures, 0 skipped — +15 new Round 46 tests in `tests/codock-round46-architecture.test.mjs`)
+  - `npm test`: **862 / 862 PASS** (144 suites, 0 failures, 0 skipped — +16 new Round 46 tests in `tests/codock-round46-architecture.test.mjs`)
 - **`CDK-R37-03` Preservation**: `src/utils/googleDriveSync.ts` `console.warn` fallback (allowing login when OAuth broker does not echo `state`) verified 100% intact.
 - **Public Fixtures SHA-256 Immutability**:
   - `tests/fixtures/bridge-e2e-app.flutter.BDM`: `82293af8ce6b178b7fbb1693ba9a4154404043135f6eaf01050012e0a1983597`

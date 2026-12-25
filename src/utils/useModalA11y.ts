@@ -11,6 +11,36 @@ const FOCUSABLE_SELECTOR = [
 
 const activeModalStack: Array<RefObject<HTMLElement | null>> = [];
 
+export function isEscapeKey(
+  e: Pick<KeyboardEvent, 'key' | 'code' | 'keyCode'>,
+): boolean {
+  return (
+    e.key === 'Escape' ||
+    e.key === 'Esc' ||
+    e.code === 'Escape' ||
+    e.keyCode === 27
+  );
+}
+
+function pruneDisconnectedModals(): void {
+  for (let i = activeModalStack.length - 1; i >= 0; i -= 1) {
+    const el = activeModalStack[i]?.current;
+    if (el && !el.isConnected) {
+      activeModalStack.splice(i, 1);
+    }
+  }
+}
+
+export function isTopActiveModal(
+  dialogRef: RefObject<HTMLElement | null>,
+): boolean {
+  pruneDisconnectedModals();
+  return (
+    activeModalStack.length === 0 ||
+    activeModalStack[activeModalStack.length - 1] === dialogRef
+  );
+}
+
 function getVisibleFocusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
     if (el.closest('[inert], [aria-hidden="true"]')) return false;
@@ -38,6 +68,7 @@ export function useModalA11y(
 
   useEffect(() => {
     if (!active) return;
+    pruneDisconnectedModals();
     const existingIdx = activeModalStack.indexOf(dialogRef);
     if (existingIdx >= 0) activeModalStack.splice(existingIdx, 1);
     activeModalStack.push(dialogRef);
@@ -57,8 +88,9 @@ export function useModalA11y(
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
+      pruneDisconnectedModals();
       if (activeModalStack[activeModalStack.length - 1] !== dialogRef) return;
-      if (e.key === 'Escape') {
+      if (isEscapeKey(e)) {
         e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();
