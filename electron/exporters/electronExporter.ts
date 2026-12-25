@@ -411,7 +411,14 @@ function isAppFileUrl(rawUrl) {
 }
 
 function requireMainSender(event) {
-  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    event.sender !== mainWindow.webContents ||
+    !event.senderFrame ||
+    !event.sender.mainFrame ||
+    event.senderFrame !== event.sender.mainFrame
+  ) {
     throw new Error('Unauthorized IPC sender');
   }
 }
@@ -492,10 +499,32 @@ function createWindow() {
     if (isSafeExternalHttpUrl(url)) void shell.openExternal(String(url));
     return { action: 'deny' };
   });
+  win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+    const responseHeaders = { ...(details.responseHeaders || {}) };
+    if (!responseHeaders['Content-Security-Policy'] && !responseHeaders['content-security-policy']) {
+      responseHeaders['Content-Security-Policy'] = [
+        "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      ];
+    }
+    callback({ responseHeaders });
+  });
   win.webContents.on('will-navigate', (event, url) => {
     if (!isAppFileUrl(url)) {
       event.preventDefault();
       if (isSafeExternalHttpUrl(url)) void shell.openExternal(String(url));
+    }
+  });
+  win.webContents.on('will-redirect', (event, url) => {
+    if (!isAppFileUrl(url)) {
+      event.preventDefault();
+      if (isSafeExternalHttpUrl(url)) void shell.openExternal(String(url));
+    }
+  });
+  win.webContents.on('will-frame-navigate', (details) => {
+    const targetUrl = String(details.url || '');
+    if (targetUrl === 'about:blank' || targetUrl === 'about:srcdoc') return;
+    if (!isAppFileUrl(targetUrl)) {
+      details.preventDefault();
     }
   });
   const syncMaximized = () => { if (!win.isDestroyed()) win.webContents.send('window-controls:maximized-changed', win.isMaximized()); };
@@ -563,6 +592,13 @@ function safePath(p) {
       break;
     } catch (err) {
       if (err && err.code === 'ENOENT') {
+        try {
+          if (fs.lstatSync(probe).isSymbolicLink()) {
+            throw new Error('path not allowed');
+          }
+        } catch (lstatErr) {
+          if (!lstatErr || lstatErr.code !== 'ENOENT') throw lstatErr;
+        }
         const parent = path.dirname(probe);
         if (parent === probe) break;
         probe = parent;
@@ -1294,9 +1330,39 @@ export async function fetchExpectedElectronSha256(
         { retryable: resp.status >= 500 || resp.status === 429 }
       );
     }
-    const text = await resp.text();
-    if (Buffer.byteLength(text, 'utf8') > MAX_SHASUMS256_BYTES) {
+    const declaredLength = parseContentLength(resp.headers);
+    if (declaredLength !== null && declaredLength > MAX_SHASUMS256_BYTES) {
+      await resp.body?.cancel?.().catch(() => {});
       throw createDownloadError('SHASUMS256.txt 응답 크기가 허용 한도를 초과했습니다.', { retryable: false });
+    }
+    let text: string;
+    if (resp.body && typeof resp.body.getReader === 'function') {
+      const reader = resp.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      try {
+        while (true) {
+          checkExportAbort(signal);
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            totalBytes += value.byteLength;
+            if (totalBytes > MAX_SHASUMS256_BYTES) {
+              await reader.cancel().catch(() => {});
+              throw createDownloadError('SHASUMS256.txt 응답 크기가 허용 한도를 초과했습니다.', { retryable: false });
+            }
+            chunks.push(value);
+          }
+        }
+      } finally {
+        reader.releaseLock?.();
+      }
+      text = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString('utf8');
+    } else {
+      text = await resp.text();
+      if (Buffer.byteLength(text, 'utf8') > MAX_SHASUMS256_BYTES) {
+        throw createDownloadError('SHASUMS256.txt 응답 크기가 허용 한도를 초과했습니다.', { retryable: false });
+      }
     }
     const expected = parseElectronShasums256(text, archiveFileName);
     if (!expected) {

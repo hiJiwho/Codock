@@ -95,15 +95,41 @@ Commands:
       fs.mkdirSync(outDir, { recursive: true });
       const resolvedOut = path.resolve(outDir);
       const realOut = fs.realpathSync(resolvedOut);
+      const isWithinRealOut = (candidate) => {
+        const normCandidate = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
+        const normRoot = process.platform === 'win32' ? realOut.toLowerCase() : realOut;
+        return normCandidate === normRoot || normCandidate.startsWith(normRoot + path.sep);
+      };
       for (const [name, content] of Object.entries(files)) {
         const dest = path.resolve(resolvedOut, name);
         const rel = path.relative(resolvedOut, dest);
         if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
           throw new Error(`Unsafe output path in web deploy bundle: ${name}`);
         }
+        // Verify existing parent segments BEFORE mkdirSync so symlinks cannot cause out-of-root mkdir
+        const parentRel = path.dirname(rel);
+        if (parentRel && parentRel !== '.') {
+          let cursor = resolvedOut;
+          for (const seg of parentRel.split(path.sep).filter(Boolean)) {
+            cursor = path.join(cursor, seg);
+            try {
+              const st = fs.lstatSync(cursor);
+              if (st.isSymbolicLink()) {
+                throw new Error(`Unsafe symlink parent in web deploy bundle: ${name}`);
+              }
+              const realCursor = fs.realpathSync(cursor);
+              if (!isWithinRealOut(realCursor)) {
+                throw new Error(`Unsafe symlink parent in web deploy bundle: ${name}`);
+              }
+            } catch (segErr) {
+              if (segErr?.code === 'ENOENT') break;
+              throw segErr;
+            }
+          }
+        }
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         const realParent = fs.realpathSync(path.dirname(dest));
-        if (realParent !== realOut && !realParent.startsWith(realOut + path.sep)) {
+        if (!isWithinRealOut(realParent)) {
           throw new Error(`Unsafe symlink parent in web deploy bundle: ${name}`);
         }
         try {

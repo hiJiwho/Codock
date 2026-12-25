@@ -67,6 +67,7 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
   const copyTimerRef = useRef<number | null>(null);
   const latestAssetsRef = useRef<CodockAsset[]>(assets);
   latestAssetsRef.current = assets;
+  const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
   const presetTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const [filter, setFilter] = useState<AssetFilter>('all');
@@ -149,59 +150,67 @@ export const AssetStudioPanel: React.FC<AssetStudioPanelProps> = ({
   };
 
   const handleFiles = async (fileList: FileList | File[]) => {
-    setUploadError(null);
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
-    const addedAssets: CodockAsset[] = [];
-    const errors: string[] = [];
+    const run = async () => {
+      if (!isMountedRef.current) return;
+      const addedAssets: CodockAsset[] = [];
+      const errors: string[] = [];
 
-    for (const file of files) {
-      const check = validateAssetFile({
-        name: file.name,
-        mimeType: file.type,
-        sizeBytes: file.size,
-        existingAssets: [...latestAssetsRef.current, ...addedAssets],
-      });
-      if (!check.ok || !check.kind || !check.normalizedMime) {
-        errors.push(check.error || `${file.name} 업로드 실패`);
-        continue;
-      }
-      try {
-        const dataUri = await readFileAsDataUri(file);
-        if (!isMountedRef.current) return;
-        if (!isSafeAssetDataUri(dataUri)) {
-          errors.push(`${file.name}: 허용되지 않거나 안전하지 않은 data URI 형식입니다.`);
+      for (const file of files) {
+        const check = validateAssetFile({
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          existingAssets: [...latestAssetsRef.current, ...addedAssets],
+        });
+        if (!check.ok || !check.kind || !check.normalizedMime) {
+          errors.push(check.error || `${file.name} 업로드 실패`);
           continue;
         }
-        const created: CodockAsset = {
-          id: makeAssetId(check.kind === 'audio' ? 'sfx' : 'img'),
-          name: file.name,
-          kind: check.kind,
-          mimeType: check.normalizedMime,
-          dataUri,
-          sizeBytes: file.size,
-          createdAt: Date.now(),
-        };
-        addedAssets.push(created);
-        if (check.warning) {
-          onNotify?.(check.warning);
+        try {
+          const dataUri = await readFileAsDataUri(file);
+          if (!isMountedRef.current) return;
+          if (!isSafeAssetDataUri(dataUri)) {
+            errors.push(`${file.name}: 허용되지 않거나 안전하지 않은 data URI 형식입니다.`);
+            continue;
+          }
+          const created: CodockAsset = {
+            id: makeAssetId(check.kind === 'audio' ? 'sfx' : 'img'),
+            name: file.name,
+            kind: check.kind,
+            mimeType: check.normalizedMime,
+            dataUri,
+            sizeBytes: file.size,
+            createdAt: Date.now(),
+          };
+          addedAssets.push(created);
+          if (check.warning) {
+            onNotify?.(check.warning);
+          }
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : `${file.name} 변환 오류`);
         }
-      } catch (err) {
-        errors.push(err instanceof Error ? err.message : `${file.name} 변환 오류`);
       }
-    }
 
-    if (!isMountedRef.current) return;
-    if (addedAssets.length > 0) {
-      const merged = [...latestAssetsRef.current, ...addedAssets];
-      latestAssetsRef.current = merged;
-      onChangeAssets(merged);
-      onNotify?.(`에셋 ${addedAssets.length}개를 프로젝트에 추가했습니다 (data URI 인라인 저장).`);
-    }
-    if (errors.length > 0) {
-      setUploadError(errors.join(' '));
-    }
+      if (!isMountedRef.current) return;
+      if (addedAssets.length > 0) {
+        const merged = [...latestAssetsRef.current, ...addedAssets];
+        latestAssetsRef.current = merged;
+        onChangeAssets(merged);
+        onNotify?.(`에셋 ${addedAssets.length}개를 프로젝트에 추가했습니다 (data URI 인라인 저장).`);
+      }
+      if (errors.length > 0) {
+        setUploadError(errors.join(' '));
+      } else {
+        setUploadError(null);
+      }
+    };
+
+    const nextChain = uploadChainRef.current.then(run, run);
+    uploadChainRef.current = nextChain;
+    return nextChain;
   };
 
   const handleAddPreset = (preset: CodockAsset) => {

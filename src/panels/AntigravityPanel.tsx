@@ -13,10 +13,11 @@ const MAX_TERMINAL_CHARS = 256_000;
 const MAX_TERMINAL_CHUNK_CHARS = 32_768;
 
 export function appendCappedTerminalLine(prev: CliOutputEvent[], ev: CliOutputEvent): CliOutputEvent[] {
+  const rawData = typeof ev?.data === 'string' ? ev.data : String(ev?.data ?? '');
   const safeData =
-    typeof ev.data === 'string' && ev.data.length > MAX_TERMINAL_CHUNK_CHARS
-      ? `${ev.data.slice(0, MAX_TERMINAL_CHUNK_CHARS)}\n...[출력 길이 초과로 생략됨]\n`
-      : ev.data;
+    rawData.length > MAX_TERMINAL_CHUNK_CHARS
+      ? `${rawData.slice(0, MAX_TERMINAL_CHUNK_CHARS)}\n...[출력 길이 초과로 생략됨]\n`
+      : rawData;
   const next = [...prev, { ...ev, data: safeData }];
   while (next.length > MAX_TERMINAL_LINES) {
     next.shift();
@@ -54,6 +55,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
   const sessionIdRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
   const launchingRef = useRef(false);
+  const launchGenRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -80,11 +82,13 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     }).catch(() => {});
     const unsubscribe = cli.onOutput((ev) => {
       if (cancelled) return;
-      setLines((prev) => appendCappedTerminalLine(prev, ev));
+      if (!ev || typeof ev !== 'object') return;
+      const evData = typeof ev.data === 'string' ? ev.data : String(ev.data ?? '');
+      setLines((prev) => appendCappedTerminalLine(prev, { ...ev, data: evData }));
       if (
         ev.sessionId === sessionIdRef.current &&
-        ((ev.stream === 'system' && ev.data.includes('[세션 종료:')) ||
-          (ev.stream === 'stderr' && ev.data.includes('CLI를 찾을 수 없습니다')))
+        ((ev.stream === 'system' && evData.includes('[세션 종료:')) ||
+          (ev.stream === 'stderr' && evData.includes('CLI를 찾을 수 없습니다')))
       ) {
         sessionIdRef.current = null;
         setSessionId(null);
@@ -92,7 +96,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
     });
     return () => {
       cancelled = true;
-      unsubscribe();
+      if (typeof unsubscribe === 'function') unsubscribe();
     };
   }, []);
 
@@ -123,6 +127,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
       onNotify('임베드 Antigravity CLI는 Electron 데스크톱 앱에서 실행됩니다.');
       return false;
     }
+    const gen = ++launchGenRef.current;
     launchingRef.current = true;
     setLaunching(true);
     autoScrollRef.current = true;
@@ -135,15 +140,15 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
           // ignore stale session kill error before launching a new session
         }
       }
-      if (!isMountedRef.current) return false;
+      if (!isMountedRef.current || launchGenRef.current !== gen) return false;
       const res = await cli.start(command, args, workspaceDir);
       if (!res?.sessionId || typeof res.sessionId !== 'string') {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && launchGenRef.current === gen) {
           onNotify('CLI 실행 오류: 세션 ID를 받지 못했습니다.');
         }
         return false;
       }
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || launchGenRef.current !== gen) {
         void cli.kill(res.sessionId).catch(() => {});
         return false;
       }
@@ -172,6 +177,7 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
   };
 
   const stopSession = async () => {
+    launchGenRef.current += 1;
     const activeSessionId = sessionIdRef.current;
     if (!activeSessionId || !window.codockElectron?.cli) return;
     try {
@@ -310,6 +316,11 @@ export const AntigravityPanel: React.FC<AntigravityPanelProps> = ({ workspaceDir
           value={stdinInput}
           disabled={!sessionId}
           onChange={(e) => setStdinInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+              e.preventDefault();
+            }
+          }}
         />
         <button
           type="submit"
