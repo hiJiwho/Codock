@@ -358,7 +358,7 @@ export const TunnelShell: React.FC = () => {
           data-testid="codock-tunnel-shell-refresh"
           onClick={handleRetry}
           aria-label="새로고침 (편집기 화면만 다시 불러오기)"
-          title="편집기 화면만 다시 불러옵니다 · 드래프트는 유지됩니다"
+          title="편집기 화면을 다시 불러와 PC의 codock.project.json을 다시 읽습니다 · 저장하지 않은 드래프트가 다르면 선택 배너가 표시됩니다"
           style={touchButtonStyle}
         >
           새로고침
@@ -395,7 +395,8 @@ export const TunnelShell: React.FC = () => {
           </div>
           <div style={{ color: '#94A3B8' }}>
             터널은 이 세션 동안만 열려 있고 CLI를 끄면 바로 닫힙니다 · 이전에 받은 링크는 다시 켜면 새 주소로 바뀝니다 ·
-            새로고침은 편집기 화면만 다시 불러오며 드래프트는 유지됩니다.
+            새로고침은 편집기 화면을 다시 불러와 내 PC의 codock.project.json을 다시 읽습니다.
+            저장하지 않은 로컬 드래프트가 PC 파일과 다르면 덮어쓰지 않고 선택 배너를 표시합니다.
           </div>
         </div>
       )}

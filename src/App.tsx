@@ -42,7 +42,16 @@ import {
   tunnelProjectSyncBannerText,
   tunnelProjectSyncFromLoad,
   tunnelProjectSyncFromSave,
+  buildTunnelProjectSaveHeaders,
+  classifyTunnelDraftConflict,
+  classifyTunnelHashChange,
+  createTunnelTaskQueue,
+  parseTunnelProjectConflictBody,
+  planTunnelWebSave,
+  tunnelDraftConflictCopy,
+  tunnelSaveConflictCopy,
   type TunnelProjectSyncStatus,
+  type TunnelTaskQueue,
 } from '../sdk/tunnel-project-sync';
 import {
   LOCAL_PROJECT_LIBRARY_KEY,
@@ -220,14 +229,12 @@ const INITIAL_PROJECT: CodockProject = {
 type DriveSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
 export const App: React.FC = () => {
-  // CDK-R70-04: when the web editor runs inside the tunnel shell iframe (*.trycloudflare.com + #token=),
-  // it is the user's own PC session — skip the Google Drive login gate and first-run onboarding.
-  const tunnelEmbed = useMemo(
-    () =>
-      typeof window !== 'undefined' && window.location
-        ? isTunnelEditorEmbedLocation(window.location.hostname, window.location.hash)
-        : false,
-    [],
+  // CDK-R70-04 / CDK-R72-06: tunnel embed location is a state (not a mount-time memo) so a
+  // `hashchange` with a rotated `#token=` fragment re-validates instead of keeping the old decision.
+  const [tunnelEmbed, setTunnelEmbed] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location
+      ? isTunnelEditorEmbedLocation(window.location.hostname, window.location.hash)
+      : false,
   );
   const [screen, setScreen] = useState<'home' | 'studio'>('home');
   const isMac = useMemo(() => isMacPlatform(), []);
@@ -294,6 +301,24 @@ export const App: React.FC = () => {
   const [tunnelSyncStatus, setTunnelSyncStatus] = useState<TunnelProjectSyncStatus>('idle');
   const tunnelTokenRef = useRef<string | null>(null);
   const tunnelSyncAbortRef = useRef<AbortController | null>(null);
+  // CDK-R72-04: ETag / mtime baseline of the PC file last loaded or saved (for If-Match → 409).
+  const tunnelEtagRef = useRef<string | null>(null);
+  const tunnelMtimeMsRef = useRef<number | null>(null);
+  // CDK-R72-03: FIFO queue so rapid Ctrl+S saves hit PUT /api/project strictly in order.
+  const tunnelSaveQueueRef = useRef<TunnelTaskQueue | null>(null);
+  if (tunnelSaveQueueRef.current === null) tunnelSaveQueueRef.current = createTunnelTaskQueue();
+  // CDK-R72-01: browser draft differs from the PC file → recovery/selection banner (never silent overwrite).
+  const [tunnelDraftConflict, setTunnelDraftConflict] = useState<{
+    pcProject: CodockProject;
+    draftSavedAt: string | null;
+  } | null>(null);
+  // CDK-R72-04: PUT /api/project returned 409 Conflict (PC file changed externally) → reload/overwrite banner.
+  const [tunnelSaveConflict, setTunnelSaveConflict] = useState<{
+    pcProject: CodockProject | null;
+    exists: boolean;
+  } | null>(null);
+  // CDK-R72-06: bumped when `#token=` changes on hashchange → re-runs the tunnel load effect.
+  const [tunnelTokenNonce, setTunnelTokenNonce] = useState(0);
   const draftOverwriteRef = useRef<HTMLDivElement>(null);
   const paletteDialogRef = useRef<HTMLDivElement>(null);
   const paletteListRef = useRef<HTMLDivElement>(null);
@@ -714,6 +739,9 @@ export const App: React.FC = () => {
   // editor server (`GET /api/project`, Bearer from the `#token=` fragment — memory only).
   // 200 → PC project opens in the studio; 404 → guide to start fresh; 401/403 → expired badge;
   // network failure → offline badge while the browser draft keeps working as a local backup.
+  // CDK-R72-01: before a 200 response replaces the editor state, the browser draft is compared
+  // (canonical content hash) with the PC project. When they differ the PC file is NOT applied
+  // silently: a Korean recovery/selection banner asks the user (PC 파일로 열기 / 로컬 드래프트 이어서 편집).
   useEffect(() => {
     if (!tunnelEmbed || typeof window === 'undefined') return;
     let token: string | null = null;
@@ -750,12 +778,41 @@ export const App: React.FC = () => {
             return;
           }
           const loaded = migrateAndSanitizeProject(parsed.project, INITIAL_PROJECT).project;
+          tunnelEtagRef.current = parsed.etag;
+          tunnelMtimeMsRef.current = parsed.mtimeMs;
+          // CDK-R72-01: never silently overwrite a browser draft that differs from the PC file.
+          let draftProject: CodockProject | null = null;
+          let draftSavedAt: string | null = null;
+          try {
+            const storage = getLocalStorageSafe();
+            if (storage) {
+              const draftRes = safeReadLocalDraft(storage, INITIAL_PROJECT);
+              if (draftRes.project) {
+                draftProject = draftRes.project;
+                draftSavedAt = draftRes.savedAt ?? null;
+              }
+            }
+          } catch {
+            draftProject = null;
+          }
+          const draftCompare = classifyTunnelDraftConflict(draftProject, loaded);
+          if (draftCompare.kind === 'different' && draftProject) {
+            // The draft restore effect already put the browser draft into the editor.
+            // Keep it as-is and let the user choose which side to continue with.
+            setTunnelDraftConflict({ pcProject: loaded, draftSavedAt });
+            setTunnelSaveConflict(null);
+            setTunnelSyncStatus(tunnelProjectSyncFromLoad('ok'));
+            setScreen('studio');
+            notify('저장하지 않은 로컬 드래프트가 PC 파일과 달라 덮어쓰지 않았습니다. 이어서 편집할 내용을 선택해 주세요.');
+            return;
+          }
           lastBlockGeneratedTsRef.current = '';
           tsDivergenceGuardRef.current.reset();
           latestProjectRef.current = loaded;
           activeProjectSessionIdRef.current += 1;
           setProject(loaded);
           setProjectSessionId((n) => n + 1);
+          setTunnelDraftConflict(null);
           setTunnelSyncStatus(tunnelProjectSyncFromLoad('ok'));
           setScreen('studio');
           notify(`PC 프로젝트를 불러왔습니다: ${loaded.meta?.name || 'PC 프로젝트'}`);
@@ -779,7 +836,34 @@ export const App: React.FC = () => {
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tunnelEmbed]);
+  }, [tunnelEmbed, tunnelTokenNonce]);
+
+  // CDK-R72-06: when `#token=` changes inside the iframe (hashchange), re-validate the embed
+  // location and re-run the PC project load with the new in-memory token. The token is never
+  // written to storage; a hash without a valid token revokes the session (unauthorized).
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHashChange = () => {
+      const next = classifyTunnelHashChange(
+        tunnelTokenRef.current,
+        window.location.hostname,
+        window.location.hash,
+      );
+      setTunnelEmbed(next.embed);
+      if (!next.embed) {
+        tunnelTokenRef.current = null;
+        setTunnelDraftConflict(null);
+        setTunnelSaveConflict(null);
+        setTunnelSyncStatus('unauthorized');
+        return;
+      }
+      if (!next.changed) return;
+      tunnelTokenRef.current = next.token;
+      setTunnelTokenNonce((n) => n + 1);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   // Auto-save browser draft (or Electron crash-recovery snapshot) whenever project changes in studio
   useEffect(() => {
@@ -1024,10 +1108,13 @@ export const App: React.FC = () => {
           return true;
         });
       const hasBlockingModal = Boolean(driveConflict || pendingDraftOverwrite);
+      // CDK-R72-01/04: the tunnel draft/save conflict banners also block global shortcuts until resolved.
+      const hasTunnelConflictOpen = Boolean(tunnelDraftConflict || tunnelSaveConflict);
       const hasAnyModal = Boolean(
-        hasBlockingModal || showExport || showSettings || showShortcutHelp || showPalette || showOnboarding || hasVisibleDomModal
+        hasBlockingModal || hasTunnelConflictOpen || showExport || showSettings || showShortcutHelp || showPalette || showOnboarding || hasVisibleDomModal
       );
       if (hasBlockingModal) return;
+      if (hasTunnelConflictOpen) return;
       // Split-view docked preview shortcuts: F5 = restart, Shift+F5 = stop
       if (!hasAnyModal && mode === 'split' && e.key === 'F5' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -1121,7 +1208,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [screen, mode, notify, showExport, driveConflict, pendingDraftOverwrite, showPalette, showShortcutHelp, showSettings, showOnboarding, openExportModal]);
+  }, [screen, mode, notify, showExport, driveConflict, pendingDraftOverwrite, showPalette, showShortcutHelp, showSettings, showOnboarding, openExportModal, tunnelDraftConflict, tunnelSaveConflict]);
 
   const resetDriveStateOnProjectSwitch = useCallback((clearDriveLink = true) => {
     syncGenRef.current += 1;
@@ -1505,6 +1592,164 @@ export const App: React.FC = () => {
       if (isMountedRef.current) notify(`워크스페이스 열기 실패: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
+
+  // CDK-R72-02/03/04: `PUT /api/project` to the PC workspace.
+  // - Tunnel embed saves call this even when localStorage is blocked (the PC file is the source of truth).
+  // - Every PUT runs through the FIFO queue (`tunnelSaveQueueRef`) so rapid Ctrl+S presses can never
+  //   reverse the server's temp→rename order; each queued task saves the snapshot it captured.
+  // - Sends `If-Match` with the ETag of the PC file last loaded/saved; `409 Conflict` opens the
+  //   reload/overwrite banner instead of silently clobbering an external change.
+  const saveTunnelProjectToPc = useCallback(
+    async (currentProject: CodockProject, reqLoadGen: number, options?: { force?: boolean }): Promise<void> => {
+      let token = tunnelTokenRef.current;
+      if (!token) {
+        try {
+          token = readTunnelSessionTokenFromHash(window.location.hash);
+        } catch {
+          token = null;
+        }
+        if (token) tunnelTokenRef.current = token;
+      }
+      if (!token) {
+        setTunnelSyncStatus('unauthorized');
+        notify('터널 세션 토큰이 없어 PC에 저장하지 못했습니다. 로컬 백업은 저장됨.');
+        return;
+      }
+      const queue = tunnelSaveQueueRef.current ?? (tunnelSaveQueueRef.current = createTunnelTaskQueue());
+      const authToken = token;
+      const force = options?.force === true;
+      await queue.enqueue(async () => {
+        if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
+        const etag = force ? null : tunnelEtagRef.current;
+        setTunnelSyncStatus('saving');
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), TUNNEL_PROJECT_SYNC_TIMEOUT_MS);
+        try {
+          const res = await fetch('/api/project', {
+            method: 'PUT',
+            headers: buildTunnelProjectSaveHeaders(authToken, etag),
+            body: buildTunnelProjectSaveBody(currentProject),
+            cache: 'no-store',
+            credentials: 'omit',
+            referrerPolicy: 'no-referrer',
+            signal: controller.signal,
+          });
+          const bodyText = await res.text().catch(() => '');
+          if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
+          if (res.status === 409) {
+            // CDK-R72-04: PC file changed on disk since we loaded it — never overwrite silently.
+            const conflict = parseTunnelProjectConflictBody(bodyText);
+            const latestPc = conflict?.project
+              ? migrateAndSanitizeProject(conflict.project, INITIAL_PROJECT).project
+              : null;
+            tunnelEtagRef.current = conflict?.etag ?? null;
+            tunnelMtimeMsRef.current = conflict?.mtimeMs ?? null;
+            setTunnelSaveConflict({ pcProject: latestPc, exists: Boolean(conflict?.exists) });
+            setTunnelSyncStatus(tunnelProjectSyncFromSave('conflict'));
+            notify(tunnelSaveConflictCopy().title);
+            return;
+          }
+          let responseEtag: string | null = null;
+          let responseMtimeMs: number | null = null;
+          try {
+            const parsedBody = bodyText ? (JSON.parse(bodyText) as { etag?: unknown; mtimeMs?: unknown }) : null;
+            if (parsedBody && typeof parsedBody.etag === 'string') responseEtag = parsedBody.etag;
+            if (parsedBody && typeof parsedBody.mtimeMs === 'number' && Number.isFinite(parsedBody.mtimeMs)) {
+              responseMtimeMs = parsedBody.mtimeMs;
+            }
+          } catch {
+            responseEtag = null;
+          }
+          const saveOutcome = classifyTunnelProjectSaveStatus(res.status);
+          const nextStatus = tunnelProjectSyncFromSave(saveOutcome);
+          setTunnelSyncStatus(nextStatus);
+          if (saveOutcome === 'saved') {
+            tunnelEtagRef.current = responseEtag;
+            tunnelMtimeMsRef.current = responseMtimeMs;
+            setTunnelSaveConflict(null);
+            setJustSaved(true);
+            if (saveFeedbackTimerRef.current !== null) {
+              window.clearTimeout(saveFeedbackTimerRef.current);
+            }
+            saveFeedbackTimerRef.current = window.setTimeout(() => {
+              saveFeedbackTimerRef.current = null;
+              setJustSaved(false);
+            }, SAVE_BUTTON_FEEDBACK_MS);
+            triggerSaveFeedback('PC에 저장됨 (codock.project.json) · 로컬 백업 유지');
+          } else {
+            notify(tunnelProjectSyncBadge(nextStatus).title);
+          }
+        } catch {
+          if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
+          setTunnelSyncStatus('offline');
+          notify('PC에 연결할 수 없어 로컬 백업에만 저장했습니다.');
+        } finally {
+          window.clearTimeout(timer);
+        }
+      });
+    },
+    [notify, triggerSaveFeedback],
+  );
+
+  // CDK-R72-01: resolve the draft ↔ PC conflict banner (PC 파일로 열기 / 로컬 드래프트 이어서 편집).
+  const handleTunnelDraftOpenPc = useCallback(() => {
+    const conflict = tunnelDraftConflict;
+    if (!conflict) return;
+    const loaded = conflict.pcProject;
+    lastBlockGeneratedTsRef.current = '';
+    tsDivergenceGuardRef.current.reset();
+    latestProjectRef.current = loaded;
+    activeProjectSessionIdRef.current += 1;
+    setProject(loaded);
+    setProjectSessionId((n) => n + 1);
+    setTunnelDraftConflict(null);
+    setTunnelSaveConflict(null);
+    setTunnelSyncStatus(tunnelProjectSyncFromLoad('ok'));
+    setScreen('studio');
+    notify('PC 파일 내용으로 열었습니다.');
+  }, [notify, tunnelDraftConflict]);
+
+  const handleTunnelDraftKeepLocal = useCallback(() => {
+    if (!tunnelDraftConflict) return;
+    setTunnelDraftConflict(null);
+    setTunnelSyncStatus(tunnelProjectSyncFromLoad('ok'));
+    setScreen('studio');
+    notify('로컬 드래프트로 계속 편집합니다. 저장(Ctrl+S)하면 PC 파일에 반영됩니다.');
+  }, [notify, tunnelDraftConflict]);
+
+  // CDK-R72-04: resolve the 409 stale-save banner (PC 파일 다시 불러오기 / 내 내용으로 덮어쓰기).
+  const handleTunnelConflictReloadPc = useCallback(() => {
+    const conflict = tunnelSaveConflict;
+    if (!conflict) return;
+    setTunnelSaveConflict(null);
+    if (conflict.pcProject) {
+      const loaded = conflict.pcProject;
+      lastBlockGeneratedTsRef.current = '';
+      tsDivergenceGuardRef.current.reset();
+      latestProjectRef.current = loaded;
+      activeProjectSessionIdRef.current += 1;
+      setProject(loaded);
+      setProjectSessionId((n) => n + 1);
+      setTunnelSyncStatus(tunnelProjectSyncFromLoad('ok'));
+      notify('PC 파일의 최신 내용을 다시 불러왔습니다.');
+    } else {
+      // PC file was removed on disk — continue as a new project; the next save recreates it.
+      tunnelEtagRef.current = null;
+      tunnelMtimeMsRef.current = null;
+      setTunnelSyncStatus('new-project');
+      notify('PC에서 프로젝트 파일이 사라져 새 프로젝트로 이어갑니다. 저장(Ctrl+S)하면 다시 만들어집니다.');
+    }
+  }, [notify, tunnelSaveConflict]);
+
+  const handleTunnelConflictOverwrite = useCallback(() => {
+    if (!tunnelSaveConflict) return;
+    setTunnelSaveConflict(null);
+    // Force-overwrite: drop the baseline ETag so the next PUT is unconditional.
+    tunnelEtagRef.current = null;
+    tunnelMtimeMsRef.current = null;
+    void saveTunnelProjectToPc(latestProjectRef.current, projectLoadGenRef.current, { force: true });
+  }, [saveTunnelProjectToPc, tunnelSaveConflict]);
+
   const handleSave = useCallback(async () => {
     // CDK-R58-05: read latestProjectRef.current so Ctrl+S after blur() never saves a stale render closure
     const currentProject = latestProjectRef.current;
@@ -1513,6 +1758,57 @@ export const App: React.FC = () => {
     const ws = window.codockElectron?.workspace;
     if (!ws) {
       const storage = getLocalStorageSafe();
+      // CDK-R72-02: tunnel embed mode — the PC workspace file is the source of truth, so a blocked
+      // localStorage (private mode / SecurityError) must never stop PUT /api/project. The local
+      // draft is only a best-effort backup there (planTunnelWebSave).
+      const savePlan = planTunnelWebSave({ tunnelEmbed, hasStorage: Boolean(storage) });
+      if (savePlan.putPc) {
+        if (savePlan.writeLocalDraft && storage) {
+          const writeRes = safeWriteLocalDraft(storage, currentProject);
+          if (writeRes.ok) {
+            lastWrittenDraftHashRef.current = computeProjectHash(
+              currentProject.schemaVersion === CODOCK_PROJECT_SCHEMA_VERSION
+                ? currentProject
+                : { ...currentProject, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION }
+            );
+            const now = Date.now();
+            const savedAtIso = writeRes.savedAt ?? new Date(now).toISOString();
+            const parsedSavedMs = Date.parse(savedAtIso);
+            try {
+              storage.setItem('codock_draft_saved_at', savedAtIso);
+            } catch {
+              // ignore
+            }
+            setHasLocalDraft(true);
+            setLastAutoSavedAt(Number.isFinite(parsedSavedMs) ? parsedSavedMs : now);
+            setAutoSaveError(null);
+            setAutoSaveStatus('saved');
+          } else {
+            // Local backup failed (quota etc.) — the PC save below must still run.
+            setAutoSaveStatus('error');
+            setAutoSaveError(writeRes.message || '브라우저 저장에 실패했습니다.');
+          }
+        } else {
+          setAutoSaveStatus('error');
+          setAutoSaveError('브라우저 저장소에 접근할 수 없습니다.');
+        }
+        setTabConflictRaw(null);
+        if (googleAuthRef.current?.accessToken) {
+          const synced = await handleSyncToDrive(currentProject);
+          if (synced && isMountedRef.current && projectLoadGenRef.current === reqLoadGen) {
+            setJustSaved(true);
+            if (saveFeedbackTimerRef.current !== null) {
+              window.clearTimeout(saveFeedbackTimerRef.current);
+            }
+            saveFeedbackTimerRef.current = window.setTimeout(() => {
+              saveFeedbackTimerRef.current = null;
+              setJustSaved(false);
+            }, SAVE_BUTTON_FEEDBACK_MS);
+          }
+        }
+        await saveTunnelProjectToPc(currentProject, reqLoadGen);
+        return;
+      }
       if (!storage) {
         setAutoSaveStatus('error');
         setAutoSaveError('브라우저 저장소에 접근할 수 없습니다.');
@@ -1556,68 +1852,8 @@ export const App: React.FC = () => {
             setJustSaved(false);
           }, SAVE_BUTTON_FEEDBACK_MS);
         }
-      } else if (!tunnelEmbed) {
+      } else {
         triggerSaveFeedback(formatLocalSaveToastMessage(writeRes.retriedAfterCleanup));
-      }
-      // CDK-R71-01: in tunnel embed mode save back to the PC workspace via PUT /api/project.
-      // The localStorage draft written above stays as a local backup if this fails.
-      if (tunnelEmbed) {
-        let token = tunnelTokenRef.current;
-        if (!token) {
-          try {
-            token = readTunnelSessionTokenFromHash(window.location.hash);
-          } catch {
-            token = null;
-          }
-          if (token) tunnelTokenRef.current = token;
-        }
-        if (!token) {
-          setTunnelSyncStatus('unauthorized');
-          notify('터널 세션 토큰이 없어 PC에 저장하지 못했습니다. 로컬 백업은 저장됨.');
-          return;
-        }
-        setTunnelSyncStatus('saving');
-        const controller = new AbortController();
-        const timer = window.setTimeout(() => controller.abort(), TUNNEL_PROJECT_SYNC_TIMEOUT_MS);
-        try {
-          const res = await fetch('/api/project', {
-            method: 'PUT',
-            headers: buildTunnelProjectAuthHeaders(token, { json: true }),
-            body: buildTunnelProjectSaveBody(currentProject),
-            cache: 'no-store',
-            credentials: 'omit',
-            referrerPolicy: 'no-referrer',
-            signal: controller.signal,
-          });
-          try {
-            void res.body?.cancel?.();
-          } catch {
-            // ignore body cleanup failure — only the status code matters
-          }
-          if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
-          const saveOutcome = classifyTunnelProjectSaveStatus(res.status);
-          const nextStatus = tunnelProjectSyncFromSave(saveOutcome);
-          setTunnelSyncStatus(nextStatus);
-          if (saveOutcome === 'saved') {
-            setJustSaved(true);
-            if (saveFeedbackTimerRef.current !== null) {
-              window.clearTimeout(saveFeedbackTimerRef.current);
-            }
-            saveFeedbackTimerRef.current = window.setTimeout(() => {
-              saveFeedbackTimerRef.current = null;
-              setJustSaved(false);
-            }, SAVE_BUTTON_FEEDBACK_MS);
-            triggerSaveFeedback('PC에 저장됨 (codock.project.json) · 로컬 백업 유지');
-          } else {
-            notify(tunnelProjectSyncBadge(nextStatus).title);
-          }
-        } catch {
-          if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
-          setTunnelSyncStatus('offline');
-          notify('PC에 연결할 수 없어 로컬 백업에만 저장했습니다.');
-        } finally {
-          window.clearTimeout(timer);
-        }
       }
       return;
     }
@@ -1669,7 +1905,7 @@ export const App: React.FC = () => {
     } finally {
       saveInFlightRef.current = false;
     }
-  }, [handleSyncToDrive, notify, triggerSaveFeedback, tunnelEmbed]);
+  }, [handleSyncToDrive, notify, triggerSaveFeedback, saveTunnelProjectToPc, tunnelEmbed]);
 
   // Run in a NEW POPUP WINDOW (Native Electron BrowserWindow or browser popup)
   const handleRunPopup = async () => {
@@ -1849,8 +2085,9 @@ export const App: React.FC = () => {
 
   // Ctrl+S / Cmd+S keyboard shortcut
   useEffect(() => {
-    const isDomModalOpen = () =>
-      Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => {
+    const isDomModalOpen = () => {
+      if (tunnelDraftConflict || tunnelSaveConflict) return true;
+      return Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => {
         let cur: Element | null = el;
         while (cur) {
           if (cur.hasAttribute('inert') || cur.getAttribute('aria-hidden') === 'true') return false;
@@ -1864,6 +2101,7 @@ export const App: React.FC = () => {
         }
         return true;
       });
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       const isModalStateOpen = showExport || showSettings || showShortcutHelp || showPalette || showOnboarding;
@@ -1883,7 +2121,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [driveConflict, handleSave, pendingDraftOverwrite, screen, showExport, showOnboarding, showPalette, showSettings, showShortcutHelp]);
+  }, [driveConflict, handleSave, pendingDraftOverwrite, screen, showExport, showOnboarding, showPalette, showSettings, showShortcutHelp, tunnelDraftConflict, tunnelSaveConflict]);
 
   const isElectron = Boolean(window.codockElectron?.isElectron);
   const electronPlatform = window.codockElectron?.platform ?? '';
@@ -1964,6 +2202,11 @@ export const App: React.FC = () => {
   // CDK-R71-01: Korean status badge + home banner for the PC workspace sync (tunnel embed only).
   const tunnelSyncBadge = tunnelProjectSyncBadge(tunnelSyncStatus);
   const tunnelSyncBanner = tunnelProjectSyncBannerText(tunnelSyncStatus);
+  // CDK-R72-01/04: Korean recovery/selection banner copy for tunnel draft and stale-save conflicts.
+  const tunnelDraftConflictInfo = tunnelDraftConflict
+    ? tunnelDraftConflictCopy(tunnelDraftConflict.draftSavedAt)
+    : null;
+  const tunnelSaveConflictInfo = tunnelSaveConflict ? tunnelSaveConflictCopy() : null;
 
   const handleToggleMaximize = () => {
     const wc = window.codockElectron?.windowControls;
@@ -2905,6 +3148,95 @@ export const App: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {tunnelEmbed && tunnelDraftConflict && tunnelDraftConflictInfo && (
+        <div
+          role="alert"
+          data-testid="codock-tunnel-draft-conflict-banner"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 10,
+            padding: '10px 14px',
+            background: '#FFFBEB',
+            borderBottom: '1px solid #FCD34D',
+            color: '#92400E',
+            fontSize: 12.5,
+            lineHeight: 1.55,
+          }}
+        >
+          <AlertTriangle size={18} color="#D97706" aria-hidden="true" />
+          <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+            <div style={{ fontWeight: 800 }}>{tunnelDraftConflictInfo.title}</div>
+            <div>{tunnelDraftConflictInfo.message}</div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="codock-tunnel-draft-open-pc"
+              title={tunnelDraftConflictInfo.openPcTitle}
+              onClick={handleTunnelDraftOpenPc}
+            >
+              {tunnelDraftConflictInfo.openPcLabel}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              data-testid="codock-tunnel-draft-keep-local"
+              title={tunnelDraftConflictInfo.keepDraftTitle}
+              onClick={handleTunnelDraftKeepLocal}
+            >
+              {tunnelDraftConflictInfo.keepDraftLabel}
+            </button>
+          </div>
+        </div>
+      )}
+      {tunnelEmbed && tunnelSaveConflict && tunnelSaveConflictInfo && (
+        <div
+          role="alert"
+          data-testid="codock-tunnel-save-conflict-banner"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 10,
+            padding: '10px 14px',
+            background: '#FEF2F2',
+            borderBottom: '1px solid #FCA5A5',
+            color: '#991B1B',
+            fontSize: 12.5,
+            lineHeight: 1.55,
+          }}
+        >
+          <AlertTriangle size={18} color="#DC2626" aria-hidden="true" />
+          <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+            <div style={{ fontWeight: 800 }}>{tunnelSaveConflictInfo.title}</div>
+            <div>{tunnelSaveConflictInfo.message}</div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="codock-tunnel-conflict-reload-pc"
+              title={tunnelSaveConflictInfo.reloadPcTitle}
+              onClick={handleTunnelConflictReloadPc}
+            >
+              {tunnelSaveConflictInfo.reloadPcLabel}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              data-testid="codock-tunnel-conflict-overwrite"
+              title={tunnelSaveConflictInfo.overwriteTitle}
+              onClick={handleTunnelConflictOverwrite}
+            >
+              {tunnelSaveConflictInfo.overwriteLabel}
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="studio-body">
         <aside className="ide-activity-bar" aria-label="IDE 작업 표시줄">

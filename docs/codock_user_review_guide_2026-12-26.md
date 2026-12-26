@@ -167,3 +167,18 @@
   - [ ] **서버 fd 정리 (`CDK-R71-04`)**: 웹 에디터 정적 파일 다운로드가 중간에 끊겨도 파일 디스크립터가 누수되지 않습니다(Linux `/proc/self/fd` 실측 테스트 포함). (`검증됨(테스트/코드 근거)`)
 - **불변 계약**: `googleDriveSync.ts` 134·402행 `console.warn` (`CDK-R37-03`), 픽스처 2종 SHA-256, `.github/workflows/*`·금지 파일 무수정, 크로스플랫폼 3 OS 유지.
 - **상세**: `audit/codock_deep_audit_round71_2026-12-27.md`
+
+---
+
+## ⑩ Round 72 (2026-12-27) — 터널 동기화 무손실 · 저장소 차단 대응 · 쓰기 직렬화 · 409 충돌 감지 · JSON 방어 · hashchange 토큰 재검증
+
+- **기준**: `main@962d633fd133968ae40e035349ff0a37ebbf6277` (PR #215, Round 71, `1,428/1,428 PASS · 167 suites`), 브랜치 `feat/codock-round72-tunnel-lossless-conflict` (PR #216), **`1,459 tests` · 168 suites PASS**
+- **단계별 확인 시나리오**:
+  - [ ] **터널 새로고침 시 미저장 드래프트 보호 (`CDK-R72-01`)**: 터널 편집기에서 저장(Ctrl+S)하지 않고 고친 뒤 셸 상단 「새로고침」 클릭 → PC의 `codock.project.json`과 브라우저 드래프트 내용이 다르면 덮어쓰지 않고 스튜디오 상단에 「저장하지 않은 로컬 드래프트가 PC 파일과 다릅니다」 선택 배너(`codock-tunnel-draft-conflict-banner`)가 표시됩니다. `PC 파일로 열기`(`codock-tunnel-draft-open-pc`) 또는 `로컬 드래프트 이어서 편집`(`codock-tunnel-draft-keep-local`)을 선택할 수 있고, 같은 내용이면 배너 없이 PC 파일이 바로 열립니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **localStorage 차단 시에도 PC 저장 (`CDK-R72-02`)**: 시크릿 창·저장소 차단 환경에서 터널 편집기로 저장(Ctrl+S) → 로컬 백업은 실패해도 `PUT /api/project`로 PC의 `codock.project.json`에 계속 저장됩니다. 배지가 `PC에 저장됨`으로 바뀝니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **연속 Ctrl+S 순서 보장 (`CDK-R72-03`)**: 터널 편집기에서 빠르게 여러 번 저장해도 `PUT /api/project`가 FIFO 큐로 순서대로 처리되어 마지막 편집 내용이 PC 파일에 남습니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **외부 변경 충돌 감지 (`CDK-R72-04`)**: 터널 편집기로 PC 프로젝트를 연 뒤 MCP·CLI·다른 편집기에서 `codock.project.json`을 바꾸고, 편집기에서 다시 저장하면 덮어쓰지 않고 「PC 파일이 다른 곳에서 바뀌었습니다 — 덮어쓰지 않았습니다」 배너(`codock-tunnel-save-conflict-banner`)가 표시됩니다. `PC 파일 다시 불러오기`(`codock-tunnel-conflict-reload-pc`) 또는 `내 내용으로 덮어쓰기`(`codock-tunnel-conflict-overwrite`)를 선택합니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **방어적 JSON 파싱 (`CDK-R72-05`)**: 중복 키·과도한 깊이·`__proto__`/`constructor`/`prototype` 키가 들어간 `PUT /api/project` 본문은 400으로 거절되고 기존 PC 파일은 바뀌지 않습니다. 정상 프로젝트는 그대로 저장됩니다. (`검증됨(테스트/코드 근거)`)
+  - [ ] **hashchange 토큰 재검증 (`CDK-R72-06`)**: 터널 iframe 안에서 `#token=`이 새 토큰으로 바뀌면(`hashchange`) 새 토큰으로 `GET /api/project`를 다시 검증해 프로젝트를 다시 불러오고, 유효 토큰이 사라지면 세션을 해제(`unauthorized`)합니다. 토큰은 계속 메모리에만 보관됩니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+- **불변 계약**: `googleDriveSync.ts` 134·402행 `console.warn` (`CDK-R37-03`), 픽스처 2종 SHA-256, `.github/workflows/*`·금지 파일 무수정, 크로스플랫폼 3 OS 유지.
+- **상세**: `audit/codock_deep_audit_round72_2026-12-27.md`
