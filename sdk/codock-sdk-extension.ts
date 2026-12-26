@@ -1046,23 +1046,31 @@ export async function fetchCodockSdkExtensionFromUrl(
       const reader = res.body.getReader();
       const chunks: Uint8Array[] = [];
       let totalBytes = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          totalBytes += value.byteLength;
-          if (totalBytes > MAX_SDK_PAYLOAD_BYTES) {
-            try {
-              await reader.cancel();
-            } catch {
-              // ignore cancel error
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            totalBytes += value.byteLength;
+            if (totalBytes > MAX_SDK_PAYLOAD_BYTES) {
+              try {
+                await reader.cancel();
+              } catch {
+                // ignore cancel error
+              }
+              return {
+                ok: false,
+                error: `codock-sdk.json 크기가 최대 허용 한도(${MAX_SDK_PAYLOAD_BYTES}B)를 초과합니다.`,
+              };
             }
-            return {
-              ok: false,
-              error: `codock-sdk.json 크기가 최대 허용 한도(${MAX_SDK_PAYLOAD_BYTES}B)를 초과합니다.`,
-            };
+            chunks.push(value);
           }
-          chunks.push(value);
+        }
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          // ignore releaseLock error
         }
       }
       const merged = new Uint8Array(totalBytes);
@@ -1071,7 +1079,11 @@ export async function fetchCodockSdkExtensionFromUrl(
         merged.set(chunk, offset);
         offset += chunk.byteLength;
       }
-      rawText = new TextDecoder('utf-8').decode(merged);
+      try {
+        rawText = new TextDecoder('utf-8', { fatal: true }).decode(merged);
+      } catch {
+        return { ok: false, error: '올바른 UTF-8 인코딩이 아닙니다.' };
+      }
     } else {
       rawText = await res.text();
       const byteLen = new TextEncoder().encode(rawText).byteLength;
@@ -1081,14 +1093,6 @@ export async function fetchCodockSdkExtensionFromUrl(
           error: `codock-sdk.json 크기가 최대 허용 한도(${MAX_SDK_PAYLOAD_BYTES}B)를 초과합니다.`,
         };
       }
-    }
-
-    // Reject raw JSON text containing prototype-pollution keys before/after parse
-    if (/"(?:__proto__|constructor|prototype)"\s*:/.test(rawText)) {
-      return {
-        ok: false,
-        error: '보안 검증 실패: 금지된 프로토타입 키가 JSON에 포함되어 있습니다.',
-      };
     }
 
     let foundForbiddenKeyDuringParse = false;

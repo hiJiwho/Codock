@@ -304,7 +304,11 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
           return;
         }
         if (nextPayload && !disposed && workspaceRef.current === ws && !isStaleSession()) {
-          onSyncRef.current(nextPayload.xmlText, nextPayload.ts);
+          try {
+            onSyncRef.current(nextPayload.xmlText, nextPayload.ts);
+          } catch {
+            // isolate sync callback errors inside microtask
+          }
         }
       });
     };

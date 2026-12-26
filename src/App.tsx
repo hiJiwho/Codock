@@ -27,18 +27,18 @@ import {
   X,
 } from 'lucide-react';
 import { createReloadableLazy as lazy, retryDynamicImport } from './utils/lazyWithRetry';
-const CraftCanvas = lazy(() => retryDynamicImport(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas }))));
+const CraftCanvas = lazy(() => retryDynamicImport(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas })), { cacheKey: 'CraftCanvas' }));
 import { STARTER_UI_JSON } from './builder/starterUiJson';
-const BlocklyWorkspace = lazy(() => retryDynamicImport(() => import('./logic/BlocklyWorkspace').then((m) => ({ default: m.BlocklyWorkspace }))));
+const BlocklyWorkspace = lazy(() => retryDynamicImport(() => import('./logic/BlocklyWorkspace').then((m) => ({ default: m.BlocklyWorkspace })), { cacheKey: 'BlocklyWorkspace' }));
 import {
   createTsDivergenceGuard,
   isTsCodeDiverged,
   normalizeLineEndings,
 } from './logic/tsDivergenceGuard';
-const CodeEditor = lazy(() => retryDynamicImport(() => import('./editor/CodeEditor').then((m) => ({ default: m.CodeEditor }))));
-const ExportModal = lazy(() => retryDynamicImport(() => import('./panels/ExportModal').then((m) => ({ default: m.ExportModal }))));
-const McpPanel = lazy(() => retryDynamicImport(() => import('./panels/McpPanel').then((m) => ({ default: m.McpPanel }))));
-const AntigravityPanel = lazy(() => retryDynamicImport(() => import('./panels/AntigravityPanel').then((m) => ({ default: m.AntigravityPanel }))));
+const CodeEditor = lazy(() => retryDynamicImport(() => import('./editor/CodeEditor').then((m) => ({ default: m.CodeEditor })), { cacheKey: 'CodeEditor' }));
+const ExportModal = lazy(() => retryDynamicImport(() => import('./panels/ExportModal').then((m) => ({ default: m.ExportModal })), { cacheKey: 'ExportModal' }));
+const McpPanel = lazy(() => retryDynamicImport(() => import('./panels/McpPanel').then((m) => ({ default: m.McpPanel })), { cacheKey: 'McpPanel' }));
+const AntigravityPanel = lazy(() => retryDynamicImport(() => import('./panels/AntigravityPanel').then((m) => ({ default: m.AntigravityPanel })), { cacheKey: 'AntigravityPanel' }));
 import { MAX_EXTENSIONS_PER_PROJECT, MAX_TOTAL_DYNAMIC_BLOCKS, normalizeGitHubSdkUrl } from '../sdk/codock-sdk-extension';
 import {
   CODOCK_PROJECT_SCHEMA_VERSION,
@@ -78,14 +78,14 @@ import {
   type CreateProjectOptions,
   type StarterTemplate,
 } from './panels/HomeScreen';
-const ProjectSettingsModal = lazy(() => retryDynamicImport(() => import('./panels/ProjectSettingsModal').then((m) => ({ default: m.ProjectSettingsModal }))));
-const PreviewPane = lazy(() => retryDynamicImport(() => import('./panels/PreviewPane').then((m) => ({ default: m.PreviewPane }))));
-const AssetStudioPanel = lazy(() => retryDynamicImport(() => import('./panels/AssetStudioPanel').then((m) => ({ default: m.AssetStudioPanel }))));
+const ProjectSettingsModal = lazy(() => retryDynamicImport(() => import('./panels/ProjectSettingsModal').then((m) => ({ default: m.ProjectSettingsModal })), { cacheKey: 'ProjectSettingsModal' }));
+const PreviewPane = lazy(() => retryDynamicImport(() => import('./panels/PreviewPane').then((m) => ({ default: m.PreviewPane })), { cacheKey: 'PreviewPane' }));
+const AssetStudioPanel = lazy(() => retryDynamicImport(() => import('./panels/AssetStudioPanel').then((m) => ({ default: m.AssetStudioPanel })), { cacheKey: 'AssetStudioPanel' }));
 import {
   hasCompletedOnboarding,
   markOnboardingCompleted,
 } from './panels/onboardingStorage';
-const OnboardingOverlay = lazy(() => retryDynamicImport(() => import('./panels/OnboardingOverlay').then((m) => ({ default: m.OnboardingOverlay }))));
+const OnboardingOverlay = lazy(() => retryDynamicImport(() => import('./panels/OnboardingOverlay').then((m) => ({ default: m.OnboardingOverlay })), { cacheKey: 'OnboardingOverlay' }));
 import { inlineAssetDataUris } from '../sdk/asset-utils';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
 import { renderSandboxedPopupPreview } from './utils/sandboxedPopupPreview';
@@ -426,6 +426,7 @@ export const App: React.FC = () => {
 
   const handleGoogleLogin = useCallback(async () => {
     const loginAuthGen = ++authGenRef.current;
+    setDriveBusy(true);
     try {
       const session = await startGoogleOAuthLogin({
         shouldPersist: () => isMountedRef.current && authGenRef.current === loginAuthGen,
@@ -439,6 +440,10 @@ export const App: React.FC = () => {
     } catch (err) {
       if (!isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       notify(err instanceof Error ? err.message : 'Google Drive 로그인에 실패했습니다.');
+    } finally {
+      if (isMountedRef.current && authGenRef.current === loginAuthGen) {
+        setDriveBusy(false);
+      }
     }
   }, [maybeOfferDraftMigration, notify, refreshDriveFiles]);
 
@@ -930,8 +935,12 @@ export const App: React.FC = () => {
         setShowSettings(true);
       } else if (key === 'r' && !isEditable) {
         e.preventDefault();
-        setPreviewRestartSignal((n) => n + 1);
-        notify(`프리뷰 재시작 (${formatModShortcut('R', isMac)})`);
+        if (mode === 'split') {
+          setPreviewRestartSignal((n) => n + 1);
+          notify(`프리뷰 재시작 (${formatModShortcut('R', isMac)})`);
+        } else {
+          void handleRunPopup();
+        }
       } else if (key === '1') {
         e.preventDefault();
         setMode('visual');
@@ -1377,6 +1386,9 @@ export const App: React.FC = () => {
 
   const handleJumpToCode = useCallback(
     (compId: string, eventType: 'click' | 'change') => {
+      if (latestProjectRef.current.meta.projectKind === 'bodock-flutter') {
+        setSplitLogicPane('code'); setMode('split'); return notify(`Flutter: main.dart에서 '${compId}' 편집`);
+      }
       const fnName = eventType === 'click' ? 'onClick' : 'onChange';
       const escapedId = JSON.stringify(compId);
       const singleMarker = `codock.ui.${fnName}('${compId}'`;
@@ -2336,13 +2348,15 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="btn btn-sm"
+                disabled={driveBusy}
+                aria-busy={driveBusy}
                 onClick={() => void handleGoogleLogin()}
                 style={{
                   background: '#EFF6FF',
                   borderColor: '#BFDBFE',
                   color: '#1D4ED8',
                 }}
-                title="Google Drive 로그인"
+                title={driveBusy ? 'Google Drive 로그인 중...' : 'Google Drive 로그인'}
                 aria-label="Google Drive 로그인"
               >
                 <Cloud size={14} /> Drive 로그인
@@ -2673,7 +2687,7 @@ export const App: React.FC = () => {
                     {splitLogicPane === 'blocks' ? (
                       <PanelErrorBoundary
                         panelName="블록 에디터"
-                        resetKey={projectSessionId}
+                        resetKey={`${projectSessionId}-blocks`}
                         fallbackActionLabel="TS 코드로 전환"
                         onFallbackAction={() => setSplitLogicPane('code')}
                       >
@@ -2694,7 +2708,7 @@ export const App: React.FC = () => {
                     ) : (
                       <PanelErrorBoundary
                         panelName="코드"
-                        resetKey={projectSessionId}
+                        resetKey={`${projectSessionId}-code`}
                         fallbackActionLabel="블록 코딩으로 전환"
                         onFallbackAction={() => setSplitLogicPane('blocks')}
                       >

@@ -603,6 +603,7 @@ export class CodockMcpServer {
     await this.tunnel.stopAsync(this.onLog);
     this.token = null;
     this.workspaceDir = null;
+    this.lastError = null;
     if (this.server) {
       const srv = this.server;
       this.server = null;
@@ -835,11 +836,23 @@ export class CodockMcpServer {
       const rawBody = Buffer.concat(chunks, totalBytes).toString('utf8');
 
     let parsedRpc: unknown;
+    let foundForbiddenKey = false;
     try {
-      parsedRpc = JSON.parse(rawBody);
+      parsedRpc = JSON.parse(rawBody, (key, value) => {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+          foundForbiddenKey = true;
+          return undefined;
+        }
+        return value;
+      });
     } catch {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
+      return;
+    }
+    if (foundForbiddenKey) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }));
       return;
     }
 
@@ -1081,9 +1094,11 @@ export class CodockMcpServer {
       case 'get_api_reference': {
         const refPath = resolveApiReferencePath();
         if (refPath) {
+          const resolvedRes = process.resourcesPath ? path.resolve(process.resourcesPath) : '';
+          const resPrefix = resolvedRes && !resolvedRes.endsWith(path.sep) ? `${resolvedRes}${path.sep}` : resolvedRes;
           const baseRoot =
-            process.resourcesPath && refPath.startsWith(path.resolve(process.resourcesPath))
-              ? path.resolve(process.resourcesPath)
+            resPrefix && (refPath === resolvedRes || refPath.startsWith(resPrefix))
+              ? resolvedRes
               : path.resolve(__dirname, '..', '..', '..');
           return wrap(readRegularFileUtf8(refPath, baseRoot, 2 * 1024 * 1024));
         }

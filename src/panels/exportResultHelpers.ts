@@ -30,6 +30,9 @@ export function getElectronRuntimeFallbackAction(
   if (!result || result.ok || result.errorCode !== 'RUNTIME_DOWNLOAD_FAILED') {
     return { showFallback: false };
   }
+  if (result.target !== 'electron') {
+    return { showFallback: false };
+  }
   return {
     showFallback: true,
     guidance: ELECTRON_RUNTIME_DOWNLOAD_FALLBACK_GUIDANCE,

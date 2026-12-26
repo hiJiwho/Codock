@@ -102,6 +102,8 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
   const spanX = clampSpan(meta.defaultSpanX);
   const spanY = clampSpan(meta.defaultSpanY);
   const currentProjectKind: ConversionProjectKind = meta.projectKind ?? 'bodock-web';
+  const widgetAllowed = currentProjectKind !== 'electron-app' && meta.useNodeJs !== true;
+  const widgetActive = widgetAllowed && Boolean(meta.widgetEnabled);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -288,17 +290,17 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               <input
                 id="settings-widget-enabled"
                 type="checkbox"
-                checked={meta.widgetEnabled}
-                disabled={currentProjectKind === 'electron-app' || meta.useNodeJs === true}
+                checked={widgetActive}
+                disabled={!widgetAllowed}
                 onChange={(e) => patch('widgetEnabled', e.target.checked)}
               />
               <span>
                 Bo-dock 대시보드 위젯 지원 활성화
-                {(currentProjectKind === 'electron-app' || meta.useNodeJs === true) && ' (Electron/Node.js 전용 프로젝트에서는 비활성)'}
+                {!widgetAllowed && ' (Electron/Node.js 전용 프로젝트에서는 비활성)'}
               </span>
             </label>
             <span style={{ fontSize: 11.5, color: 'var(--cyan)', fontWeight: 700 }}>
-              {meta.widgetEnabled ? `${spanX} × ${spanY} 그리드` : '비활성'}
+              {widgetActive ? `${spanX} × ${spanY} 그리드` : '비활성'}
             </span>
           </div>
 
@@ -310,8 +312,14 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
                 type="number"
                 min={1}
                 max={6}
-                disabled={!meta.widgetEnabled}
-                    title={!meta.widgetEnabled ? '위젯 지원을 먼저 활성화해 주세요.' : undefined}
+                disabled={!widgetActive}
+                title={
+                  !widgetAllowed
+                    ? 'Electron/Node.js 전용 프로젝트에서는 위젯을 사용할 수 없습니다.'
+                    : !meta.widgetEnabled
+                      ? '위젯 지원을 먼저 활성화해 주세요.'
+                      : undefined
+                }
                 className="field-input"
                 value={meta.defaultSpanX}
                 onChange={(e) => patch('defaultSpanX', clampSpan(Number(e.target.value)))}
@@ -324,8 +332,14 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
                 type="number"
                 min={1}
                 max={6}
-                disabled={!meta.widgetEnabled}
-                    title={!meta.widgetEnabled ? '위젯 지원을 먼저 활성화해 주세요.' : undefined}
+                disabled={!widgetActive}
+                title={
+                  !widgetAllowed
+                    ? 'Electron/Node.js 전용 프로젝트에서는 위젯을 사용할 수 없습니다.'
+                    : !meta.widgetEnabled
+                      ? '위젯 지원을 먼저 활성화해 주세요.'
+                      : undefined
+                }
                 className="field-input"
                 value={meta.defaultSpanY}
                 onChange={(e) => patch('defaultSpanY', clampSpan(Number(e.target.value)))}
@@ -335,12 +349,12 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               className="widget-span-preview"
               aria-hidden="true"
               title={`대시보드 위젯 크기 미리보기 (${spanX}×${spanY})`}
-              style={{ opacity: meta.widgetEnabled ? 1 : 0.35 }}
+              style={{ opacity: widgetActive ? 1 : 0.35 }}
             >
               {Array.from({ length: 36 }).map((_, idx) => {
                 const col = idx % 6;
                 const row = Math.floor(idx / 6);
-                const active = meta.widgetEnabled && col < spanX && row < spanY;
+                const active = widgetActive && col < spanX && row < spanY;
                 return <span key={idx} className={`widget-span-cell ${active ? 'active' : ''}`} />;
               })}
             </div>

@@ -29,7 +29,7 @@ export function computePaletteScrollTop(geo: PaletteScrollGeometry): number {
     next = geo.listScrollTop + (geo.itemBottom - (geo.listBottom - pad));
   }
 
-  if (!Number.isFinite(next)) return 0;
+  if (!Number.isFinite(maxScroll) || !Number.isFinite(next)) return 0;
   return Math.min(maxScroll, Math.max(0, Math.round(next)));
 }
 

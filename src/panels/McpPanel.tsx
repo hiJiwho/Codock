@@ -149,24 +149,33 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const namedHostnameInputRef = useRef<HTMLInputElement | null>(null);
   const namedTokenRef = useRef('');
   namedTokenRef.current = namedToken;
+  const sessionTokenRef = useRef('');
+  sessionTokenRef.current = status.token ?? '';
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const appendLogLine = (line: string) => {
-    // CDK-R51-05: redact active Named Tunnel token BEFORE slicing so boundary-straddling tokens cannot leak
+    // CDK-R51-05 / CDK-R54-02: redact active Named Tunnel & session Bearer tokens BEFORE slicing
     const MAX_MCP_LOG_LINE_CHARS = 8_192;
     const activeNamedToken = namedTokenRef.current.trim();
-    const preRedacted =
+    const activeSessionToken = sessionTokenRef.current.trim();
+    let preRedacted =
       activeNamedToken.length >= 8
         ? redactNamedTunnelTokenInText(line, activeNamedToken)
         : line;
+    if (activeSessionToken.length >= 8) {
+      preRedacted = redactNamedTunnelTokenInText(preRedacted, activeSessionToken);
+    }
     const truncated =
       preRedacted.length > MAX_MCP_LOG_LINE_CHARS
         ? `${preRedacted.slice(0, MAX_MCP_LOG_LINE_CHARS)}...[생략됨]`
         : preRedacted;
-    const safeLine =
+    let safeLine =
       preRedacted.length > MAX_MCP_LOG_LINE_CHARS && activeNamedToken.length >= 8
         ? redactNamedTunnelTokenInText(truncated, activeNamedToken)
         : truncated;
+    if (preRedacted.length > MAX_MCP_LOG_LINE_CHARS && activeSessionToken.length >= 8) {
+      safeLine = redactNamedTunnelTokenInText(safeLine, activeSessionToken);
+    }
     setLogs((prev) => [...prev.slice(-80), safeLine]);
   };
 
@@ -720,13 +729,17 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
 
   const p2pQrData = useMemo(() => {
     if (!p2pShowQr || !p2pLocalCode) return null;
-    const matrix = encodeP2pQrMatrix(p2pLocalCode);
-    if (!matrix) return { overflow: true as const, byteLength: new TextEncoder().encode(p2pLocalCode).byteLength };
-    return {
-      overflow: false as const,
-      matrix,
-      svg: renderP2pQrSvgPath(matrix, 4),
-    };
+    try {
+      const matrix = encodeP2pQrMatrix(p2pLocalCode);
+      if (!matrix) return { overflow: true as const, byteLength: new TextEncoder().encode(p2pLocalCode).byteLength };
+      return {
+        overflow: false as const,
+        matrix,
+        svg: renderP2pQrSvgPath(matrix, 4),
+      };
+    } catch {
+      return { overflow: true as const, byteLength: new TextEncoder().encode(p2pLocalCode).byteLength };
+    }
   }, [p2pShowQr, p2pLocalCode]);
 
   const p2pNextStepHint = useMemo(() => {
