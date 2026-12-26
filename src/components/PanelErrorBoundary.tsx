@@ -292,6 +292,17 @@ export class PanelErrorBoundary extends React.Component<
     }
   }
 
+  componentWillUnmount(): void {
+    this.retryInFlight = false;
+    if (this.state.error && isChunkLoadError(this.state.error)) {
+      try {
+        resetFailedLazyModules();
+      } catch {
+        // Do not throw during unmount cleanup if cache reset fails
+      }
+    }
+  }
+
   private handleRetry = (): void => {
     // CDK-R50-03 / CDK-R51-04 / CDK-R52-05: guard rapid double-clicks & cap before chunk-only lazy reset,
     // and always release retryInFlight if a synchronous error occurs before setState commits.

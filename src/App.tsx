@@ -426,6 +426,7 @@ export const App: React.FC = () => {
 
   const handleGoogleLogin = useCallback(async () => {
     const loginAuthGen = ++authGenRef.current;
+    setDriveBusy(true);
     try {
       const session = await startGoogleOAuthLogin({
         shouldPersist: () => isMountedRef.current && authGenRef.current === loginAuthGen,
@@ -439,6 +440,10 @@ export const App: React.FC = () => {
     } catch (err) {
       if (!isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       notify(err instanceof Error ? err.message : 'Google Drive 로그인에 실패했습니다.');
+    } finally {
+      if (isMountedRef.current && authGenRef.current === loginAuthGen) {
+        setDriveBusy(false);
+      }
     }
   }, [maybeOfferDraftMigration, notify, refreshDriveFiles]);
 
@@ -2343,13 +2348,15 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="btn btn-sm"
+                disabled={driveBusy}
+                aria-busy={driveBusy}
                 onClick={() => void handleGoogleLogin()}
                 style={{
                   background: '#EFF6FF',
                   borderColor: '#BFDBFE',
                   color: '#1D4ED8',
                 }}
-                title="Google Drive 로그인"
+                title={driveBusy ? 'Google Drive 로그인 중...' : 'Google Drive 로그인'}
                 aria-label="Google Drive 로그인"
               >
                 <Cloud size={14} /> Drive 로그인

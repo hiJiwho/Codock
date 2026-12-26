@@ -363,6 +363,110 @@ describe('Codock Round 54 Deep Audit — R53 Cross-Audit & Real-World Stabilizat
     assert.doesNotMatch(guide, /PR #194/);
   });
 
+  it('CDK-R54-09: logged-out Drive login button exposes disabled/aria-busy and handleGoogleLogin toggles driveBusy safely', () => {
+    const appSrc = readLf('src/App.tsx');
+    const loginFnMatch = appSrc.match(/const handleGoogleLogin = useCallback\(async \(\) => \{[\s\S]*?\}, \[maybeOfferDraftMigration, notify, refreshDriveFiles\]\);/);
+    assert.ok(loginFnMatch, 'Expected handleGoogleLogin callback');
+    assert.match(loginFnMatch[0], /setDriveBusy\(true\);/);
+    assert.match(loginFnMatch[0], /finally \{[\s\S]*?if \(isMountedRef\.current && authGenRef\.current === loginAuthGen\) \{[\s\S]*?setDriveBusy\(false\);/);
+
+    const loginBtnIdx = appSrc.indexOf('aria-label="Google Drive 로그인"');
+    assert.ok(loginBtnIdx > 0, 'Expected logged-out Google Drive login button');
+    const loginBtnSlice = appSrc.slice(Math.max(0, loginBtnIdx - 400), loginBtnIdx + 120);
+    assert.match(loginBtnSlice, /disabled=\{driveBusy\}/);
+    assert.match(loginBtnSlice, /aria-busy=\{driveBusy\}/);
+    assert.match(loginBtnSlice, /title=\{driveBusy \? 'Google Drive 로그인 중\.\.\.' : 'Google Drive 로그인'\}/);
+  });
+
+  it('CDK-R54-10: ProjectSettingsModal unifies widgetAllowed/widgetActive across checkbox, SpanX/SpanY, and preview; App passes live meta updater', () => {
+    const modalSrc = readLf('src/panels/ProjectSettingsModal.tsx');
+    assert.match(modalSrc, /const widgetAllowed = currentProjectKind !== 'electron-app' && meta\.useNodeJs !== true;/);
+    assert.match(modalSrc, /const widgetActive = widgetAllowed && Boolean\(meta\.widgetEnabled\);/);
+    assert.match(modalSrc, /id="settings-widget-enabled"[\s\S]*?checked=\{widgetActive\}[\s\S]*?disabled=\{!widgetAllowed\}/);
+    assert.match(modalSrc, /id="settings-widget-span-x"[\s\S]*?disabled=\{!widgetActive\}/);
+    assert.match(modalSrc, /id="settings-widget-span-y"[\s\S]*?disabled=\{!widgetActive\}/);
+    assert.match(modalSrc, /Electron\/Node\.js 전용 프로젝트에서는 위젯을 사용할 수 없습니다\./);
+    assert.match(modalSrc, /위젯 지원을 먼저 활성화해 주세요\./);
+
+    const appSrc = readLf('src/App.tsx');
+    assert.match(appSrc, /<ProjectSettingsModal[\s\S]*?meta=\{project\.meta\}[\s\S]*?onChange=\{\(meta\) => setProject\(\(p\) => \(\{ \.\.\.p, meta \}\)\)\}/);
+  });
+
+  it('CDK-R54-11: ExportModal preserves capture-phase Esc close, deduplicated storePrBlockedReason role="alert", and aria-busy on Store PR buttons', () => {
+    const exportSrc = readLf('src/panels/ExportModal.tsx');
+    assert.match(exportSrc, /window\.addEventListener\('keydown', handleEscapeKeyDown, true\);/);
+    assert.match(exportSrc, /useModalA11y\(dialogRef, onClose\);/);
+    assert.match(exportSrc, /id="codock-export-store-pr-blocked-msg"[\s\S]*?data-testid="codock-export-store-pr-blocked"[\s\S]*?role="alert"/);
+    assert.match(exportSrc, /data-testid="codock-export-store-pr-cmd-btn"[\s\S]*?aria-busy=\{busy\}[\s\S]*?aria-describedby=\{storePrBlockedReason \? 'codock-export-store-pr-blocked-msg' : undefined\}/);
+    assert.match(exportSrc, /err === storePrBlockedReason \? null : \(/);
+  });
+
+  it('CDK-R54-12: ProjectSettingsModal 503 chunk failure uses cacheKey retry cap, cooldown, and PanelErrorBoundary unmount cleanup without fatal leak', async () => {
+    const appSrc = readLf('src/App.tsx');
+    assert.match(appSrc, /cacheKey:\s*'ProjectSettingsModal'/);
+    assert.match(appSrc, /panelName="프로젝트 설정"[\s\S]*?asModal/);
+
+    const pebSrc = readLf('src/components/PanelErrorBoundary.tsx');
+    assert.match(pebSrc, /componentWillUnmount\(\): void \{[\s\S]*?if \(this\.state\.error && isChunkLoadError\(this\.state\.error\)\) \{[\s\S]*?resetFailedLazyModules\(\);/);
+
+    // Runtime verification of retryDynamicImport against simulated 503 chunk load failures
+    const ts = require('typescript');
+    const lazyTs = readLf('src/utils/lazyWithRetry.ts');
+    const compiled = ts.transpileModule(lazyTs, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    });
+    const mod = { exports: {} };
+    const fn = new Function('require', 'module', 'exports', compiled.outputText);
+    fn((id) => (id === 'react' ? { lazy: (f) => f } : require(id)), mod, mod.exports);
+
+    const { retryDynamicImport, clearDynamicImportFailureCache, resetFailedLazyModules } = mod.exports;
+    clearDynamicImportFailureCache();
+
+    let attempts = 0;
+    const make503 = () => new TypeError('Failed to fetch dynamically imported module: https://app.example/assets/ProjectSettingsModal-abc.js (503)');
+
+    // 1st call: initial + 1 retry = 2 attempts, then rejects cleanly with TypeError
+    await assert.rejects(
+      () =>
+        retryDynamicImport(
+          async () => {
+            attempts += 1;
+            throw make503();
+          },
+          { retries: 1, baseDelayMs: 1, cooldownMs: 5000, cacheKey: 'ProjectSettingsModal-503-test' },
+        ),
+      /Failed to fetch dynamically imported module/,
+    );
+    assert.equal(attempts, 2, 'Expected initial attempt + 1 retry on 503 chunk error');
+
+    // 2nd call during cooldown: must short-circuit without firing another network request
+    await assert.rejects(
+      () =>
+        retryDynamicImport(
+          async () => {
+            attempts += 1;
+            return { default: () => null };
+          },
+          { retries: 1, baseDelayMs: 1, cooldownMs: 5000, cacheKey: 'ProjectSettingsModal-503-test' },
+        ),
+      /Failed to fetch dynamically imported module/,
+    );
+    assert.equal(attempts, 2, 'Expected cooldown to prevent duplicate network fetch before manual reset');
+
+    // Manual reset (invoked by PanelErrorBoundary retry/close/unmount) clears cooldown and allows recovery
+    resetFailedLazyModules();
+    const recovered = await retryDynamicImport(
+      async () => {
+        attempts += 1;
+        return { default: 'ProjectSettingsModalRecovered' };
+      },
+      { retries: 1, baseDelayMs: 1, cooldownMs: 5000, cacheKey: 'ProjectSettingsModal-503-test' },
+    );
+    assert.equal(recovered.default, 'ProjectSettingsModalRecovered');
+    assert.equal(attempts, 3, 'Expected recovery fetch after cache reset');
+    clearDynamicImportFailureCache();
+  });
+
   it('R54 Invariants: public Flutter BDM fixtures SHA-256 immutable & CDK-R37-03 googleDriveSync.ts lines 134 & 402 preserved', () => {
     assert.equal(
       sha256File('tests/fixtures/bridge-e2e-app.flutter.BDM'),
