@@ -121,7 +121,8 @@ describe('Codock Round 72 — tunnel lossless reload, conflict detection, serial
     const a = { meta: { id: 'p1', name: '앱' }, uiJson: '{}', tsCode: 'x();' };
     const b = { tsCode: 'x();', uiJson: '{}', meta: { name: '앱', id: 'p1' } };
     assert.equal(sync.computeTunnelProjectContentHash(a), sync.computeTunnelProjectContentHash(b));
-    assert.match(sync.computeTunnelProjectContentHash(a), /^[0-9a-f]{8}$/);
+    // CDK-R73-04: upgraded from 8-hex FNV-1a to the 64-hex SHA-256 content hash.
+    assert.match(sync.computeTunnelProjectContentHash(a), /^[0-9a-f]{64}$/);
     assert.notEqual(
       sync.computeTunnelProjectContentHash(a),
       sync.computeTunnelProjectContentHash({ ...a, tsCode: 'y();' }),
@@ -366,7 +367,7 @@ describe('Codock Round 72 — tunnel lossless reload, conflict detection, serial
         const json = JSON.parse(res.body);
         assert.equal(json.ok, true);
         assert.equal(json.file, 'codock.project.json');
-        assert.match(json.etag, /^"tp-[0-9a-f]{8}-[0-9a-f]+"$/);
+        assert.match(json.etag, /^"tp-s256-[0-9a-f]{64}-[0-9a-f]+"$/);
       }
       const disk = JSON.parse(fs.readFileSync(path.join(workspaceDir, 'codock.project.json'), 'utf8'));
       assert.match(disk.meta.id, /^parallel-\d$/);
@@ -378,7 +379,8 @@ describe('Codock Round 72 — tunnel lossless reload, conflict detection, serial
   it('CDK-R72-03d: source guards — server projectWriteQueue and client tunnelSaveQueueRef serialize PUTs', () => {
     const server = readLf('electron/cli/tunnelEditorServer.ts');
     assert.match(server, /private readonly projectWriteQueue: TunnelTaskQueue = createTunnelTaskQueue\(\);/);
-    assert.match(server, /void this\.projectWriteQueue\.enqueue\(\(\) => \{\s*this\.commitProjectWrite\(res, check\.project, ifMatch, baseMtimeMs\);\s*\}\);/);
+    // CDK-R73-03: the queued commit is now an async fs.promises task (was a sync callback).
+    assert.match(server, /void this\.projectWriteQueue\s*\.enqueue\(\(\) => this\.commitProjectWrite\(res, check\.project, ifMatch, baseMtimeMs\)\)\s*\.catch\(\(err\) => this\.writeJsonOnProjectWriteError\(res, err\)\);/);
     const app = readLf('src/App.tsx');
     assert.match(app, /const tunnelSaveQueueRef = useRef<TunnelTaskQueue \| null>\(null\);/);
     assert.match(app, /if \(tunnelSaveQueueRef\.current === null\) tunnelSaveQueueRef\.current = createTunnelTaskQueue\(\);/);
@@ -397,7 +399,7 @@ describe('Codock Round 72 — tunnel lossless reload, conflict detection, serial
       const json = JSON.parse(read.body);
       assert.equal(typeof json.mtimeMs, 'number');
       assert.ok(json.size > 100);
-      assert.match(json.etag, /^"tp-[0-9a-f]{8}-[0-9a-f]+"$/);
+      assert.match(json.etag, /^"tp-s256-[0-9a-f]{64}-[0-9a-f]+"$/);
       assert.equal(read.headers.etag, json.etag);
       const raw = fs.readFileSync(path.join(workspaceDir, 'codock.project.json'), 'utf8');
       const sync = syncModule();
@@ -614,7 +616,8 @@ describe('Codock Round 72 — tunnel lossless reload, conflict detection, serial
   it('CDK-R72-04g: App.tsx sends If-Match and opens the reload/overwrite conflict banner on 409', () => {
     const app = readLf('src/App.tsx');
     const saveIdx = app.indexOf('const saveTunnelProjectToPc = useCallback');
-    const saveSlice = app.slice(saveIdx, saveIdx + 3600);
+    // CDK-R73-01/05: the save slice grew (auto-save flag, SHA-256 baseline, error detail) → 5200 chars.
+    const saveSlice = app.slice(saveIdx, saveIdx + 5200);
     assert.match(saveSlice, /const etag = force \? null : tunnelEtagRef\.current;/);
     assert.match(saveSlice, /headers: buildTunnelProjectSaveHeaders\(authToken, etag\),/);
     assert.match(saveSlice, /if \(res\.status === 409\) \{/);

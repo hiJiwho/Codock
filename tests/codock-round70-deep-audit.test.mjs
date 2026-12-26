@@ -790,8 +790,9 @@ describe('Codock Round 70 — UX polish & deep cross-audit (CDK-R70-02..10)', ()
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
     const src = readLf('electron/cli/tunnelEditorServer.ts');
-    assert.match(src, /fs\.openSync\(projectPath, fs\.constants\.O_RDONLY \| noFollow\)/);
-    assert.match(src, /fs\.fstatSync\(fd\)/);
+    // CDK-R73-03: the O_NOFOLLOW + fstat open moved from fs.*Sync to fs.promises (same TOCTOU guard).
+    assert.match(src, /fs\.promises\.open\(projectPath, fs\.constants\.O_RDONLY \| noFollow\)/);
+    assert.match(src, /await fh\.stat\(\)/);
     assert.doesNotMatch(src, /fs\.readFileSync\(projectPath, 'utf8'\)/);
   });
 
