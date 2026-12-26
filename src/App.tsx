@@ -50,10 +50,12 @@ import {
   planTunnelWebSave,
   tunnelDraftConflictCopy,
   tunnelSaveConflictCopy,
-  TUNNEL_AUTO_SAVE_DEBOUNCE_MS,
   classifyTunnelAutoSave,
+  classifyTunnelConflictReloadPc,
   classifyTunnelReloadGuard,
   computeTunnelProjectContentHash,
+  planTunnelUnloadFlush,
+  tunnelConflictReloadPcUnreadableCopy,
   tunnelServerErrorDetail,
   tunnelStorageBlockedNotice,
   type TunnelProjectSyncStatus,
@@ -332,10 +334,23 @@ export const App: React.FC = () => {
     source?: 'draft' | 'memory';
   } | null>(null);
   // CDK-R72-04: PUT /api/project returned 409 Conflict (PC file changed externally) → reload/overwrite banner.
+  // CDK-R74-04: `unreadable` is set when the PC file exists but could not be read (over 4MB / corrupt JSON).
   const [tunnelSaveConflict, setTunnelSaveConflict] = useState<{
     pcProject: CodockProject | null;
     exists: boolean;
+    unreadable?: 'too-large' | 'invalid-json' | null;
   } | null>(null);
+  // CDK-R74-03: consecutive offline auto-save retry attempt (0-based → 5s → 15s → 60s backoff).
+  // Reset when the browser reports `online` or a tunnel save succeeds.
+  const tunnelOfflineRetryAttemptRef = useRef(0);
+  // CDK-R74-03: bumped by the `online` event while offline so the auto-save effect re-runs immediately.
+  const [tunnelOnlineNonce, setTunnelOnlineNonce] = useState(0);
+  // CDK-R74-02: handle of the pending 1.5s auto-save debounce timer (cleared by the unload keepalive flush).
+  const tunnelAutoSaveTimerRef = useRef<number | null>(null);
+  // CDK-R74-02: content hash of the keepalive PUT currently in flight — visibilitychange(hidden) and
+  // pagehide can both fire for one tab close; the second one must not send a duplicate PUT with
+  // the same (now stale) If-Match ETag.
+  const tunnelKeepaliveFlightRef = useRef<string | null>(null);
   // CDK-R72-06: bumped when `#token=` changes on hashchange → re-runs the tunnel load effect.
   const [tunnelTokenNonce, setTunnelTokenNonce] = useState(0);
   const draftOverwriteRef = useRef<HTMLDivElement>(null);
@@ -953,28 +968,112 @@ export const App: React.FC = () => {
   }, [project, screen, tabConflictRaw, tunnelEmbed]);
 
   // Flush pending autosave on pagehide/visibilitychange so edits within 400ms are preserved
+  // CDK-R74-02: in tunnel mode, also push a small project (≤64 KiB) to the PC file with
+  // `fetch(..., { keepalive: true })` when the 1.5s debounce has not fired yet, so closing the
+  // tab inside the debounce window does not leave `codock.project.json` stale.
   useEffect(() => {
     if (window.codockElectron?.workspace || screen !== 'studio') return;
     const flushNow = () => {
       if (!draftHydratedRef.current || tabConflictRaw) return;
+      const latest = latestProjectRef.current;
       const storage = getLocalStorageSafe();
       if (!storage) {
         setAutoSaveStatus(tunnelEmbed ? 'idle' : 'error');
         setAutoSaveError(tunnelStorageBlockedNotice(tunnelEmbed));
-        return;
-      }
-      const res = writeLocalDraftThrottled(
-        storage,
-        latestProjectRef.current,
-        autosaveBackupTrackerRef.current,
-        { forceBackup: true }
-      );
-      if (!res.ok) {
-        setAutoSaveStatus('error');
-        setAutoSaveError(res.message || '자동 저장에 실패했습니다.');
       } else {
-        lastWrittenDraftHashRef.current = res.hash ?? computeProjectHash(latestProjectRef.current);
+        const res = writeLocalDraftThrottled(
+          storage,
+          latest,
+          autosaveBackupTrackerRef.current,
+          { forceBackup: true }
+        );
+        if (!res.ok) {
+          setAutoSaveStatus('error');
+          setAutoSaveError(res.message || '자동 저장에 실패했습니다.');
+        } else {
+          lastWrittenDraftHashRef.current = res.hash ?? computeProjectHash(latest);
+        }
       }
+      if (!tunnelEmbed) return;
+      // CDK-R74-02: keepalive PUT for small projects when the content differs from the PC baseline.
+      const body = buildTunnelProjectSaveBody(latest);
+      const sentHash = computeTunnelProjectContentHash(latest);
+      const plan = planTunnelUnloadFlush({
+        tunnelEmbed,
+        hydrated: draftHydratedRef.current,
+        hasToken: Boolean(tunnelTokenRef.current),
+        draftConflictOpen: Boolean(tunnelDraftConflict),
+        saveConflictOpen: Boolean(tunnelSaveConflict),
+        tabConflict: Boolean(tabConflictRaw),
+        status: tunnelSyncStatusRef.current,
+        queuePending: tunnelSaveQueueRef.current?.pending() ?? 0,
+        sameProjectAsPc:
+          tunnelLastSyncedHashRef.current === null ||
+          (latest.meta?.id ?? null) === tunnelLastSyncedProjectIdRef.current,
+        contentChanged: sentHash !== tunnelLastSyncedHashRef.current,
+        bodyBytes: new Blob([body]).size,
+      });
+      if (plan.action !== 'keepalive-put') return;
+      const token = tunnelTokenRef.current;
+      if (!token) return;
+      // visibilitychange(hidden) + pagehide can both fire → one keepalive PUT per content hash.
+      if (tunnelKeepaliveFlightRef.current === sentHash) return;
+      tunnelKeepaliveFlightRef.current = sentHash;
+      // The pending 1.5s debounce would race this PUT with the old If-Match → clear it.
+      if (tunnelAutoSaveTimerRef.current !== null) {
+        window.clearTimeout(tunnelAutoSaveTimerRef.current);
+        tunnelAutoSaveTimerRef.current = null;
+      }
+      const reqLoadGen = projectLoadGenRef.current;
+      void fetch('/api/project', {
+        method: 'PUT',
+        keepalive: true,
+        headers: buildTunnelProjectSaveHeaders(token, tunnelEtagRef.current),
+        body,
+        cache: 'no-store',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+      })
+        .then(async (res) => {
+          // The tab can survive (visibilitychange hidden) — keep the ETag/baseline consistent so the
+          // next debounced save is not falsely rejected with 409. A dying tab never reaches here.
+          if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
+          if (classifyTunnelProjectSaveStatus(res.status) === 'saved') {
+            let responseEtag: string | null = null;
+            let responseMtimeMs: number | null = null;
+            try {
+              const bodyText = await res.text();
+              const parsedBody = bodyText ? (JSON.parse(bodyText) as { etag?: unknown; mtimeMs?: unknown }) : null;
+              if (parsedBody && typeof parsedBody.etag === 'string') responseEtag = parsedBody.etag;
+              if (parsedBody && typeof parsedBody.mtimeMs === 'number' && Number.isFinite(parsedBody.mtimeMs)) {
+                responseMtimeMs = parsedBody.mtimeMs;
+              }
+            } catch {
+              responseEtag = null;
+            }
+            if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
+            tunnelEtagRef.current = responseEtag;
+            tunnelMtimeMsRef.current = responseMtimeMs;
+            tunnelLastSyncedHashRef.current = sentHash;
+            tunnelLastSyncedProjectIdRef.current = latest.meta?.id ?? null;
+            tunnelOfflineRetryAttemptRef.current = 0;
+            setTunnelSaveConflict(null);
+            setTunnelSaveErrorDetail(null);
+            setTunnelSyncStatus('saved');
+            return;
+          }
+          // 409 / server error / network failure → run the normal queued save so the existing
+          // conflict banner / error banner / offline badge paths handle it.
+          void saveTunnelProjectToPc(latest, reqLoadGen, { auto: true });
+        })
+        .catch(() => {
+          if (isMountedRef.current) {
+            void saveTunnelProjectToPc(latest, reqLoadGen, { auto: true });
+          }
+        })
+        .finally(() => {
+          if (tunnelKeepaliveFlightRef.current === sentHash) tunnelKeepaliveFlightRef.current = null;
+        });
     };
     const onVis = () => {
       if (document.visibilityState === 'hidden') flushNow();
@@ -985,7 +1084,8 @@ export const App: React.FC = () => {
       window.removeEventListener('pagehide', flushNow);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [screen, tabConflictRaw, tunnelEmbed]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, tabConflictRaw, tunnelEmbed, tunnelDraftConflict, tunnelSaveConflict]);
 
   // CDK-R73-01: tunnel embed mode — debounced auto-save of the PC workspace file (`PUT /api/project`).
   // - Only after the editor has been idle for TUNNEL_AUTO_SAVE_DEBOUNCE_MS (typing is never interrupted).
@@ -993,6 +1093,8 @@ export const App: React.FC = () => {
   // - Skips hashing on every keystroke: the debounce timer computes the SHA-256 content hash
   //   (`tunnelLastSyncedHashRef`) and only PUTs when the content differs from what the PC file holds.
   // - Shares the FIFO queue + `If-Match` ETag with Ctrl+S, so a 409 still opens the conflict banner.
+  // CDK-R74-03: an `offline` status retries by itself with a 5s → 15s → 60s backoff while the
+  // browser reports online; the `online` event (tunnelOnlineNonce) restarts the schedule at 5s.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const scheduleProbe = classifyTunnelAutoSave({
@@ -1010,9 +1112,12 @@ export const App: React.FC = () => {
         tunnelLastSyncedHashRef.current === null ||
         (latestProjectRef.current.meta?.id ?? null) === tunnelLastSyncedProjectIdRef.current,
       contentChanged: true,
+      online: !isOffline,
+      offlineRetryAttempt: tunnelOfflineRetryAttemptRef.current,
     });
     if (scheduleProbe.action !== 'schedule') return;
     const timer = window.setTimeout(() => {
+      tunnelAutoSaveTimerRef.current = null;
       const currentHash = computeTunnelProjectContentHash(latestProjectRef.current);
       const decision = classifyTunnelAutoSave({
         tunnelEmbed,
@@ -1029,17 +1134,29 @@ export const App: React.FC = () => {
           tunnelLastSyncedHashRef.current === null ||
           (latestProjectRef.current.meta?.id ?? null) === tunnelLastSyncedProjectIdRef.current,
         contentChanged: currentHash !== tunnelLastSyncedHashRef.current,
+        online: !isOffline,
+        offlineRetryAttempt: tunnelOfflineRetryAttemptRef.current,
       });
       if (decision.action !== 'schedule') return;
+      if (decision.retry === 'offline') tunnelOfflineRetryAttemptRef.current += 1;
       void saveTunnelProjectToPc(latestProjectRef.current, projectLoadGenRef.current, { auto: true });
-    }, TUNNEL_AUTO_SAVE_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
+    }, scheduleProbe.delayMs);
+    tunnelAutoSaveTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (tunnelAutoSaveTimerRef.current === timer) tunnelAutoSaveTimerRef.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, screen, tunnelEmbed, tunnelSyncStatus, tunnelDraftConflict, tunnelSaveConflict, tabConflictRaw]);
+  }, [project, screen, tunnelEmbed, tunnelSyncStatus, tunnelDraftConflict, tunnelSaveConflict, tabConflictRaw, tunnelOnlineNonce, isOffline]);
 
   // Online/offline detection, multi-tab storage conflict guard, and mobile visualViewport/orientation sync
   useEffect(() => {
-    const onOnline = () => setIsOffline(false);
+    const onOnline = () => {
+      setIsOffline(false);
+      // CDK-R74-03: the network is back — restart tunnel auto-save from the first backoff step.
+      tunnelOfflineRetryAttemptRef.current = 0;
+      if (tunnelSyncStatusRef.current === 'offline') setTunnelOnlineNonce((n) => n + 1);
+    };
     const onOffline = () => setIsOffline(true);
     const onStorage = (e: StorageEvent) => {
       if (e.key === DRAFT_STORAGE_KEY && e.newValue) {
@@ -1743,11 +1860,25 @@ export const App: React.FC = () => {
               : null;
             tunnelEtagRef.current = conflict?.etag ?? null;
             tunnelMtimeMsRef.current = conflict?.mtimeMs ?? null;
-            setTunnelSaveConflict({ pcProject: latestPc, exists: Boolean(conflict?.exists) });
+            // CDK-R74-04: keep `unreadable` so `exists:true, project:null` (over 4MB / corrupt JSON)
+            // is never treated as 「PC에서 파일이 사라짐」.
+            setTunnelSaveConflict({
+              pcProject: latestPc,
+              exists: Boolean(conflict?.exists),
+              unreadable: conflict?.unreadable ?? null,
+            });
             setTunnelSyncStatus(tunnelProjectSyncFromSave('conflict'));
             setTunnelSaveErrorDetail(null);
             // CDK-R73-05: an auto-save that hits the same 409 again does not repeat the toast.
-            if (!auto || prevStatus !== 'conflict') notify(tunnelSaveConflictCopy().title);
+            if (!auto || prevStatus !== 'conflict') {
+              notify(
+                tunnelSaveConflictCopy({
+                  exists: Boolean(conflict?.exists),
+                  hasPcProject: Boolean(latestPc),
+                  unreadable: conflict?.unreadable ?? null,
+                }).title
+              );
+            }
             return;
           }
           let responseEtag: string | null = null;
@@ -1770,6 +1901,8 @@ export const App: React.FC = () => {
             // CDK-R73-01: remember the content the PC file now holds (auto-save baseline).
             tunnelLastSyncedHashRef.current = computeTunnelProjectContentHash(currentProject);
             tunnelLastSyncedProjectIdRef.current = currentProject.meta?.id ?? null;
+            // CDK-R74-03: a successful save ends any offline retry backoff.
+            tunnelOfflineRetryAttemptRef.current = 0;
             setTunnelSaveConflict(null);
             setTunnelSaveErrorDetail(null);
             if (!auto) {
@@ -1792,7 +1925,8 @@ export const App: React.FC = () => {
         } catch {
           if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
           setTunnelSyncStatus('offline');
-          notify('PC에 연결할 수 없어 로컬 백업에만 저장했습니다.');
+          // CDK-R74-03: offline auto-save retries back off — do not repeat the toast for each retry.
+          if (!auto || prevStatus !== 'offline') notify('PC에 연결할 수 없어 로컬 백업에만 저장했습니다.');
         } finally {
           window.clearTimeout(timer);
         }
@@ -1834,11 +1968,19 @@ export const App: React.FC = () => {
   }, [notify, tunnelDraftConflict]);
 
   // CDK-R72-04: resolve the 409 stale-save banner (PC 파일 다시 불러오기 / 내 내용으로 덮어쓰기).
+  // CDK-R74-04: when the PC file exists but is unreadable (`exists:true, project:null` — over 4MB
+  // or corrupt JSON) the banner and baseline stay; never say the file vanished and never clear
+  // the baseline silently (that would let the next save overwrite the broken file unnoticed).
   const handleTunnelConflictReloadPc = useCallback(() => {
     const conflict = tunnelSaveConflict;
     if (!conflict) return;
-    setTunnelSaveConflict(null);
-    if (conflict.pcProject) {
+    const outcome = classifyTunnelConflictReloadPc({
+      exists: conflict.exists === true,
+      hasPcProject: Boolean(conflict.pcProject),
+      unreadable: conflict.unreadable ?? null,
+    });
+    if (outcome === 'apply-pc' && conflict.pcProject) {
+      setTunnelSaveConflict(null);
       const loaded = conflict.pcProject;
       lastBlockGeneratedTsRef.current = '';
       tsDivergenceGuardRef.current.reset();
@@ -1851,7 +1993,10 @@ export const App: React.FC = () => {
       setTunnelSaveErrorDetail(null);
       setTunnelSyncStatus(tunnelProjectSyncFromLoad('ok'));
       notify('PC 파일의 최신 내용을 다시 불러왔습니다.');
-    } else {
+      return;
+    }
+    if (outcome === 'missing') {
+      setTunnelSaveConflict(null);
       // PC file was removed on disk — continue as a new project; the next save recreates it.
       tunnelEtagRef.current = null;
       tunnelMtimeMsRef.current = null;
@@ -1860,7 +2005,11 @@ export const App: React.FC = () => {
       setTunnelSaveErrorDetail(null);
       setTunnelSyncStatus('new-project');
       notify('PC에서 프로젝트 파일이 사라져 새 프로젝트로 이어갑니다. 저장(Ctrl+S)하면 다시 만들어집니다.');
+      return;
     }
+    // CDK-R74-04: PC 파일은 그대로 있는데 읽을 수 없음(4MB 초과 또는 JSON 손상).
+    setTunnelSaveErrorDetail(null);
+    notify(tunnelConflictReloadPcUnreadableCopy(outcome));
   }, [notify, tunnelSaveConflict]);
 
   const handleTunnelConflictOverwrite = useCallback(() => {
@@ -2330,7 +2479,13 @@ export const App: React.FC = () => {
   const tunnelDraftConflictInfo = tunnelDraftConflict
     ? tunnelDraftConflictCopy(tunnelDraftConflict.draftSavedAt, tunnelDraftConflict.source)
     : null;
-  const tunnelSaveConflictInfo = tunnelSaveConflict ? tunnelSaveConflictCopy() : null;
+  const tunnelSaveConflictInfo = tunnelSaveConflict
+    ? tunnelSaveConflictCopy({
+        exists: tunnelSaveConflict.exists === true,
+        hasPcProject: Boolean(tunnelSaveConflict.pcProject),
+        unreadable: tunnelSaveConflict.unreadable ?? null,
+      })
+    : null;
 
   const handleToggleMaximize = () => {
     const wc = window.codockElectron?.windowControls;

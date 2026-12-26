@@ -29,6 +29,15 @@
  *   32-bit FNV-1a hashes (CDK-R73-04).
  * - `tunnelStorageBlockedNotice` / `parseTunnelProjectErrorBody` / `tunnelServerErrorDetail` —
  *   calmer tunnel-mode storage copy and clear Korean guidance for server save errors (CDK-R73-05).
+ *
+ * CDK-R74 additions (deep audit R74-CAND-01..06):
+ * - `classifyTunnelAutoSave` offline retry with backoff (5s → 15s → 60s, capped) so tunnel auto-save
+ *   resumes by itself after a network drop (CDK-R74-03).
+ * - `planTunnelUnloadFlush` — `pagehide` / hidden-tab `keepalive: true` PUT for small projects so a tab
+ *   closed inside the 1.5s debounce window still reaches the PC file (CDK-R74-02).
+ * - `classifyTunnelConflictReloadPc` / `tunnelSaveConflictCopy(conflict)` / `tunnelConflictReloadPcUnreadableCopy`
+ *   — 409 STALE with `exists:true, project:null` (PC file over 4MB or corrupt JSON) no longer claims the
+ *   file vanished (CDK-R74-04).
  */
 import { isValidTunnelSessionToken, isTunnelEditorEmbedLocation, readTunnelSessionTokenFromHash } from './tunnel-shell';
 import { P2P_FORBIDDEN_KEYS, scanJsonDuplicateOrTooDeep } from './p2p-mcp-protocol';
@@ -366,8 +375,86 @@ export interface TunnelSaveConflictCopy {
   overwriteTitle: string;
 }
 
+export type TunnelConflictPcUnreadable = 'too-large' | 'invalid-json';
+
+export interface TunnelSaveConflictSummary {
+  /** The PC file exists on disk (`409 conflict.exists`). */
+  exists: boolean;
+  /** The 409 body carried a parsed project (`conflict.project !== null`). */
+  hasPcProject: boolean;
+  /** CDK-R74-04: file exists but could not be read (`too-large` over 4MB / `invalid-json`). */
+  unreadable?: string | null;
+}
+
+export type TunnelConflictReloadPcOutcome =
+  | 'apply-pc'
+  | 'unreadable-too-large'
+  | 'unreadable-invalid-json'
+  | 'unreadable'
+  | 'missing';
+
+/**
+ * CDK-R74-04: what “PC 파일 다시 불러오기” can actually do for a `409 STALE` conflict.
+ * The server returns `conflict.project: null` both when the file vanished (`exists:false`) and when
+ * it exists but cannot be read (over 4MB or corrupt JSON → `exists:true, project:null`). Only the
+ * first case is “사라져 새 프로젝트로 이어갑니다” — the second must keep the file, its baseline and
+ * tell the user it is unreadable.
+ */
+export function classifyTunnelConflictReloadPc(input: {
+  exists: boolean;
+  hasPcProject: boolean;
+  unreadable?: string | null;
+}): TunnelConflictReloadPcOutcome {
+  if (input.hasPcProject) return 'apply-pc';
+  if (!input.exists) return 'missing';
+  if (input.unreadable === 'too-large') return 'unreadable-too-large';
+  if (input.unreadable === 'invalid-json') return 'unreadable-invalid-json';
+  return 'unreadable';
+}
+
+/** CDK-R74-04: Korean guidance when the PC file exists but cannot be loaded (over 4MB / corrupt JSON). */
+export function tunnelConflictReloadPcUnreadableCopy(outcome: TunnelConflictReloadPcOutcome): string {
+  if (outcome === 'unreadable-too-large') {
+    return (
+      'PC 작업 폴더의 codock.project.json이 4MB를 넘어 편집기로 불러올 수 없습니다. 파일은 그대로 보관됩니다. ' +
+      '파일을 고치거나 다른 이름으로 보관한 뒤 다시 시도하거나, 편집한 내용으로 덮어쓰기를 선택해 주세요.'
+    );
+  }
+  if (outcome === 'unreadable-invalid-json') {
+    return (
+      'PC 작업 폴더의 codock.project.json 내용이 손상되어(올바른 JSON이 아님) 편집기로 불러올 수 없습니다. 파일은 그대로 보관됩니다. ' +
+      '파일을 복구한 뒤 다시 시도하거나, 편집한 내용으로 덮어쓰기를 선택해 주세요.'
+    );
+  }
+  return (
+    'PC 작업 폴더의 codock.project.json을 편집기로 불러올 수 없습니다(4MB 초과 또는 JSON 손상). 파일은 그대로 보관됩니다. ' +
+    '파일을 확인한 뒤 다시 시도하거나, 편집한 내용으로 덮어쓰기를 선택해 주세요.'
+  );
+}
+
 /** CDK-R72-04: Korean banner copy when `PUT /api/project` returns `409 Conflict` (stale ETag/mtime). */
-export function tunnelSaveConflictCopy(): TunnelSaveConflictCopy {
+export function tunnelSaveConflictCopy(conflict?: TunnelSaveConflictSummary | null): TunnelSaveConflictCopy {
+  if (conflict) {
+    const outcome = classifyTunnelConflictReloadPc({
+      exists: conflict.exists === true,
+      hasPcProject: conflict.hasPcProject === true,
+      unreadable: conflict.unreadable ?? null,
+    });
+    if (outcome !== 'apply-pc' && outcome !== 'missing') {
+      // CDK-R74-04: file exists but is unreadable (over 4MB / corrupt JSON) — never say it vanished.
+      return {
+        title: 'PC 파일을 읽을 수 없어 덮어쓰지 않았습니다',
+        message:
+          tunnelConflictReloadPcUnreadableCopy(outcome) +
+          ' 편집한 내용은 이 브라우저의 로컬 드래프트에 그대로 남아 있습니다. 충돌을 정리할 때까지 PC 자동 저장은 잠시 멈춥니다.',
+        reloadPcLabel: 'PC 파일 다시 확인',
+        reloadPcTitle: 'PC 작업 폴더의 codock.project.json을 다시 읽어 봅니다. 파일은 그대로 보관됩니다.',
+        overwriteLabel: '내 내용으로 덮어쓰기',
+        overwriteTitle:
+          '읽을 수 없는 PC 파일(4MB 초과 또는 JSON 손상)을 이 편집기의 내용으로 덮어씁니다. 기존 파일 내용은 복구할 수 없습니다.',
+      };
+    }
+  }
   return {
     title: 'PC 파일이 다른 곳에서 바뀌었습니다 — 덮어쓰지 않았습니다',
     message:
@@ -425,7 +512,7 @@ export type TunnelAutoSaveSkipReason =
   | 'unchanged';
 
 export type TunnelAutoSaveDecision =
-  | { action: 'schedule'; delayMs: number }
+  | { action: 'schedule'; delayMs: number; retry?: 'offline' }
   | { action: 'skip'; reason: TunnelAutoSaveSkipReason };
 
 export interface TunnelAutoSaveInput {
@@ -452,12 +539,29 @@ export interface TunnelAutoSaveInput {
   sameProjectAsPc: boolean;
   /** True when the current editor content hash differs from the PC-synced baseline. */
   contentChanged: boolean;
+  /** CDK-R74-03: browser online state (`navigator.onLine !== false`). Omitted → assumed online. */
+  online?: boolean;
+  /** CDK-R74-03: consecutive offline retry attempt (0-based) → 5s → 15s → 60s backoff. */
+  offlineRetryAttempt?: number;
+}
+
+/** CDK-R74-03: offline auto-save retry backoff schedule (5s → 15s → 60s) and attempt cap. */
+export const TUNNEL_OFFLINE_RETRY_BACKOFF_MS = [5000, 15000, 60000] as const;
+export const TUNNEL_OFFLINE_RETRY_MAX_ATTEMPTS = 5;
+
+/** CDK-R74-03: delay for the given 0-based offline retry attempt (clamped to the last step). */
+export function tunnelOfflineRetryDelayMs(attempt: number): number {
+  const safe = typeof attempt === 'number' && Number.isFinite(attempt) && attempt > 0 ? Math.floor(attempt) : 0;
+  const index = Math.min(safe, TUNNEL_OFFLINE_RETRY_BACKOFF_MS.length - 1);
+  return TUNNEL_OFFLINE_RETRY_BACKOFF_MS[index];
 }
 
 /**
- * CDK-R73-01: decides whether tunnel mode should schedule a debounced auto-save `PUT /api/project`.
+ * CDK-R73-01 / CDK-R74-03: decides whether tunnel mode should schedule a debounced auto-save `PUT /api/project`.
  * Auto-save never runs while a conflict banner asks the user to choose a side, before the initial
  * PC load resolves, with an expired session token, or while an earlier save is still queued.
+ * CDK-R74-03: an `offline` status is no longer a dead end — while the browser reports online the
+ * auto-save retries with a 5s → 15s → 60s backoff (up to `TUNNEL_OFFLINE_RETRY_MAX_ATTEMPTS`).
  */
 export function classifyTunnelAutoSave(input: TunnelAutoSaveInput): TunnelAutoSaveDecision {
   if (!input.tunnelEmbed) return { action: 'skip', reason: 'not-tunnel' };
@@ -468,21 +572,97 @@ export function classifyTunnelAutoSave(input: TunnelAutoSaveInput): TunnelAutoSa
   if (input.draftConflictOpen || input.saveConflictOpen) return { action: 'skip', reason: 'conflict-open' };
   if (input.tabConflict) return { action: 'skip', reason: 'tab-conflict' };
   if (input.queuePending > 0 || input.status === 'saving') return { action: 'skip', reason: 'queue-busy' };
+  if (input.status === 'offline') {
+    // CDK-R74-03: the network came back (or may have) — retry with exponential backoff instead of
+    // staying blocked forever until a manual Ctrl+S / page reload.
+    if (input.online === false) return { action: 'skip', reason: 'status-blocked' };
+    const attempt =
+      typeof input.offlineRetryAttempt === 'number' && Number.isFinite(input.offlineRetryAttempt) && input.offlineRetryAttempt > 0
+        ? Math.floor(input.offlineRetryAttempt)
+        : 0;
+    if (attempt >= TUNNEL_OFFLINE_RETRY_MAX_ATTEMPTS) return { action: 'skip', reason: 'status-blocked' };
+    return { action: 'schedule', delayMs: tunnelOfflineRetryDelayMs(attempt), retry: 'offline' };
+  }
   if (
     input.status === 'idle' ||
     input.status === 'loading' ||
     input.status === 'unauthorized' ||
     input.status === 'conflict' ||
-    input.status === 'too-large' ||
-    input.status === 'offline'
+    input.status === 'too-large'
   ) {
-    // Offline/expired/too-large are explicit badge states: Ctrl+S stays available for a manual retry.
+    // Expired/too-large are explicit badge states: Ctrl+S stays available for a manual retry.
     return { action: 'skip', reason: 'status-blocked' };
   }
   // CDK-R73-01: never auto-overwrite a PC project with a different project loaded into the editor.
   if (!input.sameProjectAsPc) return { action: 'skip', reason: 'project-switched' };
   if (!input.contentChanged) return { action: 'skip', reason: 'unchanged' };
   return { action: 'schedule', delayMs: TUNNEL_AUTO_SAVE_DEBOUNCE_MS };
+}
+
+// ── CDK-R74-02: pagehide / hidden-tab keepalive PUT for small projects ──
+
+/** CDK-R74-02: browsers cap `fetch(..., { keepalive: true })` bodies at 64 KiB. */
+export const TUNNEL_KEEPALIVE_MAX_BYTES = 64 * 1024;
+
+export type TunnelUnloadFlushSkipReason =
+  | 'not-tunnel'
+  | 'not-hydrated'
+  | 'no-token'
+  | 'conflict-open'
+  | 'tab-conflict'
+  | 'queue-busy'
+  | 'status-blocked'
+  | 'project-switched'
+  | 'unchanged'
+  | 'too-large';
+
+export type TunnelUnloadFlushPlan =
+  | { action: 'keepalive-put'; bodyBytes: number }
+  | { action: 'draft-only'; reason: TunnelUnloadFlushSkipReason };
+
+export interface TunnelUnloadFlushInput {
+  tunnelEmbed: boolean;
+  hydrated: boolean;
+  hasToken: boolean;
+  draftConflictOpen: boolean;
+  saveConflictOpen: boolean;
+  tabConflict: boolean;
+  status: TunnelProjectSyncStatus;
+  queuePending: number;
+  sameProjectAsPc: boolean;
+  contentChanged: boolean;
+  /** UTF-8 byte length of the `PUT /api/project` body (`buildTunnelProjectSaveBody`). */
+  bodyBytes: number;
+}
+
+/**
+ * CDK-R74-02: decides what a `pagehide` / `visibilitychange(hidden)` flush sends in tunnel mode.
+ * The 1.5s debounce may not have fired yet when the tab closes; a small project is pushed to the
+ * PC file right away with `fetch(..., { keepalive: true })` so `codock.project.json` is not stale.
+ * Larger projects (over the 64 KiB keepalive cap), conflict banners, queued saves or mid-load state
+ * fall back to the localStorage draft only (the next load shows the recovery banner).
+ */
+export function planTunnelUnloadFlush(input: TunnelUnloadFlushInput): TunnelUnloadFlushPlan {
+  if (!input.tunnelEmbed) return { action: 'draft-only', reason: 'not-tunnel' };
+  if (!input.hydrated) return { action: 'draft-only', reason: 'not-hydrated' };
+  if (!input.hasToken) return { action: 'draft-only', reason: 'no-token' };
+  if (input.draftConflictOpen || input.saveConflictOpen) return { action: 'draft-only', reason: 'conflict-open' };
+  if (input.tabConflict) return { action: 'draft-only', reason: 'tab-conflict' };
+  if (input.queuePending > 0 || input.status === 'saving') return { action: 'draft-only', reason: 'queue-busy' };
+  if (
+    input.status === 'idle' ||
+    input.status === 'loading' ||
+    input.status === 'conflict' ||
+    input.status === 'offline' ||
+    input.status === 'unauthorized' ||
+    input.status === 'too-large'
+  ) {
+    return { action: 'draft-only', reason: 'status-blocked' };
+  }
+  if (!input.sameProjectAsPc) return { action: 'draft-only', reason: 'project-switched' };
+  if (!input.contentChanged) return { action: 'draft-only', reason: 'unchanged' };
+  if (!(input.bodyBytes <= TUNNEL_KEEPALIVE_MAX_BYTES)) return { action: 'draft-only', reason: 'too-large' };
+  return { action: 'keepalive-put', bodyBytes: input.bodyBytes };
 }
 
 // ── CDK-R73-02: tunnel reload guard that also protects in-memory edits ──
@@ -760,12 +940,16 @@ export interface TunnelProjectConflictBody {
   etag: string | null;
   mtimeMs: number | null;
   project: Record<string, unknown> | null;
+  /** CDK-R74-04: set when the PC file exists but could not be parsed (over 4MB / corrupt JSON). */
+  unreadable?: TunnelConflictPcUnreadable | null;
 }
 
 /**
  * CDK-R72-04: parses the `409 Conflict` body returned by `PUT /api/project`
  * (`{ code: 'STALE', conflict: { exists, reason, etag, mtimeMs, project } }`).
  * Returns null when the body is not a conflict payload.
+ * CDK-R74-04: also carries `conflict.unreadable` (`too-large` | `invalid-json`) when the PC file
+ * exists but its content is `project: null`.
  */
 export function parseTunnelProjectConflictBody(bodyText: string): TunnelProjectConflictBody | null {
   if (typeof bodyText !== 'string' || !bodyText.trim()) return null;
@@ -782,12 +966,17 @@ export function parseTunnelProjectConflictBody(bodyText: string): TunnelProjectC
     typeof conflict.mtimeMs === 'number' && Number.isFinite(conflict.mtimeMs) ? conflict.mtimeMs : null;
   const etag = typeof conflict.etag === 'string' && conflict.etag.trim() ? conflict.etag.trim() : null;
   const reason = typeof conflict.reason === 'string' && conflict.reason.trim() ? conflict.reason.trim() : null;
+  const unreadable =
+    conflict.unreadable === 'too-large' || conflict.unreadable === 'invalid-json'
+      ? (conflict.unreadable as TunnelConflictPcUnreadable)
+      : null;
   return {
     exists: conflict.exists === true,
     reason,
     etag,
     mtimeMs,
     project: isPlainObject(conflict.project) ? conflict.project : null,
+    unreadable,
   };
 }
 

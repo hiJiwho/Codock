@@ -7,11 +7,10 @@ import {
   buildTunnelSessionAuthHeader,
   classifyTunnelSessionResponse,
   classifyTunnelShellParseFailure,
-  deriveTunnelShellPhase,
+  presentTunnelShell,
   parseTunnelShellLocation,
   redactTunnelSecret,
   type TunnelShellLocation,
-  type TunnelShellPhase,
   type TunnelShellSessionState,
 } from '../../sdk/tunnel-shell';
 
@@ -187,8 +186,21 @@ export const TunnelShell: React.FC = () => {
   }, []);
 
   const handleRetry = useCallback(() => {
+    // Explicit 새로고침 / 다시 연결 before the editor loaded: recreate the iframe (fresh reload).
     setReloadKey((k) => k + 1);
   }, []);
+
+  // CDK-R74-01: after the editor iframe loaded, a transient offline/expired re-check must NOT
+  // recreate the iframe (that would wipe in-memory edits). Re-probe `/api/session` only.
+  const handleReconnect = useCallback(() => {
+    if (!okLocation) return;
+    if (!frameLoaded) {
+      handleRetry();
+      return;
+    }
+    setSessionState('checking');
+    runSessionCheck(okLocation.tunnelUrl, okLocation.token);
+  }, [frameLoaded, handleRetry, okLocation, runSessionCheck]);
 
   // Probe the session and start the iframe-load watchdog whenever a validated link (re)loads.
   useEffect(() => {
@@ -206,6 +218,8 @@ export const TunnelShell: React.FC = () => {
   }, [iframeSrc, reloadKey, runSessionCheck]);
 
   // While connected: no periodic polling. Only a light probe when the user returns to the tab/window.
+  // CDK-R74-01: when the browser reports `online` after an outage, re-probe right away so the
+  // reconnect overlay over the kept iframe clears itself without any user action.
   useEffect(() => {
     if (!okLocation) return;
     const recheckOnReturn = () => {
@@ -213,13 +227,19 @@ export const TunnelShell: React.FC = () => {
       if (Date.now() - lastCheckAtRef.current < TUNNEL_FOCUS_RECHECK_MIN_INTERVAL_MS) return;
       runSessionCheck(okLocation.tunnelUrl, okLocation.token);
     };
+    const recheckOnOnline = () => {
+      if (Date.now() - lastCheckAtRef.current < TUNNEL_FOCUS_RECHECK_MIN_INTERVAL_MS) return;
+      runSessionCheck(okLocation.tunnelUrl, okLocation.token);
+    };
     window.addEventListener('focus', recheckOnReturn);
     document.addEventListener('visibilitychange', recheckOnReturn);
+    window.addEventListener('online', recheckOnOnline);
     return () => {
       window.removeEventListener('focus', recheckOnReturn);
       document.removeEventListener('visibilitychange', recheckOnReturn);
+      window.removeEventListener('online', recheckOnOnline);
     };
-  }, [iframeSrc, runSessionCheck]);
+  }, [iframeSrc, okLocation, runSessionCheck]);
 
   if (!location.active) {
     return null;
@@ -278,12 +298,17 @@ export const TunnelShell: React.FC = () => {
   }
 
   const host = safeHostname(location.tunnelUrl);
-  const phase: TunnelShellPhase = deriveTunnelShellPhase({
+  // CDK-R74-01: after the editor iframe loaded, keep it mounted for every session state —
+  // `offline`/`expired` only cover it with a reconnect overlay so in-memory edits survive.
+  const presentation = presentTunnelShell({
     sessionState,
     frameLoaded,
     frameError,
     frameTimedOut,
   });
+  const phase = presentation.phase;
+  const iframeMounted = presentation.iframeMounted;
+  const keepAliveOverlay = presentation.overlay === 'reconnect-overlay';
   const statusLabel =
     phase === 'connected'
       ? '연결됨'
@@ -410,7 +435,7 @@ export const TunnelShell: React.FC = () => {
           overscrollBehavior: 'none',
         }}
       >
-        {sessionState === 'ok' && (
+        {iframeMounted && (
           <iframe
             key={reloadKey}
             data-testid="codock-tunnel-shell-iframe"
@@ -448,7 +473,7 @@ export const TunnelShell: React.FC = () => {
               alignItems: 'center',
               justifyContent: 'center',
               gap: 10,
-              background: sessionState === 'ok' ? 'rgba(11,16,32,0.55)' : '#0B1020',
+              background: iframeMounted ? 'rgba(11,16,32,0.55)' : '#0B1020',
               color: '#E2E8F0',
               padding: 24,
               textAlign: 'center',
@@ -473,13 +498,14 @@ export const TunnelShell: React.FC = () => {
 
         {phase === 'expired' && (
           <div
+            data-testid={keepAliveOverlay ? 'codock-tunnel-shell-reconnect-overlay' : 'codock-tunnel-shell-expired-overlay'}
             style={{
               position: 'absolute',
               inset: 0,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              background: '#0B1020',
+              background: keepAliveOverlay ? 'rgba(11,16,32,0.9)' : '#0B1020',
               padding: 16,
               boxSizing: 'border-box',
             }}
@@ -487,39 +513,56 @@ export const TunnelShell: React.FC = () => {
             <ShellCard
               title="터널 세션이 만료되었습니다"
               body="CLI를 다시 실행하면 새 링크가 출력됩니다. 터미널의 최신 링크를 여세요."
-              hint="이전에 받은 링크는 다시 켜면 새 주소로 바뀝니다 · 같은 링크라도 세션이 새로 만들어지면 토큰이 달라집니다."
+              hint={
+                keepAliveOverlay
+                  ? '편집 중이던 화면과 메모리 내용은 이 탭에 그대로 유지되어 있습니다. 터미널의 새 링크를 열면 새 세션으로 다시 연결됩니다 · 이전에 받은 링크는 다시 켜면 새 주소로 바뀝니다.'
+                  : '이전에 받은 링크는 다시 켜면 새 주소로 바뀝니다 · 같은 링크라도 세션이 새로 만들어지면 토큰이 달라집니다.'
+              }
               actionLabel="그래도 다시 시도"
-              onAction={handleRetry}
+              onAction={handleReconnect}
             />
           </div>
         )}
 
         {phase === 'offline' && (
           <div
+            role="alert"
+            data-testid={keepAliveOverlay ? 'codock-tunnel-shell-reconnect-overlay' : 'codock-tunnel-shell-offline-overlay'}
             style={{
               position: 'absolute',
               inset: 0,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              background: '#0B1020',
+              background: keepAliveOverlay ? 'rgba(11,16,32,0.88)' : '#0B1020',
               padding: 16,
               boxSizing: 'border-box',
             }}
           >
             <ShellCard
-              title="PC의 Codock 에 연결할 수 없습니다"
+              title={keepAliveOverlay ? 'PC의 Codock 과의 연결이 잠시 끊겼습니다' : 'PC의 Codock 에 연결할 수 없습니다'}
               body={
-                <ol style={{ margin: '4px 0 0', paddingLeft: 20 }}>
-                  <li>
-                    PC에서 <code>codock edit --tunnel</code> 이 실행 중인지 확인하세요.
-                  </li>
-                  <li>Quick Tunnel 이 끊기지 않았는지 확인하세요.</li>
-                </ol>
+                <>
+                  {keepAliveOverlay ? (
+                    <div data-testid="codock-tunnel-shell-reconnect-notice" style={{ marginBottom: 6 }}>
+                      편집 중인 내용은 이 화면에 그대로 유지되어 있습니다. 다시 연결되면 하던 곳에서 그대로 이어서 편집할 수 있습니다.
+                    </div>
+                  ) : null}
+                  <ol style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                    <li>
+                      PC에서 <code>codock edit --tunnel</code> 이 실행 중인지 확인하세요.
+                    </li>
+                    <li>Quick Tunnel 이 끊기지 않았는지 확인하세요.</li>
+                  </ol>
+                </>
               }
-              hint="이전에 받은 링크는 다시 켜면 새 주소로 바뀝니다 · 확인 후 「다시 연결」을 눌러 주세요."
+              hint={
+                keepAliveOverlay
+                  ? '네트워크가 돌아오면 자동으로 다시 연결됩니다 · 바로 시도하려면 「다시 연결」을 눌러 주세요(편집 내용은 그대로 유지됩니다).'
+                  : '이전에 받은 링크는 다시 켜면 새 주소로 바뀝니다 · 확인 후 「다시 연결」을 눌러 주세요.'
+              }
               actionLabel="다시 연결"
-              onAction={handleRetry}
+              onAction={handleReconnect}
             />
           </div>
         )}

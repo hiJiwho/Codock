@@ -189,6 +189,60 @@ export function deriveTunnelShellPhase(input: {
   return 'connecting';
 }
 
+/**
+ * CDK-R74-01: once the tunnel editor iframe has loaded (`frameLoaded`), the iframe MUST stay
+ * mounted. A tab-return `/api/session` re-check that fails transiently (Wi-Fi switch, laptop lid,
+ * tunnel restart in progress) sets `sessionState='offline'`; unmounting the iframe there would
+ * destroy the editor document and every edit not yet written to localStorage (400ms) or the PC
+ * file (1.5s debounce) with no pagehide flush. The shell therefore keeps the iframe and only
+ * covers it with a reconnect overlay until a re-check succeeds (or the user hits 새로고침).
+ */
+export function shouldKeepTunnelIframeMounted(input: {
+  sessionState: TunnelShellSessionState;
+  frameLoaded: boolean;
+}): boolean {
+  return input.sessionState === 'ok' || input.frameLoaded === true;
+}
+
+export type TunnelShellOverlayKind = 'blocking' | 'reconnect-overlay' | 'none';
+
+export interface TunnelShellPresentation {
+  phase: TunnelShellPhase;
+  /** Whether the `<iframe>` stays in the DOM for this state. */
+  iframeMounted: boolean;
+  /** `reconnect-overlay`: iframe kept alive underneath → translucent reconnect overlay only. */
+  overlay: TunnelShellOverlayKind;
+  /** True when a retry must re-probe `/api/session` only and never recreate the iframe. */
+  preserveIframeOnRetry: boolean;
+}
+
+/**
+ * CDK-R74-01: single decision table for the tunnel shell render:
+ * - Before the iframe has loaded: R70 behaviour (`sessionState === 'ok'` mounts it, cards block).
+ * - After it loaded: the iframe stays mounted for every state; `offline`/`expired` become a
+ *   reconnect overlay on top of the live editor and 「다시 연결」 only re-probes the session.
+ */
+export function presentTunnelShell(input: {
+  sessionState: TunnelShellSessionState;
+  frameLoaded: boolean;
+  frameError: boolean;
+  frameTimedOut?: boolean;
+}): TunnelShellPresentation {
+  const phase = deriveTunnelShellPhase(input);
+  const iframeMounted = shouldKeepTunnelIframeMounted({
+    sessionState: input.sessionState,
+    frameLoaded: input.frameLoaded,
+  });
+  const keepAlive = input.frameLoaded === true;
+  const blockedPhase = phase === 'offline' || phase === 'expired';
+  return {
+    phase,
+    iframeMounted,
+    overlay: blockedPhase ? (keepAlive ? 'reconnect-overlay' : 'blocking') : 'none',
+    preserveIframeOnRetry: keepAlive,
+  };
+}
+
 /** `Authorization` header value for the shell's `/api/session` probe (Bearer only, never a query token). */
 export function buildTunnelSessionAuthHeader(token: string): string {
   if (!isValidTunnelSessionToken(token)) {

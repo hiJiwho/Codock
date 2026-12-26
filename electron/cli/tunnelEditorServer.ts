@@ -119,6 +119,20 @@ function isFileNoSymlink(filePath: string): boolean {
   }
 }
 
+/**
+ * CDK-R74-05: async twin of `isFileNoSymlink` for async request handlers (`/api/session`, `start`,
+ * static index check) so an lstat never blocks the event loop. `getStatus()` keeps the sync helper
+ * because it is a synchronous public API.
+ */
+async function isFileNoSymlinkAsync(filePath: string): Promise<boolean> {
+  try {
+    const st = await fs.promises.lstat(filePath);
+    return !st.isSymbolicLink() && st.isFile();
+  } catch {
+    return false;
+  }
+}
+
 export class TunnelEditorServer {
   private server: http.Server | null = null;
   private readonly workspaceDir: string;
@@ -246,7 +260,7 @@ export class TunnelEditorServer {
     this.onLog?.(
       `[codock] 에디터 서버 시작: http://${TUNNEL_EDITOR_HOST}:${this.port}/ (작업 폴더: ${this.workspaceDir})`,
     );
-    if (!isFileNoSymlink(path.join(this.serveDir, 'index.html'))) {
+    if (!(await isFileNoSymlinkAsync(path.join(this.serveDir, 'index.html')))) {
       this.onLog?.(
         `[codock] 웹 에디터 빌드(dist/index.html)를 찾지 못했습니다: ${this.serveDir} — 먼저 \`npm run build:web\`를 실행하세요.`,
       );
@@ -353,7 +367,7 @@ export class TunnelEditorServer {
           service: 'codock-tunnel-editor',
           version: this.codockVersion,
           workspace: path.basename(this.workspaceDir) || this.workspaceDir,
-          hasProject: isFileNoSymlink(path.join(this.workspaceDir, 'codock.project.json')),
+          hasProject: await isFileNoSymlinkAsync(path.join(this.workspaceDir, 'codock.project.json')),
           mcp: false,
           shellOrigins: [...CODOCK_SHELL_ORIGINS],
         });
@@ -379,7 +393,7 @@ export class TunnelEditorServer {
       return;
     }
 
-    this.handleStatic(req, res, pathname, method);
+    await this.handleStatic(req, res, pathname, method);
   }
 
   private async handleProjectRead(res: ServerResponse): Promise<void> {
@@ -604,6 +618,7 @@ export class TunnelEditorServer {
     etag: string | null;
     mtimeMs: number | null;
     project: Record<string, unknown> | null;
+    unreadable: 'too-large' | 'invalid-json' | null;
   }> {
     const projectPath = path.join(this.workspaceDir, TUNNEL_PROJECT_FILE_NAME);
     const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
@@ -612,7 +627,7 @@ export class TunnelEditorServer {
       fh = await fs.promises.open(projectPath, fs.constants.O_RDONLY | noFollow);
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        return { exists: false, etag: null, mtimeMs: null, project: null };
+        return { exists: false, etag: null, mtimeMs: null, project: null, unreadable: null };
       }
       throw err;
     }
@@ -624,7 +639,9 @@ export class TunnelEditorServer {
         throw err;
       }
       if (st.size > MAX_TUNNEL_EDITOR_PROJECT_BYTES) {
-        return { exists: true, etag: null, mtimeMs: st.mtimeMs, project: null };
+        // CDK-R74-04: exists but unreadable (over 4MB) — `unreadable` lets the editor explain it
+        // instead of claiming the PC file vanished.
+        return { exists: true, etag: null, mtimeMs: st.mtimeMs, project: null, unreadable: 'too-large' };
       }
       const raw = await fh.readFile('utf8');
       let project: Record<string, unknown> | null = null;
@@ -636,7 +653,8 @@ export class TunnelEditorServer {
       } catch {
         project = null;
       }
-      return { exists: true, etag: makeTunnelProjectEtag(raw), mtimeMs: st.mtimeMs, project };
+      const unreadable = project === null ? 'invalid-json' : null;
+      return { exists: true, etag: makeTunnelProjectEtag(raw), mtimeMs: st.mtimeMs, project, unreadable };
     } finally {
       try {
         await fh.close();
@@ -681,6 +699,8 @@ export class TunnelEditorServer {
       etag: current.etag,
       mtimeMs: current.mtimeMs,
       project: current.project,
+      // CDK-R74-04: `exists:true, project:null` is only unreadable when this says so.
+      unreadable: current.unreadable,
     };
   }
 
@@ -754,13 +774,16 @@ export class TunnelEditorServer {
     return { savedAt, bytes: buf.length, etag: makeTunnelProjectEtag(content), mtimeMs };
   }
 
-  private handleStatic(req: IncomingMessage, res: ServerResponse, rawPathname: string, method: string): void {
+  // CDK-R74-05: async pre-lookups (realpath / lstat / index check) — the O_NOFOLLOW fd block
+  // below stays synchronous on purpose: its fd-ownership contract (CDK-R70-08b, CDK-R71-04a) is
+  // audited and a single open/fstat/stream on a local bundle is well under a millisecond.
+  private async handleStatic(req: IncomingMessage, res: ServerResponse, rawPathname: string, method: string): Promise<void> {
     if (method !== 'GET' && method !== 'HEAD') {
       this.writeJson(res, 405, { error: 'Method not allowed' });
       return;
     }
     const indexHtml = path.join(this.serveDir, 'index.html');
-    if (!isFileNoSymlink(indexHtml)) {
+    if (!(await isFileNoSymlinkAsync(indexHtml))) {
       res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({
         error: '웹 에디터 빌드가 없습니다. Codock 저장소에서 `npm run build:web`을 먼저 실행한 뒤 다시 시도하세요.',
@@ -787,16 +810,16 @@ export class TunnelEditorServer {
 
     let realServeRoot: string;
     try {
-      realServeRoot = fs.realpathSync(this.serveDir);
+      realServeRoot = await fs.promises.realpath(this.serveDir);
     } catch {
       this.writeJson(res, 503, { error: '웹 에디터 빌드를 찾지 못했습니다. `npm run build:web`을 먼저 실행하세요.' });
       return;
     }
 
-    const serveFile = (filePath: string): void => {
+    const serveFile = async (filePath: string): Promise<void> => {
       let realFile: string;
       try {
-        realFile = fs.realpathSync(filePath);
+        realFile = await fs.promises.realpath(filePath);
       } catch {
         this.writeJson(res, 404, { error: 'Not found' });
         return;
@@ -883,7 +906,7 @@ export class TunnelEditorServer {
     };
 
     if (segments.length === 0) {
-      serveFile(indexHtml);
+      await serveFile(indexHtml);
       return;
     }
     const candidate = path.resolve(this.serveDir, ...segments);
@@ -893,17 +916,17 @@ export class TunnelEditorServer {
     }
     let exists = false;
     try {
-      exists = fs.lstatSync(candidate).isFile();
+      exists = (await fs.promises.lstat(candidate)).isFile();
     } catch {
       exists = false;
     }
     if (exists) {
-      serveFile(candidate);
+      await serveFile(candidate);
       return;
     }
     // SPA fallback for extensionless routes only; never for asset requests.
     if (!path.extname(decoded)) {
-      serveFile(indexHtml);
+      await serveFile(indexHtml);
       return;
     }
     this.writeJson(res, 404, { error: 'Not found' });
