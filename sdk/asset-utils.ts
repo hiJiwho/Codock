@@ -129,7 +129,7 @@ export function validateAssetFile(opts: {
     };
   }
 
-  const existingTotal = (opts.existingAssets ?? []).reduce((sum, a) => {
+  const existingTotal = normalizeAssetList(opts.existingAssets).reduce((sum, a) => {
     const reported = Number.isFinite(Number(a.sizeBytes)) ? Math.max(0, Number(a.sizeBytes)) : 0;
     return sum + Math.max(reported, estimateDataUriBytes(a.dataUri || ''));
   }, 0);
@@ -364,12 +364,14 @@ export function estimateDataUriBytes(dataUri: string): number {
 }
 
 export function getAssetUsageSummary(assets: CodockAsset[] = []): AssetUsageSummary {
+  // CDK-R77-05: tolerate a non-array list or null/garbage entries (corrupted project `assets`, IPC payload).
+  const list = normalizeAssetList(assets);
   const actualBytes = (a: CodockAsset) => {
     const reported = Number.isFinite(Number(a.sizeBytes)) ? Math.max(0, Number(a.sizeBytes)) : 0;
     return Math.max(reported, estimateDataUriBytes(a.dataUri || ''));
   };
-  const totalBytes = assets.reduce((sum, a) => sum + actualBytes(a), 0);
-  const oversizedAssets = assets.filter((a) => actualBytes(a) > ASSET_MAX_FILE_BYTES);
+  const totalBytes = list.reduce((sum, a) => sum + actualBytes(a), 0);
+  const oversizedAssets = list.filter((a) => actualBytes(a) > ASSET_MAX_FILE_BYTES);
   const exceedsRecommendedTotal = totalBytes > ASSET_RECOMMENDED_TOTAL_BYTES;
   const warnings: string[] = [];
 
@@ -385,7 +387,7 @@ export function getAssetUsageSummary(assets: CodockAsset[] = []): AssetUsageSumm
   }
 
   return {
-    count: assets.length,
+    count: list.length,
     totalBytes,
     maxFileBytes: ASSET_MAX_FILE_BYTES,
     recommendedTotalBytes: ASSET_RECOMMENDED_TOTAL_BYTES,
@@ -400,9 +402,11 @@ export function makeAssetRef(assetId: string): string {
 }
 
 export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] = []): string {
-  if (!src) return '';
+  if (typeof src !== 'string' || !src) return '';
   const trimmed = src.trim();
   if (!trimmed) return '';
+  // CDK-R77-05: a non-array / null asset list never throws on lookup.
+  const assetList = normalizeAssetList(assets);
   // CDK-R60-02: reject C0/C1 control chars, Bidi override/isolate chars, and lone surrogates
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(trimmed)) return '';
   const entityDecodedScheme = trimmed
@@ -422,7 +426,7 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
   if (/^(?:[\\/]{2}|(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome|chrome-extension|moz-extension|ms-appx|view-source|resource|about):)/i.test(compactScheme)) return '';
   if (trimmed.startsWith('asset:')) {
     const id = trimmed.slice('asset:'.length);
-    const hit = assets.find((a) => (a.id === id || a.name === id) && isSafeAssetDataUri(a.dataUri));
+    const hit = assetList.find((a) => (a.id === id || a.name === id) && isSafeAssetDataUri(a.dataUri));
     if (hit) return hit.dataUri;
   }
   const normalized = trimmed.replace(/^\.?\//, '').replace(/^assets\//, '');
@@ -432,12 +436,21 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
   } catch {
     // ignore malformed percent-encoding
   }
-  const byName = assets.find(
+  const byName = assetList.find(
     (a) =>
       isSafeAssetDataUri(a.dataUri) &&
       (a.id === normalized || a.name === normalized || a.id === decoded || a.name === decoded)
   );
   return byName ? byName.dataUri : src;
+}
+
+/**
+ * CDK-R77-05: normalizes an asset list argument — a non-array value (`null`, a corrupted object) becomes
+ * `[]` and null/primitive entries are skipped, so list helpers never throw `TypeError: … of null`.
+ */
+function normalizeAssetList(assets: unknown): CodockAsset[] {
+  if (!Array.isArray(assets)) return [];
+  return assets.filter((a): a is CodockAsset => Boolean(a) && typeof a === 'object');
 }
 
 /**
@@ -643,7 +656,9 @@ export function synthesizeWavDataUri(
     Number.isFinite(sampleRate) && sampleRate >= 8000
       ? Math.min(MAX_WAV_SAMPLE_RATE, Math.round(sampleRate))
       : 16000;
-  const safeNotes = Array.isArray(notes) ? notes.slice(0, MAX_WAV_NOTES) : [];
+  // CDK-R77-04: skip non-object note entries (null/primitive/array) instead of throwing on `n.durationSec`.
+  const safeNotes = (Array.isArray(notes) ? notes.slice(0, MAX_WAV_NOTES) : [])
+    .filter((n): n is { freq: number; durationSec: number; gain?: number } => Boolean(n) && typeof n === 'object' && !Array.isArray(n));
   const noteSampleCount = (durationSec: number) => {
     const safeDur = Number.isFinite(durationSec) && durationSec > 0 ? Math.min(30, durationSec) : 0.01;
     return Math.max(1, Math.floor(safeDur * safeSampleRate));

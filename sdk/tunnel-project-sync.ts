@@ -349,11 +349,37 @@ function bytesToHex(bytes: Uint8Array): string {
 }
 
 /**
+ * CDK-R77-01: true when `text` contains an unpaired UTF-16 surrogate. `TextEncoder` replaces such a
+ * code unit with U+FFFD (EF BF BD), while the pure-JS `utf8Encode` encodes it as 3-byte WTF-8 — the
+ * two encoders would otherwise hash the same string to different digests.
+ */
+function hasLoneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+        continue;
+      }
+      return true;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) return true;
+  }
+  return false;
+}
+
+/**
  * CDK-R76-01: UTF-8 encoder for the async WebCrypto path. Prefers the native `TextEncoder` (fast
  * C++ path — the pure-JS `utf8Encode` loop would itself block the main thread for ~40 ms on a 4 MB
  * string) and falls back to `utf8Encode` when `TextEncoder` is unavailable.
+ * CDK-R77-01: strings with lone surrogates always use the pure-JS encoder so the async digest stays
+ * byte-identical to the synchronous `sha256Hex`.
  */
 function utf8EncodeForSubtle(text: string): Uint8Array {
+  if (hasLoneSurrogate(text)) {
+    return utf8Encode(text);
+  }
   try {
     if (typeof TextEncoder !== 'undefined') {
       return new TextEncoder().encode(text);
