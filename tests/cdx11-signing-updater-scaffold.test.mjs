@@ -188,9 +188,9 @@ describe('CDX-11: Conditional Electron Signing, Notarization & Auto-Update Scaff
     assert.ok(plist.includes('com.apple.security.cs.allow-jit'));
     assert.ok(plist.includes('com.apple.security.cs.allow-unsigned-executable-memory'));
 
-    // package.json keeps version 0.9.7 and wires --config electron-builder.config.cjs + --publish never
+    // package.json keeps version 0.9.8 and wires --config electron-builder.config.cjs + --publish never
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '0.9.7');
+    assert.equal(pkg.version, '0.9.8');
     assert.equal(pkg.build, undefined);
     for (const key of ['dist:win', 'dist:mac', 'dist:mac:x64', 'dist:linux']) {
       assert.ok(

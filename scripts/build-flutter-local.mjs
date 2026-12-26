@@ -26,10 +26,11 @@ function printHelp() {
 
 옵션:
   --project <dir>   Flutter 프로젝트 디렉터리 (기본값: 현재 디렉터리)
-  --target <name>   빌드 타깃: windows | macos | linux | apk | web (기본값: 현재 OS 자동 선택)
+  --target <name>   빌드 타깃: windows | macos | linux | apk | ios (기본값: 현재 OS 자동 선택)
   --check-only      실제 빌드는 실행하지 않고 로컬 환경 및 최소 설치 명령어만 점검
   --help, -h        도움말 출력
 
+iOS 빌드는 macOS + Xcode + CocoaPods가 필요합니다. Windows/Linux에서는 내보낸 *-flutter-app.zip 내의 .github/workflows/build.yml (macos-latest · build-ios 잡)을 사용하세요.
 로컬 설치 없이 빌드하려면 내보낸 *-flutter-app.zip 내의 .github/workflows/build.yml (GitHub Actions)을 사용하세요.
 `);
 }
@@ -72,7 +73,7 @@ function parseArgs(argv) {
     } else if (arg === '--target') {
       const next = argv[i + 1];
       if (!next || next.startsWith('-')) {
-        console.error('[오류] --target 뒤에 빌드 타깃(windows|macos|linux|apk|web)을 지정하세요.');
+        console.error('[오류] --target 뒤에 빌드 타깃(windows|macos|linux|apk|ios)을 지정하세요.');
         process.exit(1);
       }
       opts.target = next.trim().toLowerCase();
@@ -153,7 +154,12 @@ function detectEnvironment(target) {
     }
   }
 
-  if (platform === 'win32') {
+  if (target === 'ios' && platform !== 'darwin') {
+    checks.push({ name: 'macOS + Xcode (iOS 빌드는 macOS 전용)', ok: false });
+    missingInstallHints.push(
+      'iOS 빌드는 macOS + Xcode가 필요합니다. macOS에서 실행하거나, 내보낸 zip의 .github/workflows/build.yml (macos-latest · build-ios 잡)을 GitHub Actions에서 실행하세요.',
+    );
+  } else if (platform === 'win32') {
     if (target === 'windows') {
       const hasVsCpp = detectWindowsVsCpp();
       checks.push({ name: 'VS Build Tools (C++ 워크로드)', ok: hasVsCpp });
@@ -172,11 +178,18 @@ function detectEnvironment(target) {
       }
     }
   } else if (platform === 'darwin') {
-    if (target === 'macos') {
+    if (target === 'macos' || target === 'ios') {
       const hasXcodeClt = commandExists('xcode-select', ['-p']);
-      checks.push({ name: 'Xcode Command Line Tools', ok: hasXcodeClt });
+      checks.push({ name: target === 'ios' ? 'Xcode (xcode-select -p)' : 'Xcode Command Line Tools', ok: hasXcodeClt });
       if (!hasXcodeClt) {
-        missingInstallHints.push('xcode-select --install');
+        missingInstallHints.push('xcode-select --install (iOS 빌드는 App Store의 Xcode 앱 설치 권장)');
+      }
+      if (target === 'ios') {
+        const hasCocoapods = commandExists('pod', ['--version']);
+        checks.push({ name: 'CocoaPods (pod)', ok: hasCocoapods });
+        if (!hasCocoapods) {
+          missingInstallHints.push('brew install cocoapods  # 또는 sudo gem install cocoapods');
+        }
       }
     } else if (target === 'apk') {
       const hasAndroid = detectAndroidSdk();
@@ -258,9 +271,9 @@ function main() {
     return;
   }
 
-  const validTargets = new Set(['windows', 'macos', 'linux', 'apk', 'web']);
+  const validTargets = new Set(['windows', 'macos', 'linux', 'apk', 'ios']);
   if (!validTargets.has(opts.target)) {
-    console.error(`[오류] 지원하지 않는 타깃입니다: ${opts.target} (허용: windows, macos, linux, apk, web)`);
+    console.error(`[오류] 지원하지 않는 타깃입니다: ${opts.target} (허용: windows, macos, linux, apk, ios)`);
     process.exit(1);
   }
 
@@ -277,7 +290,7 @@ function main() {
       console.log(`  - ${hint}`);
     }
     console.log(
-      '\n[대안 — 로컬 설치 없이 빌드] 내보낸 *-flutter-app.zip 안의 .github/workflows/build.yml 을 GitHub Actions에서 실행하면 Android/Windows/macOS 릴리즈를 자동 빌드할 수 있습니다.',
+      '\n[대안 — 로컬 설치 없이 빌드] 내보낸 *-flutter-app.zip 안의 .github/workflows/build.yml 을 GitHub Actions에서 실행하면 Android/iOS/Windows/macOS 릴리즈를 자동 빌드할 수 있습니다.',
     );
     process.exit(opts.checkOnly ? 0 : 1);
   }
@@ -303,9 +316,17 @@ function main() {
   const createPlatform = opts.target === 'apk' ? 'android' : opts.target;
   runStep('flutter', ['create', `--platforms=${createPlatform}`, '.'], opts.projectDir);
   runStep('flutter', ['pub', 'get'], opts.projectDir);
-  runStep('flutter', ['build', opts.target, '--release'], opts.projectDir);
+  const buildArgs = ['build', opts.target, '--release'];
+  if (opts.target === 'ios') {
+    // iOS는 macOS + Xcode가 필요하며 로컬 서명 없이 릴리즈 빌드(--no-codesign)
+    buildArgs.push('--no-codesign');
+  }
+  runStep('flutter', buildArgs, opts.projectDir);
 
   console.log(`\n[Codock] Flutter 로컬 빌드 완료! 출력 경로: ${path.join(opts.projectDir, 'build')}`);
+  if (opts.target === 'ios') {
+    console.log(`[Codock] iOS 산출물: ${path.join(opts.projectDir, 'build', 'ios', 'iphoneos', 'Runner.app')}`);
+  }
 }
 
 const isDirectExecution =

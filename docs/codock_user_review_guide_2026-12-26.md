@@ -1,6 +1,7 @@
 # Codock Studio 사용자 전체 피드백용 릴리스 체크리스트 (2026-12-26)
 
 - **대상 버전 / 기준**: `main` (`cbeb68ed`, PR #209, `package.json` `0.9.7`, 1,306 tests) 기반 Round 68 전방위 심층 교차감사 · R67 교차 검증 · 테스트 1,330+ 돌파 (`feat/codock-round68-deep-audit`, 1,336 tests)
+- **Round 69 기준 (v0.9.8)**: `main` (`c81faa0`, PR #210, `package.json` `0.9.8`, 1,336 tests) 기반 버전 `0.9.8` 통일 · Flutter iOS 내보내기 타깃 · CLI 역방향 터널(`codock edit --tunnel`) + `codock.753210.xyz` 셸(`?tunnel=...#token=...`) · 두 사용자 흐름/GitHub Actions 가이드 (`feat/codock-round69-v098-ios-tunnel`, 1,360 tests)
 - **검증 상태 표기**:
   - `검증됨(테스트/코드 근거)`: 정적 코드 대조 및 `npm test` 단위/회귀 테스트 통과 확인
   - `실기 확인 필요`: 실제 브라우저·Electron 데스크톱 앱에서 클릭·네트워크·카메라·OS 다이얼로그 직접 확인 필요
@@ -111,6 +112,8 @@
   - [ ] **웹 모드**: 상단 웹 전용 안내 카드 표시, `Electron 독립 앱` 카드 비활성(`데스크톱 앱 전용`), `Bo-dock Web 모듈 (*.web.BDM)` / `Flutter 외부 독립 앱` / `웹 배포 번들` / `Store PR 번들 (.zip)` 동작 확인 (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
   - [ ] **Electron 모드**: OS 체크박스(`Windows (x64)`, `macOS (Apple Silicon)`, `Linux (x64)`)를 모두 해제했을 때 안내 문구(`빌드할 운영체제(OS)를 하나 이상 선택하세요.`)와 버튼 비활성 확인 (`검증됨(테스트/코드 근거)`)
   - [ ] 내보내기 진행 중(`busy`)일 때 `Store PR 명령어` 포함 모든 타깃 버튼이 비활성화되고 `취소` 버튼이 표시되는지 확인 (`검증됨(테스트/코드 근거)`)
+  - [ ] `Flutter 외부 독립 앱 (*-flutter-app.zip)` 카드에 `Android/iOS/Windows/macOS` 표기와 `iOS 빌드는 macOS + Xcode가 필요합니다` 안내가 보이고, 내보낸 zip의 `.github/workflows/build.yml`에 `build-ios`(`macos-latest`, `--no-codesign`) 잡이 포함되는지 확인 (`검증됨(테스트/코드 근거)`)
+  - [ ] **웹/폰 흐름**: `codock edit --tunnel`이 출력한 `https://codock.753210.xyz/?tunnel=<encoded-trycloudflare-url>#token=<세션토큰>`을 열면 `TunnelShell`이 주소를 검증하고 웹 에디터를 iframe으로 연결하는지 확인 (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
   - [ ] 모달 내부 아무 요소나 포커스 이탈 상태에서 `Esc` 입력 시 모달이 닫히고 기존 버튼으로 포커스가 복귀하는지 확인 (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
 - **기대 결과 (성공 기준)**: 죽은 버튼 0건, 모든 비활성 타깃에 사유(`aria-describedby`)가 연결되며, `Esc` 닫기와 200% 확대(`dvh`)에서도 모달이 잘리지 않습니다.
 
@@ -125,6 +128,7 @@
   - [ ] `웹 에디터 열기` 클릭 → `https://edit.codock.753210.xyz/` 정상 로딩 확인 (`실기 확인 필요`)
 - **알려진 제한 · 주의사항 (릴리스 점검 메모)**:
   - **Linux 배포 에셋 정합성 (Round 51 조치 완료)**: `scripts/electron-signing-config.cjs` 및 `.github/workflows/build.yml`의 Linux 타깃이 `AppImage` + `tar.gz`이므로, `HomeScreen.tsx` 다운로드 카드와 본 가이드의 `.deb` 표기를 실제 배포 에셋(`.AppImage / .tar.gz`)으로 일치시켰습니다.
+  - **버전·릴리스 절차 (`package.json` `0.9.8` vs GitHub `releases/latest` `v0.5.1`, Round 69)**: `package.json`·`package-lock.json`·예제 `minCodockVersion`을 `0.9.8`로 통일했습니다. 기존 `v0.5.1` 릴리스/태그는 그대로 보존하고, `main`(`c81faa0`, Round 68 / PR #210 머지 완료) 기준 새 데스크톱 릴리스는 `v0.9.8` 태그를 푸시하거나 GitHub Actions **Build Codock Studio**를 수동 `workflow_dispatch`(`publish_release: true`, `release_tag` 빈칸 → 기본값 `v0.9.8`)로 실행해 준비합니다. Windows(`.exe`/`.zip`), Linux(`.AppImage`/`.tar.gz`), macOS(`.dmg`/`.zip`), 웹 BDM(`codock.web.BDM`)이 첨부됩니다.
   - **버전·릴리스 절차 (`package.json` `0.9.7` vs GitHub `releases/latest` `v0.5.1`)**: `v0.5.1` 이후 `package.json` 버전만 `0.9.7`까지 올라갔고 `v*` 태그가 발행되지 않았습니다. 현재 `main`(`cbeb68ed`, Round 67 / PR #209 머지 완료) 기준으로 새 데스크톱 릴리스를 배포할 때는 `v0.9.7` 태그를 푸시하거나 GitHub Actions **Build Codock Studio**를 수동 `workflow_dispatch`(`publish_release: true`, `release_tag` 빈칸 → 기본값 `v0.9.7`)로 실행하면 Windows(`.exe`/`.zip`), Linux(`.AppImage`/`.tar.gz`), macOS(`.dmg`/`.zip`, 환경 허용 시 포함), 웹 BDM(`codock.web.BDM`)이 자동 첨부됩니다.
   - **저사양(≤4GB RAM) 장비 웹 빌드 메모리 안정화 (`CDK-R55-11` / `CDK-R56-01`)**: Round 56부터 `package.json`의 `build:web`이 크로스플랫폼 헬퍼 `scripts/run-vite-build.mjs`를 호출해 사용자 `NODE_OPTIONS`에 `--max-old-space-size`가 없을 때 `--max-old-space-size=3072`를 자동 적용합니다(Windows/macOS/Linux 공통, 환경변수 없이 `npm run build` 실행 가능). 필요 시 직접 값을 지정해 덮어쓸 수도 있습니다:
     - Linux / macOS: `NODE_OPTIONS=--max-old-space-size=3072 npm run build:web`

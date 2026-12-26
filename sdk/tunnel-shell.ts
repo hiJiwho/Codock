@@ -1,0 +1,269 @@
+/**
+ * Codock reverse-tunnel shell shared rules (CLI editor server ↔ codock.753210.xyz shell page).
+ *
+ * Security invariants:
+ * - Only a single-label Cloudflare Quick Tunnel origin (`https://<label>.trycloudflare.com`) is accepted.
+ * - The per-session Bearer token travels in the URL fragment (`#token=...`) ONLY — never in the query.
+ * - The editor server may be framed only by the two Codock sites below (`frame-ancestors`), and never
+ *   sends `X-Frame-Options`.
+ * - The web shell exposes NO MCP endpoint: MCP/AI access exists only through the local CLI tunnel.
+ */
+
+export const CODOCK_SHELL_ORIGIN = 'https://codock.753210.xyz';
+export const CODOCK_EDIT_ORIGIN = 'https://edit.codock.753210.xyz';
+export const CODOCK_SHELL_ORIGINS = [CODOCK_SHELL_ORIGIN, CODOCK_EDIT_ORIGIN] as const;
+export const TUNNEL_EDITOR_DEFAULT_PORT = 47821;
+export const TUNNEL_SESSION_TOKEN_RE = /^cdk_[0-9a-f]{36}$/;
+export const MAX_TUNNEL_PARAM_LENGTH = 512;
+
+const TRYCLOUDFLARE_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
+const CONTROL_OR_SPACE_RE = /[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]/;
+const LOOPBACK_HOST_RE = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
+
+export type TunnelQueryValidation = { ok: true; url: string } | { ok: false; error: string };
+
+export function isValidTunnelSessionToken(token: unknown): token is string {
+  return typeof token === 'string' && TUNNEL_SESSION_TOKEN_RE.test(token);
+}
+
+/**
+ * Validates a `tunnel` query value. Accepts ONLY a canonical, single-label Cloudflare Quick Tunnel
+ * origin such as `https://abc-def.trycloudflare.com` (no credentials, port, path, query or hash).
+ */
+export function validateTunnelQueryParam(raw: string | null | undefined): TunnelQueryValidation {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return { ok: false, error: '터널 주소(tunnel)가 없습니다. CLI가 출력한 전체 주소를 사용해 주세요.' };
+  }
+  const value = raw.trim();
+  if (value.length > MAX_TUNNEL_PARAM_LENGTH) {
+    return { ok: false, error: `터널 주소가 최대 ${MAX_TUNNEL_PARAM_LENGTH}자를 초과했습니다.` };
+  }
+  if (CONTROL_OR_SPACE_RE.test(value) || value.includes('\\')) {
+    return { ok: false, error: '터널 주소에 허용되지 않는 문자(공백·제어 문자·역슬래시)가 포함되어 있습니다.' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return { ok: false, error: '터널 주소 형식이 올바르지 않습니다. https://<이름>.trycloudflare.com 형식이어야 합니다.' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: '터널 주소는 https://여야 합니다.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: '터널 주소에 인증 정보(user@host)를 포함할 수 없습니다.' };
+  }
+  if (parsed.port) {
+    return { ok: false, error: '터널 주소에는 포트를 지정할 수 없습니다.' };
+  }
+  if (parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    return { ok: false, error: '터널 주소는 경로·쿼리·해시가 없는 https://<이름>.trycloudflare.com 루트 주소만 허용됩니다.' };
+  }
+  if (!TRYCLOUDFLARE_HOST_RE.test(parsed.hostname.toLowerCase())) {
+    return { ok: false, error: 'Cloudflare Quick Tunnel 주소(https://<단일 라벨>.trycloudflare.com)만 연결할 수 있습니다.' };
+  }
+  if (value !== parsed.origin) {
+    return { ok: false, error: '터널 주소는 https://<이름>.trycloudflare.com 형식으로 정규화해 주세요.' };
+  }
+  return { ok: true, url: parsed.origin };
+}
+
+/**
+ * Builds the address the CLI prints: `https://codock.753210.xyz/?tunnel=<encoded-trycloudflare-url>#token=<token>`.
+ * The token is placed in the fragment ONLY (never in the query string).
+ */
+export function buildTunnelShellUrl(tunnelUrl: string, token: string): string {
+  const validated = validateTunnelQueryParam(tunnelUrl);
+  if (!validated.ok) {
+    throw new Error(validated.error);
+  }
+  if (!isValidTunnelSessionToken(token)) {
+    throw new Error('세션 토큰 형식이 올바르지 않습니다. (cdk_ + 36자리 소문자 16진수)');
+  }
+  return `${CODOCK_SHELL_ORIGIN}/?tunnel=${encodeURIComponent(validated.url)}#token=${token}`;
+}
+
+/**
+ * Builds the iframe `src` for the shell page. The token is appended as a URL fragment only.
+ */
+export function buildTunnelIframeSrc(tunnelUrl: string, token: string): string {
+  const validated = validateTunnelQueryParam(tunnelUrl);
+  if (!validated.ok) {
+    throw new Error(validated.error);
+  }
+  if (!isValidTunnelSessionToken(token)) {
+    throw new Error('세션 토큰 형식이 올바르지 않습니다. (cdk_ + 36자리 소문자 16진수)');
+  }
+  return `${validated.url}/#token=${token}`;
+}
+
+function stripLeading(value: string, ch: string): string {
+  return value.startsWith(ch) ? value.slice(1) : value;
+}
+
+/** Reads the per-session token from the iframe page's own `#token=` fragment (null when absent/invalid). */
+export function readTunnelSessionTokenFromHash(hash: string): string | null {
+  if (typeof hash !== 'string' || !hash) return null;
+  try {
+    const token = new URLSearchParams(stripLeading(hash, '#')).get('token');
+    return isValidTunnelSessionToken(token) ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+export type TunnelShellLocation =
+  | { active: false }
+  | { active: true; ok: true; tunnelUrl: string; token: string; iframeSrc: string }
+  | { active: true; ok: false; error: string };
+
+/** True when the current page URL is the `?tunnel=` shell entry (regardless of validity). */
+export function isTunnelShellRequest(search: string): boolean {
+  if (typeof search !== 'string' || !search) return false;
+  try {
+    return new URLSearchParams(stripLeading(search, '?')).has('tunnel');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Parses `location.search` + `location.hash` for the shell page.
+ * - `{ active: false }` when no `tunnel` query parameter exists (normal editor/web app).
+ * - `{ active: true, ok: false, error }` with a clear Korean message for any invalid/missing input.
+ * - `{ active: true, ok: true, ... }` when both the tunnel origin and the `#token=` fragment are valid.
+ */
+export function parseTunnelShellLocation(search: string, hash: string): TunnelShellLocation {
+  if (!isTunnelShellRequest(search)) {
+    return { active: false };
+  }
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(stripLeading(typeof search === 'string' ? search : '', '?'));
+  } catch {
+    return { active: true, ok: false, error: '주소의 쿼리 문자열을 해석할 수 없습니다.' };
+  }
+  if (params.has('token')) {
+    return {
+      active: true,
+      ok: false,
+      error: '보안을 위해 세션 토큰은 쿼리(?token=)로 전달할 수 없습니다. 링크의 #token=... 조각을 그대로 사용해 주세요.',
+    };
+  }
+  const tunnelRaw = params.get('tunnel');
+  const tunnelCheck = validateTunnelQueryParam(tunnelRaw);
+  if (!tunnelCheck.ok) {
+    return { active: true, ok: false, error: tunnelCheck.error };
+  }
+  if (params.getAll('tunnel').length > 1) {
+    return { active: true, ok: false, error: 'tunnel 파라미터는 하나만 허용됩니다.' };
+  }
+
+  let hashParams: URLSearchParams;
+  try {
+    hashParams = new URLSearchParams(stripLeading(typeof hash === 'string' ? hash : '', '#'));
+  } catch {
+    return { active: true, ok: false, error: '주소의 # 조각을 해석할 수 없습니다.' };
+  }
+  const token = hashParams.get('token');
+  if (!token) {
+    return {
+      active: true,
+      ok: false,
+      error: '세션 토큰(#token=...)이 없습니다. CLI가 출력한 주소 전체(?tunnel=...#token=...)를 복사해 주세요.',
+    };
+  }
+  if (!isValidTunnelSessionToken(token)) {
+    return {
+      active: true,
+      ok: false,
+      error: '세션 토큰 형식이 올바르지 않습니다. CLI가 출력한 주소를 다시 복사해 주세요.',
+    };
+  }
+  return {
+    active: true,
+    ok: true,
+    tunnelUrl: tunnelCheck.url,
+    token,
+    iframeSrc: buildTunnelIframeSrc(tunnelCheck.url, token),
+  };
+}
+
+/** `frame-ancestors` value allowed for the tunnel-served editor (two Codock sites only). */
+export function buildEditorFrameAncestors(): string {
+  return `frame-ancestors ${CODOCK_SHELL_ORIGINS.join(' ')}`;
+}
+
+/** Full CSP sent by the CLI editor server. Never paired with X-Frame-Options. */
+export function buildTunnelEditorCsp(): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    "connect-src 'self' https: wss:",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    buildEditorFrameAncestors(),
+  ].join('; ');
+}
+
+/**
+ * Host header verification for the CLI editor server: loopback hosts, or the exact active
+ * `*.trycloudflare.com` tunnel host when a tunnel is running.
+ */
+export function isAllowedTunnelEditorHost(hostHeader: string | undefined, tunnelUrl: string | null = null): boolean {
+  const raw = typeof hostHeader === 'string' ? hostHeader.trim() : '';
+  if (!raw || /[\s,@/\\]/.test(raw)) return false;
+  const loopback = LOOPBACK_HOST_RE.exec(raw);
+  if (loopback) {
+    if (loopback[1] !== undefined) {
+      if (!/^[1-9]\d{0,4}$/.test(loopback[1])) return false;
+      const port = Number(loopback[1]);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+    }
+    return true;
+  }
+  if (tunnelUrl) {
+    const check = validateTunnelQueryParam(tunnelUrl);
+    if (check.ok) {
+      try {
+        if (raw.toLowerCase() === new URL(check.url).host.toLowerCase()) return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
+}
+
+/** Origin verification for requests the editor page makes to its own CLI server. */
+export function isAllowedTunnelEditorOrigin(origin: string | undefined, tunnelUrl: string | null = null): boolean {
+  const raw = typeof origin === 'string' ? origin.trim() : '';
+  if (!raw) return true; // same-origin GET navigations usually omit Origin
+  if (raw === 'null') return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== raw.replace(/\/+$/, '')) return false;
+  const host = parsed.host.toLowerCase();
+  const loopback = LOOPBACK_HOST_RE.exec(host);
+  if (loopback && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+    if (loopback[1] !== undefined) {
+      if (!/^[1-9]\d{0,4}$/.test(loopback[1])) return false;
+      const port = Number(loopback[1]);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+    }
+    return true;
+  }
+  if (tunnelUrl) {
+    const check = validateTunnelQueryParam(tunnelUrl);
+    if (check.ok && parsed.origin === check.url) return true;
+  }
+  return false;
+}

@@ -36,6 +36,30 @@ export const MAX_SDK_AI_CONTEXT_CHARS = 4096;
 export const SDK_FETCH_TIMEOUT_MS = 10_000;
 
 export const ALLOWED_SDK_HOSTS = new Set(['github.com', 'raw.githubusercontent.com']);
+
+/** Canonical URL reference schema for the official Bo-dock SDK extension repository (`hiJiwho/bodock-sdk`). */
+export const BODOCK_SDK_REPO_URL = 'https://github.com/hiJiwho/bodock-sdk';
+export const BODOCK_SDK_MANIFEST_PATH = 'codock-sdk.json';
+export interface BodockSdkUrlReference {
+  id: 'bodock-sdk';
+  repoUrl: string;
+  ref: string;
+  manifestPath: string;
+  manifestUrl: string;
+}
+
+/** Builds the strict GitHub URL reference for the Bo-dock official SDK manifest (ref defaults to HEAD). */
+export function buildBodockSdkUrlReference(ref = 'HEAD'): BodockSdkUrlReference {
+  const trimmed = typeof ref === 'string' ? ref.trim() : '';
+  const safeRef = /^[A-Za-z0-9._-]{1,128}$/.test(trimmed) && trimmed !== '.' && trimmed !== '..' ? trimmed : 'HEAD';
+  return {
+    id: 'bodock-sdk',
+    repoUrl: BODOCK_SDK_REPO_URL,
+    ref: safeRef,
+    manifestPath: BODOCK_SDK_MANIFEST_PATH,
+    manifestUrl: `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/${safeRef}/${BODOCK_SDK_MANIFEST_PATH}`,
+  };
+}
 const ALLOWED_SDK_CONTENT_TYPES = new Set([
   'application/json',
   'text/plain',
