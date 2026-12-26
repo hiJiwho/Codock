@@ -546,7 +546,7 @@ export const App: React.FC = () => {
             ...(projToSave ?? project),
             meta: {
               ...(projToSave ?? project).meta,
-              id: `${(projToSave ?? project).meta.id}-copy-${Date.now().toString(36).slice(-4)}`,
+              id: `${String((projToSave ?? project).meta.id || 'class-app').slice(0, 54).replace(/-+$/g, '') || 'class-app'}-copy-${Date.now().toString(36).slice(-4)}`,
             },
           }
         : (projToSave ?? project);
@@ -1544,6 +1544,10 @@ export const App: React.FC = () => {
         let cur: Element | null = el;
         while (cur) {
           if (cur.hasAttribute('inert') || cur.getAttribute('aria-hidden') === 'true') return false;
+          if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+            cur = cur.parentElement;
+            continue;
+          }
           const s = window.getComputedStyle(cur);
           if (s.display === 'none' || s.visibility === 'hidden') return false;
           cur = cur.parentElement;
@@ -1567,8 +1571,8 @@ export const App: React.FC = () => {
         }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [driveConflict, handleSave, pendingDraftOverwrite, screen, showExport, showOnboarding, showPalette, showSettings, showShortcutHelp]);
 
   const isElectron = Boolean(window.codockElectron?.isElectron);

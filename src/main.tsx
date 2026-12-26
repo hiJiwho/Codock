@@ -16,7 +16,7 @@ class CodockErrorBoundary extends React.Component<
   state: ErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
-    if (error instanceof Error) return { error };
+    if (error instanceof Error) return { error: CodockErrorBoundary.redactErrorInstance(error) };
     let msg = '예기치 않은 렌더링 오류가 발생했습니다.';
     if (typeof error === 'string' && error.trim()) {
       msg = error;
@@ -44,6 +44,14 @@ class CodockErrorBoundary extends React.Component<
 
   private static redactErrorText(raw: string): string {
     return redactErrorText(raw);
+  }
+
+  private static redactErrorInstance(err: Error): Error {
+    const safeMsg = redactErrorText(err.message || '예기치 않은 렌더링 오류가 발생했습니다.');
+    if (safeMsg === err.message) return err;
+    const redacted = new Error(safeMsg);
+    redacted.name = err.name;
+    return redacted;
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
@@ -81,7 +89,7 @@ class CodockErrorBoundary extends React.Component<
               화면 렌더링 중 오류가 발생했습니다
             </h2>
             <p style={{ fontSize: 13, color: '#94A3B8', marginBottom: 14, lineHeight: 1.5 }}>
-              {CodockErrorBoundary.redactErrorText(String(this.state.error.message || ''))}
+              {CodockErrorBoundary.redactErrorText(String(this.state.error.message || '예기치 않은 렌더링 오류가 발생했습니다.'))}
             </p>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button

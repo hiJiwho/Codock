@@ -972,7 +972,7 @@ jobs:
           : undefined;
       const msg =
         errorCode === 'DUAL_RUNTIME_REQUIRED' && e instanceof Error
-          ? e.message
+          ? sanitizeExportErrorText(e)
           : `웹 배포 번들 생성 실패: ${sanitizeExportErrorText(e)}`;
       setResults([{ ok: false, target: 'web-deploy', errorCode, message: msg }]);
       onNotify(msg);

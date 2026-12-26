@@ -301,8 +301,10 @@ export async function runPackSelfBdm(root = process.cwd()) {
   const resolvedBundleEntries = [];
   for (const item of bundleItems) {
     if (item === htmlAsset || item === entryChunk || cssAssetSet.has(item)) continue;
-    const zipPath = resolveAuxiliaryBundlePath(entryChunk.fileName, item.fileName);
-    if (!zipPath || zipPath === 'index.html' || zipPath === 'manifest.json') continue;
+    const rawZipPath = resolveAuxiliaryBundlePath(entryChunk.fileName, item.fileName);
+    if (!rawZipPath) continue;
+    const zipPath = rawZipPath.normalize('NFC');
+    if (zipPath === 'index.html' || zipPath === 'manifest.json') continue;
     resolvedBundleEntries.push({ item, zipPath });
   }
   resolvedBundleEntries.sort((a, b) => codeUnitCompare(a.zipPath, b.zipPath));
@@ -330,7 +332,10 @@ export async function runPackSelfBdm(root = process.cwd()) {
     const realRoot = fs.realpathSync(root);
     const realMediaDir = fs.realpathSync(blocklyMediaDir);
     if (realMediaDir.startsWith(realRoot + path.sep)) {
-      const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare);
+      // CDK-R65-07: sort by NFC-normalized entry name so macOS NFD vs Linux/Windows NFC ordering is deterministic
+      const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare).sort(
+        (a, b) => codeUnitCompare(a.normalize('NFC'), b.normalize('NFC')) || codeUnitCompare(a, b)
+      );
       for (const entry of sortedEntries) {
         if (!entry || entry === '.' || entry === '..' || /[\\/\x00-\x1f\x7f]/.test(entry)) continue;
         const full = path.join(blocklyMediaDir, entry);
@@ -341,7 +346,12 @@ export async function runPackSelfBdm(root = process.cwd()) {
           continue;
         }
         if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
-        const realFull = fs.realpathSync(full);
+        let realFull = '';
+        try {
+          realFull = fs.realpathSync(full);
+        } catch {
+          continue;
+        }
         if (!realFull.startsWith(realMediaDir + path.sep)) continue;
         const zipEntryPath = `blockly/media/${entry}`.normalize('NFC');
         const zipEntryPathLower = zipEntryPath.normalize('NFC').replace(/\/+$/, '').toLowerCase();
