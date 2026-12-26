@@ -11,7 +11,8 @@ test('OnboardingOverlay dismisses on backdrop click while inner modal-card stops
   assert.ok(backdropIdx >= 0, 'onboarding backdrop element should exist');
   const backdropSlice = src.slice(backdropIdx - 60, backdropIdx + 160);
   assert.match(backdropSlice, /className="modal-backdrop"/);
-  assert.match(backdropSlice, /onClick=\{handleSkip\}/);
+  assert.match(src, /const backdropProps = useBackdropDismiss\(handleSkip\);/);
+  assert.match(backdropSlice, /\{\.\.\.backdropProps\}/);
 
   const cardIdx = src.indexOf('className="modal-card onboarding-modal-card"');
   assert.ok(cardIdx >= 0, 'onboarding modal-card should exist');

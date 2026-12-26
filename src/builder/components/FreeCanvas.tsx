@@ -377,10 +377,14 @@ export const FreeItem: React.FC<{
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         ev.preventDefault();
-        setProp((props: Record<string, unknown>) => {
-          props.x = startRef.current.x;
-          props.y = startRef.current.y;
-        });
+        ev.stopPropagation();
+        ev.stopImmediatePropagation?.();
+        if (lastCommittedX !== startRef.current.x || lastCommittedY !== startRef.current.y) {
+          setProp((props: Record<string, unknown>) => {
+            props.x = startRef.current.x;
+            props.y = startRef.current.y;
+          });
+        }
         cleanup();
       }
     };
@@ -448,10 +452,16 @@ export const FreeItem: React.FC<{
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         ev.preventDefault();
-        setProp((props: Record<string, unknown>) => {
-          if (dir !== 's') props.width = startRef.current.w;
-          if (dir !== 'e') props.height = startRef.current.h;
-        });
+        ev.stopPropagation();
+        ev.stopImmediatePropagation?.();
+        const widthChanged = dir !== 's' && lastCommittedW !== startRef.current.w;
+        const heightChanged = dir !== 'e' && lastCommittedH !== startRef.current.h;
+        if (widthChanged || heightChanged) {
+          setProp((props: Record<string, unknown>) => {
+            if (widthChanged) props.width = startRef.current.w;
+            if (heightChanged) props.height = startRef.current.h;
+          });
+        }
         cleanup();
       }
     };

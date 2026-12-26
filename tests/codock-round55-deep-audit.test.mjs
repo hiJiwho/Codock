@@ -256,10 +256,10 @@ describe('Codock Round 55 Deep Cross-Audit & Real-World Stabilization (CDK-R55-0
   it('CDK-R55-09: Round 55 audit report exists and review guide aligns with main@96866904 / PR #196 / 976 tests', () => {
     assert.ok(fs.existsSync(path.join(ROOT, 'audit', 'codock_deep_audit_round55_2026-12-26.md')));
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /b277cb6d/);
-    assert.match(guide, /PR #203/);
-    assert.match(guide, /1,139 tests/);
-    assert.match(guide, /feat\/codock-round62-deep-audit/);
+    assert.match(guide, /f8baa7e1/);
+    assert.match(guide, /PR #204/);
+    assert.match(guide, /1,165 tests/);
+    assert.match(guide, /feat\/codock-round63-deep-audit/);
   });
 
   it('CDK-R55-10a: bdm-manifest eliminates O(N^2) optional-chaining whitespace and O(N^3) import-from ReDoS', async () => {

@@ -674,7 +674,10 @@ export class CodockMcpServer {
         this.token = null;
         this.workspaceDir = null;
       }
-      this.lastError = `MCP 서버 시작 실패: ${err instanceof Error ? err.message : String(err)}`;
+      const safeStartErr = sanitizeTunnelStderrLine(
+        (err instanceof Error ? err.message : String(err)).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+      );
+      this.lastError = `MCP 서버 시작 실패: ${safeStartErr}`;
       this.onLog?.(`[MCP] ${this.lastError}`);
       throw err;
     }

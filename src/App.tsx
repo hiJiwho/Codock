@@ -51,6 +51,7 @@ import {
   clearLocalDraftStorage,
 } from '../sdk/project-resilience';
 import { isEscapeKey, useModalA11y } from './utils/useModalA11y';
+import { useBackdropDismiss } from './utils/useBackdropDismiss';
 import {
   formatModShortcut,
   getCommandPaletteShortcutLabel,
@@ -1557,7 +1558,7 @@ export const App: React.FC = () => {
         if (isDomModalOpen()) return;
         if (isModalStateOpen) return;
         if (screen === 'studio' && !driveConflict && !pendingDraftOverwrite) {
-          if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('.monaco-editor')) {
+          if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('.monaco-editor, .code-editor-stage')) {
             document.activeElement.blur();
           }
           queueMicrotask(() => {
@@ -1900,12 +1901,16 @@ export const App: React.FC = () => {
   }, [showPalette, paletteActiveIndex, paletteQuery, paletteScrollSeq]);
   useModalA11y(shortcutHelpRef, () => setShowShortcutHelp(false), showShortcutHelp);
   useModalA11y(driveConflictRef, () => { if (!driveBusy) setDriveConflict(null); }, Boolean(driveConflict));
+  const draftOverwriteBackdropProps = useBackdropDismiss(() => setPendingDraftOverwrite(null), Boolean(pendingDraftOverwrite));
+  const paletteBackdropProps = useBackdropDismiss(() => setShowPalette(false), showPalette);
+  const driveConflictBackdropProps = useBackdropDismiss(() => { if (!driveBusy) setDriveConflict(null); }, Boolean(driveConflict) && !driveBusy);
+  const shortcutHelpBackdropProps = useBackdropDismiss(() => setShowShortcutHelp(false), showShortcutHelp);
 
   const draftOverwriteModal = pendingDraftOverwrite ? (
     <div
       className="modal-backdrop"
       data-testid="codock-draft-overwrite-modal"
-      onClick={() => setPendingDraftOverwrite(null)}
+      {...draftOverwriteBackdropProps}
     >
       <div
         ref={draftOverwriteRef}
@@ -3040,7 +3045,7 @@ export const App: React.FC = () => {
           clampedActiveIdx >= 0 ? `ide-palette-opt-${clampedActiveIdx}` : undefined;
 
         return (
-          <div className="ide-palette-backdrop" onClick={() => setShowPalette(false)}>
+          <div className="ide-palette-backdrop" {...paletteBackdropProps}>
             <div
               ref={paletteDialogRef}
               tabIndex={-1}
@@ -3330,7 +3335,7 @@ export const App: React.FC = () => {
           </div>
         )}
         {driveConflict && (
-          <div className="modal-backdrop" style={{ zIndex: 1350 }} onClick={() => { if (!driveBusy) setDriveConflict(null); }}>
+          <div className="modal-backdrop" style={{ zIndex: 1350 }} {...driveConflictBackdropProps}>
             <div
               ref={driveConflictRef}
               role="dialog"
@@ -3397,7 +3402,7 @@ export const App: React.FC = () => {
           </div>
         )}
         {showShortcutHelp && (
-          <div className="modal-backdrop" style={{ zIndex: 1340 }} onClick={() => setShowShortcutHelp(false)}>
+          <div className="modal-backdrop" style={{ zIndex: 1340 }} {...shortcutHelpBackdropProps}>
             <div
               ref={shortcutHelpRef}
               role="dialog"

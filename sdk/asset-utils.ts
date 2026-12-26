@@ -445,6 +445,15 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
  * `./<name>`, `<name>`) inside HTML attributes and CSS `url(...)` declarations
  * with embedded `data:` URIs. Existing `data:` URIs are left untouched.
  */
+/**
+ * Length-preserving ASCII case folding (A-Z -> a-z only).
+ * Unlike String.prototype.toLowerCase(), never expands code-unit length on
+ * characters like U+0130 ('İ' -> 'i\u0307'), keeping indices aligned with input.
+ */
+export function foldAsciiLower(input: string): string {
+  return input.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+}
+
 export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): string {
   if (!html || !assets || assets.length === 0) return html;
 
@@ -490,12 +499,14 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
     );
 
     // 2. CSS url(...) declarations (both inline style="..." and <style> blocks)
-    // CDK-R62-02: linear-time O(N) url(...) scanner prevents quadratic ReDoS on unclosed `url(` floods
-    const lowerOut = out.toLowerCase();
-    if (!lowerOut.includes('url(')) return out;
+    // CDK-R62-02 / CDK-R63-02: linear-time O(N) url(...) scanner with length-preserving ASCII folding
+    const lowerOut = foldAsciiLower(out);
+    if (lowerOut.length !== out.length || !lowerOut.includes('url(')) return out;
     let rewritten = '';
     let pos = 0;
     const n = out.length;
+    let noCloseDoubleQuote = false;
+    let noCloseSingleQuote = false;
     while (pos < n) {
       const idx = lowerOut.indexOf('url(', pos);
       if (idx === -1) {
@@ -516,8 +527,13 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
       let valEnd = -1;
       let closeIdx = -1;
       if (quote) {
-        const qEnd = out.indexOf(quote, valStart);
-        if (qEnd !== -1 && qEnd > valStart) {
+        const skipQuoteScan = (quote === '"' && noCloseDoubleQuote) || (quote === "'" && noCloseSingleQuote);
+        const qEnd = skipQuoteScan ? -1 : out.indexOf(quote, valStart);
+        if (qEnd === -1) {
+          if (quote === '"') noCloseDoubleQuote = true;
+          else noCloseSingleQuote = true;
+        }
+        if (qEnd !== -1 && qEnd > valStart && qEnd - valStart <= 2048) {
           valEnd = qEnd;
           let afterQ = qEnd + 1;
           while (afterQ < n && (out[afterQ] === ' ' || out[afterQ] === '\t' || out[afterQ] === '\n' || out[afterQ] === '\r' || out[afterQ] === '\f')) {
@@ -556,8 +572,8 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
     return rewritten;
   };
 
-  // Preserve <script>...</script> blocks untouched using a linear-time O(N) scanner (CDK-R55-02)
-  const lowerHtml = html.toLowerCase();
+  // Preserve <script>...</script> blocks untouched using a linear-time O(N) scanner (CDK-R55-02 / CDK-R63-02)
+  const lowerHtml = foldAsciiLower(html);
   let result = '';
   let lastIdx = 0;
   let scanFrom = 0;

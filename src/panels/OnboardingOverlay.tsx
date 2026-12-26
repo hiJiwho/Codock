@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useModalA11y } from '../utils/useModalA11y';
+import { useBackdropDismiss } from '../utils/useBackdropDismiss';
 import { ArrowLeft, ArrowRight, Blocks, CheckCircle2, Layout, Play, Sparkles, X } from 'lucide-react';
 
 import { hasCompletedOnboarding, markOnboardingCompleted } from './onboardingStorage';
@@ -95,6 +96,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   useModalA11y(dialogRef, handleSkip);
+  const backdropProps = useBackdropDismiss(handleSkip);
 
   const renderIcon = (id: OnboardingStepSpec['id']) => {
     if (id === 'canvas') return <Layout size={26} color="#FFFFFF" />;
@@ -107,7 +109,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
       className="modal-backdrop"
       data-testid="codock-onboarding-modal"
       style={{ zIndex: 1300 }}
-      onClick={handleSkip}
+      {...backdropProps}
     >
       <div
         ref={dialogRef}

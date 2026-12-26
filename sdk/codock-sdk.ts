@@ -231,8 +231,8 @@ export interface CodockRuntimeAPI {
     setStyle(id: string, prop: string, value: string): void;
     addClass(id: string, className: string): void;
     removeClass(id: string, className: string): void;
-    onClick(id: string, handler: () => void | Promise<void>): void;
-    onChange(id: string, handler: (value: string) => void | Promise<void>): void;
+    onClick(id: string, handler: () => void | Promise<void>): () => void;
+    onChange(id: string, handler: (value: string) => void | Promise<void>): () => void;
     close(): Promise<void>;
   };
   net: {
@@ -782,9 +782,9 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (
           !el ||
           !v ||
-          /[;{}\\\u0000-\u001f\u007f]/.test(v) ||
+          /[;{}\\\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(v) ||
           /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\s*\(?/i.test(vu) ||
-          /(?:javascript|vbscript|data|blob|filesystem|electron)\s*:/i.test(vu)
+          /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\s*:/i.test(vu)
         ) {
           return;
         }
@@ -795,8 +795,9 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (!el || typeof url !== 'string') return;
         const trimmed = url.trim();
         if (!trimmed || /[\r\n\0]/.test(trimmed)) return;
-        if (/[\u0000-\u001f\u007f]/.test(trimmed)) return;
-        if (/^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(trimmed)) return;
+        if (/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(trimmed)) return;
+        if (/^[\\/]{2}/.test(trimmed)) return;
+        if (/^(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):/i.test(trimmed)) return;
         if (
           /^data:/i.test(trimmed) &&
           !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
@@ -833,9 +834,9 @@ export function createCodockSDK(): CodockRuntimeAPI {
           p === 'behavior' ||
           p === '-moz-binding' ||
           !v ||
-          /[;{}\\\u0000-\u001f\u007f]/.test(v) ||
+          /[;{}\\\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(v) ||
           /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\s*\(?/i.test(vu) ||
-          /(?:javascript|vbscript|data|blob|filesystem|electron)\s*:/i.test(vu)
+          /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\s*:/i.test(vu)
         ) {
           return;
         }

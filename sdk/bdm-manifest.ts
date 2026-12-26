@@ -269,7 +269,7 @@ function hasUnsafeRelativeEntryPath(entry: string): boolean {
   return false;
 }
 
-const SAFE_IMAGE_DATA_URI_RE = /^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_IMAGE_DATA_URI_RE = /^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/i;
 
 const MAX_MANIFEST_URL_LENGTH = 2048;
 const MAX_MANIFEST_SDK_EXTENSIONS = 8;
@@ -352,8 +352,8 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   } else if (BODOCK_RESERVED_ID_PREFIXES.some((p) => manifest.id!.startsWith(p))) {
     errors.push(`id("${manifest.id}")에는 예약 접두사(${BODOCK_RESERVED_ID_PREFIXES.join(', ')})를 사용할 수 없습니다.`);
   }
-  if (typeof manifest.name !== 'string' || !manifest.name.trim()) {
-    errors.push('name이 비어 있습니다.');
+  if (typeof manifest.name !== 'string' || !manifest.name.trim() || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(manifest.name)) {
+    errors.push('name이 비어 있거나 허용되지 않는 제어/방향 문자가 포함되어 있습니다.');
   }
   if (typeof manifest.version !== 'string' || !BDM_SEMVER_REGEX.test(manifest.version)) {
     errors.push('version은 유효한 SemVer 형식(예: 1.0.0 또는 0.1.0.0)이어야 합니다.');
@@ -594,8 +594,8 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
 
   if (manifest.developer !== undefined) {
     if (typeof manifest.developer === 'string') {
-      if (!manifest.developer.trim() || manifest.developer.length > 100) {
-        errors.push('developer 문자열은 1~100자여야 합니다.');
+      if (!manifest.developer.trim() || manifest.developer.length > 100 || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(manifest.developer)) {
+        errors.push('developer 문자열은 제어/방향 문자 없는 1~100자여야 합니다.');
       }
     } else if (manifest.developer && typeof manifest.developer === 'object' && !Array.isArray(manifest.developer)) {
       if (Object.getOwnPropertyNames(manifest.developer).some((k) => MANIFEST_FORBIDDEN_PROTO_KEYS.has(k))) {

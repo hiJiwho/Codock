@@ -334,7 +334,12 @@ export async function runPackSelfBdm(root = process.cwd()) {
       for (const entry of sortedEntries) {
         if (!entry || entry === '.' || entry === '..' || /[\\/\x00-\x1f\x7f]/.test(entry)) continue;
         const full = path.join(blocklyMediaDir, entry);
-        const lstat = fs.lstatSync(full);
+        let lstat = null;
+        try {
+          lstat = fs.lstatSync(full);
+        } catch {
+          continue;
+        }
         if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
         const realFull = fs.realpathSync(full);
         if (!realFull.startsWith(realMediaDir + path.sep)) continue;

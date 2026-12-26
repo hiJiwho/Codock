@@ -318,8 +318,8 @@ describe('Codock Round 52 Pre-Review Cross-Audit (CDK-R52-01..07)', () => {
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
     assert.doesNotMatch(guide, /feat\/codock-round51-final-polish/);
     assert.doesNotMatch(guide, /Round 51 머지 후/);
-    assert.match(guide, /b277cb6d/);
-    assert.match(guide, /PR #203/);
+    assert.match(guide, /f8baa7e1/);
+    assert.match(guide, /PR #204/);
     assert.match(guide, /`⌘1` \/ `Ctrl\+1`/);
     assert.match(guide, /`⌘E` \/ `Ctrl\+E`/);
     assert.match(guide, /8,192자 로그 절단 전 마스킹 선행/);

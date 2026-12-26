@@ -67,6 +67,9 @@ function resolveSafeWorkspaceDir(dir?: string): string {
   if (typeof dir !== 'string' || dir.includes('\0')) {
     throw new Error('허용되지 않은 작업 폴더 경로입니다.');
   }
+  if (!isPathWithinAllowedRoots(dir, allowedWorkspaceRoots)) {
+    throw new Error(`허용된 작업 폴더 범위를 벗어난 경로입니다: ${dir}`);
+  }
   const resolved = path.resolve(dir);
   if (!isPathWithinAllowedRoots(resolved, allowedWorkspaceRoots)) {
     throw new Error(`허용된 작업 폴더 범위를 벗어난 경로입니다: ${resolved}`);
@@ -718,6 +721,9 @@ function registerIpcHandlers(): void {
     assertNotQuitting('shell:openPath');
     if (typeof targetPath !== 'string' || !targetPath.trim() || targetPath.includes('\0')) return;
     const allowedRoots = [...allowedWorkspaceRoots, path.resolve(os.tmpdir()), path.resolve(app.getPath('downloads'))];
+    if (!isPathWithinAllowedRoots(targetPath, allowedRoots)) {
+      throw new Error(`허용된 경로 범위를 벗어난 열기 요청입니다: ${targetPath}`);
+    }
     const resolvedTarget = path.resolve(targetPath);
     if (!isPathWithinAllowedRoots(resolvedTarget, allowedRoots)) {
       throw new Error(`허용된 경로 범위를 벗어난 열기 요청입니다: ${resolvedTarget}`);

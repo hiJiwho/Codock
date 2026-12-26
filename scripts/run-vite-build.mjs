@@ -38,6 +38,10 @@ function tokenizeNodeOptions(raw) {
     while (i < n) {
       const ch = raw[i];
       if (quote) {
+        if (quote === '"' && ch === '\\' && i + 1 < n) {
+          i += 2;
+          continue;
+        }
         if (ch === quote) quote = '';
         i += 1;
       } else if (ch === '"' || ch === "'") {
