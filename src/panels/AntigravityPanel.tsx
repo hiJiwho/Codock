@@ -26,7 +26,9 @@ export function appendCappedTerminalLine(prev: CliOutputEvent[], ev: CliOutputEv
   }
   let totalChars = 0;
   for (let i = next.length - 1; i >= 0; i -= 1) {
-    totalChars += next[i].data.length;
+    // CDK-R76-04: narrow the per-line payload — a queued/IPC event could carry a non-string `data`.
+    const lineData = typeof next[i]?.data === 'string' ? next[i].data : String(next[i]?.data ?? '');
+    totalChars += lineData.length;
     if (totalChars > MAX_TERMINAL_CHARS && i > 0) {
       return next.slice(i);
     }

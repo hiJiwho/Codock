@@ -50,6 +50,14 @@
  *   `GET /api/project` re-check and applies the recovered file (CDK-R75-05).
  * - `resolveTunnelOfflineRetryAttempt` — a new edit after the 5 offline backoff attempts are spent
  *   re-arms the offline retry instead of leaving auto-save stopped (CDK-R75-06).
+ *
+ * CDK-R76 additions (deep audit R76-CAND-01..02):
+ * - `sha256HexAsync` / `computeTunnelProjectContentHashAsync` — WebCrypto `crypto.subtle.digest`
+ *   (async, native) for large payloads with a pure-JS sync fallback, so the debounced auto-save
+ *   hash of a 4 MB project no longer blocks the main thread (~76 ms measured in Node) (CDK-R76-01).
+ * - `createTunnelProjectHashMemo` / `resolveTunnelProjectHashSync` / `resolveTunnelProjectHashAsync`
+ *   — reference-identity memo of the canonical content hash so unchanged snapshots (offline backoff
+ *   retries, post-PUT baseline bookkeeping, load→first timer) are never re-hashed (CDK-R76-02).
  */
 import { isValidTunnelSessionToken, isTunnelEditorEmbedLocation, readTunnelSessionTokenFromHash } from './tunnel-shell';
 import { P2P_FORBIDDEN_KEYS, scanJsonDuplicateOrTooDeep } from './p2p-mcp-protocol';
@@ -305,6 +313,164 @@ export function computeTunnelProjectContentHash(project: unknown): string {
   }
   // CDK-R73-04: 64-hex SHA-256 (was the 8-hex 32-bit FNV-1a hash).
   return sha256Hex(raw);
+}
+
+// ── CDK-R76-01/02: large-project SHA-256 without blocking the main thread ──
+
+/**
+ * CDK-R76-01: canonical JSON shorter than this (UTF-16 code units) stays on the synchronous
+ * pure-JS SHA-256 (a few ms — no promise hop needed). Larger payloads (a 4 MB project measured
+ * ~76 ms in Node, several hundred ms on low-end devices) use `crypto.subtle.digest` when the
+ * runtime provides it, falling back to the pure-JS digest on any error.
+ */
+export const TUNNEL_SUBTLE_HASH_MIN_CHARS = 1_048_576;
+
+type SubtleDigestLike = (algorithm: string, data: Uint8Array) => Promise<ArrayBuffer>;
+interface SubtleCryptoLike {
+  subtle?: { digest?: SubtleDigestLike };
+}
+
+/** CDK-R76-01: true when the runtime exposes WebCrypto `crypto.subtle.digest` (browser https/localhost, Node 19+). */
+export function isSubtleSha256Available(): boolean {
+  try {
+    const subtle = (globalThis as unknown as { crypto?: SubtleCryptoLike }).crypto?.subtle;
+    return Boolean(subtle && typeof subtle.digest === 'function');
+  } catch {
+    return false;
+  }
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+/**
+ * CDK-R76-01: UTF-8 encoder for the async WebCrypto path. Prefers the native `TextEncoder` (fast
+ * C++ path — the pure-JS `utf8Encode` loop would itself block the main thread for ~40 ms on a 4 MB
+ * string) and falls back to `utf8Encode` when `TextEncoder` is unavailable.
+ */
+function utf8EncodeForSubtle(text: string): Uint8Array {
+  try {
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(text);
+    }
+  } catch {
+    // fall through to the pure-JS encoder
+  }
+  return utf8Encode(text);
+}
+
+/**
+ * CDK-R76-01: async SHA-256 hex digest of the UTF-8 bytes of `raw` — identical output to
+ * `sha256Hex`. Payloads at or above `minChars` (default `TUNNEL_SUBTLE_HASH_MIN_CHARS`) use
+ * `crypto.subtle.digest('SHA-256')` when available and fall back to the synchronous pure-JS
+ * implementation when WebCrypto is missing (insecure context), crypto.subtle throws, or the
+ * digest is not a 32-byte SHA-256.
+ */
+export async function sha256HexAsync(
+  raw: string,
+  minChars: number = TUNNEL_SUBTLE_HASH_MIN_CHARS,
+): Promise<string> {
+  const text = typeof raw === 'string' ? raw : String(raw ?? '');
+  const threshold =
+    typeof minChars === 'number' && Number.isFinite(minChars) && minChars >= 0
+      ? minChars
+      : TUNNEL_SUBTLE_HASH_MIN_CHARS;
+  if (text.length >= threshold && isSubtleSha256Available()) {
+    try {
+      const subtle = (globalThis as unknown as { crypto?: SubtleCryptoLike }).crypto?.subtle;
+      if (subtle && typeof subtle.digest === 'function') {
+        const digest = await subtle.digest('SHA-256', utf8EncodeForSubtle(text));
+        const bytes = digest instanceof Uint8Array ? digest : new Uint8Array(digest);
+        if (bytes.length === 32) return bytesToHex(bytes);
+      }
+    } catch {
+      // WebCrypto unavailable/failed (insecure context, quota, …) → pure-JS fallback below
+    }
+  }
+  return sha256Hex(text);
+}
+
+/** CDK-R76-01: async twin of `computeTunnelProjectContentHash` (same canonical JSON + SHA-256 hex). */
+export async function computeTunnelProjectContentHashAsync(
+  project: unknown,
+  options?: { minChars?: number },
+): Promise<string> {
+  let raw = '';
+  try {
+    raw = JSON.stringify(canonicalJsonValue(project)) ?? '';
+  } catch {
+    raw = String(project ?? '');
+  }
+  return sha256HexAsync(raw, options?.minChars);
+}
+
+/**
+ * CDK-R76-02: reference-identity memo for the canonical content hash of an editor snapshot.
+ * React state updates create a new project object for every edit, so `memo.project === project`
+ * proves the snapshot is the exact object that was already hashed — the debounce timer, the
+ * offline retry backoff and the post-PUT baseline bookkeeping then reuse the hash instead of
+ * running `JSON.stringify` + SHA-256 again (4 MB ≈ 76 ms + serialization on the main thread).
+ */
+export interface TunnelProjectHashMemo<T = unknown> {
+  project: T | null;
+  hash: string | null;
+}
+
+export function createTunnelProjectHashMemo<T = unknown>(): TunnelProjectHashMemo<T> {
+  return { project: null, hash: null };
+}
+
+/** Returns the memoized 64-hex hash only when it belongs to this exact object reference. */
+export function peekTunnelProjectHashMemo<T>(
+  memo: TunnelProjectHashMemo<T> | null | undefined,
+  project: T,
+): string | null {
+  if (!memo || !project) return null;
+  return memo.project === project && typeof memo.hash === 'string' ? memo.hash : null;
+}
+
+/** Stores `hash` for `project` when it is a 64-hex SHA-256; returns the stored (or previous) value. */
+export function rememberTunnelProjectHashMemo<T>(
+  memo: TunnelProjectHashMemo<T> | null | undefined,
+  project: T,
+  hash: string,
+): string | null {
+  if (!memo || !project) return typeof hash === 'string' ? hash : null;
+  if (typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash)) {
+    memo.project = project;
+    memo.hash = hash;
+    return hash;
+  }
+  return peekTunnelProjectHashMemo(memo, project);
+}
+
+/** CDK-R76-02: memo hit → O(1); miss → synchronous hash and memo write. */
+export function resolveTunnelProjectHashSync<T>(
+  memo: TunnelProjectHashMemo<T> | null | undefined,
+  project: T,
+): string {
+  const hit = peekTunnelProjectHashMemo(memo, project);
+  if (hit) return hit;
+  const hash = computeTunnelProjectContentHash(project);
+  rememberTunnelProjectHashMemo(memo, project, hash);
+  return hash;
+}
+
+/** CDK-R76-02: memo hit → O(1); miss → async hash (WebCrypto for large payloads) and memo write. */
+export async function resolveTunnelProjectHashAsync<T>(
+  memo: TunnelProjectHashMemo<T> | null | undefined,
+  project: T,
+): Promise<string> {
+  const hit = peekTunnelProjectHashMemo(memo, project);
+  if (hit) return hit;
+  const hash = await computeTunnelProjectContentHashAsync(project);
+  rememberTunnelProjectHashMemo(memo, project, hash);
+  return hash;
 }
 
 export type TunnelDraftConflictKind = 'none' | 'same' | 'different';
@@ -746,9 +912,14 @@ export function isTunnelUnloadProjectTooLarge(
 export function resolveTunnelAutoSaveContentChanged(input: {
   baselineHash: string | null | undefined;
   newProjectSeed: unknown;
+  /** CDK-R76-02: memoized 64-hex hash of `newProjectSeed` — avoids re-hashing the seed on every edit. */
+  newProjectSeedHash?: string | null;
   currentHash: string;
 }): boolean {
   if (typeof input.baselineHash === 'string') return input.currentHash !== input.baselineHash;
+  if (typeof input.newProjectSeedHash === 'string' && /^[0-9a-f]{64}$/.test(input.newProjectSeedHash)) {
+    return input.currentHash !== input.newProjectSeedHash;
+  }
   if (input.newProjectSeed !== null && input.newProjectSeed !== undefined) {
     return input.currentHash !== computeTunnelProjectContentHash(input.newProjectSeed);
   }

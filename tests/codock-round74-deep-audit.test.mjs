@@ -499,8 +499,9 @@ describe('Codock Round 74 — iframe unmount protection, pagehide keepalive PUT,
     const app = readLf('src/App.tsx');
     assert.match(app, /const tunnelAutoSaveTimerRef = useRef<number \| null>\(null\);/);
     const idx = app.indexOf('// CDK-R73-01: tunnel embed mode — debounced auto-save of the PC workspace file');
-    const effectSlice = app.slice(idx, idx + 4700);
-    assert.match(effectSlice, /tunnelAutoSaveTimerRef\.current = null;\s*const currentHash = computeTunnelProjectContentHash\(latestProjectRef\.current\);/);
+    // CDK-R76-01/02: the effect grew (snapshot capture + async memoized hash) → 5600 chars.
+    const effectSlice = app.slice(idx, idx + 5600);
+    assert.match(effectSlice, /tunnelAutoSaveTimerRef\.current = null;\s*const snapshot = latestProjectRef\.current;\s*void \(async \(\) => \{[\s\S]*?const currentHash = await resolveTunnelProjectHashAsync\(tunnelProjectHashMemoRef\.current, snapshot\);/);
     assert.match(effectSlice, /\}, scheduleProbe\.delayMs\);/);
     assert.match(effectSlice, /tunnelAutoSaveTimerRef\.current = timer;/);
     assert.match(effectSlice, /if \(tunnelAutoSaveTimerRef\.current === timer\) tunnelAutoSaveTimerRef\.current = null;/);

@@ -210,24 +210,29 @@ describe('Codock Round 73 — tunnel auto-save, in-memory reload guard, SHA-256 
     assert.ok(effectIdx > -1, 'auto-save effect block must exist');
     // CDK-R74-03/02: slice grew (offline retry fields, timer ref) → 4600 chars.
     // CDK-R75-04/06: signature grew again (new-project seed + offline re-arm) → 4800 chars.
-    const slice = app.slice(effectIdx, effectIdx + 4800);
+    // CDK-R76-01/02: async memoized hash (snapshot capture + crypto.subtle resolver) → 5600 chars.
+    const slice = app.slice(effectIdx, effectIdx + 5600);
     assert.match(slice, /useEffect\(\(\) => \{/);
     assert.match(slice, /const scheduleProbe = classifyTunnelAutoSave\(\{/);
     assert.match(slice, /const timer = window\.setTimeout\(\(\) => \{/);
-    assert.match(slice, /const currentHash = computeTunnelProjectContentHash\(latestProjectRef\.current\);/);
+    // CDK-R76-01/02: the debounce timer hashes through the reference-identity memo + async resolver.
+    assert.match(slice, /const currentHash = await resolveTunnelProjectHashAsync\(tunnelProjectHashMemoRef\.current, snapshot\);/);
     // CDK-R75-04: the unchanged check now also treats the untouched 404 studio-entry content as a seed
     // (first edit creates the file) — resolveTunnelAutoSaveContentChanged(baselineHash, newProjectSeed, currentHash).
-    assert.match(slice, /contentChanged: resolveTunnelAutoSaveContentChanged\(\{\s*baselineHash: tunnelLastSyncedHashRef\.current,\s*newProjectSeed: tunnelNewProjectSeedRef\.current,\s*currentHash,\s*\}\),/);
+    // CDK-R76-02: the seed hash is memoized too — newProjectSeed: seed, newProjectSeedHash, currentHash.
+    assert.match(slice, /contentChanged: resolveTunnelAutoSaveContentChanged\(\{\s*baselineHash: tunnelLastSyncedHashRef\.current,\s*newProjectSeed: seed,\s*newProjectSeedHash,\s*currentHash,\s*\}\),/);
     // CDK-R74-03: the timer now uses the decision delay (1500ms debounce or offline backoff).
     assert.match(slice, /\}, scheduleProbe\.delayMs\);/);
-    assert.match(slice, /void saveTunnelProjectToPc\(latestProjectRef\.current, projectLoadGenRef\.current, \{ auto: true \}\);/);
+    // CDK-R76-01: the timer decision saves the captured snapshot, never `latestProjectRef.current` read later.
+    assert.match(slice, /void saveTunnelProjectToPc\(snapshot, projectLoadGenRef\.current, \{ auto: true \}\);/);
     // CDK-R74-03 added tunnelOnlineNonce / isOffline to the effect deps.
     assert.match(slice, /\}, \[project, screen, tunnelEmbed, tunnelSyncStatus, tunnelDraftConflict, tunnelSaveConflict, tabConflictRaw, tunnelOnlineNonce, isOffline\]\);/);
-    // The hash is never computed on every keystroke — only inside the debounce timer.
+    // The hash is never computed on every keystroke — only inside the debounce timer (CDK-R76-01:
+    // through the memoized async resolver, no direct sync computeTunnelProjectContentHash in the effect).
     const hashCalls = slice.match(/computeTunnelProjectContentHash\(/g) ?? [];
-    assert.equal(hashCalls.length, 1, 'hash is computed once, inside the debounce timer');
+    assert.equal(hashCalls.length, 0, 'effect must use the memoized async resolver, not a direct sync hash');
     const timerIdx = slice.indexOf('const timer = window.setTimeout');
-    assert.ok(slice.indexOf('computeTunnelProjectContentHash(latestProjectRef.current)') > timerIdx);
+    assert.ok(slice.indexOf('resolveTunnelProjectHashAsync(tunnelProjectHashMemoRef.current, snapshot)') > timerIdx);
     // Banner state is part of the gate.
     assert.match(slice, /draftConflictOpen: Boolean\(tunnelDraftConflict\),/);
     assert.match(slice, /saveConflictOpen: Boolean\(tunnelSaveConflict\),/);
@@ -246,7 +251,9 @@ describe('Codock Round 73 — tunnel auto-save, in-memory reload guard, SHA-256 
     assert.match(notFoundSlice, /tunnelEtagRef\.current = null;/);
     assert.match(notFoundSlice, /tunnelLastSyncedHashRef\.current = null;/);
     // PUT 200 stores the saved snapshot hash.
-    assert.match(app, /tunnelEtagRef\.current = responseEtag;\s*tunnelMtimeMsRef\.current = responseMtimeMs;\s*\/\/ CDK-R73-01: remember the content the PC file now holds \(auto-save baseline\)\.\s*tunnelLastSyncedHashRef\.current = computeTunnelProjectContentHash\(currentProject\);/);
+    // CDK-R76-02: the baseline write reuses the memoized reference-identity hash resolver (the debounce
+    // timer already hashed this exact snapshot; a manual Ctrl+S save hashes once and memoizes it).
+    assert.match(app, /tunnelEtagRef\.current = responseEtag;\s*tunnelMtimeMsRef\.current = responseMtimeMs;\s*\/\/ CDK-R73-01: remember the content the PC file now holds \(auto-save baseline\)\.\s*\/\/ CDK-R76-02: reuse the memoized hash of this exact snapshot — the debounce timer already\s*\/\/ hashed it; a manual Ctrl\+S save hashes once and memoizes it for the next timer run\.\s*tunnelLastSyncedHashRef\.current = resolveTunnelProjectHashSync\(tunnelProjectHashMemoRef\.current, currentProject\);/);
     // Auto-save success stays silent: save-button pulse + toast only for manual saves.
     assert.match(app, /if \(!auto\) \{\s*setJustSaved\(true\);/);
     // Save options carry the auto flag.
@@ -529,8 +536,11 @@ describe('Codock Round 73 — tunnel auto-save, in-memory reload guard, SHA-256 
     assert.match(src, /export function sha256Hex\(raw: string\): string \{/);
     assert.match(src, /return `"tp-s256-\$\{sha256Hex\(text\)\}-\$\{text\.length\.toString\(16\)\}"`;/);
     assert.match(src, /\/\/ CDK-R73-04: 64-hex SHA-256 \(was the 8-hex 32-bit FNV-1a hash\)\.\s*return sha256Hex\(raw\);/);
-    // Pure module: no Node/DOM crypto imports and no WebCrypto async digest.
-    assert.doesNotMatch(src, /from 'node:crypto'|from 'crypto'|crypto\.subtle/);
+    // Pure module: no Node/DOM crypto imports. CDK-R76-01 adds WebCrypto `crypto.subtle.digest`
+    // through globalThis only (async) for large payloads, with the pure-JS sha256Hex fallback.
+    assert.doesNotMatch(src, /from 'node:crypto'|from 'crypto'|require\(/);
+    assert.match(src, /export async function sha256HexAsync\(/);
+    assert.match(src, /return sha256Hex\(text\);/);
   });
 
   // ── CDK-R73-03: async fs.promises project I/O on the CLI tunnel editor server ──

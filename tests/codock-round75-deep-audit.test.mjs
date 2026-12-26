@@ -526,9 +526,11 @@ describe('Codock Round 75 — unload fast-path for large projects, disconnected 
     const app = readLf('src/App.tsx');
     assert.match(app, /const tunnelNewProjectSeedRef = useRef<CodockProject \| null>\(null\);/);
     const effectIdx = app.indexOf('// CDK-R73-01: tunnel embed mode — debounced auto-save of the PC workspace file');
-    const slice = app.slice(effectIdx, effectIdx + 4800);
+    // CDK-R76-01/02: the effect grew (snapshot capture + async memoized hash) → 5600 chars.
+    const slice = app.slice(effectIdx, effectIdx + 5600);
     assert.match(slice, /if \(screen !== 'studio'\) \{\s*tunnelNewProjectSeedRef\.current = null;\s*\} else if \(\s*tunnelSyncStatus === 'new-project' &&\s*tunnelLastSyncedHashRef\.current === null &&\s*tunnelNewProjectSeedRef\.current === null\s*\) \{\s*tunnelNewProjectSeedRef\.current = latestProjectRef\.current;\s*\}/);
-    assert.match(slice, /contentChanged: resolveTunnelAutoSaveContentChanged\(\{\s*baselineHash: tunnelLastSyncedHashRef\.current,\s*newProjectSeed: tunnelNewProjectSeedRef\.current,\s*currentHash,\s*\}\)/);
+    // CDK-R76-02: the memoized seed hash is passed alongside the seed (no seed re-hash per edit).
+    assert.match(slice, /contentChanged: resolveTunnelAutoSaveContentChanged\(\{\s*baselineHash: tunnelLastSyncedHashRef\.current,\s*newProjectSeed: seed,\s*newProjectSeedHash,\s*currentHash,\s*\}\)/);
     assert.match(app, /import \{[\s\S]*?resolveTunnelAutoSaveContentChanged,[\s\S]*?\} from '\.\.\/sdk\/tunnel-project-sync';/);
     // Flush effect uses the same seed-aware resolver.
     const flushIdx = app.indexOf('// CDK-R74-02: in tunnel mode, also push a small project');
@@ -784,18 +786,20 @@ describe('Codock Round 75 — unload fast-path for large projects, disconnected 
     const app = readLf('src/App.tsx');
     assert.match(app, /const tunnelOfflineAttemptProjectRef = useRef<CodockProject \| null>\(null\);/);
     const effectIdx = app.indexOf('// CDK-R73-01: tunnel embed mode — debounced auto-save of the PC workspace file');
-    const slice = app.slice(effectIdx, effectIdx + 4800);
+    // CDK-R76-01/02: the effect grew (snapshot capture + async memoized hash) → 5600 chars.
+    const slice = app.slice(effectIdx, effectIdx + 5600);
     assert.match(slice, /tunnelOfflineRetryAttemptRef\.current = resolveTunnelOfflineRetryAttempt\(\{\s*status: tunnelSyncStatus,\s*attempt: tunnelOfflineRetryAttemptRef\.current,\s*editedSinceLastAttempt: latestProjectRef\.current !== tunnelOfflineAttemptProjectRef\.current,\s*\}\);/);
-    assert.match(slice, /tunnelAutoSaveTimerRef\.current = null;\s*const currentHash = computeTunnelProjectContentHash\(latestProjectRef\.current\);\s*\/\/ CDK-R75-06: remember which editor snapshot this attempt ran for \(next edit → re-arm\)\.\s*tunnelOfflineAttemptProjectRef\.current = latestProjectRef\.current;/);
+    // CDK-R76-01: hashes through the memoized async resolver, then records the captured snapshot.
+    assert.match(slice, /tunnelAutoSaveTimerRef\.current = null;\s*const snapshot = latestProjectRef\.current;\s*void \(async \(\) => \{[\s\S]*?\/\/ CDK-R75-06: remember which editor snapshot this attempt ran for \(next edit → re-arm\)\.\s*tunnelOfflineAttemptProjectRef\.current = snapshot;/);
     // Existing R74 contract kept: the increment line + success/online resets.
     assert.match(app, /if \(decision\.retry === 'offline'\) tunnelOfflineRetryAttemptRef\.current \+= 1;/);
     assert.match(app, /import \{[\s\S]*?resolveTunnelOfflineRetryAttempt,[\s\S]*?\} from '\.\.\/sdk\/tunnel-project-sync';/);
     // The resolve call happens before the scheduleProbe (so the probe sees the reset counter).
     assert.ok(slice.indexOf('resolveTunnelOfflineRetryAttempt(') < slice.indexOf('const scheduleProbe = classifyTunnelAutoSave({'));
-    // The timer records the snapshot only after the hash inside the timer (still 1 hash call).
+    // The timer records the snapshot only after the hash inside the timer (CDK-R76-01: memoized async resolver).
     const hashCalls = slice.match(/computeTunnelProjectContentHash\(/g) ?? [];
-    assert.equal(hashCalls.length, 1);
-    assert.ok(slice.indexOf('tunnelOfflineAttemptProjectRef.current = latestProjectRef.current;') > slice.indexOf('const timer = window.setTimeout'));
+    assert.equal(hashCalls.length, 0);
+    assert.ok(slice.indexOf('tunnelOfflineAttemptProjectRef.current = snapshot;') > slice.indexOf('const timer = window.setTimeout'));
   });
 
   // ── CDK-R75-07: docs + immutable contracts ──
@@ -859,9 +863,11 @@ describe('Codock Round 75 — unload fast-path for large projects, disconnected 
       }
     }
     assert.doesNotMatch(app, /sessionStorage\.setItem/);
-    // Pure sdk module: no Node/DOM imports or WebCrypto (unchanged R73-04 contract).
+    // Pure sdk module: no Node/DOM imports (CDK-R76-01 adds globalThis WebCrypto `subtle.digest` for
+    // large payloads only, with the pure-JS sha256Hex sync fallback).
     const sync = readLf('sdk/tunnel-project-sync.ts');
-    assert.doesNotMatch(sync, /from 'node:crypto'|from 'crypto'|crypto\.subtle/);
+    assert.doesNotMatch(sync, /from 'node:crypto'|from 'crypto'|require\(/);
+    assert.match(sync, /export async function sha256HexAsync\(/);
     // The shell still never renders or logs the token.
     const shell = readLf('src/panels/TunnelShell.tsx');
     assert.doesNotMatch(shell, /\{location\.token\}/);
