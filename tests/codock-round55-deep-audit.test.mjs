@@ -262,6 +262,76 @@ describe('Codock Round 55 Deep Cross-Audit & Real-World Stabilization (CDK-R55-0
     assert.match(guide, /feat\/codock-round55-deep-audit/);
   });
 
+  it('CDK-R55-10a: bdm-manifest eliminates O(N^2) optional-chaining whitespace and O(N^3) import-from ReDoS', async () => {
+    ensureCompiled();
+    const { detectPrivilegedApis, inferPermissionsFromCode } = await import(
+      pathToFileURL(path.join(ROOT, 'dist-electron/sdk/bdm-manifest.js')).href
+    );
+    // Warmup JIT
+    detectPrivilegedApis('const a = 1;');
+    inferPermissionsFromCode('const a = 1;');
+
+    // Scaling check on '(eval' + ' '.repeat(N) + 'as x': O(N^2) would scale ~64x for 8x N; linear scales ~8x.
+    const t2a = performance.now();
+    detectPrivilegedApis('(eval' + ' '.repeat(2_000) + 'as x');
+    const dt2k = performance.now() - t2a;
+
+    const t16a = performance.now();
+    detectPrivilegedApis('(eval' + ' '.repeat(16_000) + 'as x');
+    const dt16k = performance.now() - t16a;
+
+    assert.ok(dt16k < 500, `Expected linear runtime at N=16000 (<500ms), got ${dt16k.toFixed(1)}ms`);
+    assert.ok(
+      dt16k < Math.max(dt2k * 24, 100),
+      `Expected sub-quadratic scaling (2k=${dt2k.toFixed(2)}ms, 16k=${dt16k.toFixed(2)}ms)`,
+    );
+
+    // O(N^3) import-from whitespace backtracking + optional-chaining probes across both scanners
+    const tProbes = performance.now();
+    const probes = [
+      'import' + ' '.repeat(20_000) + 'x',
+      'import a' + ' '.repeat(20_000) + 'x',
+      'eval' + ' '.repeat(10_000) + 'x',
+      'require' + ' '.repeat(10_000) + 'x',
+      'importScripts' + ' '.repeat(10_000) + 'x',
+      'createElement' + ' '.repeat(10_000) + 'x',
+      'codock' + ' '.repeat(10_000) + 'x',
+      'window' + ' '.repeat(10_000) + 'x',
+      'process' + ' '.repeat(10_000) + 'x',
+      '.constructor' + ' '.repeat(10_000) + 'x',
+      '{'.repeat(10_000),
+    ];
+    for (const sample of probes) {
+      detectPrivilegedApis(sample);
+      inferPermissionsFromCode(sample);
+    }
+    const dtProbes = performance.now() - tProbes;
+    assert.ok(dtProbes < 3000, `Expected all linear-time probes <3000ms, got ${dtProbes.toFixed(1)}ms`);
+
+    // Positive detection parity after linearizing optional-chaining and import-from regexes
+    assert.ok(detectPrivilegedApis("eval?.('1')").length > 0);
+    assert.ok(detectPrivilegedApis("eval  ?.  ('1')").length > 0);
+    assert.ok(detectPrivilegedApis("require?.('fs')").length > 0);
+    assert.ok(detectPrivilegedApis("codock?.['node']").length > 0);
+    assert.ok(detectPrivilegedApis("import fs from 'node:fs'").length > 0);
+    assert.ok(detectPrivilegedApis("import * as cp from 'child_process'").length > 0);
+    assert.ok(detectPrivilegedApis("import { readFile } from 'fs'").length > 0);
+    assert.ok(inferPermissionsFromCode("import fs from 'node:fs'").includes('fs'));
+    assert.ok(inferPermissionsFromCode("codock?.['node']").includes('fs'));
+  });
+
+  it('CDK-R55-11: Round 55 report and review guide record Ip 3.8GB VM W51 drift & low-memory build guidance', () => {
+    const report = readLf('audit/codock_deep_audit_round55_2026-12-26.md');
+    assert.match(report, /CDK-R55-10/);
+    assert.match(report, /CDK-R55-11/);
+    assert.match(report, /W51c/);
+    assert.match(report, /--max-old-space-size=3072/);
+
+    const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
+    assert.match(guide, /--max-old-space-size=3072/);
+    assert.match(guide, /dom_r51_w51\.mjs/);
+  });
+
   it('R55 Invariants: public Flutter BDM fixtures SHA-256 immutable & CDK-R37-03 googleDriveSync.ts lines 134 & 402 intact', () => {
     assert.equal(
       sha256File('tests/fixtures/bridge-e2e-app.flutter.BDM'),

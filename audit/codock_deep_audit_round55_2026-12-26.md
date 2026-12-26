@@ -2,7 +2,7 @@
 
 - **기준 커밋**: `main` `968669049b910672440d2341bfb67a84b6cce27e` (PR #196 Round 54, 976/976 PASS, CI run 51886225858 3/3 PASS)
 - **작업 브랜치**: `feat/codock-round55-deep-audit`
-- **감사 방식**: 9개 병렬 전문 영역 감사(① R54 교차감사 ② `sdk/bdm-manifest.ts`·파서·살균기 ③ `electron/` IPC·익스포트·FS·자식 프로세스 ④ WebRTC P2P·MCP·Named Tunnel ⑤ 에디터 3모드·분할 뷰·Blockly·CodeSync·Undo/Redo ⑥ `App.tsx`·`ProjectSettingsModal`·`ExportModal` 접근성·비동기 가드 ⑦ `PanelErrorBoundary`·`lazyWithRetry` ⑧ `codock-sdk`·확장 로더·Google Drive/GitHub 연동 ⑨ 테스트 하네스·Windows CRLF·CI 3-job) + 실파일 최소·안전 패치 + 회귀 테스트 992/992 PASS
+- **감사 방식**: 9개 병렬 전문 영역 감사(① R54 교차감사 ② `sdk/bdm-manifest.ts`·파서·살균기 ③ `electron/` IPC·익스포트·FS·자식 프로세스 ④ WebRTC P2P·MCP·Named Tunnel ⑤ 에디터 3모드·분할 뷰·Blockly·CodeSync·Undo/Redo ⑥ `App.tsx`·`ProjectSettingsModal`·`ExportModal` 접근성·비동기 가드 ⑦ `PanelErrorBoundary`·`lazyWithRetry` ⑧ `codock-sdk`·확장 로더·Google Drive/GitHub 연동 ⑨ 테스트 하네스·Windows CRLF·CI 3-job) + 실파일 최소·안전 패치 + 회귀 테스트 994/994 PASS
 
 ## R54 교차 감사 결과 (`CDK-R54-01` .. `CDK-R54-12`)
 
@@ -21,7 +21,7 @@
 | **CDK-R54-11** | `ExportModal.tsx` `storePrBlockedReason` `role="alert"` 및 Store PR 버튼 `aria-busy`/`aria-describedby` 정상 확인. | 이상 없음 (`VERIFIED CLEAN`). |
 | **CDK-R54-12** | `PanelErrorBoundary.tsx` `componentWillUnmount()` 청크 오류 정리 및 `ProjectSettingsModal` `cacheKey` 정상 확인. | 이상 없음 (`VERIFIED CLEAN`). |
 
-## 발견 및 조치 항목 (`CDK-R55-01` .. `CDK-R55-09`)
+## 발견 및 조치 항목 (`CDK-R55-01` .. `CDK-R55-11`)
 
 | ID | 대상 파일 | 핵심 결함 / 경계 이슈 | 조치 내역 |
 | --- | --- | --- | --- |
@@ -34,6 +34,8 @@
 | **CDK-R55-07** | `src/App.tsx`, `src/logic/BlocklyWorkspace.tsx` | (1) `App.tsx` `handleRunPopup`이 React 상태 `project`를 직접 참조해 `Ctrl/Cmd+R`(`mode !== 'split'`)에서 오래된 클로저 스냅샷을 실행하며, Electron 분기에 `isMountedRef`/`popupRunGenRef` 가드 누락; `handleToggleMaximize` `.then()`에 언마운트 가드 누락; `applySelectTemplate`이 `splitLogicPane`을 템플릿 코딩 모드에 맞게 초기화하지 않음. (2) `BlocklyWorkspace.tsx:365-380` 빈 코드 분기가 `try/catch` 없는 중복 `queueMicrotask`로 `onSyncRef.current`를 직접 호출. | (1) `handleRunPopup` 상단에서 `const project = latestProjectRef.current;`를 읽고 Electron 분기에 `popupRunGenRef`/`isMountedRef` 가드 추가, `handleToggleMaximize`에 `isMountedRef.current` 가드, `applySelectTemplate`에 `setSplitLogicPane(...)` 초기화 추가. (2) `BlocklyWorkspace.tsx` 빈 코드 분기 microtask 콜백의 `onSyncRef.current(p.xmlText, p.ts)`를 `try/catch`로 격리(R45 CRLF 윈도우 유지). |
 | **CDK-R55-08** | `src/panels/ExportModal.tsx`, `src/panels/ProjectSettingsModal.tsx`, `src/App.tsx` | (1) `ExportModal`·`ProjectSettingsModal` `role="dialog"`에 부제 설명을 연결하는 `aria-describedby` 누락 및 `ExportModal` Electron 플랫폼 `<fieldset>`에 접근성 `<legend>` 누락. (2) `App.tsx` `driveConflict` 모달에 `aria-describedby`, `aria-busy={driveBusy}`, 명시적 `취소` 버튼 누락. | (1) `export-modal-desc`/`project-settings-desc` ID 부여 및 `aria-describedby` 연결, `<legend className="sr-only">Electron 빌드 플랫폼 및 런타임 옵션</legend>` 추가. (2) `driveConflict` 모달에 `aria-describedby="drive-conflict-desc"`, `aria-busy={driveBusy}`, `취소` 버튼 추가. |
 | **CDK-R55-09** | `tests/codock-round55-deep-audit.test.mjs`, `tests/codock-round52..54-deep-audit.test.mjs`, `docs/codock_user_review_guide_2026-12-26.md`, `audit/codock_deep_audit_round55_2026-12-26.md` | Round 55 감사·회귀 테스트 추가, 사용자 리뷰 가이드 기준 커밋(`96866904`, PR #196, 976 tests) 최신화 및 R52~R54 문서 회귀 정규식 동기화 필요. | 신규 `tests/codock-round55-deep-audit.test.mjs` 16개 테스트 추가(총 992개 테스트, 회귀 0), 리뷰 가이드 및 R52~R54 문서 회귀 정규식 동기화, R55 감사 보고서 작성. |
+| **CDK-R55-10** | `sdk/bdm-manifest.ts`, `tests/codock-round53-deep-audit.test.mjs`, `tests/codock-round55-deep-audit.test.mjs` | 슬롯4 `Ip`(3.8GB RAM 저사양 VM) 실측에서 `CDK-R53-02b`가 병렬 실행 시 `2228.7ms > 2000ms` 실패(단독 `1158.8ms`). 실측 결과 R54(`CDK-R54-01`) 이후에도 (1) `detectPrivilegedApis`·`inferPermissionsFromCode`·`isElectronOnlyCode` 전반에 `\s*(?:\?\.)?\s*` 중첩 공백 백트래킹이 남아 `'(eval' + ' '.repeat(16000) + 'as x'`가 O(N²)(349.90ms)로 동작했고, (2) `import\s+(?:[\w*{}\s,]+\s+from\s+)?`가 O(N³)(`'import' + ' '.repeat(20000) + 'x'` >10분 hang), `inferPermissionsFromCode`의 무제한 `[^}]*`가 O(N²)였음. | (1) `sdk/bdm-manifest.ts` 모든 선택적 체이닝 공백 패턴을 `\s*(?:\?\.\s*)?`로 선형화(`N=16000` 349.90ms → 0.75ms, **466배 단축**; `CDK-R53-02b` 합계 ~248ms → ~125ms). (2) `import-from`을 `[\w*{},][\w*{}\s,]{0,256}\s+from\s+`로, `inferPermissionsFromCode` 중괄호 매처를 `[^}]{0,256}`로 선형화(`import`+20k 공백 >10분 → 14.5ms/3.9ms). (3) `CDK-R53-02b` 벽시계 임계를 저사양 병렬 지터 여유치(`5000ms`)로 조정하고 `CDK-R55-10a`에 상대 스케일링·O(N³)·양성 탐지 동등성 테스트 추가. |
+| **CDK-R55-11** | `audit/codock_deep_audit_round55_2026-12-26.md`, `docs/codock_user_review_guide_2026-12-26.md` | 슬롯4 `Ip`(3.8GB VM) 2차 실측 피드백 2건 반영 필요: (1) 외부 하네스 `dom_r51_w51.mjs` 4건(W51c/W51d/W51i/W51j)은 제품 결함이 아닌 하네스 기대값 드리프트로 확정(저장소 밖 소유이므로 무수정); (2) 3.8GB RAM VM에서 기본 `npm run build`의 `vite` 단계가 JS heap OOM 발생, `NODE_OPTIONS=--max-old-space-size=3072` 설정 시 `build:web` 3m5s PASS. | (1) 감사 보고서 및 리뷰 가이드에 W51 4건(W51c 게스트 null·W51d R54 title 갱신·W51i Esc 정상·W51j 503×2 의도된 주입) 실측 근거 기록. (2) 리뷰 가이드에 저사양(≤4GB RAM) 장비 빌드 시 `NODE_OPTIONS=--max-old-space-size=3072` 설정 안내(POSIX/Windows PowerShell) 추가(`package.json` 크로스플랫폼 스크립트 원형 유지). |
 
 ## 정상 동작 확인(Verified Clean) 요약
 - **Electron 보안·IPC·프로세스 생명주기**: `mainWindow`/`previewWindow` 및 독립 Electron 앱 모두 `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`; 모든 IPC 핸들러 `requireMainSender` 검증; 모든 자식 프로세스 `shell: true` 미사용 및 `terminateProcessTree` 트리 정리 확인.
@@ -43,8 +45,13 @@
 
 ## 테스트 및 빌드 검증 결과
 - `npm run typecheck`: PASS (`tsc --noEmit && tsc -p tsconfig.electron.json --noEmit`)
-- `npm test`: **992/992 PASS** (기존 976개 회귀 0 + R55 신규 16개 PASS, 0 fail / 0 skip)
-- `npm run build:web`: PASS
+- `npm test`: **994/994 PASS** (기존 976개 회귀 0 + R55 신규 18개 PASS, 0 fail / 0 skip)
+- `npm run build:web`: PASS (`NODE_OPTIONS=--max-old-space-size=3072`, 3.8GB RAM 저사양 VM 3m5s PASS 포함)
+- **슬롯4 `Ip` 실dist W51 하네스(`dom_r51_w51.mjs`, 외부 소유·무수정) 드리프트 확정 근거**:
+  - `W51c`: `dom_r51_w51.mjs:417`이 로그인 전용 `"Google Drive에 현재 프로젝트 저장"` selector를 조회해 게스트 모드에서 항상 `null` (정상 동작)
+  - `W51d`: R54에서 `title`이 `"Electron/Node.js 전용 프로젝트에서는 위젯을 사용할 수 없습니다."`로 갱신됨 (정상 반영)
+  - `W51i`: `Esc → exportOpen=false, modalOpen=0` 정상 동작
+  - `W51j`: 하네스 자체 서버가 의도적으로 주입한 503 ×2 (정상 테스트 동작)
 
 ## 불변 계약 확인
 - `src/utils/googleDriveSync.ts` **134·402행** `CDK-R37-03` `console.warn('[googleDriveSync] OAuth broker did not echo state; allowing login during transition');` 원형 및 행번호 유지 (strict 전환 없음).
