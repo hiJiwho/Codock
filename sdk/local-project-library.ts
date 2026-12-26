@@ -117,16 +117,25 @@ export function createLocalProjectCopy(
   if (!cloned || typeof cloned !== 'object' || Array.isArray(cloned)) {
     throw new Error('사본으로 만들 프로젝트 데이터가 없습니다.');
   }
-  const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now();
+  const now = typeof options?.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now();
   const meta = extractMeta(cloned);
-  const existingNames = [...(options.existingNames ?? []), typeof meta.name === 'string' ? meta.name : ''];
-  const existingIds = [...(options.existingIds ?? []), typeof meta.id === 'string' ? meta.id : ''];
+  // CDK-R77-02: same non-array tolerance as buildCopyName/buildLocalCopyProjectId (CDK-R76-06) — the
+  // `existingNames`/`existingIds` spread must not throw `TypeError: … is not iterable` for corrupted
+  // caller values, and a null options object falls back to defaults.
+  const existingNames = [
+    ...(Array.isArray(options?.existingNames) ? options.existingNames : []),
+    typeof meta.name === 'string' ? meta.name : '',
+  ];
+  const existingIds = [
+    ...(Array.isArray(options?.existingIds) ? options.existingIds : []),
+    typeof meta.id === 'string' ? meta.id : '',
+  ];
   const name = buildCopyName(meta.name, existingNames);
   const id = buildLocalCopyProjectId(meta.id, existingIds);
   cloned.meta = { ...meta, id, name };
   delete cloned.workspaceDir;
   return {
-    slotId: createSlotId(now, options.slotSeed),
+    slotId: createSlotId(now, options?.slotSeed),
     name,
     savedAt: new Date(now).toISOString(),
     project: cloned,
@@ -193,14 +202,50 @@ export function removeLocalProjectEntry(
   return entries.filter((e) => e.slotId !== slotId);
 }
 
-/** Drops the oldest entries (tail of the array) until the serialized payload fits `maxBytes`. */
+/**
+ * CDK-R77-03: UTF-8 byte length of a serialized payload. `String.prototype.length` counts UTF-16
+ * code units, so a Korean/emoji-heavy copy measures up to 3–4× smaller than its real storage size.
+ */
+function measureUtf8Bytes(text: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    try {
+      return new TextEncoder().encode(text).byteLength;
+    } catch {
+      // fall through to the manual UTF-8 counter
+    }
+  }
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      i + 1 < text.length &&
+      text.charCodeAt(i + 1) >= 0xdc00 &&
+      text.charCodeAt(i + 1) <= 0xdfff
+    ) {
+      bytes += 4;
+      i += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+/** Drops the oldest entries (tail of the array) until the serialized payload fits `maxBytes` (UTF-8). */
 export function pruneLocalProjectLibraryBySize(
   entries: readonly LocalProjectLibraryEntry[],
   maxBytes: number = LOCAL_PROJECT_LIBRARY_MAX_BYTES,
 ): LocalProjectLibraryEntry[] {
   const list = entries.slice(0, LOCAL_PROJECT_LIBRARY_MAX_ITEMS);
   const limit = typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : LOCAL_PROJECT_LIBRARY_MAX_BYTES;
-  while (list.length > 0 && serializeLocalProjectLibrary(list).length > limit) {
+  // CDK-R77-03: compare real UTF-8 storage bytes (not UTF-16 code units) against the byte cap.
+  while (list.length > 0 && measureUtf8Bytes(serializeLocalProjectLibrary(list)) > limit) {
     list.pop();
   }
   return list;

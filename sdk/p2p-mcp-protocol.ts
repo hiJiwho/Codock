@@ -131,6 +131,13 @@ export function scanJsonDuplicateOrTooDeep(
   jsonText: string,
   maxDepth = P2P_MAX_JSON_DEPTH,
 ): 'ok' | 'duplicate-key' | 'too-deep' | 'invalid-json' {
+  // CDK-R77-07: a non-string payload (null/undefined/object from an IPC or caller bug) is invalid
+  // JSON, not a TypeError; a non-finite maxDepth must not silently disable the depth limit.
+  if (typeof jsonText !== 'string') return 'invalid-json';
+  const safeMaxDepth =
+    typeof maxDepth === 'number' && Number.isFinite(maxDepth) && maxDepth >= 1
+      ? Math.floor(maxDepth)
+      : P2P_MAX_JSON_DEPTH;
   type Container = { kind: 'object'; keys: Set<string>; expectKey: boolean } | { kind: 'array' };
   const stack: Container[] = [];
   let i = 0;
@@ -153,7 +160,7 @@ export function scanJsonDuplicateOrTooDeep(
     const ch = jsonText[i];
 
     if (ch === '{') {
-      if (stack.length >= maxDepth) {
+      if (stack.length >= safeMaxDepth) {
         return 'too-deep';
       }
       stack.push({ kind: 'object', keys: new Set<string>(), expectKey: true });
@@ -161,7 +168,7 @@ export function scanJsonDuplicateOrTooDeep(
       continue;
     }
     if (ch === '[') {
-      if (stack.length >= maxDepth) {
+      if (stack.length >= safeMaxDepth) {
         return 'too-deep';
       }
       stack.push({ kind: 'array' });
