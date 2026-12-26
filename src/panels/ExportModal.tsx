@@ -255,6 +255,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      // CDK-R61-06: invalidate in-flight generation on unmount for StrictMode double-mount safety
+      runGenerationRef.current += 1;
       busyRef.current = false;
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
@@ -265,6 +267,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }
     };
   }, []);
+
+  // CDK-R61-06: redact credentials/tokens before displaying export or IPC error messages in UI/toasts
+  const sanitizeExportErrorText = (err: unknown): string =>
+    (err instanceof Error ? err.message : String(err))
+      .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
+      .replace(/([?&#](?:access_|refresh_|id_)?token=)[^&\s#]+/gi, '$1[REDACTED]')
+      .replace(/\bBearer(?:%20|\s+)[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+      .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
+      .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]');
 
   const cancelActiveElectronRequest = () => {
     const pendingId = activeRequestIdRef.current;
@@ -617,7 +628,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
       if (!isRunCurrent(requestId, signal, gen)) return;
-      const msg = `Store PR 번들 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
+      const msg = `Store PR 번들 생성 실패: ${sanitizeExportErrorText(e)}`;
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
     } finally {
@@ -686,7 +697,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
       if (!isRunCurrent(requestId, signal, gen)) return;
-      const msg = `.web.BDM 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
+      const msg = `.web.BDM 내보내기 실패: ${sanitizeExportErrorText(e)}`;
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
     } finally {
@@ -787,7 +798,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
       if (!isRunCurrent(requestId, signal, gen)) return;
-      const msg = `.flutter.BDM 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
+      const msg = `.flutter.BDM 내보내기 실패: ${sanitizeExportErrorText(e)}`;
       setResults([{ ok: false, target: 'flutter-bdm', message: msg }]);
       onNotify(msg);
     } finally {
@@ -893,7 +904,7 @@ jobs:
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
       if (!isRunCurrent(requestId, signal, gen)) return;
-      const msg = `Flutter 독립 앱 패키지 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
+      const msg = `Flutter 독립 앱 패키지 생성 실패: ${sanitizeExportErrorText(e)}`;
       setResults([{ ok: false, target: 'flutter-app', message: msg }]);
       onNotify(msg);
     } finally {
@@ -965,7 +976,7 @@ jobs:
       const msg =
         errorCode === 'DUAL_RUNTIME_REQUIRED' && e instanceof Error
           ? e.message
-          : `웹 배포 번들 생성 실패: ${e instanceof Error ? e.message : String(e)}`;
+          : `웹 배포 번들 생성 실패: ${sanitizeExportErrorText(e)}`;
       setResults([{ ok: false, target: 'web-deploy', errorCode, message: msg }]);
       onNotify(msg);
     } finally {
@@ -1037,7 +1048,7 @@ jobs:
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
       if (!isRunCurrent(requestId, signal, gen)) return;
-      const msg = `Electron 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`;
+      const msg = `Electron 내보내기 실패: ${sanitizeExportErrorText(e)}`;
       setResults([{ ok: false, target: 'electron', message: msg }]);
       onNotify(msg);
     } finally {
@@ -1718,7 +1729,7 @@ jobs:
                               .openPath(r.outputPath!)
                               .catch((err) => {
                                 if (isMountedRef.current) {
-                                  onNotify(`출력 폴더를 열지 못했습니다: ${err instanceof Error ? err.message : String(err)}`);
+                                  onNotify(`출력 폴더를 열지 못했습니다: ${sanitizeExportErrorText(err)}`);
                                 }
                               });
                           }}

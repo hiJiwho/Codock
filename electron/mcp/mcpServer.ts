@@ -604,8 +604,9 @@ export class CodockMcpServer {
       }
       this.exportAbortController = null;
     }
-    await this.tunnel.stopAsync(this.onLog);
+    // CDK-R61-04: revoke active bearer token immediately before awaiting tunnel shutdown
     this.token = null;
+    await this.tunnel.stopAsync(this.onLog);
     this.workspaceDir = null;
     this.lastError = null;
     if (this.server) {
@@ -1017,7 +1018,7 @@ export class CodockMcpServer {
       throw new Error('Session changed or revoked');
     }
 
-    const safeToolName = String(name).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64);
+    const safeToolName = String(name).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 64);
     this.onLog?.(`[MCP] Tool 호출: ${safeToolName}`);
     const isExportTool = name === 'export_bdm' || name === 'export_electron';
     const project = isExportTool ? (null as unknown as StoredCodockProject) : loadProjectFromDir(activeWorkspace);
@@ -1203,7 +1204,7 @@ export class CodockMcpServer {
       case 'export_bdm': {
         const rawKind = args.kind === undefined ? 'web' : args.kind;
         if (rawKind !== 'web' && rawKind !== 'flutter') {
-          const safeKind = String(rawKind).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64);
+          const safeKind = String(rawKind).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 64);
           throw new Error(`Unsupported BDM kind: ${safeKind} (expected web or flutter)`);
         }
         if (this.queuedExports >= this.maxQueuedExports) {
@@ -1261,7 +1262,7 @@ export class CodockMcpServer {
           if (invalid.length > 0) {
             const safeInvalid = invalid
               .slice(0, 8)
-              .map((v) => String(v).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 32))
+              .map((v) => String(v).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 32))
               .join(', ');
             throw new Error(`Unsupported Electron platform(s): ${safeInvalid}`);
           }

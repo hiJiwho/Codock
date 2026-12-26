@@ -73,10 +73,12 @@ export function writeLocalDraftThrottled(
 
   if (shouldBackup) {
     const res = safeWriteLocalDraft(storage, project);
-    if (res.ok) {
+    // CDK-R61-07: do not claim backedUp=true or advance lastBackupAt if backup failed or was skipped for size
+    const actuallyBackedUp = res.ok && !res.retriedAfterCleanup && !res.backupFailed;
+    if (actuallyBackedUp) {
       tracker.lastBackupAt = now;
     }
-    return { ...res, hash, backedUp: res.ok && !res.retriedAfterCleanup };
+    return { ...res, hash, backedUp: actuallyBackedUp };
   }
 
   const savedAt = new Date(now).toISOString();
@@ -97,9 +99,10 @@ export function writeLocalDraftThrottled(
     // CDK-R60-07: if primary write already overwrote DRAFT_STORAGE_KEY before DRAFT_SAVED_AT_KEY threw,
     // safeWriteLocalDraft could not copy the prior draft into backup, so do not claim backedUp=true.
     const actuallyBackedUp = res.ok && !res.retriedAfterCleanup && !primaryWritten;
-    if (actuallyBackedUp) {
+    const finalBackedUp = actuallyBackedUp && !res.backupFailed;
+    if (finalBackedUp) {
       tracker.lastBackupAt = now;
     }
-    return { ...res, hash, backedUp: actuallyBackedUp };
+    return { ...res, hash, backedUp: finalBackedUp };
   }
 }

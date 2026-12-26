@@ -75,8 +75,13 @@ class CodockErrorBoundary extends React.Component<
             </h2>
             <p style={{ fontSize: 13, color: '#94A3B8', marginBottom: 14, lineHeight: 1.5 }}>
               {String(this.state.error.message || '')
+                .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
+                .replace(/([?&#](?:access_|refresh_|id_)?token=)[^&\s#]+/gi, '$1[REDACTED]')
+                .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
                 .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+                .replace(/\bBearer%20[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
                 .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
+                .replace(/\beyJ[A-Za-z0-9_-]{24,}={0,2}\b/g, '[TOKEN_REDACTED]')
                 .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]')}
             </p>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>

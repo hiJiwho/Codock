@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const DEFAULT_VITE_MAX_OLD_SPACE_MB = 3072;
 
 // CDK-R57-01 / CDK-R59-01 / CDK-R60-01: match both hyphen/underscore aliases with explicit (optionally quoted) numeric value
-const MAX_OLD_SPACE_FLAG_RE = /(?:^|\s)["'`]?--max[-_]old[-_]space[-_]size(?:=["'`]?\d+["'`]?|\s+["'`]?\d+["'`]?)(?:["'`]|\s|$)/;
+const MAX_OLD_SPACE_FLAG_RE = /(?:^|\s)(?:--max[-_]old[-_]space[-_]size(?:=(?:[1-9]\d*|"[1-9]\d*"|'[1-9]\d*')|\s+(?:[1-9]\d*|"[1-9]\d*"|'[1-9]\d*'))|"--max[-_]old[-_]space[-_]size=[1-9]\d*"|'--max[-_]old[-_]space[-_]size=[1-9]\d*')(?=\s|$)/;
 
 export function signalToExitCode(signal) {
   if (typeof signal === 'string' && signal) {
@@ -80,7 +80,9 @@ export function runViteBuild(extraArgs = process.argv.slice(2), env = process.en
   }
 
   // CDK-R60-01: avoid duplicate case-insensitive NODE_OPTIONS keys on Windows
-  const existingNodeOptionsKey = Object.keys(env).find((k) => k.toLowerCase() === 'node_options');
+  const nodeOptionsKeys = Object.keys(env).filter((k) => k.toLowerCase() === 'node_options');
+  const existingNodeOptionsKey =
+    nodeOptionsKeys.find((k) => typeof env[k] === 'string' && env[k].trim().length > 0) ?? nodeOptionsKeys[0];
   const existingNodeOptions = existingNodeOptionsKey ? env[existingNodeOptionsKey] : env.NODE_OPTIONS;
   const mergedNodeOptions = buildViteNodeOptions(existingNodeOptions);
   const childEnv = { ...env };

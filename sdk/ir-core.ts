@@ -125,7 +125,21 @@ function safeCssDeclValue(raw: unknown, fallback: string): string {
   if (!trimmed) return fallback;
   // CDK-R60-02: also reject Bidi override controls alongside C0/C1/surrogates
   if (/[;{}\\\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(trimmed)) return fallback;
-  const uncommented = trimmed.replace(/\/\*[\s\S]*?\*\//g, '');
+  // CDK-R61-02: linear O(N) CSS comment stripping to avoid quadratic ReDoS on unclosed /* markers
+  let uncommented = trimmed;
+  if (trimmed.includes('/*')) {
+    let out = '';
+    let idx = 0;
+    while (idx < trimmed.length) {
+      const start = trimmed.indexOf('/*', idx);
+      if (start === -1) { out += trimmed.slice(idx); break; }
+      out += trimmed.slice(idx, start);
+      const end = trimmed.indexOf('*/', start + 2);
+      if (end === -1) break;
+      idx = end + 2;
+    }
+    uncommented = out;
+  }
   if (
     /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\s*\(?/i.test(uncommented) ||
     /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\s*:/i.test(uncommented)
@@ -442,9 +456,11 @@ const codock = (() => {
     __nativeStorage = null;
   }
 
+  // CDK-R61-07: keep __nativeStorage alive across single-key QuotaExceededError by shadowing failed key in __memoryStore
   const __safeStorage = {
     getItem(key) {
       const k = String(key);
+      if (__memoryStore.has(k)) return __memoryStore.get(k);
       if (__nativeStorage) {
         try {
           return __nativeStorage.getItem(k);
@@ -452,7 +468,7 @@ const codock = (() => {
           __nativeStorage = null;
         }
       }
-      return __memoryStore.has(k) ? __memoryStore.get(k) : null;
+      return null;
     },
     setItem(key, val) {
       const k = String(key);
@@ -460,24 +476,27 @@ const codock = (() => {
       if (__nativeStorage) {
         try {
           __nativeStorage.setItem(k, v);
+          __memoryStore.delete(k);
           return;
-        } catch {
-          __nativeStorage = null;
+        } catch (err) {
+          const isSecurityErr = err && typeof err === 'object' && err.name === 'SecurityError';
+          if (isSecurityErr) __nativeStorage = null;
         }
       }
       __memoryStore.set(k, v);
     },
     removeItem(key) {
       const k = String(key);
+      __memoryStore.delete(k);
       if (__nativeStorage) {
         try {
           __nativeStorage.removeItem(k);
           return;
-        } catch {
-          __nativeStorage = null;
+        } catch (err) {
+          const isSecurityErr = err && typeof err === 'object' && err.name === 'SecurityError';
+          if (isSecurityErr) __nativeStorage = null;
         }
       }
-      __memoryStore.delete(k);
     },
     clearByPrefix(prefix) {
       const p = String(prefix);
@@ -824,7 +843,7 @@ const codock = (() => {
       async set(k, v) {
         let serialized;
         try {
-          serialized = JSON.stringify(v);
+          serialized = JSON.stringify(v) ?? 'null';
         } catch {
           emitPreviewLog('sdk', 'warn', 'storage.set', String(k) + ' 직렬화 실패');
           return;
@@ -876,8 +895,20 @@ const codock = (() => {
         const el = document.getElementById(id);
         const p = String(prop ?? '').trim().toLowerCase();
         const v = String(val ?? '').trim();
-        const vu = v.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
-        if (!el || !/^[a-z-]+$/.test(p) || p === 'behavior' || p === '-moz-binding' || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\\s*:/i.test(vu)) return;
+        let vu = v;
+        if (v.includes('/*')) {
+          let out = '', ci = 0;
+          while (ci < v.length) {
+            const st = v.indexOf('/*', ci);
+            if (st === -1) { out += v.slice(ci); break; }
+            out += v.slice(ci, st);
+            const en = v.indexOf('*/', st + 2);
+            if (en === -1) break;
+            ci = en + 2;
+          }
+          vu = out;
+        }
+        if (!el || !/^[a-z-]+$/.test(p) || p === 'behavior' || p === '-moz-binding' || !v || /[;{}\\\\\\u0000-\\u001f\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069\\uD800-\\uDFFF]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\\s*:/i.test(vu)) return;
         el.style.setProperty(p, v);
       },
       addClass: (id, cls) => {
@@ -904,7 +935,19 @@ const codock = (() => {
       setBg: (id, color) => {
         const el = document.getElementById(id);
         const v = String(color ?? '').trim();
-        const vu = v.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
+        let vu = v;
+        if (v.includes('/*')) {
+          let out = '', ci = 0;
+          while (ci < v.length) {
+            const st = v.indexOf('/*', ci);
+            if (st === -1) { out += v.slice(ci); break; }
+            out += v.slice(ci, st);
+            const en = v.indexOf('*/', st + 2);
+            if (en === -1) break;
+            ci = en + 2;
+          }
+          vu = out;
+        }
         if (!el || !v || /[;{}\\\\\\u0000-\\u001f\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069\\uD800-\\uDFFF]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\\s*:/i.test(vu)) return;
         el.style.background = v;
       },
@@ -921,7 +964,7 @@ const codock = (() => {
             const rawPayload = s.slice(ci + 1);
             let svgDecoded = '';
             try {
-              if (hdr.endsWith(';base64')) { const cleanB64 = rawPayload.replace(/\\s+/g, ''); if (cleanB64.length === 0 || cleanB64.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanB64)) return; const bin = atob(cleanB64); if (typeof TextDecoder !== 'undefined') { const bytes = new Uint8Array(bin.length); for (let bi = 0; bi < bin.length; bi += 1) bytes[bi] = bin.charCodeAt(bi); svgDecoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } else { svgDecoded = bin; } } else { svgDecoded = decodeURIComponent(rawPayload); }
+              if (hdr.endsWith(';base64')) { const cleanB64 = rawPayload.replace(/\\s+/g, ''); if (cleanB64.length === 0 || cleanB64.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanB64)) return; const bin = atob(cleanB64); if (typeof TextDecoder !== 'undefined') { const bytes = new Uint8Array(bin.length); for (let bi = 0; bi < bin.length; bi += 1) bytes[bi] = bin.charCodeAt(bi); svgDecoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } else { svgDecoded = bin; } } else { if (/["')<>\\\\;]/.test(rawPayload)) return; svgDecoded = decodeURIComponent(rawPayload); }
             } catch {
               return;
             }
@@ -939,13 +982,13 @@ const codock = (() => {
               return cur;
             };
             const decodeCssSinglePass = (str) => str.replace(/\\\\(?:\\r?\\n|\\f|([0-9a-fA-F]{1,6})[ \\t\\r\\n\\f]?|([^\\r\\n\\f]))/g, (m, hex, lit) => { if (hex !== undefined) { const cp = parseInt(hex, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : '\\uFFFD'; } return lit !== undefined ? lit : ''; });
-            const hasUnsafeSvgTagHref = (src) => { const tagRe = /<\\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\\s/>]|$)/gi; const len = src.length; let m; while ((m = tagRe.exec(src)) !== null) { const tag = m[1].toLowerCase(); let j = tagRe.lastIndex; let q = 0; while (j < len) { const c = src.charCodeAt(j); if (q) { if (c === q) q = 0; } else if (c === 34 || c === 39) { q = c; } else if (c === 62) { break; } j += 1; } const attrs = src.slice(tagRe.lastIndex, j); tagRe.lastIndex = j < len ? j + 1 : len; const hrefRe = /(?:^|[\\s/])(?:[a-z0-9_.-]+:)?href\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>"']*))/gi; let hm; while ((hm = hrefRe.exec(attrs)) !== null) { const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\\u0000-\\u0020]+/g, ''); if (tag === 'image') { if (!/^(?:#|data:image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) return true; } else if (/^(?:https?:|[\\\\/]{2}|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:|data:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) { return true; } } } return false; };
+            const hasUnsafeSvgTagHref = (src) => { const tagRe = /<\\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\\s/>]|$)/gi; const len = src.length; let m; while ((m = tagRe.exec(src)) !== null) { const tag = m[1].toLowerCase(); let j = tagRe.lastIndex; let q = 0; while (j < len) { const c = src.charCodeAt(j); if (q) { if (c === q) q = 0; } else if (c === 34 || c === 39) { q = c; } else if (c === 62) { break; } j += 1; } const attrs = src.slice(tagRe.lastIndex, j); tagRe.lastIndex = j < len ? j + 1 : len; const hrefRe = /(?:^|[\\s/])(?:[a-z0-9_.-]+:)?href\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>"']*))/gi; let hm; while ((hm = hrefRe.exec(attrs)) !== null) { const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\\u0000-\\u0020\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069\\uD800-\\uDFFF]+/g, ''); if (tag === 'image') { if (!/^(?:#|data:image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) return true; } else if (/^(?:https?:|[\\\\/]{2}|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:|data:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) { return true; } } } return false; };
             const cleanedSvg = svgDecoded.replace(/\\u0000+/g, '');
             const entSvg = decodeEnt(cleanedSvg).replace(/\\u0000+/g, '');
             const cssEscSvg = decodeCssSinglePass(entSvg).replace(/\\u0000+/g, '');
-            const cssSvg = entSvg.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
+            const cssSvg = entSvg.replace(/^[\\s\\S]*$/, (all) => { if (!all.includes('/*')) return all; let out = '', ci = 0; while (ci < all.length) { const st = all.indexOf('/*', ci); if (st === -1) { out += all.slice(ci); break; } out += all.slice(ci, st); const en = all.indexOf('*/', st + 2); if (en === -1) break; ci = en + 2; } return out; });
             const cssNoComSvg = decodeCssSinglePass(cssSvg).replace(/\\u0000+/g, '');
-            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))|(?:^|[^a-z0-9-])(?:-[a-z]{1,16}-)?image-set\\s*\\(/i;
+            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\\b|url\\s*\\(\\s*(?!(?:#[^)'"\\s]+|'#[^)'"]+'|"#[^)"]+")\\s*\\))|(?:^|[^a-z0-9-])(?:-[a-z]{1,16}-)?image-set\\s*\\(/i;
             for (const sv of [cleanedSvg, entSvg, cssEscSvg, cssNoComSvg]) {
               if (svgDangerRe.test(sv) || hasUnsafeSvgTagHref(sv)) return;
               const compact = sv.replace(/[\\u0000-\\u0020]+/g, '');
@@ -1214,7 +1257,9 @@ const codock = (() => {
           const raw = await window.bodockCall('ipc.call', JSON.stringify({ channel: 'cloud-core.get', payload: { key } }));
           return parseHostIpcResponse(raw, '클라우드 저장소');
         }
-        return __safeStorage.getItem(KV_PREFIX + 'cloud_' + key);
+        const raw = __safeStorage.getItem(KV_PREFIX + 'cloud_' + key);
+        if (raw === null) return null;
+        try { return JSON.parse(raw); } catch { return raw; }
       },
       async set(key, value) {
         emitPreviewLog('sdk', 'info', 'cloud.set', String(key));
@@ -1223,7 +1268,14 @@ const codock = (() => {
           parseHostIpcResponse(raw, '클라우드 저장소');
           return;
         }
-        __safeStorage.setItem(KV_PREFIX + 'cloud_' + key, JSON.stringify(value));
+        let serialized;
+        try {
+          serialized = JSON.stringify(value) ?? 'null';
+        } catch {
+          emitPreviewLog('sdk', 'warn', 'cloud.set', String(key) + ' 직렬화 실패');
+          return;
+        }
+        __safeStorage.setItem(KV_PREFIX + 'cloud_' + key, serialized);
       },
       async remove(key) {
         emitPreviewLog('sdk', 'info', 'cloud.remove', String(key));

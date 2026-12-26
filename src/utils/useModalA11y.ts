@@ -43,12 +43,20 @@ export function isTopActiveModal(
 
 function getVisibleFocusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    // CDK-R61-06: exclude negative-tabindex native controls (e.g., <button tabindex="-1">) from Tab wrap order
+    if (el.getAttribute('tabindex') === '-1' || (typeof el.tabIndex === 'number' && el.tabIndex < 0)) return false;
     // CDK-R60-06: skip controls disabled via ancestor <fieldset disabled> as well as own disabled attr
     if (typeof el.matches === 'function' && el.matches(':disabled')) return false;
     if (el.closest('[inert], [aria-hidden="true"]')) return false;
+    // CDK-R61-06: walk ancestors for display:none / visibility:hidden so position:fixed inside hidden containers is skipped
+    let cur: HTMLElement | null = el;
+    while (cur) {
+      const st = window.getComputedStyle(cur);
+      if (st.display === 'none' || st.visibility === 'hidden') return false;
+      cur = cur.parentElement;
+    }
     if (el === document.activeElement) return true;
     const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
     return el.offsetParent !== null || style.position === 'fixed';
   });
 }

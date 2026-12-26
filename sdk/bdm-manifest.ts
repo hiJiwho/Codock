@@ -278,12 +278,14 @@ const MAX_MANIFEST_SCREENSHOTS = 16;
 const MAX_MANIFEST_WIDGETS = 16;
 const MAX_MANIFEST_MODES = 4;
 const MANIFEST_FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+// CDK-R61-02: reject C0/C1, Bidi override controls, and lone UTF-16 surrogates across manifest URLs & metadata
+const MANIFEST_UNSAFE_CTRL_OR_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/;
 const GITHUB_SDK_ALLOWED_HOSTS = new Set(['github.com', 'raw.githubusercontent.com']);
 const GITHUB_SDK_SEGMENT_RE = /^[A-Za-z0-9._-]{1,100}$/;
 
 function isSafeHttpsUrlNoCredentials(raw: string): boolean {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  if (!trimmed || trimmed.length > MAX_MANIFEST_URL_LENGTH || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (!trimmed || trimmed.length > MAX_MANIFEST_URL_LENGTH || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(trimmed)) return false;
   if (!/^https:\/\//i.test(trimmed)) return false;
   if (/^https:[\\/]{2}[^/?#]*@/i.test(trimmed)) return false;
   try {
@@ -296,7 +298,7 @@ function isSafeHttpsUrlNoCredentials(raw: string): boolean {
 
 function isStrictGitHubSdkManifestUrl(raw: string): boolean {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  if (!trimmed || trimmed.length > 512 || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return false;
+  if (!trimmed || trimmed.length > 512 || /\s/.test(trimmed) || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(trimmed)) return false;
   if (!/^https:\/\//i.test(trimmed)) return false;
   if (trimmed.includes('\\') || trimmed.includes('?') || trimmed.includes('#') || /(?:^|\/)\.\.(?:\/|$)/.test(trimmed)) {
     return false;
@@ -328,7 +330,7 @@ function isStrictGitHubSdkManifestUrl(raw: string): boolean {
 
 function isSafeManifestImageRef(raw: string): boolean {
   const s = raw.trim();
-  if (!s || /[\u0000-\u001f\u007f]/.test(s)) return false;
+  if (!s || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(s)) return false;
   if (/^https:\/\//i.test(s)) return isSafeHttpsUrlNoCredentials(s);
   if (/^data:/i.test(s)) return SAFE_IMAGE_DATA_URI_RE.test(s);
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return false;
@@ -600,13 +602,13 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
         errors.push('developer 객체에 금지된 프로토타입 키가 포함되어 있습니다.');
       }
       const devObj = manifest.developer as { name?: unknown; url?: unknown; github?: unknown; contact?: unknown };
-      if (devObj.name !== undefined && (typeof devObj.name !== 'string' || devObj.name.length > 100 || /[\u0000-\u001f\u007f]/.test(devObj.name))) {
+      if (devObj.name !== undefined && (typeof devObj.name !== 'string' || devObj.name.length > 100 || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(devObj.name))) {
         errors.push('developer.name은 제어 문자가 없는 100자 이하 문자열이어야 합니다.');
       }
-      if (devObj.github !== undefined && (typeof devObj.github !== 'string' || devObj.github.length > 200 || /[\u0000-\u001f\u007f]/.test(devObj.github))) {
+      if (devObj.github !== undefined && (typeof devObj.github !== 'string' || devObj.github.length > 200 || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(devObj.github))) {
         errors.push('developer.github는 제어 문자가 없는 200자 이하 문자열이어야 합니다.');
       }
-      if (devObj.contact !== undefined && (typeof devObj.contact !== 'string' || devObj.contact.length > 200 || /[\u0000-\u001f\u007f]/.test(devObj.contact))) {
+      if (devObj.contact !== undefined && (typeof devObj.contact !== 'string' || devObj.contact.length > 200 || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(devObj.contact))) {
         errors.push('developer.contact는 제어 문자가 없는 200자 이하 문자열이어야 합니다.');
       }
       const devUrl = devObj.url;
@@ -644,7 +646,7 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
         } else {
           seenExtIds.add(extId);
         }
-        if (entry.name !== undefined && (typeof entry.name !== 'string' || !entry.name.trim() || entry.name.trim().length > 48 || /[\u0000-\u001f\u007f]/.test(entry.name))) {
+        if (entry.name !== undefined && (typeof entry.name !== 'string' || !entry.name.trim() || entry.name.trim().length > 48 || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(entry.name))) {
           errors.push(`sdkExtensions[${i}].name은 제어 문자가 없는 1~48자 문자열이어야 합니다.`);
         }
         if (typeof entry.version !== 'string' || !BDM_SEMVER_REGEX.test(entry.version)) {
@@ -886,15 +888,20 @@ export function stripCodeComments(source: string): string {
       continue;
     }
 
-    // String literals: '...', "...", Dart '''...''' / """..."""
+    // String literals: '...', "...", Dart '''...''' / """...""" and Dart raw strings r'...' / r"..."
     if (ch === "'" || ch === '"') {
+      // CDK-R61-02: in Dart raw strings (r'...', r"...", r'''...'''), backslashes are literal and do not escape closing quotes
+      const isDartRaw =
+        i > 0 &&
+        text[i - 1] === 'r' &&
+        (i === 1 || !/[A-Za-z0-9_$.]/.test(text[i - 2]));
       const isTriple = text.startsWith(ch.repeat(3), i);
       if (isTriple) {
         const delim = ch.repeat(3);
         out.push(delim);
         i += 3;
         while (i < len) {
-          if (text[i] === '\\' && i + 1 < len) {
+          if (!isDartRaw && text[i] === '\\' && i + 1 < len) {
             out.push(text[i], text[i + 1]);
             i += 2;
             continue;
@@ -912,7 +919,7 @@ export function stripCodeComments(source: string): string {
         i += 1;
         while (i < len) {
           const sc = text[i];
-          if (sc === '\\' && i + 1 < len) {
+          if (!isDartRaw && sc === '\\' && i + 1 < len) {
             if (text[i + 1] === '\r' && i + 2 < len && text[i + 2] === '\n') {
               out.push(sc, '\r', '\n');
               i += 3;

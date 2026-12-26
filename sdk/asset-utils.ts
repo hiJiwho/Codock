@@ -251,7 +251,24 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
         return '';
       }
     );
-  const stripCssCommentsOnly = (input: string): string => input.replace(/\/\*[\s\S]*?\*\//g, '');
+  // CDK-R61-02: linear O(N) CSS comment stripper to prevent quadratic ReDoS on unclosed /* markers
+  const stripCssCommentsOnly = (input: string): string => {
+    if (!input.includes('/*')) return input;
+    let out = '';
+    let idx = 0;
+    while (idx < input.length) {
+      const start = input.indexOf('/*', idx);
+      if (start === -1) {
+        out += input.slice(idx);
+        break;
+      }
+      out += input.slice(idx, start);
+      const end = input.indexOf('*/', start + 2);
+      if (end === -1) break;
+      idx = end + 2;
+    }
+    return out;
+  };
   const hasUnsafeSvgContent = (svgText: string): boolean => {
     const noNul = svgText.replace(/\u0000+/g, '');
     const entityDecoded = decodeXmlEntities(noNul).replace(/\u0000+/g, '');
@@ -302,6 +319,9 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
           } else {
             decoded = bin;
           }
+        } else {
+          // CDK-R61-02: fail closed if neither Buffer nor atob is available to inspect SVG payload
+          return false;
         }
         if (hasUnsafeSvgContent(decoded)) {
           return false;
