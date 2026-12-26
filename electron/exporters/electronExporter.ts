@@ -1105,16 +1105,41 @@ async function downloadRuntimeArchiveToFile(
         } catch {
           // ignore ENOENT
         }
+        writeStream = fs.createWriteStream(tempZipPath, { flags: 'wx', mode: 0o600 });
       } else {
-        // CDK-R60-03: verify resume target is a regular non-symlink file before appending
-        const st = fs.lstatSync(tempZipPath);
-        if (st.isSymbolicLink() || !st.isFile()) {
+        // CDK-R60-03: verify resume target is a regular non-symlink file before appending (CDK-R68-04: O_NOFOLLOW + fstatSync dev/ino/size)
+        const preStat = fs.lstatSync(tempZipPath, { bigint: true });
+        if (preStat.isSymbolicLink() || !preStat.isFile()) {
           throw createDownloadError('임시 런타임 다운로드 파일이 심볼릭 링크이거나 일반 파일이 아닙니다.', {
             retryable: false,
           });
         }
+        const openFlags = fs.constants.O_WRONLY | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW ?? 0);
+        const fd = fs.openSync(tempZipPath, openFlags, 0o600);
+        try {
+          const postStat = fs.fstatSync(fd, { bigint: true });
+          if (
+            !postStat.isFile() ||
+            postStat.dev !== preStat.dev ||
+            (preStat.ino !== 0n && postStat.ino !== preStat.ino) ||
+            postStat.size !== preStat.size
+          ) {
+            throw createDownloadError('임시 런타임 다운로드 파일이 이어받기 도중 변경되었습니다.', {
+              retryable: false,
+            });
+          }
+          writeStream = fs.createWriteStream('', { fd, autoClose: true });
+        } catch (openErr) {
+          if (!writeStream) {
+            try {
+              fs.closeSync(fd);
+            } catch {
+              // ignore close error
+            }
+          }
+          throw openErr;
+        }
       }
-      writeStream = fs.createWriteStream(tempZipPath, { flags: isResuming ? 'a' : 'wx', mode: 0o600 });
       let writeStreamError: Error | null = null;
       const onWriteStreamError = (err: Error) => {
         writeStreamError = err;

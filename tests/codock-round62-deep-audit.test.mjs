@@ -236,9 +236,9 @@ describe('Codock Round 62 Deep Cross-Audit Regressions (CDK-R62-01..09)', () => 
     const redactorSrc = readLf('src/utils/errorRedaction.ts');
     assert.match(src, /private static redactErrorText\(raw: string\): string/);
     assert.match(src, /return redactErrorText\(raw\);/);
-    assert.match(redactorSrc, /api\[_-\]\?key\|client_secret\|secret\|password/);
+    assert.match(redactorSrc, /api\[_-\]\?key\|client\[_-\]\?secret\|(?:key\|)?secret\|password/);
     assert.match(redactorSrc, /\\bBasic\\s\+\[A-Za-z0-9\+\/=\]\{8,\}/);
-    assert.match(redactorSrc, /eyJ\[A-Za-z0-9_-\]\{24,\}=\{0,2\}\(\?!\[A-Za-z0-9_=-\]\)/);
+    assert.match(redactorSrc, /eyJ\[A-Za-z0-9_\+\/\\-\]\{24,\}=\{0,2\}\(\?!\[A-Za-z0-9_\+\/=-\]\)/);
     assert.match(src, /console\.error\('\[CodockErrorBoundary\]', CodockErrorBoundary\.redactErrorText\(/);
   });
 
@@ -246,9 +246,9 @@ describe('Codock Round 62 Deep Cross-Audit Regressions (CDK-R62-01..09)', () => 
     const src = readLf('src/panels/McpPanel.tsx');
     const redactorSrc = readLf('src/utils/errorRedaction.ts');
     assert.match(src, /const scrubGenericSecrets = \(text: string\): string => redactErrorText\(text\);/);
-    assert.match(redactorSrc, /api\[_-\]\?key\|client_secret\|secret\|password/);
+    assert.match(redactorSrc, /api\[_-\]\?key\|client\[_-\]\?secret\|(?:key\|)?secret\|password/);
     assert.match(redactorSrc, /\\bBasic\\s\+\[A-Za-z0-9\+\/=\]\{8,\}/);
-    assert.match(redactorSrc, /eyJ\[A-Za-z0-9_-\]\{24,\}=\{0,2\}\(\?!\[A-Za-z0-9_=-\]\)/);
+    assert.match(redactorSrc, /eyJ\[A-Za-z0-9_\+\/\\-\]\{24,\}=\{0,2\}\(\?!\[A-Za-z0-9_\+\/=-\]\)/);
   });
 
   it('CDK-R62-06d: ExportModal sanitizeExportErrorText matches secret redaction parity (TUNNEL_TOKEN, padded eyJ, api_key, Basic)', () => {
@@ -260,7 +260,7 @@ describe('Codock Round 62 Deep Cross-Audit Regressions (CDK-R62-01..09)', () => 
     assert.match(slice, /redactErrorText\(/);
     assert.match(redactorSrc, /\\bTUNNEL_TOKEN\\s\*=\\s\*/);
     assert.match(redactorSrc, /\\bBasic\\s\+\[A-Za-z0-9\+\/=\]\{8,\}/);
-    assert.match(redactorSrc, /eyJ\[A-Za-z0-9_-\]\{24,\}=\{0,2\}\(\?!\[A-Za-z0-9_=-\]\)/);
+    assert.match(redactorSrc, /eyJ\[A-Za-z0-9_\+\/\\-\]\{24,\}=\{0,2\}\(\?!\[A-Za-z0-9_\+\/=-\]\)/);
   });
 
   // ── CDK-R62-07: Sync / Resilience / SDK ──
@@ -340,11 +340,11 @@ describe('Codock Round 62 Deep Cross-Audit Regressions (CDK-R62-01..09)', () => 
 
   it('CDK-R62-08b: review guide is synced to Round 62 baseline (b277cb6d / PR #203 / 1,139 -> 1,165 tests)', () => {
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /46fa3ce9/);
-    assert.match(guide, /PR #208/);
-    assert.match(guide, /1,276 tests/);
-    assert.match(guide, /feat\/codock-round67-deep-audit/);
+    assert.match(guide, /cbeb68ed/);
+    assert.match(guide, /PR #209/);
     assert.match(guide, /1,306 tests/);
+    assert.match(guide, /feat\/codock-round68-deep-audit/);
+    assert.match(guide, /1,336 tests/);
     assert.doesNotMatch(guide, /154aece8/);
   });
 

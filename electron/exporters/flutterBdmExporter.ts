@@ -641,45 +641,36 @@ export async function exportFlutterBdm(
         });
       }
       checkExportAbort(opts?.signal);
-      let outEvcSafe = false;
+      // CDK-R68-04 (R68-CAND-02): single-pass lstatSync + O_RDONLY|O_NOFOLLOW + fstatSync(dev/ino/size) without redundant existsSync/statSync
       let outEvcLstat: fs.BigIntStats | null = null;
-      if (safeExists(fs.existsSync, outEvc) && safeIsFile(fs.statSync, outEvc)) {
-        try {
-          const lstat = fs.lstatSync(outEvc, { bigint: true });
-          if (!lstat.isSymbolicLink() && lstat.isFile()) {
-            const realTmp = fs.realpathSync(tmpDir);
-            const realOutEvc = fs.realpathSync(outEvc);
-            const normTmp = process.platform === 'win32' ? realTmp.toLowerCase() : realTmp;
-            const normOut = process.platform === 'win32' ? realOutEvc.toLowerCase() : realOutEvc;
-            const tmpPrefix = normTmp.endsWith(path.sep) ? normTmp : normTmp + path.sep;
-            if (normOut.startsWith(tmpPrefix)) {
-              outEvcSafe = true;
-              outEvcLstat = lstat;
-            }
+      try {
+        const lstat = fs.lstatSync(outEvc, { bigint: true });
+        if (!lstat.isSymbolicLink() && lstat.isFile()) {
+          const realTmp = fs.realpathSync(tmpDir);
+          const realOutEvc = fs.realpathSync(outEvc);
+          const normTmp = process.platform === 'win32' ? realTmp.toLowerCase() : realTmp;
+          const normOut = process.platform === 'win32' ? realOutEvc.toLowerCase() : realOutEvc;
+          const tmpPrefix = normTmp.endsWith(path.sep) ? normTmp : normTmp + path.sep;
+          if (normOut.startsWith(tmpPrefix)) {
+            outEvcLstat = lstat;
           }
-        } catch {
-          outEvcSafe = false;
         }
+      } catch {
+        outEvcLstat = null;
       }
-      if (!safeExists(fs.existsSync, outEvc) || !safeIsFile(fs.statSync, outEvc) || !outEvcSafe) {
-        return {
-          ok: false,
-          target: 'flutter-bdm',
-          errorCode: 'EVC_MISSING',
-          message: 'BDM 필수 파일(module.evc) 생성 실패: 컴파일러가 유효한 module.evc 파일을 출력하지 않았습니다.',
-        };
+      const missingMsg = 'BDM 필수 파일(module.evc) 생성 실패: 컴파일러가 유효한 module.evc 파일을 출력하지 않았습니다.';
+      const evcMissing = (message: string) => ({ ok: false as const, target: 'flutter-bdm' as const, errorCode: 'EVC_MISSING' as const, message });
+      if (!outEvcLstat) return evcMissing(missingMsg);
+      let fd: number;
+      try { fd = fs.openSync(outEvc, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)); } catch (openErr) {
+        const openCode = (openErr as NodeJS.ErrnoException)?.code;
+        if (openCode === 'ENOENT' || openCode === 'ELOOP' || openCode === 'ENOTDIR') return evcMissing(missingMsg);
+        throw openErr;
       }
-      const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
-      const fd = fs.openSync(outEvc, openFlags);
       try {
         const evcStat = fs.fstatSync(fd, { bigint: true });
-        if (!evcStat.isFile() || (outEvcLstat && outEvcLstat.ino !== 0n && (evcStat.ino !== outEvcLstat.ino || evcStat.dev !== outEvcLstat.dev))) {
-          return {
-            ok: false,
-            target: 'flutter-bdm',
-            errorCode: 'EVC_MISSING',
-            message: 'BDM 필수 파일(module.evc)이 일반 파일이 아닙니다.',
-          };
+        if (!evcStat.isFile() || evcStat.dev !== outEvcLstat.dev || (outEvcLstat.ino !== 0n && (evcStat.ino !== outEvcLstat.ino || evcStat.dev !== outEvcLstat.dev)) || evcStat.size !== outEvcLstat.size) {
+          return evcMissing('BDM 필수 파일(module.evc)이 일반 파일이 아닙니다.');
         }
         assertWithinBundleSizeLimit(Number(evcStat.size), opts?.maxBundleBytes);
         evcBytes = fs.readFileSync(fd);

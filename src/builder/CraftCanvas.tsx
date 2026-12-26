@@ -1948,6 +1948,7 @@ const KeyboardShortcutsBridge: React.FC = () => {
 
       if (e.key === 'Escape' && selectedId) {
         e.preventDefault();
+        e.stopPropagation();
         try {
           actions.selectNode(undefined);
         } catch {

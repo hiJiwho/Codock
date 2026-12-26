@@ -255,11 +255,11 @@ describe('Codock Round 61 Deep Cross-Audit Regressions (CDK-R61-01..09)', () => 
     const src = readLf('src/main.tsx');
     const redactorSrc = readLf('src/utils/errorRedaction.ts');
     assert.match(src, /redactErrorText\(raw\)/);
-    assert.match(redactorSrc, /socks5h\?\):\\\/\\\/\)\[\^\\s\/@\]\+@/);
+    assert.match(redactorSrc, /socks5h\?\):\\\/\\\/\)\[\^\\s\/\]\+@/);
     assert.match(redactorSrc, /\(\[\?&#\]\(\?:\(\?:access_\|refresh_\|id_\)\?token\|api\[_-\]\?key/);
     assert.match(redactorSrc, /\\bTUNNEL_TOKEN\\s\*=\\s\*/);
     assert.match(redactorSrc, /\\bBearer\(\?:%20\|\\s\+\)/);
-    assert.match(redactorSrc, /eyJ\[A-Za-z0-9_-\]\{24,\}=\{0,2\}\(\?!\[A-Za-z0-9_=-\]\)/);
+    assert.match(redactorSrc, /eyJ\[A-Za-z0-9_\+\/\\-\]\{24,\}=\{0,2\}\(\?!\[A-Za-z0-9_\+\/=-\]\)/);
   });
 
   it('CDK-R61-06c: McpPanel scrubs generic secrets + sets aria-invalid, and ExportModal bumps runGenerationRef on unmount + sanitizes errors', () => {
@@ -324,11 +324,11 @@ describe('Codock Round 61 Deep Cross-Audit Regressions (CDK-R61-01..09)', () => 
 
   it('CDK-R61-08b: review guide is synced to Round 61 baseline (154aece8 / PR #202 / 1,113 -> 1,139 tests)', () => {
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /46fa3ce9/);
-    assert.match(guide, /PR #208/);
-    assert.match(guide, /1,276 tests/);
-    assert.match(guide, /feat\/codock-round67-deep-audit/);
+    assert.match(guide, /cbeb68ed/);
+    assert.match(guide, /PR #209/);
     assert.match(guide, /1,306 tests/);
+    assert.match(guide, /feat\/codock-round68-deep-audit/);
+    assert.match(guide, /1,336 tests/);
     assert.doesNotMatch(guide, /964f5382/);
   });
 

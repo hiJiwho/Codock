@@ -424,11 +424,11 @@ describe('Codock Round 64 Deep Cross-Audit Regressions (CDK-R64-01..09)', () => 
 
   it('CDK-R64-08b: docs/codock_user_review_guide_2026-12-26.md reflects Round 64 baseline (f2d39b7b / PR #205 / 1,193 -> 1,220 tests)', () => {
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /46fa3ce9/);
-    assert.match(guide, /PR #208/);
-    assert.match(guide, /1,276 tests/);
-    assert.match(guide, /feat\/codock-round67-deep-audit/);
+    assert.match(guide, /cbeb68ed/);
+    assert.match(guide, /PR #209/);
     assert.match(guide, /1,306 tests/);
+    assert.match(guide, /feat\/codock-round68-deep-audit/);
+    assert.match(guide, /1,336 tests/);
     assert.doesNotMatch(guide, /feat\/codock-round63-deep-audit/);
   });
 

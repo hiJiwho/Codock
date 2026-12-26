@@ -355,10 +355,10 @@ describe('Codock Round 54 Deep Audit — R53 Cross-Audit & Real-World Stabilizat
 
   it('CDK-R54-08: docs/codock_user_review_guide_2026-12-26.md aligned to main@04c6427b / PR #195 / 956 tests / Round 54', () => {
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /46fa3ce9/);
-    assert.match(guide, /PR #208/);
-    assert.match(guide, /1,276 tests/);
-    assert.match(guide, /feat\/codock-round67-deep-audit/);
+    assert.match(guide, /cbeb68ed/);
+    assert.match(guide, /PR #209/);
+    assert.match(guide, /1,306 tests/);
+    assert.match(guide, /feat\/codock-round68-deep-audit/);
     assert.doesNotMatch(guide, /66b739c5/);
     assert.doesNotMatch(guide, /PR #194/);
   });

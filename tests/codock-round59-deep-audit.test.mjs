@@ -149,7 +149,7 @@ describe('Codock Round 59 Deep Cross-Audit Regressions (CDK-R59-01..09)', () => 
 
   it('CDK-R59-03b: electronExporter uses exclusive 0o600 temp archive open on fresh downloads', () => {
     const src = readLf('electron/exporters/electronExporter.ts');
-    assert.match(src, /fs\.createWriteStream\(tempZipPath,\s*\{\s*flags:\s*isResuming \? 'a' : 'wx',\s*mode:\s*0o600\s*\}\)/);
+    assert.match(src, /fs\.createWriteStream\(tempZipPath,\s*\{\s*flags:\s*'wx',\s*mode:\s*0o600\s*\}\)/);
   });
 
   it('CDK-R59-03c: electron/main.ts writes preview temp files 0o600, tracks pendingPreviewDirs, and checks UTF-8 byte length on cli:sendInput', () => {
@@ -328,11 +328,11 @@ describe('Codock Round 59 Deep Cross-Audit Regressions (CDK-R59-01..09)', () => 
     assert.match(report, /1,087/);
 
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /46fa3ce9/);
-    assert.match(guide, /PR #208/);
-    assert.match(guide, /1,276 tests/);
-    assert.match(guide, /feat\/codock-round67-deep-audit/);
+    assert.match(guide, /cbeb68ed/);
+    assert.match(guide, /PR #209/);
     assert.match(guide, /1,306 tests/);
+    assert.match(guide, /feat\/codock-round68-deep-audit/);
+    assert.match(guide, /1,336 tests/);
     assert.doesNotMatch(guide, /f8221df6/);
   });
 

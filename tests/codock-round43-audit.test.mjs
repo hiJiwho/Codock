@@ -79,7 +79,7 @@ describe('Codock Round 43 deep audit regressions (CDK-R43-01..10)', () => {
       fs.mkdirSync(fakeAppDir, { recursive: true });
       const indexHtmlPath = path.join(fakeAppDir, 'index.html');
       fs.writeFileSync(indexHtmlPath, '<!DOCTYPE html><html><body>ok</body></html>', 'utf8');
-      const appFileUrl = pathToFileURL(indexHtmlPath).href;
+      const appFileUrl = pathToFileURL(fs.realpathSync(indexHtmlPath)).href;
 
       const mainFrameStub = { url: appFileUrl };
       const webContentsStub = {

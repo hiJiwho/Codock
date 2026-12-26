@@ -58,7 +58,7 @@ describe('C-3: Split preview debounce, stable iframe key, React.memo & lazy Bloc
     assert.ok(PREVIEW_SRC.includes('React.memo('), 'PreviewPane must be wrapped in React.memo');
 
     assert.ok(APP_SRC.includes('const [hasMountedBlocks, setHasMountedBlocks] = useState(false);'));
-    assert.ok(APP_SRC.includes('{hasMountedBlocks && ('), 'BlocklyWorkspace must defer mount until blocks tab is visited');
+    assert.match(APP_SRC, /\{hasMountedBlocks && (?:mode !== 'split' && )?\(/, 'BlocklyWorkspace must defer mount until blocks tab is visited');
     assert.ok(APP_SRC.includes('const handleChangeTs = useCallback('));
     assert.ok(APP_SRC.includes('const handleSyncFromBlocks = useCallback('));
   });

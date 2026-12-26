@@ -315,10 +315,10 @@ describe('Codock Round 53 Polish & R52 Cross-Audit (CDK-R53-01..07)', () => {
 
   it('CDK-R53-07: docs/codock_user_review_guide_2026-12-26.md header and release memo aligned to 66b739c5 / PR #194 / R53', () => {
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /46fa3ce9/);
-    assert.match(guide, /PR #208/);
-    assert.match(guide, /1,276 tests/);
-    assert.match(guide, /feat\/codock-round67-deep-audit/);
+    assert.match(guide, /cbeb68ed/);
+    assert.match(guide, /PR #209/);
+    assert.match(guide, /1,306 tests/);
+    assert.match(guide, /feat\/codock-round68-deep-audit/);
     assert.doesNotMatch(guide, /5f9243be/);
     assert.doesNotMatch(guide, /PR #193/);
     assert.doesNotMatch(guide, /feat\/codock-round52-pre-review-audit/);
