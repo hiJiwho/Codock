@@ -182,8 +182,10 @@ describe('Codock Round 70 — UX polish & deep cross-audit (CDK-R70-02..10)', ()
     const pruned = lib.pruneLocalProjectLibraryBySize(big, 300);
     assert.ok(pruned.length < big.length);
     assert.ok(lib.serializeLocalProjectLibrary(pruned).length <= 300);
-    assert.equal(pruned[0].slotId, 'lp_1');
+    assert.ok(pruned[0].slotId === 'lp_1');
     assert.deepEqual(lib.pruneLocalProjectLibraryBySize([], 10), []);
+    // A single copy larger than the byte cap is dropped (nothing is persisted, caller notifies).
+    assert.deepEqual(lib.pruneLocalProjectLibraryBySize([{ slotId: 'lp_big', name: 'big', savedAt: '', project: { blob: 'x'.repeat(500) } }], 100), []);
   });
 
   it('CDK-R70-02f: App.tsx and HomeScreen expose the duplicate/copy UI (사본 button, local library section, handlers)', () => {

@@ -1282,6 +1282,10 @@ export const App: React.FC = () => {
         return false;
       }
       const pruned = pruneLocalProjectLibraryBySize(entries);
+      if (entries.length > 0 && pruned.length === 0) {
+        notify('사본이 너무 커서(3MB 한도) 브라우저 라이브러리에 보관하지 못했습니다.');
+        return false;
+      }
       try {
         storage.setItem(LOCAL_PROJECT_LIBRARY_KEY, serializeLocalProjectLibrary(pruned));
       } catch (err) {
