@@ -8,6 +8,8 @@
  * - Responses carry CSP `frame-ancestors` for https://codock.753210.xyz + https://edit.codock.753210.xyz
  *   and NEVER send `X-Frame-Options`.
  * - No MCP endpoint is exposed here: MCP stays on the local `codock mcp` server only.
+ * - CDK-R71-01: `GET /api/project` reads the PC workspace `codock.project.json` and `PUT /api/project`
+ *   writes it back atomically (schema-checked, 4MB cap, symlink-refusing temp→rename).
  */
 import http, { IncomingMessage, ServerResponse } from 'http';
 import crypto from 'crypto';
@@ -24,6 +26,10 @@ import {
   isValidTunnelSessionToken,
   validateTunnelQueryParam,
 } from '../../sdk/tunnel-shell';
+import {
+  TUNNEL_PROJECT_FILE_NAME,
+  validateTunnelProjectPayload,
+} from '../../sdk/tunnel-project-sync';
 
 export { TUNNEL_EDITOR_DEFAULT_PORT };
 export const TUNNEL_EDITOR_HOST = '127.0.0.1';
@@ -330,11 +336,11 @@ export class TunnelEditorServer {
         this.writeJson(res, 401, { error: 'Unauthorized: Bearer token required' });
         return;
       }
-      if (method !== 'GET') {
-        this.writeJson(res, 405, { error: 'Method not allowed' });
-        return;
-      }
       if (pathname === '/api/session') {
+        if (method !== 'GET') {
+          this.writeJson(res, 405, { error: 'Method not allowed' });
+          return;
+        }
         this.writeJson(res, 200, {
           ok: true,
           service: 'codock-tunnel-editor',
@@ -347,9 +353,20 @@ export class TunnelEditorServer {
         return;
       }
       if (pathname === '/api/project') {
-        this.handleProjectRead(res);
+        // CDK-R71-01: GET reads the PC workspace project; PUT saves it back atomically.
+        if (method === 'GET') {
+          this.handleProjectRead(res);
+          return;
+        }
+        if (method === 'PUT') {
+          this.handleProjectWrite(req, res);
+          return;
+        }
+        this.writeJson(res, 405, { error: 'Method not allowed' });
         return;
       }
+      // Every unknown /api/* route (including /api/mcp) is 404 for every method: the tunnel
+      // editor server never exposes MCP.
       this.writeJson(res, 404, { error: 'Not found' });
       return;
     }
@@ -408,6 +425,160 @@ export class TunnelEditorServer {
     }
   }
 
+  /**
+   * CDK-R71-01: `PUT /api/project` — writes the PC workspace `codock.project.json` atomically.
+   * - Bearer + Host/Origin are already enforced by `handleHttp` (same-origin tunnel/loopback only).
+   * - Content-Type must be JSON; the body is capped at MAX_TUNNEL_EDITOR_PROJECT_BYTES (413).
+   * - The payload is schema-checked (`validateTunnelProjectPayload`) before any file I/O.
+   * - The target must be a regular file (a symlink/directory is refused with 409) and the write
+   *   goes to an O_CREAT|O_EXCL|O_NOFOLLOW temp file in the same directory → fsync → rename.
+   */
+  private handleProjectWrite(req: IncomingMessage, res: ServerResponse): void {
+    const contentType = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'].trim() : '';
+    if (!/^application\/json\b/i.test(contentType)) {
+      req.resume();
+      this.writeJson(res, 415, { error: 'Content-Type must be application/json' });
+      return;
+    }
+    const rawLength = req.headers['content-length'];
+    if (typeof rawLength === 'string' && rawLength.trim()) {
+      const declared = Number(rawLength);
+      if (!Number.isInteger(declared) || declared < 0) {
+        req.resume();
+        this.writeJson(res, 400, { error: 'Invalid Content-Length' });
+        return;
+      }
+      if (declared > MAX_TUNNEL_EDITOR_PROJECT_BYTES) {
+        req.resume();
+        this.writeJson(res, 413, { error: 'Project file too large (max 4MB)' });
+        return;
+      }
+    }
+
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let tooLarge = false;
+    req.on('data', (chunk: Buffer) => {
+      if (tooLarge) return;
+      total += chunk.length;
+      if (total > MAX_TUNNEL_EDITOR_PROJECT_BYTES) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('error', () => {
+      if (!res.headersSent && !res.writableEnded) {
+        this.writeJson(res, 400, { error: 'Failed to read request body' });
+      }
+    });
+    req.on('end', () => {
+      try {
+        if (tooLarge) {
+          this.writeJson(res, 413, { error: 'Project file too large (max 4MB)' });
+          return;
+        }
+        if (total === 0) {
+          this.writeJson(res, 400, { error: 'Empty request body' });
+          return;
+        }
+        let payload: unknown;
+        try {
+          payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          this.writeJson(res, 400, { error: 'Request body is not valid JSON' });
+          return;
+        }
+        const check = validateTunnelProjectPayload(payload);
+        if (!check.ok) {
+          this.writeJson(res, 400, { error: check.error });
+          return;
+        }
+        const saved = this.writeProjectAtomic(check.project);
+        this.writeJson(res, 200, {
+          ok: true,
+          savedAt: saved.savedAt,
+          bytes: saved.bytes,
+          file: TUNNEL_PROJECT_FILE_NAME,
+        });
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === 'ELOOP' || code === 'EISDIR' || code === 'ENOTDIR') {
+          this.writeJson(res, 409, { error: 'Project path is not a regular file' });
+          return;
+        }
+        if (code === 'ERR_TOO_LARGE' || code === 'EFBIG') {
+          this.writeJson(res, 413, { error: 'Project file too large (max 4MB)' });
+          return;
+        }
+        this.writeJson(res, 500, { error: 'Failed to save project' });
+      }
+    });
+  }
+
+  private writeProjectAtomic(project: Record<string, unknown>): { savedAt: string; bytes: number } {
+    const projectPath = path.join(this.workspaceDir, TUNNEL_PROJECT_FILE_NAME);
+    // Refuse to overwrite a symlink or a non-regular entry (defence in depth; the rename below
+    // would replace the entry itself, but never follow it).
+    try {
+      const existing = fs.lstatSync(projectPath);
+      if (existing.isSymbolicLink() || !existing.isFile()) {
+        const err = new Error('Project path is not a regular file') as NodeJS.ErrnoException;
+        err.code = 'ELOOP';
+        throw err;
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+    }
+    const content = `${JSON.stringify(project, null, 2)}\n`;
+    const buf = Buffer.from(content, 'utf8');
+    if (buf.length > MAX_TUNNEL_EDITOR_PROJECT_BYTES) {
+      const err = new Error('Project file too large (max 4MB)') as NodeJS.ErrnoException;
+      err.code = 'ERR_TOO_LARGE';
+      throw err;
+    }
+    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+    const tmpName = `.${TUNNEL_PROJECT_FILE_NAME}.${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    const tmpPath = path.join(this.workspaceDir, tmpName);
+    let fd: number | null = null;
+    let tmpCreated = false;
+    try {
+      fd = fs.openSync(
+        tmpPath,
+        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow,
+        0o600,
+      );
+      tmpCreated = true;
+      fs.writeFileSync(fd, buf);
+      try {
+        fs.fsyncSync(fd);
+      } catch {
+        // fsync is best-effort (some network filesystems reject it)
+      }
+      fs.closeSync(fd);
+      fd = null;
+      fs.renameSync(tmpPath, projectPath);
+      tmpCreated = false;
+    } finally {
+      if (fd !== null) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close error (fd already closed)
+        }
+      }
+      if (tmpCreated) {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // ignore cleanup error
+        }
+      }
+    }
+    return { savedAt: new Date().toISOString(), bytes: buf.length };
+  }
+
   private handleStatic(req: IncomingMessage, res: ServerResponse, rawPathname: string, method: string): void {
     if (method !== 'GET' && method !== 'HEAD') {
       this.writeJson(res, 405, { error: 'Method not allowed' });
@@ -461,6 +632,8 @@ export class TunnelEditorServer {
       }
       // CDK-R70-08: open ONCE with O_NOFOLLOW and stream from the validated descriptor
       // (realpath→stat→open by path could follow a symlink swapped in between).
+      // CDK-R71-04: fd ownership is tracked explicitly (closeFd + finally + destroy on res 'close')
+      // so a sync writeHead/createReadStream failure or an early client disconnect never leaks an fd.
       const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
       let fd: number;
       try {
@@ -469,57 +642,69 @@ export class TunnelEditorServer {
         this.writeJson(res, 404, { error: 'Not found' });
         return;
       }
-      let st: fs.Stats;
+      let stream: fs.ReadStream | null = null;
+      let fdOwnedByThisFrame = true;
+      const closeFd = (): void => {
+        if (!fdOwnedByThisFrame) return;
+        fdOwnedByThisFrame = false;
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close error (fd already closed)
+        }
+      };
       try {
-        st = fs.fstatSync(fd);
+        const st = fs.fstatSync(fd);
+        if (!st.isFile()) {
+          closeFd();
+          this.writeJson(res, 404, { error: 'Not found' });
+          return;
+        }
+        const ext = path.extname(realFile).toLowerCase();
+        const headers = {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Content-Length': String(st.size),
+        };
+        if (method === 'HEAD') {
+          res.writeHead(200, headers);
+          closeFd();
+          res.end();
+          return;
+        }
+        // Build the stream (fd ownership → autoClose) BEFORE writeHead so a synchronous stream
+        // failure can still answer with a clean JSON 500 instead of throwing after headers.
+        try {
+          stream = fs.createReadStream('', { fd, autoClose: true });
+        } catch {
+          closeFd();
+          this.writeJson(res, 500, { error: 'Failed to read file' });
+          return;
+        }
+        fdOwnedByThisFrame = false;
+        const activeStream = stream;
+        activeStream.on('error', () => {
+          if (!res.writableEnded) res.end();
+        });
+        res.on('close', () => {
+          if (!activeStream.destroyed) activeStream.destroy();
+        });
+        res.writeHead(200, headers);
+        activeStream.pipe(res);
       } catch {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          // ignore close error
+        closeFd();
+        if (stream && !stream.destroyed) {
+          try {
+            stream.destroy();
+          } catch {
+            // ignore stream cleanup error
+          }
         }
-        this.writeJson(res, 404, { error: 'Not found' });
-        return;
-      }
-      if (!st.isFile()) {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          // ignore close error
+        if (!res.headersSent) {
+          this.writeJson(res, 500, { error: 'Failed to read file' });
+        } else if (!res.writableEnded) {
+          res.end();
         }
-        this.writeJson(res, 404, { error: 'Not found' });
-        return;
       }
-      const ext = path.extname(realFile).toLowerCase();
-      res.writeHead(200, {
-        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-        'Content-Length': String(st.size),
-      });
-      if (method === 'HEAD') {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          // ignore close error
-        }
-        res.end();
-        return;
-      }
-      let stream: fs.ReadStream;
-      try {
-        stream = fs.createReadStream('', { fd, autoClose: true });
-      } catch {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          // ignore close error
-        }
-        this.writeJson(res, 500, { error: 'Failed to read file' });
-        return;
-      }
-      stream.on('error', () => {
-        if (!res.writableEnded) res.end();
-      });
-      stream.pipe(res);
     };
 
     if (segments.length === 0) {

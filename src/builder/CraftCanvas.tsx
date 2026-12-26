@@ -1,5 +1,6 @@
 import { isValidCraftUiJson } from '../../sdk/ir-core';
 import { createInspectorHistoryGrouper, isInspectorTextEntryValue } from '../../sdk/inspector-history-grouping';
+import { isInspectorEditableTarget } from '../../sdk/inspector-history-grouping';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Editor, Frame, Element, useEditor } from '@craftjs/core';
 import {
@@ -1395,8 +1396,16 @@ const Inspector: React.FC<{
 
   const extraPropEntries = Object.entries(props).filter(([k]) => !HANDLED_STYLE_KEYS.has(k) && !UNSAFE_PROP_KEYS.has(k));
 
+  // CDK-R71-03: leaving an editable field (blur/focusout) closes the undo typing group, so typing
+  // again in the same field within 800ms starts a NEW undo entry instead of merging with the old one.
+  const handleInspectorBlurCapture = (e: React.FocusEvent<HTMLDivElement>) => {
+    if (isInspectorEditableTarget(e.target as unknown as { tagName?: string; type?: string })) {
+      inspectorHistoryGrouper.reset();
+    }
+  };
+
   return (
-    <aside className="fb-inspector">
+    <aside className="fb-inspector" onBlurCapture={handleInspectorBlurCapture}>
       {/* Header */}
       <div className="fb-inspector-header">
         <span className="fb-inspector-title">

@@ -29,6 +29,30 @@ export function isInspectorTextEntryValue(value: unknown): value is string {
 }
 
 /**
+ * CDK-R71-03: blur/focus boundary — true for editable single-line controls where leaving the
+ * field must close the current undo typing group (text/number/email/url/tel/search input or a
+ * textarea). Buttons, checkboxes, selects and color swatches return false.
+ */
+export function isInspectorEditableTarget(
+  target: { tagName?: string | null; type?: string | null } | null | undefined,
+): boolean {
+  if (!target) return false;
+  const tag = String(target.tagName ?? '').toUpperCase();
+  if (tag === 'TEXTAREA') return true;
+  if (tag !== 'INPUT') return false;
+  const type = String(target.type ?? 'text').trim().toLowerCase() || 'text';
+  return (
+    type === 'text' ||
+    type === 'search' ||
+    type === 'number' ||
+    type === 'email' ||
+    type === 'url' ||
+    type === 'tel' ||
+    type === 'password'
+  );
+}
+
+/**
  * Pure transition: given the previous group state and the next edit target/time, decides whether
  * the edit merges into the current undo entry or starts a new one.
  */
