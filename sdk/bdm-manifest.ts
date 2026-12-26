@@ -1074,7 +1074,7 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
 
   if (
     /\b(?:codock|BodockSDK)\s*(?:\??\.\s*cloud\b|(?:\?\.\s*)?\[\s*['"`]cloud['"`]\s*\])/.test(scanCode) ||
-    new RegExp(`\\{[^}]{0,256}\\bcloud\\b[^}]{0,256}\\}\\s*=\\s*\\(?\\s*${sdkTargetRe}\\s*\\)?`).test(scanCode) ||
+    new RegExp(`\\{[^}{]{0,256}\\bcloud\\b[^}{]{0,256}\\}\\s*=\\s*\\(?\\s*${sdkTargetRe}\\s*\\)?`).test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.\s*)?\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*cloud\b|(?:\?\.\s*)?\[\s*['"`]cloud['"`]\s*\])/.test(scanCode) ||
     new RegExp(`\\b(?:Reflect\\s*\\.\\s*get|Object\\s*\\.\\s*getOwnPropertyDescriptor)\\s*\\(\\s*\\(?\\s*${sdkTargetRe}\\s*\\)?\\s*,\\s*['"\`]cloud['"\`]`).test(scanCode) ||
     /_bodockHostCall\s*\(\s*['"`]cloud\./.test(scanCode) ||
@@ -1084,7 +1084,7 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
   }
   if (
     /\b(?:codock|BodockSDK)\s*(?:\??\.\s*(?:tbp|sysApi)\b|(?:\?\.\s*)?\[\s*['"`](?:tbp|sysApi)['"`]\s*\])/.test(scanCode) ||
-    new RegExp(`\\{[^}]{0,256}\\b(?:tbp|sysApi)\\b[^}]{0,256}\\}\\s*=\\s*\\(?\\s*${sdkTargetRe}\\s*\\)?`).test(scanCode) ||
+    new RegExp(`\\{[^}{]{0,256}\\b(?:tbp|sysApi)\\b[^}{]{0,256}\\}\\s*=\\s*\\(?\\s*${sdkTargetRe}\\s*\\)?`).test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.\s*)?\[\s*['"`](?:codock|BodockSDK)['"`]\s*\]\s*(?:\??\.\s*(?:tbp|sysApi)\b|(?:\?\.\s*)?\[\s*['"`](?:tbp|sysApi)['"`]\s*\])/.test(scanCode) ||
     new RegExp(`\\b(?:Reflect\\s*\\.\\s*get|Object\\s*\\.\\s*getOwnPropertyDescriptor)\\s*\\(\\s*\\(?\\s*${sdkTargetRe}\\s*\\)?\\s*,\\s*['"\`](?:tbp|sysApi)['"\`]`).test(scanCode) ||
     /_bodockHostCall\s*\(\s*['"`]tbp\./.test(scanCode) ||
@@ -1096,7 +1096,7 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
     '(?:fs|path|child_process|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|perf_hooks|trace_events|readline)';
   if (
     /\bcodock\s*(?:\??\.\s*node\b|(?:\?\.\s*)?\[\s*['"`]node['"`]\s*\]|(?:\?\.\s*)?\[[^\]]{0,128}['"`]no['"`]\s*\+\s*['"`]de['"`][^\]]{0,128}\])/.test(scanCode) ||
-    new RegExp(`\\{[^}]{0,256}\\bnode\\b[^}]{0,256}\\}\\s*=\\s*\\(?\\s*${codockTargetRe}\\s*\\)?`).test(scanCode) ||
+    new RegExp(`\\{[^}{]{0,256}\\bnode\\b[^}{]{0,256}\\}\\s*=\\s*\\(?\\s*${codockTargetRe}\\s*\\)?`).test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.\s*)?\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*node\b|(?:\?\.\s*)?\[\s*['"`]node['"`]\s*\])/.test(scanCode) ||
     new RegExp(`\\b(?:Reflect\\s*\\.\\s*get|Object\\s*\\.\\s*getOwnPropertyDescriptor)\\s*\\(\\s*\\(?\\s*${desktopTargetRe}\\s*\\)?\\s*,\\s*['"\`](?:node\\w*|fs)['"\`]`).test(scanCode) ||
     /\bcodockDesktop\s*(?:\??\.\s*node\w*|(?:\?\.\s*)?\[\s*['"`]node\w*['"`]\s*\])/.test(scanCode) ||
@@ -1113,7 +1113,7 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
   }
   if (
     /\bcodock\s*(?:\??\.\s*net\b|(?:\?\.\s*)?\[\s*['"`]net['"`]\s*\])/.test(scanCode) ||
-    new RegExp(`\\{[^}]{0,256}\\bnet\\b[^}]{0,256}\\}\\s*=\\s*\\(?\\s*${codockTargetRe}\\s*\\)?`).test(scanCode) ||
+    new RegExp(`\\{[^}{]{0,256}\\bnet\\b[^}{]{0,256}\\}\\s*=\\s*\\(?\\s*${codockTargetRe}\\s*\\)?`).test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.\s*)?\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*net\b|(?:\?\.\s*)?\[\s*['"`]net['"`]\s*\])/.test(scanCode) ||
     new RegExp(`\\b(?:Reflect\\s*\\.\\s*get|Object\\s*\\.\\s*getOwnPropertyDescriptor)\\s*\\(\\s*\\(?\\s*${desktopTargetRe}\\s*\\)?\\s*,\\s*['"\`]net['"\`]`).test(scanCode) ||
     new RegExp(`\\b(?:require|import|getBuiltinModule)\\s*(?:\\?\\.\\s*)?\\(\\s*['"\`](?:node:)?(?:net|http|https|http2|dgram|dns|tls)${MOD_SUFFIX}['"\`]\\s*(?:,|\\))`).test(scanCode) ||
@@ -1123,7 +1123,7 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
   }
   if (
     /\bcodock\s*(?:\??\.\s*os\b|(?:\?\.\s*)?\[\s*['"`]os['"`]\s*\])/.test(scanCode) ||
-    new RegExp(`\\{[^}]{0,256}\\bos\\b[^}]{0,256}\\}\\s*=\\s*\\(?\\s*${codockTargetRe}\\s*\\)?`).test(scanCode) ||
+    new RegExp(`\\{[^}{]{0,256}\\bos\\b[^}{]{0,256}\\}\\s*=\\s*\\(?\\s*${codockTargetRe}\\s*\\)?`).test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.\s*)?\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*os\b|(?:\?\.\s*)?\[\s*['"`]os['"`]\s*\])/.test(scanCode) ||
     new RegExp(`\\b(?:Reflect\\s*\\.\\s*get|Object\\s*\\.\\s*getOwnPropertyDescriptor)\\s*\\(\\s*\\(?\\s*${desktopTargetRe}\\s*\\)?\\s*,\\s*['"\`]os['"\`]`).test(scanCode) ||
     new RegExp(`\\b(?:require|import|getBuiltinModule)\\s*(?:\\?\\.\\s*)?\\(\\s*['"\`](?:node:)?os${MOD_SUFFIX}['"\`]\\s*(?:,|\\))`).test(scanCode) ||
@@ -1183,6 +1183,12 @@ export function normalizeCodeForSecurityScan(input: string): string {
         j += 1;
       }
       if (closed === -1) {
+        // CDK-R57-02: continue scanning after multiline/unclosed template breaks so later lines still fold
+        if (j < len) {
+          res += text.slice(open, j);
+          i = j;
+          continue;
+        }
         res += text.slice(open);
         break;
       }
@@ -1214,7 +1220,7 @@ export function detectPrivilegedApis(rawCode: string): string[] {
   while ((m = globalBracketRe.exec(code)) !== null) found.add(m[0]);
   const reflectRe = /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*\(?\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\??\.\s*(?:codock|codockDesktop)\b|(?:\?\.\s*)?\[\s*['"`](?:codock|codockDesktop)['"`]\s*\])|(?:codock|codockDesktop)\b)\s*\)?\s*,\s*['"`](node\w*|net|os|fs)['"`]/g;
   while ((m = reflectRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
-  const destructureRe = /\{\s*[^}]{0,256}\b(node|net|os)\b[^}]{0,256}\s*\}\s*=\s*\(?\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\??\.\s*codock\b|(?:\?\.\s*)?\[\s*['"`]codock['"`]\s*\])|codock\b)\s*\)?/g;
+  const destructureRe = /\{\s*[^}{]{0,256}\b(node|net|os)\b[^}{]{0,256}\s*\}\s*=\s*\(?\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\??\.\s*codock\b|(?:\?\.\s*)?\[\s*['"`]codock['"`]\s*\])|codock\b)\s*\)?/g;
   while ((m = destructureRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
   const desktopRe = /\bcodockDesktop\s*(?:\??\.\s*[A-Za-z_$][\w$]*|(?:\?\.\s*)?\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])/g;
   while ((m = desktopRe.exec(code)) !== null) found.add(m[0]);

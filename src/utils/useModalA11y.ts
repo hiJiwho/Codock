@@ -144,6 +144,15 @@ export function useModalA11y(
         } catch {
           // Ignore focus restoration error
         }
+      } else if (wasTopModal && activeModalStack.length > 0) {
+        const fallbackTop = activeModalStack[activeModalStack.length - 1]?.current;
+        if (fallbackTop && fallbackTop.isConnected) {
+          try {
+            fallbackTop.focus();
+          } catch {
+            // Ignore fallback focus error
+          }
+        }
       }
     };
   }, [active, dialogRef]);

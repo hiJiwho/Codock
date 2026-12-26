@@ -906,7 +906,7 @@ const codock = (() => {
             const rawPayload = s.slice(ci + 1);
             let svgDecoded = '';
             try {
-              svgDecoded = hdr.endsWith(';base64') ? atob(rawPayload.replace(/\\s+/g, '')) : decodeURIComponent(rawPayload);
+              if (hdr.endsWith(';base64')) { const bin = atob(rawPayload.replace(/\\s+/g, '')); if (typeof TextDecoder !== 'undefined') { const bytes = new Uint8Array(bin.length); for (let bi = 0; bi < bin.length; bi += 1) bytes[bi] = bin.charCodeAt(bi); svgDecoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } else { svgDecoded = bin; } } else { svgDecoded = decodeURIComponent(rawPayload); }
             } catch {
               return;
             }
@@ -924,13 +924,13 @@ const codock = (() => {
               return cur;
             };
             const decodeCssSinglePass = (str) => str.replace(/\\\\(?:\\r?\\n|([0-9a-fA-F]{1,6})[ \\t\\r\\n\\f]?|([^\\r\\n]))/g, (m, hex, lit) => { if (hex !== undefined) { const cp = parseInt(hex, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; } return lit !== undefined ? lit : ''; });
-            const hasUnsafeSvgTagHref = (src) => { const tagRe = /<\\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\\s/>]|$)/gi; const len = src.length; let m; while ((m = tagRe.exec(src)) !== null) { const tag = m[1].toLowerCase(); let j = tagRe.lastIndex; let q = 0; while (j < len) { const c = src.charCodeAt(j); if (q) { if (c === q) q = 0; } else if (c === 34 || c === 39) { q = c; } else if (c === 62) { break; } j += 1; } const attrs = src.slice(tagRe.lastIndex, j); tagRe.lastIndex = j < len ? j + 1 : len; const hrefRe = /\\b(?:xlink:)?href\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>"']*))/gi; let hm; while ((hm = hrefRe.exec(attrs)) !== null) { const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\\u0000-\\u0020]+/g, ''); if (tag === 'image') { if (!/^(?:#|data:image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) return true; } else if (/^(?:https?:|\\/\\/|ftp:|file:|blob:|javascript:|vbscript:|data:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) { return true; } } } return false; };
+            const hasUnsafeSvgTagHref = (src) => { const tagRe = /<\\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\\s/>]|$)/gi; const len = src.length; let m; while ((m = tagRe.exec(src)) !== null) { const tag = m[1].toLowerCase(); let j = tagRe.lastIndex; let q = 0; while (j < len) { const c = src.charCodeAt(j); if (q) { if (c === q) q = 0; } else if (c === 34 || c === 39) { q = c; } else if (c === 62) { break; } j += 1; } const attrs = src.slice(tagRe.lastIndex, j); tagRe.lastIndex = j < len ? j + 1 : len; const hrefRe = /(?:^|[\\s/])(?:[a-z0-9_.-]+:)?href\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>"']*))/gi; let hm; while ((hm = hrefRe.exec(attrs)) !== null) { const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\\u0000-\\u0020]+/g, ''); if (tag === 'image') { if (!/^(?:#|data:image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) return true; } else if (/^(?:https?:|\\/\\/|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:|data:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) { return true; } } } return false; };
             const cleanedSvg = svgDecoded.replace(/\\u0000+/g, '');
             const entSvg = decodeEnt(cleanedSvg).replace(/\\u0000+/g, '');
             const cssEscSvg = decodeCssSinglePass(entSvg);
             const cssSvg = entSvg.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
             const cssNoComSvg = decodeCssSinglePass(cssSvg);
-            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))/i;
+            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))|(?:-[a-z]{1,16}-)?image-set\\s*\\(/i;
             for (const sv of [cleanedSvg, entSvg, cssEscSvg, cssNoComSvg]) {
               if (svgDangerRe.test(sv) || hasUnsafeSvgTagHref(sv)) return;
               const compact = sv.replace(/[\\u0000-\\u0020]+/g, '');

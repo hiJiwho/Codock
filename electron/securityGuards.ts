@@ -78,6 +78,8 @@ export function terminateProcessTree(child: ChildProcess | null | undefined, gra
     return;
   }
 
+  if (child.exitCode !== null || child.signalCode !== null) return;
+
   if (process.platform === 'win32') {
     try {
       const killer = execFile(

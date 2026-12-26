@@ -562,6 +562,11 @@ function createWindow() {
     if (isSafeExternalHttpUrl(url)) void shell.openExternal(String(url));
     return { action: 'deny' };
   });
+  win.webContents.session.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
+  win.webContents.session.setPermissionCheckHandler(() => false);
+  win.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     const responseHeaders = { ...(details.responseHeaders || {}) };
     const hasCspHeader = Object.entries(responseHeaders).some(
@@ -732,6 +737,7 @@ contextBridge.exposeInMainWorld('codockDesktop', {
     isMaximized: () => ipcRenderer.invoke('window-controls', 'isMaximized'),
     close: () => ipcRenderer.invoke('window-controls', 'close'),
     onMaximizedChanged: (cb) => {
+      if (typeof cb !== 'function') return () => {};
       const listener = (_, v) => cb(Boolean(v));
       ipcRenderer.on('window-controls:maximized-changed', listener);
       return () => ipcRenderer.removeListener('window-controls:maximized-changed', listener);

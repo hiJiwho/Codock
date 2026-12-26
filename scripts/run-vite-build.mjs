@@ -15,12 +15,24 @@
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const DEFAULT_VITE_MAX_OLD_SPACE_MB = 3072;
 
-const MAX_OLD_SPACE_FLAG_RE = /(?:^|\s)--max-old-space-size(?:=|\s|$)/;
+// CDK-R57-01: match both hyphen/underscore aliases and optional quoted NODE_OPTIONS tokens
+const MAX_OLD_SPACE_FLAG_RE = /(?:^|\s)["'`]?--max[-_]old[-_]space[-_]size(?:=|\s|["'`]|$)/;
+
+export function signalToExitCode(signal) {
+  if (typeof signal === 'string' && signal) {
+    const sigNum = os.constants?.signals?.[signal];
+    if (typeof sigNum === 'number' && Number.isFinite(sigNum) && sigNum > 0) {
+      return 128 + sigNum;
+    }
+  }
+  return 1;
+}
 
 /**
  * Returns true if `nodeOptions` already specifies `--max-old-space-size`
@@ -89,7 +101,7 @@ export function runViteBuild(extraArgs = process.argv.slice(2), env = process.en
   }
   if (result.signal) {
     console.error(`[run-vite-build] Vite build terminated by signal: ${result.signal}`);
-    return 1;
+    return signalToExitCode(result.signal);
   }
   return 1;
 }

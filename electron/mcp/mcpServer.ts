@@ -17,7 +17,7 @@ import { canExportTarget } from '../../sdk/conversion-rules';
 import { CODOCK_PROJECT_SCHEMA_VERSION, migrateAndSanitizeProject } from '../../sdk/project-resilience';
 import { isValidCraftUiJson } from '../../sdk/ir-core';
 import { redactNamedTunnelTokenInText } from '../../sdk/named-tunnel-config';
-import { scanJsonDuplicateOrTooDeep } from '../../sdk/p2p-mcp-protocol';
+import { P2P_FORBIDDEN_KEYS, scanJsonDuplicateOrTooDeep } from '../../sdk/p2p-mcp-protocol';
 
 export interface McpServerStatus {
   running: boolean;
@@ -849,7 +849,7 @@ export class CodockMcpServer {
     let foundForbiddenKey = false;
     try {
       parsedRpc = JSON.parse(rawBody, (key, value) => {
-        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype' || P2P_FORBIDDEN_KEYS.has(key)) {
           foundForbiddenKey = true;
           return undefined;
         }

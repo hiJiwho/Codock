@@ -282,8 +282,8 @@ test('CDK-R47-08 & CDK-R47-09: project-resilience fail-closed useNodeJs, securit
   );
   assert.equal(res.project.meta.useNodeJs, false);
 
-  assert.equal(secGuards.isPathWithinAllowedRoots('\\??\\C:\\Windows\\System32', ['/tmp']), false);
-  assert.equal(secGuards.isPathWithinAllowedRoots('/??/tmp/evil', ['/tmp']), false);
+  assert.equal(secGuards.isPathWithinAllowedRoots('\\??\\C:\\Windows\\System32', ['C:\\allowed'], 'win32'), false);
+  assert.equal(secGuards.isPathWithinAllowedRoots('/??/tmp/evil', ['/tmp'], 'win32'), false);
   assert.match(readText('electron/securityGuards.ts'), /\\\?\\\?/);
 
   const craftSrc = readText('src/builder/CraftCanvas.tsx');

@@ -3,6 +3,18 @@ import fs from 'fs';
 import path from 'path';
 import { buildWindowsCmdCommandLine, resolveWindowsSystem32Exe, terminateProcessTree } from '../securityGuards';
 
+export function sanitizeTunnelStderrLine(raw: string): string {
+  if (typeof raw !== 'string' || !raw) return '';
+  return raw
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
+    .replace(/(https?:\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]')
+    .trim()
+    .slice(0, 512);
+}
+
 export interface TunnelState {
   running: boolean;
   url: string | null;
@@ -215,7 +227,7 @@ export class CloudflareTunnelManager {
         if (isStderr) {
           rollingStderr = rollingOutput;
           const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-          if (lines.length > 0) lastStderrLine = lines[lines.length - 1].slice(0, 512);
+          if (lines.length > 0) lastStderrLine = sanitizeTunnelStderrLine(lines[lines.length - 1]).slice(0, 512);
         } else {
           rollingStdout = rollingOutput;
         }
