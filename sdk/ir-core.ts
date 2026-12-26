@@ -923,13 +923,19 @@ const codock = (() => {
               }
               return cur;
             };
+            const decodeCssSinglePass = (str) => str.replace(/\\\\(?:\\r?\\n|([0-9a-fA-F]{1,6})[ \\t\\r\\n\\f]?|([^\\r\\n]))/g, (m, hex, lit) => { if (hex !== undefined) { const cp = parseInt(hex, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; } return lit !== undefined ? lit : ''; });
+            const hasUnsafeSvgTagHref = (src) => { const tagRe = /<\\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\\s/>]|$)/gi; const len = src.length; let m; while ((m = tagRe.exec(src)) !== null) { const tag = m[1].toLowerCase(); let j = tagRe.lastIndex; let q = 0; while (j < len) { const c = src.charCodeAt(j); if (q) { if (c === q) q = 0; } else if (c === 34 || c === 39) { q = c; } else if (c === 62) { break; } j += 1; } const attrs = src.slice(tagRe.lastIndex, j); tagRe.lastIndex = j < len ? j + 1 : len; const hrefRe = /\\b(?:xlink:)?href\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>"']*))/gi; let hm; while ((hm = hrefRe.exec(attrs)) !== null) { const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\\u0000-\\u0020]+/g, ''); if (tag === 'image') { if (!/^(?:#|data:image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) return true; } else if (/^(?:https?:|\\/\\/|ftp:|file:|blob:|javascript:|vbscript:|data:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) { return true; } } } return false; };
             const cleanedSvg = svgDecoded.replace(/\\u0000+/g, '');
             const entSvg = decodeEnt(cleanedSvg).replace(/\\u0000+/g, '');
-            const cssSvg = entSvg.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '').replace(/\\\\\\r?\\n/g, '').replace(/\\\\([0-9a-fA-F]{1,6})\\s?/g, (_, h) => { const cp = parseInt(h, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; }).replace(/\\\\([^0-9a-fA-F\\r\\n])/g, '$1');
-            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<\\s*(?:[a-z0-9_.-]+:)?image\\b(?:[^>"']|"[^"]*"|'[^']*')*\\b(?:xlink:)?href\\s*=\\s*['"]?\\s*(?!#|data:image\\/(?:png|jpe?g|webp|gif)\\b)|<\\s*(?:[a-z0-9_.-]+:)?(?:a|mpath|textpath)\\b(?:[^>"']|"[^"]*"|'[^']*')*\\b(?:xlink:)?href\\s*=\\s*['"]?\\s*(?:https?:|\\/\\/|ftp:|file:|blob:|javascript:|vbscript:)|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)\\b)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))/i;
-            if (svgDangerRe.test(cleanedSvg) || svgDangerRe.test(entSvg) || svgDangerRe.test(cssSvg)) return;
-            const compactSvg = cssSvg.replace(/[\\u0000-\\u0020]+/g, '');
-            if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\\/(?:png|jpe?g|webp|gif))/i.test(compactSvg)) return;
+            const cssEscSvg = decodeCssSinglePass(entSvg);
+            const cssSvg = entSvg.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
+            const cssNoComSvg = decodeCssSinglePass(cssSvg);
+            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))/i;
+            for (const sv of [cleanedSvg, entSvg, cssEscSvg, cssNoComSvg]) {
+              if (svgDangerRe.test(sv) || hasUnsafeSvgTagHref(sv)) return;
+              const compact = sv.replace(/[\\u0000-\\u0020]+/g, '');
+              if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(compact)) return;
+            }
           } else if (!/^data:image\\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\\.microsoft\\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s)) {
             return;
           }

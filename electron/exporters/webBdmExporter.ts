@@ -250,7 +250,28 @@ export async function exportWebBdm(
         }
       }
     }
+    // CDK-R55-04: reject symlink outDir before creating or writing archive
+    try {
+      if (fs.lstatSync(outDir).isSymbolicLink()) {
+        const err = new Error(`심볼릭 링크 출력 경로는 허용되지 않습니다: ${outDir}`) as NodeJS.ErrnoException;
+        err.code = 'UNSAFE_PATH';
+        throw err;
+      }
+    } catch (lstatErr) {
+      if ((lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        throw lstatErr;
+      }
+    }
     fs.mkdirSync(outDir, { recursive: true });
+    let archiveExistedBefore = false;
+    try {
+      fs.lstatSync(filePath);
+      archiveExistedBefore = true;
+    } catch (lstatErr) {
+      if ((lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        throw lstatErr;
+      }
+    }
     writeBufferAtomic(filePath, buf, opts?.signal);
 
     if (opts?.storePrFolder && storePrDir) {
@@ -333,6 +354,14 @@ export async function exportWebBdm(
             fs.rmSync(stagingDir, { recursive: true, force: true });
           } catch {
             // ignore cleanup error
+          }
+        }
+        // CDK-R55-04: avoid leaving a newly created partial .web.BDM archive behind if store-pr staging fails or aborts
+        if (!archiveExistedBefore) {
+          try {
+            fs.rmSync(filePath, { force: true });
+          } catch {
+            // ignore archive cleanup error
           }
         }
         throw err;

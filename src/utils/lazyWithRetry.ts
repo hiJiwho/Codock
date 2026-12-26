@@ -22,7 +22,7 @@ const CHUNK_ERROR_PATTERNS = [
   /Unable to preload CSS/i,
   /Failed to load module script/i,
   /Expected a JavaScript(?:-or-Wasm)? module script/i,
-  /\bTypeError:\s*Load failed\b/i,
+  /\bTypeError:?\s+Load failed\b/i,
   /\bnet::ERR_/i,
 ];
 
@@ -50,8 +50,30 @@ function cancelPendingBackoffs(key?: string): void {
 
 export function isChunkLoadError(err: unknown): boolean {
   if (!err) return false;
-  const name = err instanceof Error ? err.name : '';
-  const message = err instanceof Error ? err.message : String(err);
+  let name = '';
+  let message = '';
+  if (err instanceof Error) {
+    name = typeof err.name === 'string' ? err.name : '';
+    message = typeof err.message === 'string' ? err.message : '';
+  } else if (typeof err === 'object') {
+    const rec = err as { name?: unknown; message?: unknown };
+    if (typeof rec.name === 'string') name = rec.name;
+    if (typeof rec.message === 'string') {
+      message = rec.message;
+    } else if (!name) {
+      try {
+        message = String(err);
+      } catch {
+        message = '';
+      }
+    }
+  } else {
+    try {
+      message = String(err);
+    } catch {
+      message = '';
+    }
+  }
   const combined = `${name} ${message}`.trim();
   if (!combined) return false;
   return CHUNK_ERROR_PATTERNS.some((re) => re.test(combined));

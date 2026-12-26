@@ -262,7 +262,26 @@ export class PanelErrorBoundary extends React.Component<
   private retryInFlight = false;
 
   static getDerivedStateFromError(error: Error): Partial<PanelErrorBoundaryState> {
-    return { error };
+    const raw: unknown = error;
+    if (raw instanceof Error) return { error: raw };
+    let msg = '예기치 않은 렌더링 오류가 발생했습니다.';
+    if (typeof raw === 'string' && raw.trim()) {
+      msg = raw;
+    } else if (raw && typeof raw === 'object' && typeof (raw as { message?: unknown }).message === 'string') {
+      msg = (raw as { message: string }).message || msg;
+    } else if (raw !== null && raw !== undefined) {
+      try {
+        const s = String(raw);
+        if (s && s !== '[object Object]') msg = s;
+      } catch {
+        // null-prototype object
+      }
+    }
+    const normalized = new Error(msg);
+    if (raw && typeof raw === 'object' && typeof (raw as { name?: unknown }).name === 'string') {
+      normalized.name = (raw as { name: string }).name;
+    }
+    return { error: normalized };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {

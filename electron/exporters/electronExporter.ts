@@ -1700,7 +1700,7 @@ export async function extractZipFileToDir(
 
       const unixFileType = (entry.externalAttr >>> 16) & 0o170000;
       const isDirectory =
-        normalizedRel.endsWith('/') ||
+        rawRel.endsWith('/') ||
         unixFileType === 0o040000 ||
         ((entry.externalAttr & 0x10) !== 0 && entry.compressedSize === 0 && entry.uncompressedSize === 0);
 

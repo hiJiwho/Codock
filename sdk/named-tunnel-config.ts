@@ -425,13 +425,26 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
         }
         const norm = cp <= 0xffff ? normalizeDecodedCodePoint(cp) : String.fromCodePoint(cp);
         if (norm !== null) {
-          nextUnits.push({
-            ch: norm,
-            start: units[j].start,
-            end: units[j + consumed - 1].end,
-          });
+          const spanStart = units[j].start;
+          const spanEnd = units[j + consumed - 1].end;
+          // CDK-R55-01: push each UTF-16 code unit individually so units.length === normalizedLower.length
+          for (let u = 0; u < norm.length; u += 1) {
+            nextUnits.push({ ch: norm[u], start: spanStart, end: spanEnd });
+          }
         }
         j += consumed;
+        changed = true;
+      } else if (
+        j + 5 < units.length &&
+        units[j].ch === '&' &&
+        (units[j + 1].ch === 'n' || units[j + 1].ch === 'N') &&
+        (units[j + 2].ch === 'b' || units[j + 2].ch === 'B') &&
+        (units[j + 3].ch === 's' || units[j + 3].ch === 'S') &&
+        (units[j + 4].ch === 'p' || units[j + 4].ch === 'P') &&
+        units[j + 5].ch === ';'
+      ) {
+        // CDK-R55-01: strip &nbsp; decoded via percent-encoding (e.g. %26nbsp;)
+        j += 6;
         changed = true;
       } else {
         nextUnits.push(units[j]);

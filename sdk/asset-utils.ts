@@ -478,17 +478,49 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
     return out;
   };
 
-  // Preserve <script>...</script> blocks untouched so JS string literals matching asset names are never corrupted
-  const scriptBlockRe = /<script\b[^>]*>[\s\S]*?<\/script\s*>/gi;
+  // Preserve <script>...</script> blocks untouched using a linear-time O(N) scanner (CDK-R55-02)
+  const lowerHtml = html.toLowerCase();
   let result = '';
   let lastIdx = 0;
-  let sm: RegExpExecArray | null;
-  while ((sm = scriptBlockRe.exec(html)) !== null) {
-    if (sm.index > lastIdx) {
-      result += rewriteNonScriptChunk(html.slice(lastIdx, sm.index));
+  let scanFrom = 0;
+  while (scanFrom < html.length) {
+    const openIdx = lowerHtml.indexOf('<script', scanFrom);
+    if (openIdx === -1) break;
+    const afterName = openIdx + 7;
+    const nextCh = lowerHtml.charCodeAt(afterName);
+    const isWordBoundary =
+      afterName >= html.length ||
+      nextCh === 62 || // '>'
+      nextCh === 47 || // '/'
+      nextCh === 32 || nextCh === 9 || nextCh === 10 || nextCh === 13 || nextCh === 12;
+    if (!isWordBoundary) {
+      scanFrom = afterName;
+      continue;
     }
-    result += sm[0];
-    lastIdx = sm.index + sm[0].length;
+    const openEnd = html.indexOf('>', afterName);
+    if (openEnd === -1) break;
+    let closeSearch = openEnd + 1;
+    let closeEnd = -1;
+    while (closeSearch < html.length) {
+      const closeIdx = lowerHtml.indexOf('</script', closeSearch);
+      if (closeIdx === -1) break;
+      let k = closeIdx + 8;
+      while (k < html.length && (html.charCodeAt(k) === 32 || html.charCodeAt(k) === 9 || html.charCodeAt(k) === 10 || html.charCodeAt(k) === 13 || html.charCodeAt(k) === 12)) {
+        k += 1;
+      }
+      if (k < html.length && html.charCodeAt(k) === 62) {
+        closeEnd = k + 1;
+        break;
+      }
+      closeSearch = closeIdx + 8;
+    }
+    if (closeEnd === -1) break;
+    if (openIdx > lastIdx) {
+      result += rewriteNonScriptChunk(html.slice(lastIdx, openIdx));
+    }
+    result += html.slice(openIdx, closeEnd);
+    lastIdx = closeEnd;
+    scanFrom = closeEnd;
   }
   if (lastIdx < html.length) {
     result += rewriteNonScriptChunk(html.slice(lastIdx));

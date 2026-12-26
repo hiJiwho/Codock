@@ -1,6 +1,6 @@
 # Codock Studio 사용자 전체 피드백용 릴리스 체크리스트 (2026-12-26)
 
-- **대상 버전 / 기준**: `main` (`04c6427b`, PR #195, `package.json` `0.9.7`, 956 tests) 기반 Round 54 심층 교차감사 및 실사용 안정화 (`feat/codock-round54-cross-audit-stabilization`, 976 tests)
+- **대상 버전 / 기준**: `main` (`96866904`, PR #196, `package.json` `0.9.7`, 976 tests) 기반 Round 55 전방위 교차감사 및 실사용 안정화 (`feat/codock-round55-deep-audit`, 994 tests)
 - **검증 상태 표기**:
   - `검증됨(테스트/코드 근거)`: 정적 코드 대조 및 `npm test` 단위/회귀 테스트 통과 확인
   - `실기 확인 필요`: 실제 브라우저·Electron 데스크톱 앱에서 클릭·네트워크·카메라·OS 다이얼로그 직접 확인 필요
@@ -126,3 +126,7 @@
 - **알려진 제한 · 주의사항 (릴리스 점검 메모)**:
   - **Linux 배포 에셋 정합성 (Round 51 조치 완료)**: `scripts/electron-signing-config.cjs` 및 `.github/workflows/build.yml`의 Linux 타깃이 `AppImage` + `tar.gz`이므로, `HomeScreen.tsx` 다운로드 카드와 본 가이드의 `.deb` 표기를 실제 배포 에셋(`.AppImage / .tar.gz`)으로 일치시켰습니다.
   - **버전·릴리스 절차 (`package.json` `0.9.7` vs GitHub `releases/latest` `v0.5.1`)**: `v0.5.1` 이후 `package.json` 버전만 `0.9.7`까지 올라갔고 `v*` 태그가 발행되지 않았습니다. 현재 `main`(`04c6427b`, Round 53 / PR #195 머지 완료) 기준으로 새 데스크톱 릴리스를 배포할 때는 `v0.9.7` 태그를 푸시하거나 GitHub Actions **Build Codock Studio**를 수동 `workflow_dispatch`(`publish_release: true`, `release_tag` 빈칸 → 기본값 `v0.9.7`)로 실행하면 Windows(`.exe`/`.zip`), Linux(`.AppImage`/`.tar.gz`), macOS(`.dmg`/`.zip`, 환경 허용 시 포함), 웹 BDM(`codock.web.BDM`)이 자동 첨부됩니다.
+  - **저사양(≤4GB RAM) 장비 웹 빌드 메모리 참고 (`CDK-R55-11`)**: 3.8GB RAM 등 저사양 VM에서 기본 `npm run build` / `npm run build:web` 실행 시 `vite build` 단계에서 JS heap OOM이 발생할 수 있습니다. 아래와 같이 Node 힙 상한을 지정하면 정상 빌드됩니다(3.8GB VM 실측 `build:web` 3m5s PASS):
+    - Linux / macOS: `NODE_OPTIONS=--max-old-space-size=3072 npm run build:web`
+    - Windows PowerShell: `$env:NODE_OPTIONS="--max-old-space-size=3072"; npm run build:web`
+  - **실dist 자동화 하네스(`dom_r51_w51.mjs`) 드리프트 참고 (`CDK-R55-11`)**: 외부 W51 실dist 점검에서 관찰된 4건(`W51c` 로그인 전용 Drive 저장 selector의 게스트 `null`, `W51d` R54 위젯 비활성 `title` 문구 갱신, `W51i` `Esc` 닫기 정상, `W51j` 하네스 자체 503×2 의도적 주입)은 제품 결함이 아닌 하네스 기대값 드리프트로 확인되었습니다.

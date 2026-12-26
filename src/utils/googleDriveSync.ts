@@ -490,6 +490,30 @@ async function parseDriveJsonSafe<T>(resp: Response, fallbackMsg: string): Promi
   }
 }
 
+function sanitizeDriveErrorDetail(detail: string): string {
+  return detail
+    .replace(/Bearer\s+[A-Za-z0-9._\-~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/\bya29\.[A-Za-z0-9._-]+/g, '[REDACTED_TOKEN]')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 240);
+}
+
+function assertDriveProjectFileMeta(value: unknown, errorMsg: string): DriveProjectFile {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    typeof (value as DriveProjectFile).id !== 'string' ||
+    !(value as DriveProjectFile).id.trim() ||
+    typeof (value as DriveProjectFile).name !== 'string'
+  ) {
+    throw new Error(errorMsg);
+  }
+  return value as DriveProjectFile;
+}
+
 function formatDriveHttpError(action: string, status: number, detail: string): string {
   if (status === 403 && /storageQuotaExceeded|quota/i.test(detail)) {
     return `Google Drive 저장 용량이 부족해 ${action}에 실패했습니다.`;
@@ -497,7 +521,8 @@ function formatDriveHttpError(action: string, status: number, detail: string): s
   if (status === 429 || (status === 403 && /rateLimitExceeded/i.test(detail))) {
     return `Google Drive 요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.`;
   }
-  return `Google Drive ${action} 실패 (${status})${detail ? `: ${detail}` : ''}`;
+  const safeDetail = sanitizeDriveErrorDetail(detail);
+  return `Google Drive ${action} 실패 (${status})${safeDetail ? `: ${safeDetail}` : ''}`;
 }
 
 function assertNonEmptyAccessToken(accessToken: string): string {
@@ -635,7 +660,8 @@ export async function getDriveFileMeta(
     const detail = await resp.text().catch(() => '');
     throw new Error(formatDriveHttpError('메타 조회', resp.status, detail));
   }
-  return parseDriveJsonSafe<DriveProjectFile>(resp, 'Google Drive 파일 메타 정보를 해석할 수 없습니다.');
+  const meta = await parseDriveJsonSafe<unknown>(resp, 'Google Drive 파일 메타 정보를 해석할 수 없습니다.');
+  return assertDriveProjectFileMeta(meta, 'Google Drive 파일 메타 정보가 올바르지 않습니다.');
 }
 
 export async function saveDriveProject(
@@ -746,5 +772,6 @@ export async function saveDriveProject(
     const detail = await resp.text().catch(() => '');
     throw new Error(formatDriveHttpError('저장', resp.status, detail));
   }
-  return parseDriveJsonSafe<DriveProjectFile>(resp, 'Google Drive 저장 응답을 해석할 수 없습니다.');
+  const saved = await parseDriveJsonSafe<unknown>(resp, 'Google Drive 저장 응답을 해석할 수 없습니다.');
+  return assertDriveProjectFileMeta(saved, 'Google Drive 저장 응답이 올바르지 않습니다.');
 }
