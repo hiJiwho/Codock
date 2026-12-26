@@ -875,8 +875,14 @@ export const App: React.FC = () => {
         setShowExport(false);
         return;
       }
+      // CDK-R56-05: prevent studio background shortcuts from firing behind blocking/open modals
+      const hasBlockingModal = Boolean(driveConflict || pendingDraftOverwrite);
+      const hasAnyModal = Boolean(
+        hasBlockingModal || showExport || showSettings || showShortcutHelp || showPalette || showOnboarding
+      );
+      if (hasBlockingModal) return;
       // Split-view docked preview shortcuts: F5 = restart, Shift+F5 = stop
-      if (mode === 'split' && e.key === 'F5' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!hasAnyModal && mode === 'split' && e.key === 'F5' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         if (e.shiftKey) {
           setPreviewStopSignal((n) => n + 1);
@@ -894,7 +900,7 @@ export const App: React.FC = () => {
             target.tagName === 'TEXTAREA' ||
             target.tagName === 'SELECT' ||
             target.isContentEditable ||
-            target.closest?.('.monaco-editor'))
+            target.closest?.('.monaco-editor, .blocklyWorkspace'))
       );
       if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditable) {
         e.preventDefault();
@@ -924,6 +930,7 @@ export const App: React.FC = () => {
         });
         return;
       }
+      if (hasAnyModal) return;
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
@@ -1363,7 +1370,7 @@ export const App: React.FC = () => {
             ),
             project.assets
           )
-        : await (await import('./utils/liveTranspiler')).buildLivePreviewHtml(
+        : await (await retryDynamicImport(() => import('./utils/liveTranspiler'), { cacheKey: 'liveTranspiler' })).buildLivePreviewHtml(
             project.meta.id,
             project.meta.name,
             project.uiJson,
@@ -1441,24 +1448,30 @@ export const App: React.FC = () => {
   }, [mode, hasMountedBlocks]);
 
   const handleChangeAssets = useCallback((assets: CodockProject['assets']) => {
+    latestProjectRef.current = { ...latestProjectRef.current, assets };
     setProject((p) => ({ ...p, assets }));
   }, []);
   const handleChangeUiJson = useCallback((uiJson: string) => {
+    latestProjectRef.current = { ...latestProjectRef.current, uiJson };
     setProject((p) => ({ ...p, uiJson }));
   }, []);
   const handleChangeWidgetUiJson = useCallback((widgetUiJson: string) => {
+    latestProjectRef.current = { ...latestProjectRef.current, widgetUiJson };
     setProject((p) => ({ ...p, widgetUiJson }));
   }, []);
   const handleLeftTabRequestHandled = useCallback(() => {
     setRequestedCraftLeftTab(null);
   }, []);
   const handleChangeDart = useCallback((dartCode: string) => {
+    latestProjectRef.current = { ...latestProjectRef.current, dartCode };
     setProject((p) => ({ ...p, dartCode }));
   }, []);
   const handleChangeHtml = useCallback((customHtml: string) => {
+    latestProjectRef.current = { ...latestProjectRef.current, customHtml };
     setProject((p) => ({ ...p, customHtml }));
   }, []);
   const handleChangeCss = useCallback((customCss: string) => {
+    latestProjectRef.current = { ...latestProjectRef.current, customCss };
     setProject((p) => ({ ...p, customCss }));
   }, []);
   const handleChangeTs = useCallback((tsCode: string) => {
@@ -1841,7 +1854,7 @@ export const App: React.FC = () => {
     syncPaletteScrollToActiveOption(listEl, activeEl);
   }, [showPalette, paletteActiveIndex, paletteQuery, paletteScrollSeq]);
   useModalA11y(shortcutHelpRef, () => setShowShortcutHelp(false), showShortcutHelp);
-  useModalA11y(driveConflictRef, () => setDriveConflict(null), Boolean(driveConflict));
+  useModalA11y(driveConflictRef, () => { if (!driveBusy) setDriveConflict(null); }, Boolean(driveConflict));
 
   const draftOverwriteModal = pendingDraftOverwrite ? (
     <div
@@ -2673,8 +2686,20 @@ export const App: React.FC = () => {
                       role="tab"
                       data-testid="codock-split-tab-blocks"
                       aria-selected={splitLogicPane === 'blocks'}
+                      tabIndex={splitLogicPane === 'blocks' ? 0 : -1}
                       className={`mode-tab ${splitLogicPane === 'blocks' ? 'active' : ''}`}
                       onClick={() => setSplitLogicPane('blocks')}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'End') {
+                          e.preventDefault();
+                          setSplitLogicPane('code');
+                          e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('[data-testid="codock-split-tab-code"]')?.focus();
+                        } else if (e.key === 'Home') {
+                          e.preventDefault();
+                          setSplitLogicPane('blocks');
+                        }
+                      }}
                       style={{ padding: '4px 10px', fontSize: 12 }}
                     >
                       <Blocks size={13} /> 블록 코딩
@@ -2684,8 +2709,20 @@ export const App: React.FC = () => {
                       role="tab"
                       data-testid="codock-split-tab-code"
                       aria-selected={splitLogicPane === 'code'}
+                      tabIndex={splitLogicPane === 'code' ? 0 : -1}
                       className={`mode-tab ${splitLogicPane === 'code' ? 'active' : ''}`}
                       onClick={() => setSplitLogicPane('code')}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home') {
+                          e.preventDefault();
+                          setSplitLogicPane('blocks');
+                          e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('[data-testid="codock-split-tab-blocks"]')?.focus();
+                        } else if (e.key === 'End') {
+                          e.preventDefault();
+                          setSplitLogicPane('code');
+                        }
+                      }}
                       style={{ padding: '4px 10px', fontSize: 12 }}
                     >
                       <Code2 size={13} /> TS 코드
@@ -3238,7 +3275,7 @@ export const App: React.FC = () => {
           </div>
         )}
         {driveConflict && (
-          <div className="modal-backdrop" style={{ zIndex: 1350 }} onClick={() => setDriveConflict(null)}>
+          <div className="modal-backdrop" style={{ zIndex: 1350 }} onClick={() => { if (!driveBusy) setDriveConflict(null); }}>
             <div
               ref={driveConflictRef}
               role="dialog"
@@ -3274,9 +3311,9 @@ export const App: React.FC = () => {
                   onClick={() => {
                     const fileId = driveConflict.fileId;
                     setDriveConflict(null);
-                    const targetFile = driveFiles.find((f) => f.id === fileId) ?? {
-                      id: fileId,
-                      name: `${project.meta.id}.codock.json`,
+                    const cachedFile = driveFiles.find((f) => f.id === fileId);
+                    const targetFile = {
+                      ...(cachedFile ?? { id: fileId, name: `${project.meta.id}.codock.json` }),
                       modifiedTime: driveConflict.remoteModifiedTime,
                     };
                     void handleOpenDriveProject(targetFile);

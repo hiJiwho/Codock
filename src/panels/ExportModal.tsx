@@ -229,6 +229,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     | { kind: 'electron'; override?: { platforms?: ElectronPlatform[]; autoDownload?: boolean } };
 
   const isMountedRef = useRef(true);
+  const busyRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeRequestIdRef = useRef<string | null>(null);
   const activeTargetRef = useRef<ExportResult['target']>('web-bdm');
@@ -246,6 +247,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
     lastActionRef.current = null;
     setResults([]);
+    busyRef.current = false;
     setBusy(false);
   }, [project.meta.id]);
 
@@ -253,6 +255,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      busyRef.current = false;
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
       const pendingId = activeRequestIdRef.current;
@@ -298,12 +301,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     if (abortControllerRef.current?.signal === signal) {
       abortControllerRef.current = null;
     }
-    if (isMountedRef.current && isLatest) {
-      setBusy(false);
+    if (isLatest) {
+      busyRef.current = false;
+      if (isMountedRef.current) setBusy(false);
     }
   };
 
   const cancelCurrentExport = () => {
+    busyRef.current = false;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     cancelActiveElectronRequest();
@@ -534,13 +539,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     a.href = url;
     a.download = safeName;
     document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    try {
+      a.click();
+    } finally {
+      if (a.parentNode) {
+        a.parentNode.removeChild(a);
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
     return { ok: true };
   };
 
   const runStorePrFolder = async () => {
+    if (busyRef.current) return;
     if (!isSignedIn && onRequireLogin) {
       onNotify('Bo-dock Store PR 제출은 Google 로그인 후 이용할 수 있습니다.');
       onRequireLogin();
@@ -572,6 +583,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
     setResults([]);
+    busyRef.current = true;
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -613,6 +625,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const runWebBdm = async () => {
+    if (busyRef.current) return;
     const check = canExportTarget(project.meta.projectKind, 'web-bdm', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
@@ -639,6 +652,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
     setResults([]);
+    busyRef.current = true;
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -680,6 +694,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const runFlutterBdm = async () => {
+    if (busyRef.current) return;
     const check = canExportTarget(project.meta.projectKind, 'flutter-bdm', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
@@ -713,6 +728,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
     setResults([]);
+    busyRef.current = true;
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -779,6 +795,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const runFlutterStandaloneApp = async () => {
+    if (busyRef.current) return;
     const check = canExportTarget(project.meta.projectKind, 'flutter-app', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
@@ -798,6 +815,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
     setResults([]);
+    busyRef.current = true;
     setBusy(true);
     try {
       const dart = buildLiveFlutterStandaloneDartPreview(
@@ -883,6 +901,7 @@ jobs:
   };
 
   const runWebDeployBundle = async () => {
+    if (busyRef.current) return;
     const check = canExportTarget(project.meta.projectKind, 'web-deploy', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
@@ -909,6 +928,7 @@ jobs:
     const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
     setResults([]);
+    busyRef.current = true;
     setBusy(true);
     try {
       const { files, warnings } = await buildWebDeployBundleFiles(project, { enforceDualRuntime });
@@ -956,6 +976,7 @@ jobs:
     platforms?: ElectronPlatform[];
     autoDownload?: boolean;
   }) => {
+    if (busyRef.current) return;
     const check = canExportTarget(project.meta.projectKind, 'electron', { useNodeJs });
     if (!check.allowed) {
       lastActionRef.current = null;
@@ -984,6 +1005,7 @@ jobs:
     const gen = runGenerationRef.current;
     const requestId = activeRequestIdRef.current;
     setResults([]);
+    busyRef.current = true;
     setBusy(true);
     try {
       if (window.codockElectron) {
@@ -1450,6 +1472,7 @@ jobs:
                     name={`export-platform-${p.id}`}
                     type="checkbox"
                     disabled={busy || !electronCheck.allowed}
+                    aria-disabled={!isElectronEnv || busy || !electronCheck.allowed}
                     checked={selectedPlatforms.includes(p.id)}
                     onChange={() => togglePlatform(p.id)}
                   />
@@ -1464,6 +1487,7 @@ jobs:
                 name="autoDownloadRuntime"
                 type="checkbox"
                 disabled={busy || !electronCheck.allowed}
+                    aria-disabled={!isElectronEnv || busy || !electronCheck.allowed}
                 checked={autoDownloadRuntime}
                 onChange={(e) => setAutoDownloadRuntime(e.target.checked)}
               />

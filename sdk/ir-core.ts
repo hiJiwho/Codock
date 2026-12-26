@@ -1336,7 +1336,7 @@ export function inlineHtmlAssets(
 ): string {
   let cssMatched = false;
   let out = html.replace(
-    /<link\b[^>]*\bhref\s*=\s*["'](?:\.\/)?(?:styles|widget)\.css["'][^>]*\/?>/gi,
+    /<link\b[^<>]*\bhref\s*=\s*["'](?:\.\/)?(?:styles|widget)\.css["'][^<>]*\/?>/gi,
     () => {
       cssMatched = true;
       return opts.css ? `<style>\n${escapeInlineStyle(opts.css)}\n</style>` : '';
@@ -1362,7 +1362,7 @@ export function inlineHtmlAssets(
 
   let jsMatched = false;
   out = out.replace(
-    /<script\b[^>]*\bsrc\s*=\s*["'](?:\.\/)?app\.js["'][^>]*>\s*<\/script>/gi,
+    /<script\b[^<>]*\bsrc\s*=\s*["'](?:\.\/)?app\.js["'][^<>]*>\s*<\/script>/gi,
     () => {
       jsMatched = true;
       return opts.js ? `<script>\n${escapeInlineScript(opts.js)}\n</script>` : '';

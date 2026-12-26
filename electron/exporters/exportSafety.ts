@@ -29,9 +29,27 @@ export function sanitizeExportFilename(raw: string, fallback = 'codock-app'): st
   return truncated;
 }
 
+/**
+ * Cross-platform strict child-path containment check (CDK-R56-03):
+ * - handles filesystem roots (`/` or `C:\`) without doubling `path.sep`
+ * - case-folds on `win32`
+ * - does not false-reject legitimate names starting with `..` (e.g. `..notes.txt`)
+ */
+export function isStrictChildPath(parentDir: string, childPath: string): boolean {
+  const resolvedParent = path.resolve(parentDir);
+  const resolvedChild = path.resolve(childPath);
+  const normParent = process.platform === 'win32' ? resolvedParent.toLowerCase() : resolvedParent;
+  const normChild = process.platform === 'win32' ? resolvedChild.toLowerCase() : resolvedChild;
+  const prefix = normParent.endsWith(path.sep) ? normParent : normParent + path.sep;
+  if (!normChild.startsWith(prefix) || normChild === normParent) {
+    return false;
+  }
+  const rel = path.relative(resolvedParent, resolvedChild);
+  return Boolean(rel) && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+}
+
 function assertContainedInDir(resolvedDir: string, candidatePath: string): void {
-  const rel = path.relative(resolvedDir, candidatePath);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (!isStrictChildPath(resolvedDir, candidatePath)) {
     const err = new Error(`안전하지 않은 출력 경로입니다: ${candidatePath}`) as NodeJS.ErrnoException;
     err.code = 'UNSAFE_PATH';
     throw err;

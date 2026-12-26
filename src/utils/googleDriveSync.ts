@@ -77,8 +77,8 @@ export function constantTimeEqualStrings(a: string, b: string): boolean {
 }
 
 export function persistOAuthState(state: string, now = Date.now()): void {
-  if (typeof window === 'undefined' || !window.sessionStorage) return;
   try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
     const payload: StoredOAuthState = { state, createdAt: now };
     window.sessionStorage.setItem(OAUTH_STATE_STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -87,8 +87,8 @@ export function persistOAuthState(state: string, now = Date.now()): void {
 }
 
 function clearPersistedOAuthState(): void {
-  if (typeof window === 'undefined' || !window.sessionStorage) return;
   try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
     window.sessionStorage.removeItem(OAUTH_STATE_STORAGE_KEY);
   } catch {
     // ignore restricted storage
@@ -99,9 +99,9 @@ export function consumeAndVerifyOAuthState(
   receivedState: string | null | undefined,
   now = Date.now()
 ): boolean {
-  if (typeof window === 'undefined' || !window.sessionStorage) return false;
   let raw: string | null = null;
   try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return false;
     raw = window.sessionStorage.getItem(OAUTH_STATE_STORAGE_KEY);
     window.sessionStorage.removeItem(OAUTH_STATE_STORAGE_KEY);
   } catch {

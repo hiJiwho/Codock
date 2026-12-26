@@ -1885,8 +1885,12 @@ const KeyboardShortcutsBridge: React.FC = () => {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable ||
-          Boolean(target.closest?.('.monaco-editor, .blocklyWorkspace, [role="dialog"]')))
+          Boolean(target.closest?.('.monaco-editor, .blocklyWorkspace, [role="dialog"]')) ||
+          Boolean(target.closest?.('[role="alertdialog"]')))
       ) {
+        return;
+      }
+      if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]')) {
         return;
       }
 

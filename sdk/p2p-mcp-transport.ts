@@ -741,6 +741,10 @@ export class P2pMcpTransport {
 
   private checkSlidingWindow(timestamps: number[], limit: number): boolean {
     const now = this.getSafeNowMs();
+    // CDK-R56-04: reset window if wall clock jumps backwards (e.g. NTP adjustment)
+    if (timestamps.length > 0 && timestamps[timestamps.length - 1] > now) {
+      timestamps.length = 0;
+    }
     const cutoff = now - 1_000;
     while (timestamps.length > 0 && timestamps[0] <= cutoff) {
       timestamps.shift();

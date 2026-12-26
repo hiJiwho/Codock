@@ -153,6 +153,19 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   sessionTokenRef.current = status.token ?? '';
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const redactActiveTokens = (text: string): string => {
+    const activeNamedToken = namedTokenRef.current.trim();
+    const activeSessionToken = sessionTokenRef.current.trim();
+    let out =
+      activeNamedToken.length >= 8
+        ? redactNamedTunnelTokenInText(text, activeNamedToken)
+        : text;
+    if (activeSessionToken.length >= 8) {
+      out = redactNamedTunnelTokenInText(out, activeSessionToken);
+    }
+    return out;
+  };
+
   const appendLogLine = (line: string) => {
     // CDK-R51-05 / CDK-R54-02: redact active Named Tunnel & session Bearer tokens BEFORE slicing
     const MAX_MCP_LOG_LINE_CHARS = 8_192;
@@ -210,7 +223,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       .catch((err) => {
         if (cancelled || statusVersionRef.current !== reqVersion) return;
         const msg = err instanceof Error ? err.message : String(err);
-        setStatus((prev) => ({ ...prev, lastError: `MCP 상태 조회 실패: ${msg}` }));
+        setStatus((prev) => ({ ...prev, lastError: redactActiveTokens(`MCP 상태 조회 실패: ${msg}`) }));
       });
     const unsubscribe = api.onLog((msg) => {
       if (cancelled) return;
@@ -241,17 +254,26 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     autoScrollLogsRef.current = distanceFromBottom <= LOG_AUTOSCROLL_THRESHOLD_PX;
   };
 
+  const p2pOrigin = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      window.location.origin !== 'null' &&
+      (window.location.origin.startsWith('https://') ||
+        window.location.origin.startsWith('http://localhost') ||
+        window.location.origin.startsWith('http://127.0.0.1'))
+        ? window.location.origin
+        : undefined,
+    []
+  );
+  const p2pInspectOpts = useMemo(
+    () => (p2pOrigin ? { allowedOrigins: [p2pOrigin] } : undefined),
+    [p2pOrigin]
+  );
+
   const ensureP2pTransport = (): P2pMcpTransport => {
     if (!p2pRef.current) {
-      const origin =
-        typeof window !== 'undefined' &&
-        window.location?.origin &&
-        window.location.origin !== 'null' &&
-        (window.location.origin.startsWith('https://') ||
-          window.location.origin.startsWith('http://localhost') ||
-          window.location.origin.startsWith('http://127.0.0.1'))
-          ? window.location.origin
-          : undefined;
+      const origin = p2pOrigin;
 
       p2pRef.current = new P2pMcpTransport({
         origin,
@@ -313,7 +335,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       onNotify(`P2P Offer 코드 생성 완료 (ICE ${res.iceCandidateCount}건) — 코드를 복사해 상대방에게 전달해 주세요.`);
     } catch (err) {
       if (isMountedRef.current && opGen === p2pOpGenRef.current) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = redactActiveTokens(err instanceof Error ? err.message : String(err));
         setP2pError(`P2P Offer 생성 오류: ${msg}`);
       }
     } finally {
@@ -331,7 +353,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       setP2pError('상대방의 codock-p2p:v1:... 코드를 붙여넣어 주세요.');
       return;
     }
-    const inspected = inspectP2pSignalingCode(raw);
+    const inspected = inspectP2pSignalingCode(raw, p2pInspectOpts);
     if (!inspected.ok) {
       setP2pError(`시그널링 코드 검증 실패: ${inspected.error}`);
       return;
@@ -708,8 +730,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const remotePreview = useMemo(() => {
     const trimmed = p2pRemoteCode.trim();
     if (!trimmed) return null;
-    return inspectP2pSignalingCode(trimmed);
-  }, [p2pRemoteCode]);
+    return inspectP2pSignalingCode(trimmed, p2pInspectOpts);
+  }, [p2pRemoteCode, p2pInspectOpts]);
 
   const remoteApplyDisabledReason = useMemo(() => {
     if (p2pBusy) return '시그널링 코드를 처리 중입니다.';
@@ -1046,7 +1068,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         {p2pRpcResult && (
           <div>
             <div className="field-label">DataChannel MCP JSON-RPC 응답</div>
-            <pre className="mono-box mcp-p2p-code" style={{ maxHeight: 120 }}>
+            <pre className="mono-box mcp-p2p-code" style={{ maxHeight: 120 }} tabIndex={0} aria-label="DataChannel MCP JSON-RPC 응답">
               {p2pRpcResult}
             </pre>
           </div>
@@ -1338,7 +1360,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                 {copiedKey === 'mcp-json' ? '복사됨' : '복사'}
               </button>
             </div>
-            <pre className="mono-box" style={{ marginTop: 4, maxHeight: 120, overflow: 'auto' }}>
+            <pre className="mono-box" style={{ marginTop: 4, maxHeight: 120, overflow: 'auto' }} tabIndex={0} aria-label="MCP 클라이언트 설정 JSON">
               {displayedConfigSnippet}
             </pre>
           </div>

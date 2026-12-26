@@ -19,6 +19,7 @@ import {
   assertWithinBundleSizeLimit,
   checkExportAbort,
   classifyExportFsError,
+  isStrictChildPath,
   resolveCollisionSafePath,
   sanitizeExportFilename,
   writeBufferAtomic,
@@ -401,7 +402,7 @@ let mainWindow = null;
 
 function isPathWithinDir(targetPath, baseDir) {
   const rel = path.relative(path.resolve(baseDir), path.resolve(targetPath));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
 }
 
 function isAppFileUrl(rawUrl) {
@@ -591,7 +592,7 @@ function createWindow() {
       details.preventDefault();
     }
   });
-  const syncMaximized = () => { if (!win.isDestroyed()) win.webContents.send('window-controls:maximized-changed', win.isMaximized()); };
+  const syncMaximized = () => { if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('window-controls:maximized-changed', win.isMaximized()); };
   win.on('maximize', syncMaximized);
   win.on('unmaximize', syncMaximized);
   win.webContents.on('did-finish-load', syncMaximized);
@@ -1667,9 +1668,7 @@ export async function extractZipFileToDir(
       const normalizedRel = relSegments.join('/');
       const dest = path.resolve(stagingDir, normalizedRel);
       const resolvedStaging = path.resolve(stagingDir);
-      const destCheck = process.platform === 'win32' ? dest.toLowerCase() : dest;
-      const stagingPrefix = process.platform === 'win32' ? (resolvedStaging + path.sep).toLowerCase() : (resolvedStaging + path.sep);
-      if (!destCheck.startsWith(stagingPrefix)) {
+      if (!isStrictChildPath(resolvedStaging, dest)) {
         throw createDownloadError(`ZIP 경로 탈출이 감지되었습니다(${entry.fileName}).`, { retryable: false });
       }
       const canonicalRel = path.relative(resolvedStaging, dest).replace(/\\/g, '/').toLowerCase();
@@ -1705,6 +1704,15 @@ export async function extractZipFileToDir(
         ((entry.externalAttr & 0x10) !== 0 && entry.compressedSize === 0 && entry.uncompressedSize === 0);
 
       if (isDirectory) {
+        try {
+          if (fs.lstatSync(dest).isSymbolicLink()) {
+            throw createDownloadError(`ZIP 심볼릭 링크 디렉터리 충돌이 감지되었습니다(${entry.fileName}).`, { retryable: false });
+          }
+        } catch (lstatErr) {
+          if ((lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+            throw lstatErr;
+          }
+        }
         await fs.promises.mkdir(dest, { recursive: true });
         continue;
       }
@@ -2405,7 +2413,7 @@ export async function exportElectronApp(
         if (hasCachedRuntime) {
           const resolvedOut = path.resolve(outDir);
           const targetDir = path.resolve(resolvedOut, `${safeId}-${platform}`);
-          if (!targetDir.startsWith(resolvedOut + path.sep)) {
+          if (!isStrictChildPath(resolvedOut, targetDir)) {
             const err = new Error(`안전하지 않은 출력 경로입니다: ${targetDir}`) as NodeJS.ErrnoException;
             err.code = 'UNSAFE_PATH';
             throw err;

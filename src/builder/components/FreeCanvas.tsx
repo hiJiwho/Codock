@@ -235,8 +235,12 @@ export const FreeItem: React.FC<{
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable ||
-          target.getAttribute?.('role') === 'separator')
+          target.getAttribute?.('role') === 'separator' ||
+          Boolean(target.closest?.('.monaco-editor, .blocklyWorkspace, [role="dialog"], [role="alertdialog"]')))
       ) {
+        return;
+      }
+      if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]')) {
         return;
       }
 

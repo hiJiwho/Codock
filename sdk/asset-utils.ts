@@ -161,7 +161,7 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     return false;
   }
   const UNSAFE_SVG_MARKUP_RE =
-    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<!(?:doctype|entity)\b|<\?xml-stylesheet\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\b|(?:-[a-z-]+-)?image-set\s*\(|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i;
+    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<!(?:doctype|entity)\b|<\?xml-stylesheet\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\b|(?:^|[^a-z0-9-])(?:-[a-z]{1,16}-)?image-set\s*\(|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i;
   // Linear-time O(N) tag scanner for <image> and <a>/<mpath>/<textpath> href attributes (prevents quadratic ReDoS)
   const hasUnsafeSvgTagHref = (input: string): boolean => {
     const tagRe = /<\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\s/>])/gi;
@@ -533,13 +533,21 @@ export function synthesizeWavDataUri(
   notes: Array<{ freq: number; durationSec: number; gain?: number }>,
   sampleRate = 16000
 ): string {
+  const MAX_WAV_SAMPLE_RATE = 96000;
+  const MAX_WAV_NOTES = 256;
+  const MAX_WAV_DURATION_SEC = 60;
   const safeSampleRate =
-    Number.isFinite(sampleRate) && sampleRate >= 8000 ? Math.round(sampleRate) : 16000;
+    Number.isFinite(sampleRate) && sampleRate >= 8000
+      ? Math.min(MAX_WAV_SAMPLE_RATE, Math.round(sampleRate))
+      : 16000;
+  const safeNotes = Array.isArray(notes) ? notes.slice(0, MAX_WAV_NOTES) : [];
   const noteSampleCount = (durationSec: number) => {
     const safeDur = Number.isFinite(durationSec) && durationSec > 0 ? Math.min(30, durationSec) : 0.01;
     return Math.max(1, Math.floor(safeDur * safeSampleRate));
   };
-  const totalSamples = notes.reduce((sum, n) => sum + noteSampleCount(n.durationSec), 0);
+  const maxTotalSamples = safeSampleRate * MAX_WAV_DURATION_SEC;
+  const rawTotalSamples = safeNotes.reduce((sum, n) => sum + noteSampleCount(n.durationSec), 0);
+  const totalSamples = Math.min(maxTotalSamples, rawTotalSamples);
   const dataSize = totalSamples * 2;
   const buf = new ArrayBuffer(44 + dataSize);
   const view = new DataView(buf);
@@ -565,8 +573,9 @@ export function synthesizeWavDataUri(
   view.setUint32(40, dataSize, true);
 
   let sampleOffset = 0;
-  for (const note of notes) {
-    const count = noteSampleCount(note.durationSec);
+  for (const note of safeNotes) {
+    if (sampleOffset >= totalSamples) break;
+    const count = Math.min(noteSampleCount(note.durationSec), totalSamples - sampleOffset);
     const rawGain = Number.isFinite(note.gain) ? (note.gain as number) : 0.35;
     const amp = Math.max(0, Math.min(0.85, rawGain));
     const freq = Number.isFinite(note.freq) && note.freq >= 0 ? note.freq : 0;
