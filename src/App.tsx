@@ -55,16 +55,21 @@ import {
   classifyTunnelPcRecheck,
   classifyTunnelReloadGuard,
   computeTunnelProjectContentHash,
+  createTunnelProjectHashMemo,
   isTunnelUnloadProjectTooLarge,
   parseTunnelProjectErrorBody,
   planTunnelUnloadFlush,
+  rememberTunnelProjectHashMemo,
   resolveTunnelAutoSaveContentChanged,
   resolveTunnelOfflineRetryAttempt,
+  resolveTunnelProjectHashAsync,
+  resolveTunnelProjectHashSync,
   tunnelConflictReloadPcUnreadableCopy,
   tunnelServerErrorDetail,
   tunnelStorageBlockedNotice,
   type TunnelConflictPcUnreadable,
   type TunnelConflictReloadPcOutcome,
+  type TunnelProjectHashMemo,
   type TunnelProjectSyncStatus,
   type TunnelTaskQueue,
 } from '../sdk/tunnel-project-sync';
@@ -356,6 +361,12 @@ export const App: React.FC = () => {
   // CDK-R75-04: untouched studio-entry content in a 404 (`new-project`) folder — auto-save waits for
   // the first real edit before creating `codock.project.json`.
   const tunnelNewProjectSeedRef = useRef<CodockProject | null>(null);
+  // CDK-R76-02 (R74-CAND-05): reference-identity memo of the canonical SHA-256 of an editor snapshot —
+  // the debounce timer, offline retry backoff and post-save baseline reuse the hash instead of
+  // re-running JSON.stringify + SHA-256 on the same project object (4 MB ≈ 76 ms on the main thread).
+  const tunnelProjectHashMemoRef = useRef<TunnelProjectHashMemo<CodockProject>>(createTunnelProjectHashMemo());
+  // CDK-R76-02: memo of the 404 (`new-project`) studio-entry seed hash — the seed is hashed once.
+  const tunnelNewProjectSeedHashMemoRef = useRef<TunnelProjectHashMemo<CodockProject>>(createTunnelProjectHashMemo());
   // CDK-R74-03: bumped by the `online` event while offline so the auto-save effect re-runs immediately.
   const [tunnelOnlineNonce, setTunnelOnlineNonce] = useState(0);
   // CDK-R74-02: handle of the pending 1.5s auto-save debounce timer (cleared by the unload keepalive flush).
@@ -830,6 +841,7 @@ export const App: React.FC = () => {
           // CDK-R73-01/02: the PC file currently holds `loaded` — that is the auto-save baseline.
           tunnelLastSyncedHashRef.current = computeTunnelProjectContentHash(loaded);
           tunnelLastSyncedProjectIdRef.current = loaded.meta?.id ?? null;
+          rememberTunnelProjectHashMemo(tunnelProjectHashMemoRef.current, loaded, tunnelLastSyncedHashRef.current);
           setTunnelSaveErrorDetail(null);
           // CDK-R72-01: never silently overwrite a browser draft that differs from the PC file.
           let draftProject: CodockProject | null = null;
@@ -1154,39 +1166,55 @@ export const App: React.FC = () => {
       offlineRetryAttempt: tunnelOfflineRetryAttemptRef.current,
     });
     if (scheduleProbe.action !== 'schedule') return;
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       tunnelAutoSaveTimerRef.current = null;
-      const currentHash = computeTunnelProjectContentHash(latestProjectRef.current);
-      // CDK-R75-06: remember which editor snapshot this attempt ran for (next edit → re-arm).
-      tunnelOfflineAttemptProjectRef.current = latestProjectRef.current;
-      const decision = classifyTunnelAutoSave({
-        tunnelEmbed,
-        screen,
-        hydrated: draftHydratedRef.current,
-        electronWorkspace: Boolean(window.codockElectron?.workspace),
-        hasToken: Boolean(tunnelTokenRef.current),
-        draftConflictOpen: Boolean(tunnelDraftConflict),
-        saveConflictOpen: Boolean(tunnelSaveConflict),
-        tabConflict: Boolean(tabConflictRaw),
-        status: tunnelSyncStatusRef.current,
-        queuePending: tunnelSaveQueueRef.current?.pending() ?? 0,
-        sameProjectAsPc:
-          tunnelLastSyncedHashRef.current === null ||
-          (latestProjectRef.current.meta?.id ?? null) === tunnelLastSyncedProjectIdRef.current,
-        contentChanged: resolveTunnelAutoSaveContentChanged({
-          baselineHash: tunnelLastSyncedHashRef.current,
-          newProjectSeed: tunnelNewProjectSeedRef.current,
-          currentHash,
-        }),
-        online: !isOffline,
-        offlineRetryAttempt: tunnelOfflineRetryAttemptRef.current,
-      });
-      if (decision.action !== 'schedule') return;
-      if (decision.retry === 'offline') tunnelOfflineRetryAttemptRef.current += 1;
-      void saveTunnelProjectToPc(latestProjectRef.current, projectLoadGenRef.current, { auto: true });
+      const snapshot = latestProjectRef.current;
+      void (async () => {
+        // CDK-R76-01/02: hash through the reference-identity memo — an unchanged snapshot (offline
+        // backoff retry / state-only re-run) is never hashed again, and a large payload goes through
+        // async WebCrypto (`crypto.subtle.digest`) instead of blocking the main thread (~76 ms/4 MB).
+        const currentHash = await resolveTunnelProjectHashAsync(tunnelProjectHashMemoRef.current, snapshot);
+        // CDK-R76-01: the digest may yield to the event loop; a newer edit, timer or effect run
+        // supersedes this snapshot — let that newer run decide.
+        if (cancelled || !isMountedRef.current || latestProjectRef.current !== snapshot) return;
+        // CDK-R75-06: remember which editor snapshot this attempt ran for (next edit → re-arm).
+        tunnelOfflineAttemptProjectRef.current = snapshot;
+        const seed = tunnelNewProjectSeedRef.current;
+        const newProjectSeedHash = seed !== null
+          ? resolveTunnelProjectHashSync(tunnelNewProjectSeedHashMemoRef.current, seed)
+          : null;
+        const decision = classifyTunnelAutoSave({
+          tunnelEmbed,
+          screen,
+          hydrated: draftHydratedRef.current,
+          electronWorkspace: Boolean(window.codockElectron?.workspace),
+          hasToken: Boolean(tunnelTokenRef.current),
+          draftConflictOpen: Boolean(tunnelDraftConflict),
+          saveConflictOpen: Boolean(tunnelSaveConflict),
+          tabConflict: Boolean(tabConflictRaw),
+          status: tunnelSyncStatusRef.current,
+          queuePending: tunnelSaveQueueRef.current?.pending() ?? 0,
+          sameProjectAsPc:
+            tunnelLastSyncedHashRef.current === null ||
+            (snapshot.meta?.id ?? null) === tunnelLastSyncedProjectIdRef.current,
+          contentChanged: resolveTunnelAutoSaveContentChanged({
+            baselineHash: tunnelLastSyncedHashRef.current,
+            newProjectSeed: seed,
+            newProjectSeedHash,
+            currentHash,
+          }),
+          online: !isOffline,
+          offlineRetryAttempt: tunnelOfflineRetryAttemptRef.current,
+        });
+        if (decision.action !== 'schedule') return;
+        if (decision.retry === 'offline') tunnelOfflineRetryAttemptRef.current += 1;
+        void saveTunnelProjectToPc(snapshot, projectLoadGenRef.current, { auto: true });
+      })();
     }, scheduleProbe.delayMs);
     tunnelAutoSaveTimerRef.current = timer;
     return () => {
+      cancelled = true;
       window.clearTimeout(timer);
       if (tunnelAutoSaveTimerRef.current === timer) tunnelAutoSaveTimerRef.current = null;
     };
@@ -1943,7 +1971,9 @@ export const App: React.FC = () => {
             tunnelEtagRef.current = responseEtag;
             tunnelMtimeMsRef.current = responseMtimeMs;
             // CDK-R73-01: remember the content the PC file now holds (auto-save baseline).
-            tunnelLastSyncedHashRef.current = computeTunnelProjectContentHash(currentProject);
+            // CDK-R76-02: reuse the memoized hash of this exact snapshot — the debounce timer already
+            // hashed it; a manual Ctrl+S save hashes once and memoizes it for the next timer run.
+            tunnelLastSyncedHashRef.current = resolveTunnelProjectHashSync(tunnelProjectHashMemoRef.current, currentProject);
             tunnelLastSyncedProjectIdRef.current = currentProject.meta?.id ?? null;
             // CDK-R74-03: a successful save ends any offline retry backoff.
             tunnelOfflineRetryAttemptRef.current = 0;
@@ -1992,6 +2022,7 @@ export const App: React.FC = () => {
     setProjectSessionId((n) => n + 1);
     tunnelLastSyncedHashRef.current = computeTunnelProjectContentHash(loaded);
     tunnelLastSyncedProjectIdRef.current = loaded.meta?.id ?? null;
+    rememberTunnelProjectHashMemo(tunnelProjectHashMemoRef.current, loaded, tunnelLastSyncedHashRef.current);
     setTunnelSaveErrorDetail(null);
     setTunnelDraftConflict(null);
     setTunnelSaveConflict(null);
@@ -2051,6 +2082,7 @@ export const App: React.FC = () => {
             tunnelMtimeMsRef.current = parsed.mtimeMs;
             tunnelLastSyncedHashRef.current = computeTunnelProjectContentHash(loaded);
             tunnelLastSyncedProjectIdRef.current = loaded.meta?.id ?? null;
+            rememberTunnelProjectHashMemo(tunnelProjectHashMemoRef.current, loaded, tunnelLastSyncedHashRef.current);
             setTunnelSaveConflict(null);
             setTunnelSaveErrorDetail(null);
             setTunnelSyncStatus(tunnelProjectSyncFromLoad('ok'));
@@ -2118,6 +2150,7 @@ export const App: React.FC = () => {
       setProjectSessionId((n) => n + 1);
       tunnelLastSyncedHashRef.current = computeTunnelProjectContentHash(loaded);
       tunnelLastSyncedProjectIdRef.current = loaded.meta?.id ?? null;
+      rememberTunnelProjectHashMemo(tunnelProjectHashMemoRef.current, loaded, tunnelLastSyncedHashRef.current);
       setTunnelSaveErrorDetail(null);
       setTunnelSyncStatus(tunnelProjectSyncFromLoad('ok'));
       notify('PC 파일의 최신 내용을 다시 불러왔습니다.');

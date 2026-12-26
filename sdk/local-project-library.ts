@@ -50,7 +50,8 @@ export function buildCopyName(baseName: unknown, existingNames: readonly unknown
   const strippedMatch = clean.match(COPY_NAME_SUFFIX_RE);
   const base = (strippedMatch && strippedMatch[1] ? strippedMatch[1] : clean).trim().slice(0, 60) || '새 프로젝트';
   const taken = new Set<string>();
-  for (const n of existingNames) {
+  // CDK-R76-06: tolerate a non-array caller value instead of throwing on iteration.
+  for (const n of Array.isArray(existingNames) ? existingNames : []) {
     if (typeof n === 'string' && n.trim()) taken.add(n.trim().toLowerCase());
   }
   for (let i = 1; i <= 500; i += 1) {
@@ -69,7 +70,8 @@ export function buildLocalCopyProjectId(baseId: unknown, existingIds: readonly u
   const normalized = normalizeProjectId(String(baseId ?? ''), { fallback: 'class-app' });
   const root = normalized.replace(/-copy(?:-\d+)?$/i, '') || 'class-app';
   const taken = new Set<string>();
-  for (const id of existingIds) {
+  // CDK-R76-06: tolerate a non-array caller value instead of throwing on iteration.
+  for (const id of Array.isArray(existingIds) ? existingIds : []) {
     if (typeof id === 'string' && id.trim()) taken.add(id.trim().toLowerCase());
   }
   for (let i = 1; i <= 500; i += 1) {
@@ -208,7 +210,7 @@ export function pruneLocalProjectLibraryBySize(
 export function collectKnownProjectIds(...sources: Array<readonly unknown[] | undefined>): string[] {
   const ids: string[] = [];
   for (const source of sources) {
-    if (!source) continue;
+    if (!Array.isArray(source)) continue;
     for (const item of source) {
       if (typeof item === 'string' && item.trim()) ids.push(item.trim());
     }

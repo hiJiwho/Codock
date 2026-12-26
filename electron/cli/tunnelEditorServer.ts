@@ -292,6 +292,10 @@ export class TunnelEditorServer {
   }
 
   private writeJson(res: ServerResponse, status: number, body: unknown): void {
+    // CDK-R76-03: a client may disconnect while an async disk read/write is in flight or a request
+    // body errors after a response was already sent — never write to an ended/destroyed response
+    // (writeHead after end throws ERR_HTTP_HEADERS_SENT).
+    if (res.writableEnded || res.destroyed) return;
     if (!res.headersSent) {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     }

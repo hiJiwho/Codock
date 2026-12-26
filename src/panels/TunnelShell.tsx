@@ -166,14 +166,24 @@ export const TunnelShell: React.FC = () => {
       return;
     }
     const timeout = createTimeoutSignal(TUNNEL_SESSION_CHECK_TIMEOUT_MS);
-    fetch(`${url}/api/session`, {
-      method: 'GET',
-      headers: { Authorization: authHeader, Accept: 'application/json' },
-      cache: 'no-store',
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      signal: timeout.signal,
-    })
+    let request: Promise<Response>;
+    try {
+      request = fetch(`${url}/api/session`, {
+        method: 'GET',
+        headers: { Authorization: authHeader, Accept: 'application/json' },
+        cache: 'no-store',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        signal: timeout.signal,
+      });
+    } catch {
+      // CDK-R76-05: a synchronous fetch failure (malformed URL / blocked transport) must not leak
+      // the abort timer or escape the event handler — treat it as an offline session probe.
+      timeout.clear();
+      setSessionState('offline');
+      return;
+    }
+    request
       .then((res) => {
         if (checkSeqRef.current !== seq) return;
         try {
