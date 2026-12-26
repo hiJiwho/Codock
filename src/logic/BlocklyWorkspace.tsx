@@ -9,6 +9,7 @@ import {
   resolveInitialBlocksXml,
   setCodockCompIdOptions,
   syncDynamicSdkExtensions,
+  buildToolboxCompIdSignature,
 } from './codockBlocks';
 import {
   fetchCodockSdkExtensionFromUrl,
@@ -136,6 +137,17 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   };
 
   const compIdSignature = compIds.map((c) => `${c.compId}:${c.type || ''}`).join('|');
+  // CDK-R71-02: `compIdSignature` tracks every component, but the toolbox flyout only renders the
+  // preferred compId per COMP_ID block type. Gate `ws.updateToolbox` on this narrower signature
+  // (+ projectKind / sdkExtensions) so adding an unrelated component never rebuilds the toolbox
+  // and closes an open flyout or cancels an in-progress drag.
+  const toolboxCompIdSignature = buildToolboxCompIdSignature(compIds);
+  const toolboxProjectKeyRef = useRef<string>('');
+  const toolboxCompIdKeyRef = useRef<string>('');
+  const buildToolboxProjectKey = () =>
+    `${projectKind}::${sdkExtensions
+      .map((ext) => `${ext?.manifest?.id ?? ''}@${ext?.sourceUrl ?? ''}`)
+      .join('|')}`;
 
   useEffect(() => {
     setCodockCompIdOptions(compIds);
@@ -144,10 +156,24 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   useEffect(() => {
     syncDynamicSdkExtensions(sdkExtensions);
     const ws = workspaceRef.current;
-    if (ws) {
-      // CDK-R70-06: the flyout blocks' default COMP_ID comes from the project's real compIds.
-      ws.updateToolbox(getCodockToolbox(projectKind, sdkExtensions));
+    if (!ws) {
+      // The workspace is injected by the effect below; record the keys it is built with.
+      toolboxProjectKeyRef.current = buildToolboxProjectKey();
+      toolboxCompIdKeyRef.current = toolboxCompIdSignature;
+      return;
     }
+    const nextProjectKey = buildToolboxProjectKey();
+    if (
+      toolboxProjectKeyRef.current === nextProjectKey &&
+      toolboxCompIdKeyRef.current === toolboxCompIdSignature
+    ) {
+      // CDK-R71-02: nothing the flyout renders changed → keep the current toolbox (and flyout).
+      return;
+    }
+    toolboxProjectKeyRef.current = nextProjectKey;
+    toolboxCompIdKeyRef.current = toolboxCompIdSignature;
+    // CDK-R70-06: the flyout blocks' default COMP_ID comes from the project's real compIds.
+    ws.updateToolbox(getCodockToolbox(projectKind, sdkExtensions));
   }, [projectKind, sdkExtensions, compIdSignature]);
 
   const isMountedRef = useRef(true);

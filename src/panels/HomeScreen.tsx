@@ -102,6 +102,8 @@ interface HomeScreenProps {
   onDuplicateCurrentProject?: () => void;
   /** CDK-R70-04: true inside the CLI tunnel shell iframe (no Drive login / onboarding) */
   tunnelMode?: boolean;
+  /** CDK-R71-01: guidance/status banner for the PC workspace sync (tunnel embed only) */
+  tunnelSyncNotice?: string | null;
 }
 
 const CLASS_TIMER_UI_JSON = JSON.stringify({
@@ -1100,6 +1102,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onDeleteLocalProject,
   onDuplicateCurrentProject,
   tunnelMode = false,
+  tunnelSyncNotice = null,
 }) => {
   const [coding, setCoding] = useState<CodingPreference>('blocks');
   const [name, setName] = useState('새 학급 앱');
@@ -1295,6 +1298,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </button>
           </div>
         </div>
+
+        {/* CDK-R71-01: tunnel embed status / guidance banner (PC workspace sync) */}
+        {tunnelMode && tunnelSyncNotice && (
+          <div
+            role="status"
+            data-testid="codock-tunnel-sync-banner"
+            style={{
+              margin: '0 0 14px',
+              padding: '12px 16px',
+              borderRadius: 14,
+              background: '#EFF6FF',
+              border: '1px solid #BFDBFE',
+              color: '#1E3A8A',
+              fontSize: 13.5,
+              fontWeight: 700,
+              lineHeight: 1.55,
+            }}
+          >
+            <Globe size={15} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />
+            {tunnelSyncNotice}
+          </div>
+        )}
 
         {/* Restorable Local Browser Draft Resume Card (CDX-1 follow-up) */}
         {localDraft && onResumeDraft && (

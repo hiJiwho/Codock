@@ -220,6 +220,19 @@ const COMP_ID_BLOCK_TYPES = [
   'codock_ui_set_style',
 ];
 
+/**
+ * CDK-R71-02: narrow fingerprint of the compId defaults that the flyout blocks actually render
+ * (one `pickPreferredCompId` result per COMP_ID block type, R70-06). Adding/removing a component
+ * that does not change any flyout default keeps this identical → `ws.updateToolbox` is skipped and
+ * an open flyout / in-progress drag is not closed.
+ */
+export function buildToolboxCompIdSignature(
+  entries: ReadonlyArray<{ compId: string; type?: string; label?: string }>,
+): string {
+  const list = Array.isArray(entries) ? entries : [];
+  return COMP_ID_BLOCK_TYPES.map((blockType) => `${blockType}=${pickPreferredCompId(blockType, list)}`).join('|');
+}
+
 export function registerCodockBlocks(): void {
   if (registered) return;
   registered = true;

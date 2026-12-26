@@ -30,6 +30,20 @@ import { createReloadableLazy as lazy, retryDynamicImport } from './utils/lazyWi
 const CraftCanvas = lazy(() => retryDynamicImport(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas })), { cacheKey: 'CraftCanvas' }));
 import { buildDriveCopyProjectId } from '../sdk/bdm-manifest';
 import { isTunnelEditorEmbedLocation } from '../sdk/tunnel-shell';
+import { readTunnelSessionTokenFromHash } from '../sdk/tunnel-shell';
+import {
+  TUNNEL_PROJECT_SYNC_TIMEOUT_MS,
+  buildTunnelProjectAuthHeaders,
+  buildTunnelProjectSaveBody,
+  classifyTunnelProjectLoadStatus,
+  classifyTunnelProjectSaveStatus,
+  parseTunnelProjectResponseBody,
+  tunnelProjectSyncBadge,
+  tunnelProjectSyncBannerText,
+  tunnelProjectSyncFromLoad,
+  tunnelProjectSyncFromSave,
+  type TunnelProjectSyncStatus,
+} from '../sdk/tunnel-project-sync';
 import {
   LOCAL_PROJECT_LIBRARY_KEY,
   createLocalProjectCopy,
@@ -275,6 +289,11 @@ export const App: React.FC = () => {
     onConfirm: () => void;
   } | null>(null);
   const draftHydratedRef = useRef(false);
+  // CDK-R71-01: bidirectional tunnel workspace sync (PC codock.project.json ↔ editor iframe).
+  // The session token lives in this ref (memory) ONLY — never written to localStorage/sessionStorage.
+  const [tunnelSyncStatus, setTunnelSyncStatus] = useState<TunnelProjectSyncStatus>('idle');
+  const tunnelTokenRef = useRef<string | null>(null);
+  const tunnelSyncAbortRef = useRef<AbortController | null>(null);
   const draftOverwriteRef = useRef<HTMLDivElement>(null);
   const paletteDialogRef = useRef<HTMLDivElement>(null);
   const paletteListRef = useRef<HTMLDivElement>(null);
@@ -690,6 +709,77 @@ export const App: React.FC = () => {
       draftHydratedRef.current = true;
     }
   }, []);
+
+  // CDK-R71-01: in tunnel embed mode the iframe loads the PC workspace project from the CLI
+  // editor server (`GET /api/project`, Bearer from the `#token=` fragment — memory only).
+  // 200 → PC project opens in the studio; 404 → guide to start fresh; 401/403 → expired badge;
+  // network failure → offline badge while the browser draft keeps working as a local backup.
+  useEffect(() => {
+    if (!tunnelEmbed || typeof window === 'undefined') return;
+    let token: string | null = null;
+    try {
+      token = readTunnelSessionTokenFromHash(window.location.hash);
+    } catch {
+      token = null;
+    }
+    if (!token) return;
+    tunnelTokenRef.current = token;
+    let cancelled = false;
+    const controller = new AbortController();
+    tunnelSyncAbortRef.current = controller;
+    const timer = window.setTimeout(() => controller.abort(), TUNNEL_PROJECT_SYNC_TIMEOUT_MS);
+    setTunnelSyncStatus('loading');
+    void (async () => {
+      try {
+        const res = await fetch('/api/project', {
+          method: 'GET',
+          headers: buildTunnelProjectAuthHeaders(token),
+          cache: 'no-store',
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          signal: controller.signal,
+        });
+        const bodyText = await res.text();
+        if (cancelled || !isMountedRef.current) return;
+        const outcome = classifyTunnelProjectLoadStatus(res.status);
+        if (outcome === 'ok') {
+          const parsed = parseTunnelProjectResponseBody(bodyText);
+          if (!parsed.ok) {
+            setTunnelSyncStatus(tunnelProjectSyncFromLoad('invalid'));
+            notify('PC 프로젝트 파일을 해석하지 못했습니다. 로컬 백업으로 계속합니다.');
+            return;
+          }
+          const loaded = migrateAndSanitizeProject(parsed.project, INITIAL_PROJECT).project;
+          lastBlockGeneratedTsRef.current = '';
+          tsDivergenceGuardRef.current.reset();
+          latestProjectRef.current = loaded;
+          activeProjectSessionIdRef.current += 1;
+          setProject(loaded);
+          setProjectSessionId((n) => n + 1);
+          setTunnelSyncStatus(tunnelProjectSyncFromLoad('ok'));
+          setScreen('studio');
+          notify(`PC 프로젝트를 불러왔습니다: ${loaded.meta?.name || 'PC 프로젝트'}`);
+          return;
+        }
+        setTunnelSyncStatus(tunnelProjectSyncFromLoad(outcome));
+        if (outcome === 'not-found') {
+          notify('이 PC 폴더에는 아직 codock.project.json이 없습니다. 새 프로젝트로 시작하세요.');
+        }
+      } catch {
+        if (cancelled || !isMountedRef.current) return;
+        setTunnelSyncStatus(tunnelProjectSyncFromLoad('offline'));
+      } finally {
+        window.clearTimeout(timer);
+        if (tunnelSyncAbortRef.current === controller) tunnelSyncAbortRef.current = null;
+      }
+    })();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tunnelEmbed]);
 
   // Auto-save browser draft (or Electron crash-recovery snapshot) whenever project changes in studio
   useEffect(() => {
@@ -1466,8 +1556,68 @@ export const App: React.FC = () => {
             setJustSaved(false);
           }, SAVE_BUTTON_FEEDBACK_MS);
         }
-      } else {
+      } else if (!tunnelEmbed) {
         triggerSaveFeedback(formatLocalSaveToastMessage(writeRes.retriedAfterCleanup));
+      }
+      // CDK-R71-01: in tunnel embed mode save back to the PC workspace via PUT /api/project.
+      // The localStorage draft written above stays as a local backup if this fails.
+      if (tunnelEmbed) {
+        let token = tunnelTokenRef.current;
+        if (!token) {
+          try {
+            token = readTunnelSessionTokenFromHash(window.location.hash);
+          } catch {
+            token = null;
+          }
+          if (token) tunnelTokenRef.current = token;
+        }
+        if (!token) {
+          setTunnelSyncStatus('unauthorized');
+          notify('터널 세션 토큰이 없어 PC에 저장하지 못했습니다. 로컬 백업은 저장됨.');
+          return;
+        }
+        setTunnelSyncStatus('saving');
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), TUNNEL_PROJECT_SYNC_TIMEOUT_MS);
+        try {
+          const res = await fetch('/api/project', {
+            method: 'PUT',
+            headers: buildTunnelProjectAuthHeaders(token, { json: true }),
+            body: buildTunnelProjectSaveBody(currentProject),
+            cache: 'no-store',
+            credentials: 'omit',
+            referrerPolicy: 'no-referrer',
+            signal: controller.signal,
+          });
+          try {
+            void res.body?.cancel?.();
+          } catch {
+            // ignore body cleanup failure — only the status code matters
+          }
+          if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
+          const saveOutcome = classifyTunnelProjectSaveStatus(res.status);
+          const nextStatus = tunnelProjectSyncFromSave(saveOutcome);
+          setTunnelSyncStatus(nextStatus);
+          if (saveOutcome === 'saved') {
+            setJustSaved(true);
+            if (saveFeedbackTimerRef.current !== null) {
+              window.clearTimeout(saveFeedbackTimerRef.current);
+            }
+            saveFeedbackTimerRef.current = window.setTimeout(() => {
+              saveFeedbackTimerRef.current = null;
+              setJustSaved(false);
+            }, SAVE_BUTTON_FEEDBACK_MS);
+            triggerSaveFeedback('PC에 저장됨 (codock.project.json) · 로컬 백업 유지');
+          } else {
+            notify(tunnelProjectSyncBadge(nextStatus).title);
+          }
+        } catch {
+          if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
+          setTunnelSyncStatus('offline');
+          notify('PC에 연결할 수 없어 로컬 백업에만 저장했습니다.');
+        } finally {
+          window.clearTimeout(timer);
+        }
       }
       return;
     }
@@ -1519,7 +1669,7 @@ export const App: React.FC = () => {
     } finally {
       saveInFlightRef.current = false;
     }
-  }, [handleSyncToDrive, notify, triggerSaveFeedback]);
+  }, [handleSyncToDrive, notify, triggerSaveFeedback, tunnelEmbed]);
 
   // Run in a NEW POPUP WINDOW (Native Electron BrowserWindow or browser popup)
   const handleRunPopup = async () => {
@@ -1811,6 +1961,9 @@ export const App: React.FC = () => {
       : driveSyncStatus === 'error'
       ? '동기화 오류'
       : 'Drive 연결됨';
+  // CDK-R71-01: Korean status badge + home banner for the PC workspace sync (tunnel embed only).
+  const tunnelSyncBadge = tunnelProjectSyncBadge(tunnelSyncStatus);
+  const tunnelSyncBanner = tunnelProjectSyncBannerText(tunnelSyncStatus);
 
   const handleToggleMaximize = () => {
     const wc = window.codockElectron?.windowControls;
@@ -2398,6 +2551,7 @@ export const App: React.FC = () => {
           onDeleteLocalProject={(entry) => setPendingLibraryDelete(entry)}
           onDuplicateCurrentProject={hasLocalDraft ? handleDuplicateCurrentProject : undefined}
           tunnelMode={tunnelEmbed}
+          tunnelSyncNotice={tunnelEmbed ? tunnelSyncBanner : null}
         />
         {onboardingOverlay}
         {draftOverwriteModal}
@@ -2644,6 +2798,24 @@ export const App: React.FC = () => {
                   </span>
                 )}
               </span>
+              {tunnelEmbed && (
+                <span
+                  data-testid="codock-tunnel-project-status"
+                  data-status={tunnelSyncStatus}
+                  className={`drive-status-pill ${
+                    tunnelSyncBadge.tone === 'success'
+                      ? 'synced'
+                      : tunnelSyncBadge.tone === 'error'
+                      ? 'error'
+                      : ''
+                  }`}
+                  title={tunnelSyncBadge.title}
+                  aria-live="polite"
+                >
+                  <span>PC 파일</span>
+                  <span style={{ opacity: 0.8, fontWeight: 600 }}>· {tunnelSyncBadge.label}</span>
+                </span>
+              )}
               {!tunnelEmbed && (
                 <button
                   type="button"

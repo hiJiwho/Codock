@@ -150,3 +150,20 @@
   - [ ] **터널 서버 CORS·fd 강화 (`CDK-R70-07`/`CDK-R70-08`)**: 셸 origin(`https://codock.753210.xyz`, `https://edit.codock.753210.xyz`)에서 `GET /api/session`(Bearer)만 CORS 허용(그 외 경로/origin 403), `/api/project`·정적 파일은 `O_NOFOLLOW` fd 오픈-후-`fstat` 검증으로 심볼릭 링크를 거부합니다. (`검증됨(테스트/코드 근거)`)
 - **불변 계약**: `googleDriveSync.ts` 134·402행 `console.warn` (`CDK-R37-03`), 픽스처 2종 SHA-256, `.github/workflows/*`·금지 파일 무수정, 크로스플랫폼 3 OS 유지.
 - **상세**: `audit/codock_deep_audit_round70_2026-12-27.md`
+
+---
+
+## ⑨ Round 71 (2026-12-27) — 터널 양방향 워크스페이스 동기화 (`GET/PUT /api/project`) · 플라이아웃 유지 · Undo blur 경계 · 서버 fd 정리
+
+- **기준**: `main@d99ab605d54b348b3376a82d1506b5eaa20164a7` (PR #214, Round 70, `1,401/1,401 PASS · 166 suites`), 브랜치 `feat/codock-round71-tunnel-project-sync` (PR #215), **`1,428 tests` · 167 suites PASS**
+- **단계별 확인 시나리오**:
+  - [ ] **PC 프로젝트 자동 불러오기 (`CDK-R71-01`)**: PC에서 `codock edit . --tunnel` 실행 → 출력된 링크를 열면 터널 iframe 편집기가 `GET /api/project`로 작업 폴더의 `codock.project.json`을 자동으로 불러와 스튜디오에 표시합니다. 상단 배지(`data-testid="codock-tunnel-project-status"`)에 `PC 프로젝트 불러옴`이 보입니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **PC에 프로젝트가 없을 때 (`CDK-R71-01`)**: 빈 폴더에서 `codock edit . --tunnel` → 링크를 열면 홈에 「이 PC 폴더에는 아직 codock.project.json이 없습니다…」 안내 배너(`codock-tunnel-sync-banner`)와 `PC에 프로젝트 없음 — 새로 시작` 배지가 보이고, 새 프로젝트를 만든 뒤 저장하면 PC 폴더에 파일이 만들어집니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **저장 시 PC 폴더로 동기화 (`CDK-R71-01`)**: 터널 편집기에서 수정 후 저장 버튼 또는 `Ctrl+S` → `PUT /api/project`(Bearer)로 PC의 `codock.project.json`이 원자적(temp→rename)으로 갱신되고, 상단 배지가 `PC에 저장됨`으로 바뀝니다. 로컬 백업(localStorage)도 함께 유지됩니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **실패·오프라인·세션 만료 (`CDK-R71-01`)**: PC/터널이 끊기거나 세션이 만료(401)된 상태에서 저장하면 배지가 `PC 연결 끊김 — 로컬 백업만 저장됨` 또는 `세션 만료 — 새 링크로 다시 여세요 (로컬 백업 유지)`로 표시되고, 편집 내용은 이 브라우저의 로컬 백업에 남습니다. 세션 토큰(`cdk_…`)은 화면·주소 쿼리·localStorage 어디에도 저장/표시되지 않습니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **서버 안전선 (`CDK-R71-01`)**: `PUT /api/project`는 Bearer 없으면 401, 셸 origin(`codock.753210.xyz`)·타 origin은 403, 4MB 초과는 413, 잘못된 스키마는 400, 심볼릭 링크·디렉터리 대상은 409로 거부합니다. `/api/mcp`는 어떤 메서드로도 404이며 MCP 엔드포인트는 노출되지 않습니다. (`검증됨(테스트/코드 근거)`)
+  - [ ] **플라이아웃 유지 (`CDK-R71-02`)**: 블록 코딩 모드에서 툴박스 카테고리의 플라이아웃을 연 상태로 캔버스에 무관한 컴포넌트를 추가해도 플라이아웃이 닫히지 않습니다. 반대로 플라이아웃 기본 UI ID가 실제로 바뀌는 컴포넌트(예: 첫 버튼·이미지)를 추가할 때만 툴박스가 갱신됩니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **Undo blur 경계 (`CDK-R71-03`)**: 인스펙터 텍스트 필드에 입력 후 포커스를 벗어났다가 0.8초 안에 같은 필드에 다시 입력하면, 두 번째 입력은 별도 Undo 엔트리로 동작합니다(연속 입력은 여전히 한 번에 되돌아감). (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **서버 fd 정리 (`CDK-R71-04`)**: 웹 에디터 정적 파일 다운로드가 중간에 끊겨도 파일 디스크립터가 누수되지 않습니다(Linux `/proc/self/fd` 실측 테스트 포함). (`검증됨(테스트/코드 근거)`)
+- **불변 계약**: `googleDriveSync.ts` 134·402행 `console.warn` (`CDK-R37-03`), 픽스처 2종 SHA-256, `.github/workflows/*`·금지 파일 무수정, 크로스플랫폼 3 OS 유지.
+- **상세**: `audit/codock_deep_audit_round71_2026-12-27.md`
