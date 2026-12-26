@@ -83,7 +83,7 @@ describe('Codock Round 69 — v0.9.8, Flutter iOS target, CLI reverse tunnel, sh
     assert.match(src, /new Set\(\['windows', 'macos', 'linux', 'apk', 'ios'\]\)/);
     assert.doesNotMatch(src, /new Set\(\['windows', 'macos', 'linux', 'apk', 'web'\]\)/);
     assert.match(src, /if \(opts\.target === 'ios'\) \{\s*\/\/ iOS는 macOS \+ Xcode가 필요하며[\s\S]{0,80}buildArgs\.push\('--no-codesign'\)/);
-    assert.match(src, /target === 'ios'\) \{\s*checks\.push\(\{ name: 'macOS \+ Xcode \(iOS 빌드는 macOS 전용\)', ok: false \}\)/);
+    assert.match(src, /target === 'ios' && platform !== 'darwin'\) \{\s*checks\.push\(\{ name: 'macOS \+ Xcode \(iOS 빌드는 macOS 전용\)', ok: false \}\)/);
     assert.match(src, /build-ios 잡/);
     assert.match(src, /CocoaPods/);
   });

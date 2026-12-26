@@ -154,7 +154,12 @@ function detectEnvironment(target) {
     }
   }
 
-  if (platform === 'win32') {
+  if (target === 'ios' && platform !== 'darwin') {
+    checks.push({ name: 'macOS + Xcode (iOS 빌드는 macOS 전용)', ok: false });
+    missingInstallHints.push(
+      'iOS 빌드는 macOS + Xcode가 필요합니다. macOS에서 실행하거나, 내보낸 zip의 .github/workflows/build.yml (macos-latest · build-ios 잡)을 GitHub Actions에서 실행하세요.',
+    );
+  } else if (platform === 'win32') {
     if (target === 'windows') {
       const hasVsCpp = detectWindowsVsCpp();
       checks.push({ name: 'VS Build Tools (C++ 워크로드)', ok: hasVsCpp });
@@ -194,12 +199,7 @@ function detectEnvironment(target) {
       }
     }
   } else {
-    if (target === 'ios') {
-      checks.push({ name: 'macOS + Xcode (iOS 빌드는 macOS 전용)', ok: false });
-      missingInstallHints.push(
-        'iOS 빌드는 macOS + Xcode가 필요합니다. macOS에서 실행하거나, 내보낸 zip의 .github/workflows/build.yml (macos-latest · build-ios 잡)을 GitHub Actions에서 실행하세요.',
-      );
-    } else if (target === 'linux') {
+    if (target === 'linux') {
       const hasClang = commandExists('clang', ['--version']);
       const hasCmake = commandExists('cmake', ['--version']);
       const hasNinja = commandExists('ninja', ['--version']);
