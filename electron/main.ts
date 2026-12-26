@@ -108,9 +108,21 @@ function assertValidProjectPayload(project: unknown, context: string): StoredCod
   ) {
     throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}).`);
   }
-  const rawUseNodeJs = (project as { meta: { useNodeJs?: unknown } }).meta.useNodeJs;
-  if (rawUseNodeJs !== undefined && typeof rawUseNodeJs !== 'boolean') {
+  const meta = (project as { meta: Record<string, unknown> }).meta;
+  if (typeof meta.id !== 'string' || typeof meta.name !== 'string') {
+    throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}: meta.id/meta.name은 문자열이어야 합니다).`);
+  }
+  if (meta.version !== undefined && typeof meta.version !== 'string') {
+    throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}: meta.version은 문자열이어야 합니다).`);
+  }
+  if (meta.useNodeJs !== undefined && typeof meta.useNodeJs !== 'boolean') {
     throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}: meta.useNodeJs는 boolean이어야 합니다).`);
+  }
+  const projObj = project as Record<string, unknown>;
+  for (const field of ['customHtml', 'customCss', 'tsCode'] as const) {
+    if (projObj[field] !== undefined && typeof projObj[field] !== 'string') {
+      throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}: ${field}는 문자열이어야 합니다).`);
+    }
   }
   return project as StoredCodockProject;
 }

@@ -500,7 +500,11 @@ export function safeReadLocalDraft<T extends Record<string, any>>(
   let primarySavedAt: string | null = null;
   try {
     primaryRaw = storage.getItem(DRAFT_STORAGE_KEY);
-    primarySavedAt = storage.getItem(DRAFT_SAVED_AT_KEY);
+    try {
+      primarySavedAt = storage.getItem(DRAFT_SAVED_AT_KEY);
+    } catch {
+      primarySavedAt = null;
+    }
   } catch (err) {
     const code = classifyStorageError(err);
     return {

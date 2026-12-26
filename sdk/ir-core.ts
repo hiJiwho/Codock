@@ -123,7 +123,8 @@ function safeCssDeclValue(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
-  if (/[;{}\\\u0000-\u001f\u007f-\u009f\uD800-\uDFFF]/.test(trimmed)) return fallback;
+  // CDK-R60-02: also reject Bidi override controls alongside C0/C1/surrogates
+  if (/[;{}\\\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(trimmed)) return fallback;
   const uncommented = trimmed.replace(/\/\*[\s\S]*?\*\//g, '');
   if (
     /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\s*\(?/i.test(uncommented) ||
@@ -134,16 +135,29 @@ function safeCssDeclValue(raw: unknown, fallback: string): string {
   return trimmed;
 }
 
+function isValidRasterDataUriPayload(uri: string): boolean {
+  const ci = uri.indexOf(',');
+  if (ci < 0) return false;
+  const header = uri.slice(0, ci).toLowerCase();
+  const payload = uri.slice(ci + 1);
+  if (header.endsWith(';base64')) {
+    const cleanB64 = payload.replace(/\s+/g, '');
+    return cleanB64.length > 0 && cleanB64.length % 4 !== 1 && /^[A-Za-z0-9+/]+={0,2}$/.test(cleanB64);
+  }
+  return !/["')<>\\;]/.test(payload);
+}
+
 function safeHtmlImageSrc(raw: unknown, fallback = ''): string {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
-  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return fallback;
-  if (/^(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):/i.test(trimmed)) return fallback;
+  if (!trimmed || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(trimmed)) return fallback;
+  if (/^(?:[\\/]{2}|(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):)/i.test(trimmed)) return fallback;
   if (/^data:/i.test(trimmed)) {
     if (/^data:image\/svg\+xml/i.test(trimmed)) {
       if (!isSafeAssetDataUri(trimmed)) return fallback;
     } else if (
-      !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(trimmed)
+      !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(trimmed) ||
+      !isValidRasterDataUriPayload(trimmed)
     ) {
       return fallback;
     }
@@ -153,13 +167,14 @@ function safeHtmlImageSrc(raw: unknown, fallback = ''): string {
 
 export function formatBgImageCss(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s || /[\u0000-\u001f\u007f]/.test(s)) return '';
-  if (/^(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):/i.test(s)) return '';
+  if (!s || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(s)) return '';
+  if (/^(?:[\\/]{2}|(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):)/i.test(s)) return '';
   if (/^data:/i.test(s)) {
     if (/^data:image\/svg\+xml/i.test(s)) {
       if (!isSafeAssetDataUri(s)) return '';
     } else if (
-      !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s)
+      !/^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s) ||
+      !isValidRasterDataUriPayload(s)
     ) {
       return '';
     }
@@ -890,14 +905,14 @@ const codock = (() => {
         const el = document.getElementById(id);
         const v = String(color ?? '').trim();
         const vu = v.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
-        if (!el || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\\s*:/i.test(vu)) return;
+        if (!el || !v || /[;{}\\\\\\u0000-\\u001f\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069\\uD800-\\uDFFF]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\\s*:/i.test(vu)) return;
         el.style.background = v;
       },
       setImage: (id, url) => {
         const el = document.getElementById(id);
         if (!el || String(el.tagName || '').toUpperCase() !== 'IMG') return;
         const s = typeof url === 'string' ? url.trim() : '';
-        if (!s || /[\\u0000-\\u001f\\u007f]/.test(s) || /^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(s) || /^(?:ftp|chrome):/i.test(s)) return;
+        if (!s || /[\\u0000-\\u001f\\u007f]/.test(s) || /^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(s)) return;
         if (/^data:/i.test(s)) {
           if (/^data:image\\/svg\\+xml/i.test(s)) {
             const ci = s.indexOf(',');
@@ -906,7 +921,7 @@ const codock = (() => {
             const rawPayload = s.slice(ci + 1);
             let svgDecoded = '';
             try {
-              if (hdr.endsWith(';base64')) { const bin = atob(rawPayload.replace(/\\s+/g, '')); if (typeof TextDecoder !== 'undefined') { const bytes = new Uint8Array(bin.length); for (let bi = 0; bi < bin.length; bi += 1) bytes[bi] = bin.charCodeAt(bi); svgDecoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } else { svgDecoded = bin; } } else { svgDecoded = decodeURIComponent(rawPayload); }
+              if (hdr.endsWith(';base64')) { const cleanB64 = rawPayload.replace(/\\s+/g, ''); if (cleanB64.length === 0 || cleanB64.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanB64)) return; const bin = atob(cleanB64); if (typeof TextDecoder !== 'undefined') { const bytes = new Uint8Array(bin.length); for (let bi = 0; bi < bin.length; bi += 1) bytes[bi] = bin.charCodeAt(bi); svgDecoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } else { svgDecoded = bin; } } else { svgDecoded = decodeURIComponent(rawPayload); }
             } catch {
               return;
             }
@@ -924,7 +939,7 @@ const codock = (() => {
               return cur;
             };
             const decodeCssSinglePass = (str) => str.replace(/\\\\(?:\\r?\\n|\\f|([0-9a-fA-F]{1,6})[ \\t\\r\\n\\f]?|([^\\r\\n\\f]))/g, (m, hex, lit) => { if (hex !== undefined) { const cp = parseInt(hex, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : '\\uFFFD'; } return lit !== undefined ? lit : ''; });
-            const hasUnsafeSvgTagHref = (src) => { const tagRe = /<\\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\\s/>]|$)/gi; const len = src.length; let m; while ((m = tagRe.exec(src)) !== null) { const tag = m[1].toLowerCase(); let j = tagRe.lastIndex; let q = 0; while (j < len) { const c = src.charCodeAt(j); if (q) { if (c === q) q = 0; } else if (c === 34 || c === 39) { q = c; } else if (c === 62) { break; } j += 1; } const attrs = src.slice(tagRe.lastIndex, j); tagRe.lastIndex = j < len ? j + 1 : len; const hrefRe = /(?:^|[\\s/])(?:[a-z0-9_.-]+:)?href\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>"']*))/gi; let hm; while ((hm = hrefRe.exec(attrs)) !== null) { const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\\u0000-\\u0020]+/g, ''); if (tag === 'image') { if (!/^(?:#|data:image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) return true; } else if (/^(?:https?:|\\/\\/|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:|data:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) { return true; } } } return false; };
+            const hasUnsafeSvgTagHref = (src) => { const tagRe = /<\\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\\s/>]|$)/gi; const len = src.length; let m; while ((m = tagRe.exec(src)) !== null) { const tag = m[1].toLowerCase(); let j = tagRe.lastIndex; let q = 0; while (j < len) { const c = src.charCodeAt(j); if (q) { if (c === q) q = 0; } else if (c === 34 || c === 39) { q = c; } else if (c === 62) { break; } j += 1; } const attrs = src.slice(tagRe.lastIndex, j); tagRe.lastIndex = j < len ? j + 1 : len; const hrefRe = /(?:^|[\\s/])(?:[a-z0-9_.-]+:)?href\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>"']*))/gi; let hm; while ((hm = hrefRe.exec(attrs)) !== null) { const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\\u0000-\\u0020]+/g, ''); if (tag === 'image') { if (!/^(?:#|data:image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) return true; } else if (/^(?:https?:|[\\\\/]{2}|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:|data:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) { return true; } } } return false; };
             const cleanedSvg = svgDecoded.replace(/\\u0000+/g, '');
             const entSvg = decodeEnt(cleanedSvg).replace(/\\u0000+/g, '');
             const cssEscSvg = decodeCssSinglePass(entSvg).replace(/\\u0000+/g, '');
@@ -936,10 +951,20 @@ const codock = (() => {
               const compact = sv.replace(/[\\u0000-\\u0020]+/g, '');
               if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(compact)) return;
             }
-          } else if (!/^data:image\\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\\.microsoft\\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s)) {
-            return;
+          } else {
+            if (!/^data:image\\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\\.microsoft\\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(s)) return;
+            const ci2 = s.indexOf(',');
+            const hdr2 = ci2 >= 0 ? s.slice(0, ci2).toLowerCase() : '';
+            const pay2 = ci2 >= 0 ? s.slice(ci2 + 1) : '';
+            if (hdr2.endsWith(';base64')) {
+              const b64 = pay2.replace(/\\s+/g, '');
+              if (b64.length === 0 || b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return;
+            } else if (/["')<>\\\\;]/.test(pay2)) {
+              return;
+            }
           }
         }
+        if (/[\\u0080-\\u009f\\u202a-\\u202e\\u2066-\\u2069\\uD800-\\uDFFF]/.test(s) || /^(?:[\\\\/]{2}|(?:ftp|chrome):)/i.test(s)) return;
         el.src = s;
       },
       onClick: (id, fn) => {
@@ -1964,14 +1989,55 @@ export function buildFlutterDartSource(
   const extraImportsBlock =
     logic.extraImports.length > 0 ? logic.extraImports.join('\n') + '\n' : '';
 
+  // CDK-R60-02: O(N) linear scanner for showDialog<void>(...) -> SnackBar rewrite (eliminates quadratic ReDoS)
+  const rewriteShowDialogLinear = (src: string): string => {
+    const startRe = /showDialog<void>\(\s*context: context,\s*builder: \(ctx\) => AlertDialog\(/g;
+    let out = '';
+    let cursor = 0;
+    let m: RegExpExecArray | null;
+    while ((m = startRe.exec(src)) !== null) {
+      let depth = 1;
+      let j = startRe.lastIndex;
+      let inStr = '';
+      while (j < src.length && depth > 0) {
+        const ch = src[j];
+        if (inStr) {
+          if (ch === '\\') {
+            j += 2;
+            continue;
+          }
+          if (ch === inStr) inStr = '';
+        } else if (ch === "'" || ch === '"') {
+          inStr = ch;
+        } else if (ch === '(') {
+          depth += 1;
+        } else if (ch === ')') {
+          depth -= 1;
+        }
+        j += 1;
+      }
+      if (depth !== 0) {
+        // Unclosed AlertDialog(: advance linearly without rescanning the tail
+        out += src.slice(cursor);
+        return out;
+      }
+      const tailMatch = /^,\s*\);/.exec(src.slice(j, j + 32));
+      if (!tailMatch) {
+        startRe.lastIndex = j;
+        continue;
+      }
+      out += src.slice(cursor, m.index) + 'ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));';
+      cursor = j + tailMatch[0].length;
+      startRe.lastIndex = cursor;
+    }
+    out += src.slice(cursor);
+    return out;
+  };
+
   const bdmStateBody =
     options?.target === 'standalone'
       ? stateBody
-      : stateBody
-          .replace(
-            /showDialog<void>\(\s*context: context,\s*builder: \(ctx\) => AlertDialog\([\s\S]*?\),\s*\);/g,
-            'ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));'
-          )
+      : rewriteShowDialogLinear(stateBody)
           .replace(/\bdebugPrint\(/g, 'print(')
           .replace(
             /if\s*\(_isTruthy\((?:navigator\.clipboard\.writeText|\(\(dynamic _o\) => _o == null \? null : _o\.writeText\)\(navigator\.clipboard\))\)\)\s*\{\s*\(await navigator\.clipboard\.writeText\(([^)]*)\)\);\s*\}/g,

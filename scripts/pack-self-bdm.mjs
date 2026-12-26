@@ -287,7 +287,6 @@ export async function runPackSelfBdm(root = process.cwd()) {
   const FIXED_ZIP_DATE = new Date('1980-01-01T00:00:00.000Z');
   const codeUnitCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const zip = new JSZip();
-  // CDK-R59-01: createFolders: false prevents JSZip from synthesizing directory entries with wall-clock Date()
   zip.file('manifest.json', manifestJson, { date: FIXED_ZIP_DATE });
   zip.file('index.html', htmlBuffer, { date: FIXED_ZIP_DATE });
 
@@ -296,11 +295,16 @@ export async function runPackSelfBdm(root = process.cwd()) {
   // at the exact path relative to root `index.html` that `new URL(..., document.baseURI)` resolves.
   const auxiliaryFiles = [];
   const seenZipPaths = new Set(['index.html', 'manifest.json']);
-  const sortedBundleItems = [...bundleItems].sort((a, b) => codeUnitCompare(a.fileName, b.fileName));
-  for (const item of sortedBundleItems) {
+  // CDK-R60-01: sort by final resolved zipPath for deterministic ZIP central-directory ordering
+  const resolvedBundleEntries = [];
+  for (const item of bundleItems) {
     if (item === htmlAsset || item === entryChunk || cssAssetSet.has(item)) continue;
     const zipPath = resolveAuxiliaryBundlePath(entryChunk.fileName, item.fileName);
     if (!zipPath || zipPath === 'index.html' || zipPath === 'manifest.json') continue;
+    resolvedBundleEntries.push({ item, zipPath });
+  }
+  resolvedBundleEntries.sort((a, b) => codeUnitCompare(a.zipPath, b.zipPath));
+  for (const { item, zipPath } of resolvedBundleEntries) {
     if (seenZipPaths.has(zipPath)) {
       console.error(`[pack-self-bdm] Duplicate ZIP entry path collision: ${zipPath}`);
       process.exit(1);
@@ -313,16 +317,26 @@ export async function runPackSelfBdm(root = process.cwd()) {
 
   const blocklyMediaDir = path.join(root, 'public', 'blockly', 'media');
   if (fs.existsSync(blocklyMediaDir)) {
+    const dirLstat = fs.lstatSync(blocklyMediaDir);
+    const realRoot = fs.realpathSync(root);
     const realMediaDir = fs.realpathSync(blocklyMediaDir);
-    const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare);
-    for (const entry of sortedEntries) {
-      if (!entry || entry === '.' || entry === '..' || /[\\/\0]/.test(entry)) continue;
-      const full = path.join(blocklyMediaDir, entry);
-      const lstat = fs.lstatSync(full);
-      if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
-      const realFull = fs.realpathSync(full);
-      if (!realFull.startsWith(realMediaDir + path.sep)) continue;
-      zip.file(`blockly/media/${entry}`, fs.readFileSync(realFull), { date: FIXED_ZIP_DATE, createFolders: false });
+    if (!dirLstat.isSymbolicLink() && dirLstat.isDirectory() && realMediaDir.startsWith(realRoot + path.sep)) {
+      const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare);
+      for (const entry of sortedEntries) {
+        if (!entry || entry === '.' || entry === '..' || /[\\/\0]/.test(entry)) continue;
+        const full = path.join(blocklyMediaDir, entry);
+        const lstat = fs.lstatSync(full);
+        if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
+        const realFull = fs.realpathSync(full);
+        if (!realFull.startsWith(realMediaDir + path.sep)) continue;
+        const zipEntryPath = `blockly/media/${entry}`;
+        if (seenZipPaths.has(zipEntryPath)) {
+          console.error(`[pack-self-bdm] Duplicate ZIP entry path collision: ${zipEntryPath}`);
+          process.exit(1);
+        }
+        seenZipPaths.add(zipEntryPath);
+        zip.file(zipEntryPath, fs.readFileSync(realFull), { date: FIXED_ZIP_DATE, createFolders: false });
+      }
     }
   }
 

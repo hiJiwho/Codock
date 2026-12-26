@@ -166,6 +166,17 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     return out;
   };
 
+  const redactWithExtraTokens = (text: string, ...extraTokens: Array<string | null | undefined>): string => {
+    let out = redactActiveTokens(text);
+    for (const rawTok of extraTokens) {
+      const tok = typeof rawTok === 'string' ? rawTok.trim() : '';
+      if (tok.length >= 8) {
+        out = redactNamedTunnelTokenInText(out, tok);
+      }
+    }
+    return out;
+  };
+
   const appendLogLine = (line: string) => {
     // CDK-R51-05 / CDK-R54-02: redact active Named Tunnel & session Bearer tokens BEFORE slicing
     const MAX_MCP_LOG_LINE_CHARS = 8_192;
@@ -219,7 +230,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       .status()
       .then((s) => {
         if (!cancelled && statusVersionRef.current === reqVersion) {
-          setStatus(s.lastError ? { ...s, lastError: redactActiveTokens(s.lastError) } : s);
+          setStatus(s.lastError ? { ...s, lastError: redactWithExtraTokens(s.lastError, s.token) } : s);
         }
       })
       .catch((err) => {
@@ -327,8 +338,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       const res = await transport.createOffer();
       if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
       if (!res.ok) {
-        setP2pError(res.error);
-        onNotify(`P2P Offer 생성 실패: ${res.error}`);
+        const safeErr = redactActiveTokens(res.error);
+        setP2pError(safeErr);
+        onNotify(`P2P Offer 생성 실패: ${safeErr}`);
         return;
       }
       setP2pLocalCode(res.code);
@@ -383,8 +395,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         const res = await transport.acceptOfferAndCreateAnswer(raw);
         if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
         if (!res.ok) {
-          setP2pError(res.error);
-          onNotify(`P2P Answer 생성 실패: ${res.error}`);
+          const safeErr = redactActiveTokens(res.error);
+          setP2pError(safeErr);
+          onNotify(`P2P Answer 생성 실패: ${safeErr}`);
           return;
         }
         setP2pLocalCode(res.code);
@@ -397,8 +410,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         const res = await transport.acceptAnswer(raw);
         if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
         if (!res.ok) {
-          setP2pError(res.error);
-          onNotify(`P2P Answer 적용 실패: ${res.error}`);
+          const safeErr = redactActiveTokens(res.error);
+          setP2pError(safeErr);
+          onNotify(`P2P Answer 적용 실패: ${safeErr}`);
           return;
         }
         setP2pRemoteCode('');
@@ -510,6 +524,9 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
 
   const redactStatusError = (s: McpStatus): McpStatus => (s.lastError ? { ...s, lastError: redactActiveTokens(s.lastError) } : s);
 
+  const redactStatusErrorWithToken = (s: McpStatus, extraToken?: string | null): McpStatus =>
+    s.lastError ? { ...s, lastError: redactWithExtraTokens(s.lastError, s.token, extraToken) } : s;
+
   const toggleServer = async () => {
     if (busyRef.current) return;
     const api = window.codockElectron?.mcp;
@@ -522,12 +539,12 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     const actionVersion = ++statusVersionRef.current;
     try {
       if (status.running) {
-        const next = await api.stop();
+        const next = redactStatusErrorWithToken(await api.stop(), sessionTokenRef.current);
         if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
         setShowToken(false);
         setStatus(next);
       } else {
-        const next = redactStatusError(await api.start(workspaceDir, withTunnel, project));
+        const next = redactStatusErrorWithToken(await api.start(workspaceDir, withTunnel, project));
         if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
         setStatus(next);
         if (!next.running) {

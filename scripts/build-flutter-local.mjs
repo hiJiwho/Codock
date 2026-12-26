@@ -11,7 +11,7 @@
  *   node scripts/build-flutter-local.mjs [--project <dir>] [--target windows|macos|linux|apk|web] [--check-only]
  */
 
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -216,9 +216,13 @@ function detectEnvironment(target) {
   return { platform, checks, missingInstallHints };
 }
 
-function resolveStepTimeoutMs() {
-  const raw = Number(process.env.CODOCK_FLUTTER_STEP_TIMEOUT_MS);
-  return Number.isFinite(raw) && raw >= 10000 ? Math.floor(raw) : 15 * 60 * 1000;
+const MAX_STEP_TIMEOUT_MS = 2 * 60 * 60 * 1000; // CDK-R60-01: cap below 32-bit libuv timer overflow
+
+export function resolveStepTimeoutMs(envValue = process.env.CODOCK_FLUTTER_STEP_TIMEOUT_MS) {
+  const raw = Number(envValue);
+  return Number.isFinite(raw) && raw >= 10000 && raw <= MAX_STEP_TIMEOUT_MS
+    ? Math.floor(raw)
+    : 15 * 60 * 1000;
 }
 
 function runStep(cmd, args, cwd) {
@@ -284,7 +288,13 @@ function main() {
   }
 
   const pubspecPath = path.join(opts.projectDir, 'pubspec.yaml');
-  if (!existsSync(pubspecPath)) {
+  let hasPubspecFile = false;
+  try {
+    hasPubspecFile = statSync(pubspecPath).isFile();
+  } catch {
+    hasPubspecFile = false;
+  }
+  if (!hasPubspecFile) {
     console.error(`[오류] pubspec.yaml을 찾을 수 없습니다: ${pubspecPath}`);
     console.error('Codock에서 내보낸 *-flutter-app.zip 압축 해제 폴더를 --project로 지정하세요.');
     process.exit(1);

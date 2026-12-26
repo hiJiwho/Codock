@@ -74,7 +74,10 @@ class CodockErrorBoundary extends React.Component<
               화면 렌더링 중 오류가 발생했습니다
             </h2>
             <p style={{ fontSize: 13, color: '#94A3B8', marginBottom: 14, lineHeight: 1.5 }}>
-              {this.state.error.message}
+              {String(this.state.error.message || '')
+                .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+                .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
+                .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]')}
             </p>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button
@@ -147,7 +150,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
         return;
       }
       const prevTs = raw ? Number(raw) : NaN;
-      if (Number.isFinite(prevTs) && now - prevTs >= 0 && now - prevTs < PRELOAD_RELOAD_COOLDOWN_MS) {
+      // CDK-R60-06: also guard against backward system clock jumps (now < prevTs)
+      if (Number.isFinite(prevTs) && (now < prevTs || now - prevTs < PRELOAD_RELOAD_COOLDOWN_MS)) {
         return;
       }
       storage.setItem(PRELOAD_RELOAD_KEY, String(now));

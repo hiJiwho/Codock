@@ -145,7 +145,7 @@ export function validateAssetFile(opts: {
 export function isSafeAssetDataUri(uri: string | undefined): boolean {
   if (typeof uri !== 'string') return false;
   const trimmed = uri.trim();
-  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (!trimmed || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(trimmed)) return false;
   if (
     !/^data:(?:image\/(?:svg\+xml|png|jpeg|jpg|webp|gif)|audio\/(?:wav|x-wav|wave|mpeg|mp3|ogg|mp4|webm))(?:;[a-z0-9._-]+=[a-z0-9._-]+)*(?:;base64)?,/i.test(
       trimmed
@@ -190,14 +190,14 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
       const hrefRe = /(?:^|[\s/])(?:[a-z0-9_.-]+:)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi;
       let hm: RegExpExecArray | null;
       while ((hm = hrefRe.exec(attrs)) !== null) {
-        // CDK-R58-02: strip internal ASCII control/whitespace (WHATWG URL spec) & block non-raster data: URIs
-        const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\u0000-\u0020]+/g, '');
+        // CDK-R58-02 / CDK-R60-02: strip internal control/Bidi/surrogates & block protocol-relative/backslash URLs
+        const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\u0000-\u0020\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]+/g, '');
         if (tagName === 'image') {
           if (!/^(?:#|data:image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) {
             return true;
           }
         } else {
-          if (/^(?:https?:|\/\/|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:|data:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) {
+          if (/^(?:https?:|[\\/]{2}|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:|data:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) {
             return true;
           }
         }
@@ -280,7 +280,7 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
   };
 
   if (header.endsWith(';base64')) {
-    // RFC 2397 / RFC 4648 §4 standard Base64 only (+, /, =); base64url (-, _) is rejected
+    // RFC 2397 / RFC 4648 §4 standard Base64 (+, /, =); base64url (-, _) and impossible % 4 === 1 lengths are rejected
     const cleanB64 = payload.replace(/\s+/g, '');
     if (cleanB64.length === 0 || cleanB64.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanB64)) {
       return false;
@@ -382,6 +382,8 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
   if (!src) return '';
   const trimmed = src.trim();
   if (!trimmed) return '';
+  // CDK-R60-02: reject C0/C1 control chars, Bidi override/isolate chars, and lone surrogates
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(trimmed)) return '';
   const entityDecodedScheme = trimmed
     .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
       const cp = parseInt(hex, 16);
@@ -394,9 +396,9 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
     .replace(/&colon;/gi, ':')
     .replace(/&tab;/gi, '\t')
     .replace(/&newline;/gi, '\n');
-  const compactScheme = entityDecodedScheme.replace(/[\u0000-\u0020\u007f-\u009f\uD800-\uDFFF]+/g, '');
+  const compactScheme = entityDecodedScheme.replace(/[\u0000-\u0020\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]+/g, '');
   if (/^data:/i.test(compactScheme)) return isSafeAssetDataUri(trimmed) ? trimmed : '';
-  if (/^(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):/i.test(compactScheme)) return '';
+  if (/^(?:[\\/]{2}|(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):)/i.test(compactScheme)) return '';
   if (trimmed.startsWith('asset:')) {
     const id = trimmed.slice('asset:'.length);
     const hit = assets.find((a) => (a.id === id || a.name === id) && isSafeAssetDataUri(a.dataUri));

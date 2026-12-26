@@ -80,8 +80,10 @@ export function writeLocalDraftThrottled(
   }
 
   const savedAt = new Date(now).toISOString();
+  let primaryWritten = false;
   try {
     storage.setItem(DRAFT_STORAGE_KEY, payload);
+    primaryWritten = true;
     storage.setItem(DRAFT_SAVED_AT_KEY, savedAt);
     return {
       ok: true,
@@ -92,9 +94,12 @@ export function writeLocalDraftThrottled(
   } catch {
     // Fall back to full safeWriteLocalDraft for QuotaExceededError recovery & Korean error classification
     const res = safeWriteLocalDraft(storage, project);
-    if (res.ok) {
+    // CDK-R60-07: if primary write already overwrote DRAFT_STORAGE_KEY before DRAFT_SAVED_AT_KEY threw,
+    // safeWriteLocalDraft could not copy the prior draft into backup, so do not claim backedUp=true.
+    const actuallyBackedUp = res.ok && !res.retriedAfterCleanup && !primaryWritten;
+    if (actuallyBackedUp) {
       tracker.lastBackupAt = now;
     }
-    return { ...res, hash, backedUp: res.ok && !res.retriedAfterCleanup };
+    return { ...res, hash, backedUp: actuallyBackedUp };
   }
 }

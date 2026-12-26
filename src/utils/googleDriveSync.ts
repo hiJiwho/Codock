@@ -671,6 +671,9 @@ export async function saveDriveProject(
   options?: { expectedModifiedTime?: string; forceOverwrite?: boolean }
 ): Promise<DriveProjectFile> {
   const token = assertNonEmptyAccessToken(accessToken);
+  if (!project || typeof project !== 'object' || Array.isArray(project)) {
+    throw new Error('유효하지 않은 프로젝트 데이터입니다.');
+  }
   const safeId = (typeof project?.meta?.id === 'string' && project.meta.id.trim() ? project.meta.id : 'codock-project')
     .trim()
     .toLowerCase()
@@ -706,7 +709,6 @@ export async function saveDriveProject(
     }
   }
 
-  const boundary = `codock_drive_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   const metadata = targetFileId
     ? { name: fileName, mimeType: 'application/json' }
     : { name: fileName, parents: ['appDataFolder'], mimeType: 'application/json' };
@@ -717,6 +719,14 @@ export async function saveDriveProject(
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     throw new Error(`프로젝트 직렬화에 실패했습니다: ${detail}`);
+  }
+  const serializedMeta = JSON.stringify(metadata);
+  // CDK-R60-07: regenerate multipart boundary if it collides with payload or metadata content
+  let boundary = `codock_drive_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  let boundaryAttempts = 0;
+  while ((serializedProject.includes(boundary) || serializedMeta.includes(boundary)) && boundaryAttempts < 16) {
+    boundaryAttempts += 1;
+    boundary = `codock_drive_${Date.now()}_${Math.random().toString(36).slice(2, 10)}_${boundaryAttempts}`;
   }
 
   const body = [

@@ -43,6 +43,8 @@ export function isTopActiveModal(
 
 function getVisibleFocusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    // CDK-R60-06: skip controls disabled via ancestor <fieldset disabled> as well as own disabled attr
+    if (typeof el.matches === 'function' && el.matches(':disabled')) return false;
     if (el.closest('[inert], [aria-hidden="true"]')) return false;
     if (el === document.activeElement) return true;
     const style = window.getComputedStyle(el);
@@ -153,9 +155,15 @@ export function useModalA11y(
       };
       const isFocusTargetUsable = (el: HTMLElement): boolean => {
         if (el.hasAttribute?.('disabled')) return false;
+        if (typeof el.matches === 'function' && el.matches(':disabled')) return false;
         if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-          const style = window.getComputedStyle(el);
-          if (style.display === 'none' || style.visibility === 'hidden') return false;
+          // CDK-R60-06: walk ancestors so display:none on a parent falls back to top stacked modal
+          let cur: HTMLElement | null = el;
+          while (cur) {
+            const style = window.getComputedStyle(cur);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            cur = cur.parentElement;
+          }
         }
         return true;
       };

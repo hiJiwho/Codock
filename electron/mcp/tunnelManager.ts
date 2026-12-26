@@ -6,11 +6,13 @@ import { buildWindowsCmdCommandLine, resolveWindowsSystem32Exe, terminateProcess
 export function sanitizeTunnelStderrLine(raw: string): string {
   if (typeof raw !== 'string' || !raw) return '';
   return raw
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
     .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
     .replace(/((?:https?|wss?|socks5h?):\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]')
     .replace(/((?:https?|wss?|socks5h?):\/\/[^\s#]+)#[^\s]*/gi, '$1#[REDACTED]')
-    .replace(/(--tok[e]n(?:=|\s+))(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '$1[REDACTED]')
+    .replace(/(--?tok[e]n(?:=|\s+))(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi, '$1[REDACTED]')
+    .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi, '$1[REDACTED]')
+    .replace(/("token"\s*:\s*)"(?:\\.|[^"\\])*"/gi, '$1"[REDACTED]"')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
     .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
     .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]')
@@ -368,7 +370,7 @@ export class CloudflareTunnelManager {
           // ignore
         }
         finish();
-      }, typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) ? Math.max(100, Math.floor(timeoutMs)) : 2000);
+      }, typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) ? Math.min(30_000, Math.max(100, Math.floor(timeoutMs))) : 2000);
       timer.unref?.();
       procToWait.once('exit', finish);
       procToWait.once('close', finish);

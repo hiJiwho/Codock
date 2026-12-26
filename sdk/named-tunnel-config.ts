@@ -557,8 +557,11 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
           handled = true;
         }
         if (!handled) {
-          nextUnits.push(units[j]);
-          j += 1;
+          // CDK-R60-04: emit the whole scanned backslash run at once to keep O(N) linear time
+          for (let k = j; k < slashEnd; k += 1) {
+            nextUnits.push(units[k]);
+          }
+          j = slashEnd;
         }
       } else if (j + 3 < units.length && units[j].ch === '&' && units[j + 1].ch === '#') {
         const searchEnd = Math.min(units.length, j + 11);

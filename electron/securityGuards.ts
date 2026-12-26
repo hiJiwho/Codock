@@ -11,6 +11,7 @@ export const WINDOWS_SHELL_META_RE = /[&|<>^%()!"\u0000-\u001f\u007f]/;
 
 export const MAX_CLI_ARGS = 64;
 export const MAX_CLI_ARG_LENGTH = 4096;
+export const MAX_CLI_TOTAL_LENGTH = 30000;
 
 /**
  * Validates and sanitizes CLI argument arrays for `cli:start` and `AntigravityCliBridge`.
@@ -26,12 +27,17 @@ export function validateCliArgs(args: unknown): string[] {
     throw new Error(`CLI 인자 개수가 허용 한도(${MAX_CLI_ARGS})를 초과했습니다.`);
   }
   const validated: string[] = [];
+  let totalLength = 0;
   for (const raw of args) {
     if (typeof raw !== 'string') {
       throw new Error('CLI 인자는 모두 문자열이어야 합니다.');
     }
     if (raw.length > MAX_CLI_ARG_LENGTH) {
       throw new Error(`CLI 인자 길이가 허용 한도(${MAX_CLI_ARG_LENGTH})를 초과했습니다.`);
+    }
+    totalLength += raw.length;
+    if (totalLength > MAX_CLI_TOTAL_LENGTH) {
+      throw new Error(`CLI 인자 전체 길이가 허용 한도(${MAX_CLI_TOTAL_LENGTH})를 초과했습니다.`);
     }
     if (WINDOWS_SHELL_META_RE.test(raw)) {
       throw new Error(`CLI 인자에 허용되지 않은 셸 메타문자가 포함되어 있습니다: ${raw.slice(0, 40)}`);
@@ -251,22 +257,31 @@ export function isPathWithinAllowedRoots(
     return false;
   }
   const sep = platform === 'win32' ? '\\' : path.sep;
-  const resolvedCandidate =
+  // CDK-R60-03: strip trusted fs.realpathSync extended-length \\?\ prefix on win32 (untrusted input already rejected above)
+  const stripTrustedWin32ExtendedPrefix = (p: string): string => {
+    if (platform !== 'win32') return p;
+    if (/^\\\\\?\\UNC\\/i.test(p)) return '\\\\' + p.slice(8);
+    if (p.startsWith('\\\\?\\')) return p.slice(4);
+    return p;
+  };
+  const rawResolvedCandidate =
     platform === 'win32' && process.platform !== 'win32'
       ? path.win32.resolve(candidatePath)
       : resolveExistingRealPath(candidatePath);
-  if (!resolvedCandidate) return false;
+  if (!rawResolvedCandidate) return false;
+  const resolvedCandidate = stripTrustedWin32ExtendedPrefix(rawResolvedCandidate);
   if (platform === 'win32' && hasUnsafeWin32PathSegment(resolvedCandidate)) {
     return false;
   }
   const normalizedCandidate = normalizeForPlatform(resolvedCandidate, platform);
 
   for (const rawRoot of rootsList) {
-    const resolvedRoot =
+    const rawResolvedRoot =
       platform === 'win32' && process.platform !== 'win32'
         ? path.win32.resolve(rawRoot)
         : resolveExistingRealPath(rawRoot);
-    if (!resolvedRoot) continue;
+    if (!rawResolvedRoot) continue;
+    const resolvedRoot = stripTrustedWin32ExtendedPrefix(rawResolvedRoot);
     const normalizedRoot = normalizeForPlatform(resolvedRoot, platform);
     const rootWithSep = normalizedRoot.endsWith(sep) ? normalizedRoot : `${normalizedRoot}${sep}`;
     if (normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(rootWithSep)) {
