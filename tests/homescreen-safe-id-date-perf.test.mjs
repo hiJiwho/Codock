@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(ROOT, 'src/panels/HomeScreen.tsx'), 'utf8'
 
 test('HomeScreen sanitizeHomeProjectId avoids reserved sys-/mod- Store PR prefixes and handles Korean-only names', () => {
   assert.match(src, /export function sanitizeHomeProjectId\(rawName: string\): string/);
-  assert.match(src, /if \(\/\^\(sys\|mod\)\(-\|\$\)\/\.test\(base\)\) \{\s*return `app-\$\{base\}`;\s*\}/);
+  assert.match(src, /return normalizeProjectId\(rawName, \{ fallback: 'class-app' \}\);/);
   assert.match(src, /const safeId = useMemo\(\(\) => sanitizeHomeProjectId\(name\), \[name\]\);/);
 });
 

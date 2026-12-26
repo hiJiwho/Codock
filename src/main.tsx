@@ -30,6 +30,7 @@ class CodockErrorBoundary extends React.Component<
         // null-prototype object
       }
     }
+    msg = redactErrorText(msg);
     if (error && typeof error === 'object' && typeof (error as { name?: unknown }).name === 'string') {
       const rawName = (error as { name: string }).name.trim();
       if (rawName) {

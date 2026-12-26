@@ -280,6 +280,6 @@ test('CA-2: Electron main, tunnelManager, ExportModal, and panels include defens
   const exportSrc = fs.readFileSync(path.join(repoRoot, 'src', 'panels', 'ExportModal.tsx'), 'utf8');
   const webBdmBrowserSrc = fs.readFileSync(path.join(repoRoot, 'sdk', 'web-bdm-browser.ts'), 'utf8');
   assert.match(exportSrc, /buildWebDeployBundleFiles\(project(?:,\s*\{[^}]*\})?\)/);
-  assert.match(webBdmBrowserSrc, /name = \$\{JSON\.stringify\(project\.meta\.id\)\}/);
+  assert.match(webBdmBrowserSrc, /name = \$\{JSON\.stringify\(sanitizeWranglerWorkerName\(project\.meta\.id\)\)\}/);
   assert.match(exportSrc, /!webCompat\.compatible/);
 });

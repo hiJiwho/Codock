@@ -12,7 +12,7 @@ import {
   isAllowedElectronPlatform,
   type ElectronTargetPlatform,
 } from '../exporters/electronExporter';
-import { buildBdmManifest, validateForStorePr } from '../../sdk/bdm-manifest';
+import { buildBdmManifest, normalizeProjectId, validateForStorePr } from '../../sdk/bdm-manifest';
 import { canExportTarget } from '../../sdk/conversion-rules';
 import { CODOCK_PROJECT_SCHEMA_VERSION, migrateAndSanitizeProject } from '../../sdk/project-resilience';
 import { isValidCraftUiJson } from '../../sdk/ir-core';
@@ -40,7 +40,10 @@ const PROJECT_FILE = 'codock.project.json';
 
 function createDefaultProject(workspaceDir: string): StoredCodockProject {
   const folderName = path.basename(workspaceDir) || 'my-bodock-app';
-  const safeId = folderName.toLowerCase().replace(/[^a-z0-9._-]/g, '-') || 'my-bodock-app';
+  const safeId = normalizeProjectId(folderName, { fallback: 'my-bodock-app' });
+  const safeToastMessage = JSON.stringify(`${folderName} 준비 완료!`)
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
   return {
     meta: {
       id: safeId,
@@ -62,7 +65,7 @@ function createDefaultProject(workspaceDir: string): StoredCodockProject {
       },
     }),
     blocksXml: '',
-    tsCode: `// Codock TypeScript Logic\ncodock.toast('${folderName} 준비 완료!', 'info');\n`,
+    tsCode: `// Codock TypeScript Logic\ncodock.toast(${safeToastMessage}, 'info');\n`,
     dartCode: '',
     workspaceDir,
   };

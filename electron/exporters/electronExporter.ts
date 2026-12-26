@@ -2084,6 +2084,15 @@ async function ensureCachedRuntime(
   });
 }
 
+function pathPresentNoFollow(targetPath: string): boolean {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code !== 'ENOENT';
+  }
+}
+
 async function ensureCachedRuntimeInner(
   platform: ElectronTargetPlatform,
   signal?: AbortSignal,
@@ -2095,15 +2104,6 @@ async function ensureCachedRuntimeInner(
     attempts: downloadOpts?.fsRetryAttempts ?? DEFAULT_FS_RETRY_ATTEMPTS,
     delayMs: downloadOpts?.fsRetryDelayMs ?? DEFAULT_FS_RETRY_DELAY_MS,
     signal,
-  };
-
-  const pathPresentNoFollow = (targetPath: string): boolean => {
-    try {
-      fs.lstatSync(targetPath);
-      return true;
-    } catch (err) {
-      return (err as NodeJS.ErrnoException)?.code !== 'ENOENT';
-    }
   };
 
   if (validateElectronRuntimeDir(cachePlatformDir, platform).valid) {
@@ -2442,7 +2442,7 @@ export async function exportElectronApp(
           continue;
         }
         let cachePlatformDir = path.resolve(getRuntimeCacheDir(), platform);
-        const cacheExists = fs.existsSync(cachePlatformDir);
+        const cacheExists = pathPresentNoFollow(cachePlatformDir);
         const cacheValidation = validateElectronRuntimeDir(cachePlatformDir, platform);
         let hasCachedRuntime = cacheValidation.valid;
         const cacheWasInvalid = cacheExists && !cacheValidation.valid;

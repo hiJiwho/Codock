@@ -43,7 +43,7 @@ export const BODOCK_VALID_CATEGORIES: readonly string[] = [
   'other',
 ];
 
-const BDM_ID_REGEX = /^[a-z0-9][a-z0-9-]{1,63}$/;
+export const BDM_ID_REGEX = /^[a-z0-9][a-z0-9-]{1,63}$/;
 const HEX_COLOR_REGEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const CODOCK_SELF_ID_REGEX = /(^|[-_])co-?dock([-_0-9]|$)/i;
 const CODOCK_SELF_NAME_REGEX = /^co-?dock(\s+studio)?$/i;
@@ -58,6 +58,75 @@ export function isCodockSelfModule(meta: { id?: string; name?: string }): boolea
     return true;
   }
   return false;
+}
+
+export interface NormalizeProjectIdOptions {
+  fallback?: string;
+  avoidReservedPrefix?: boolean;
+  avoidCodockSelf?: boolean;
+}
+
+/**
+ * Normalizes any raw project/folder name into a valid BDM manifest ID:
+ * - lowercase kebab-case matching BDM_ID_REGEX (2..64 chars, no leading/trailing hyphens)
+ * - avoids Store PR reserved prefixes (`sys-`, `mod-`)
+ * - avoids Codock self-module IDs (`codock`, `codock-*`, `co-dock`, etc.)
+ */
+export function normalizeProjectId(
+  raw: string,
+  options: NormalizeProjectIdOptions = {}
+): string {
+  const avoidReserved = options.avoidReservedPrefix ?? true;
+  const avoidCodock = options.avoidCodockSelf ?? true;
+  const rawFallback = typeof options.fallback === 'string' ? options.fallback.trim().toLowerCase() : 'class-app';
+  const safeFallback =
+    BDM_ID_REGEX.test(rawFallback) &&
+    (!avoidReserved || !/^(?:sys|mod)(?:-|$)/.test(rawFallback)) &&
+    (!avoidCodock || !isCodockSelfModule({ id: rawFallback }))
+      ? rawFallback
+      : 'class-app';
+
+  let id = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  if (!id) {
+    return safeFallback;
+  }
+
+  if (avoidCodock && isCodockSelfModule({ id })) {
+    const replaced = id
+      .replace(/(^|-)co-?dock(?=-|[0-9]|$)/g, '$1app')
+      .replace(/-{2,}/g, '-')
+      .replace(/^-+|-+$/g, '');
+    id = !replaced || replaced === 'app' || replaced === 'app-app' || isCodockSelfModule({ id: replaced })
+      ? safeFallback
+      : replaced;
+  }
+
+  if (avoidReserved && /^(?:sys|mod)(?:-|$)/.test(id)) {
+    id = `app-${id}`;
+  }
+
+  if (id.length > 64) {
+    id = id.slice(0, 64).replace(/-+$/g, '');
+  }
+
+  if (id.length < 2) {
+    id = id.length === 1 ? `app-${id}` : safeFallback;
+  }
+
+  if (
+    !BDM_ID_REGEX.test(id) ||
+    (avoidReserved && /^(?:sys|mod)(?:-|$)/.test(id)) ||
+    (avoidCodock && isCodockSelfModule({ id }))
+  ) {
+    return safeFallback;
+  }
+
+  return id;
 }
 const BDM_SEMVER_REGEX =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -514,6 +583,10 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
       if (w.refreshSec !== undefined && (typeof w.refreshSec !== 'number' || !Number.isFinite(w.refreshSec) || w.refreshSec < 0)) {
         errors.push('widget.refreshSec는 0 이상의 유한한 숫자여야 합니다.');
       }
+      const wName = (w as { name?: unknown }).name;
+      if (wName !== undefined && (typeof wName !== 'string' || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(wName))) {
+        errors.push('widget.name에 제어 문자 또는 양방향(Bidi)/손상된 유니코드 문자를 포함할 수 없습니다.');
+      }
     }
   }
 
@@ -543,6 +616,8 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
         }
         if (typeof item.name !== 'string' || !item.name.trim()) {
           errors.push(`위젯 ${wLabel}(widgets[${idx}].name)이 비어 있습니다.`);
+        } else if (MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(item.name)) {
+          errors.push(`위젯 ${wLabel}(widgets[${idx}].name)에 제어 문자 또는 양방향(Bidi)/손상된 유니코드 문자를 포함할 수 없습니다.`);
         }
         const spanFields = ['defaultSpanX', 'defaultSpanY', 'minSpanX', 'minSpanY', 'maxSpanX', 'maxSpanY'] as const;
         for (const field of spanFields) {

@@ -11,13 +11,12 @@
  */
 
 import {
+  BDM_ID_REGEX,
   detectPrivilegedApis,
   isForbiddenPermission,
   normalizeCodeForSecurityScan,
   stripCodeComments,
 } from './bdm-manifest';
-
-const BDM_ID_REGEX = /^[a-z0-9][a-z0-9-]{1,63}$/;
 const BDM_SEMVER_REGEX = /^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?$/;
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 import type { ConversionExportTarget } from './conversion-rules';
