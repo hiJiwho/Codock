@@ -462,7 +462,8 @@ describe('Codock Round 74 — iframe unmount protection, pagehide keepalive PUT,
     const app = readLf('src/App.tsx');
     const idx = app.indexOf('// CDK-R74-02: in tunnel mode, also push a small project');
     assert.ok(idx > -1, 'CDK-R74-02 flush block must exist');
-    const slice = app.slice(idx, idx + 5600);
+    // CDK-R75-01/04: slice grew (cheap too-large early return + seed-aware contentChanged) → 6200 chars.
+    const slice = app.slice(idx, idx + 6200);
     assert.match(slice, /const body = buildTunnelProjectSaveBody\(latest\);/);
     assert.match(slice, /bodyBytes: new Blob\(\[body\]\)\.size,/);
     assert.match(slice, /const plan = planTunnelUnloadFlush\(\{/);
@@ -878,10 +879,12 @@ describe('Codock Round 74 — iframe unmount protection, pagehide keepalive PUT,
     // The unreadable branch notifies the clear copy and does NOT clear the conflict state/baseline.
     const unreadableIdx = slice.indexOf('// CDK-R74-04: PC 파일은 그대로 있는데');
     assert.ok(unreadableIdx > -1);
-    const handlerEnd = slice.indexOf('}, [notify, tunnelSaveConflict]);', unreadableIdx);
+    const handlerEnd = slice.indexOf('}, [handleTunnelConflictRecheckPc, notify, tunnelSaveConflict]);', unreadableIdx);
     assert.ok(handlerEnd > unreadableIdx, 'handler end must be locatable');
     const unreadableSlice = slice.slice(unreadableIdx, handlerEnd);
-    assert.match(unreadableSlice, /notify\(tunnelConflictReloadPcUnreadableCopy\(outcome\)\);/);
+    // CDK-R75-05: 「PC 파일 다시 확인」 now performs a real GET /api/project re-check (handleTunnelConflictRecheckPc)
+    // instead of only showing a toast; the synchronous handler alone still never clears the banner/baseline.
+    assert.match(unreadableSlice, /void handleTunnelConflictRecheckPc\(outcome\);/);
     assert.doesNotMatch(unreadableSlice, /setTunnelSaveConflict\(null\)/);
     assert.doesNotMatch(unreadableSlice, /tunnelEtagRef\.current = null/);
     assert.doesNotMatch(unreadableSlice, /tunnelLastSyncedHashRef\.current = null/);
@@ -893,7 +896,7 @@ describe('Codock Round 74 — iframe unmount protection, pagehide keepalive PUT,
     assert.equal(disappeared.length, 1, 'the "사라져" copy must exist only in the missing branch');
     // Banner copy is built from the stored summary (exists / pcProject / unreadable).
     assert.match(app, /const tunnelSaveConflictInfo = tunnelSaveConflict\s*\?\s*tunnelSaveConflictCopy\(\{\s*exists: tunnelSaveConflict\.exists === true,\s*hasPcProject: Boolean\(tunnelSaveConflict\.pcProject\),\s*unreadable: tunnelSaveConflict\.unreadable \?\? null,\s*\}\)\s*:\s*null;/);
-    assert.match(app, /unreadable\?: 'too-large' \| 'invalid-json' \| null;/);
+    assert.match(app, /unreadable\?: TunnelConflictPcUnreadable \| null;/);
   });
 
   // ── CDK-R74-05: async static lookups / isFileNoSymlink scope ──

@@ -7,6 +7,7 @@ import {
   buildTunnelSessionAuthHeader,
   classifyTunnelSessionResponse,
   classifyTunnelShellParseFailure,
+  classifyTunnelDisconnectedRetry,
   presentTunnelShell,
   parseTunnelShellLocation,
   redactTunnelSecret,
@@ -135,6 +136,9 @@ export const TunnelShell: React.FC = () => {
   const [infoOpen, setInfoOpen] = useState(false);
   const checkSeqRef = useRef(0);
   const lastCheckAtRef = useRef(0);
+  // CDK-R75-02: the disconnected banner's 「다시 연결」 first re-probes the session without
+  // recreating a loaded iframe; this remembers that attempt for the current frame error.
+  const disconnectedRetryRef = useRef(false);
 
   // Re-validate when the link fragment/query changes (new link pasted/opened in the same tab).
   useEffect(() => {
@@ -202,6 +206,25 @@ export const TunnelShell: React.FC = () => {
     runSessionCheck(okLocation.tunnelUrl, okLocation.token);
   }, [frameLoaded, handleRetry, okLocation, runSessionCheck]);
 
+  // CDK-R75-02: the `disconnected` (frameError) banner's 「다시 연결」 — if the iframe had loaded,
+  // re-check the session first instead of recreating the iframe (in-memory edits survive). Only
+  // when the frame error persists after that attempt does it fall back to recreating the iframe.
+  const handleDisconnectedRetry = useCallback(() => {
+    const action = classifyTunnelDisconnectedRetry({
+      frameLoaded,
+      reconnectAttempted: disconnectedRetryRef.current,
+    });
+    if (action === 'reconnect') {
+      disconnectedRetryRef.current = true;
+      setSessionState('checking');
+      if (okLocation) runSessionCheck(okLocation.tunnelUrl, okLocation.token);
+      return;
+    }
+    disconnectedRetryRef.current = false;
+    setFrameError(false);
+    handleRetry();
+  }, [frameLoaded, handleRetry, okLocation, runSessionCheck]);
+
   // Probe the session and start the iframe-load watchdog whenever a validated link (re)loads.
   useEffect(() => {
     if (!okLocation) return;
@@ -211,6 +234,7 @@ export const TunnelShell: React.FC = () => {
     setFrameLoaded(false);
     setFrameError(false);
     setFrameTimedOut(false);
+    disconnectedRetryRef.current = false;
     runSessionCheck(url, sessionToken);
     const watchdog = window.setTimeout(() => setFrameTimedOut(true), TUNNEL_IFRAME_LOAD_TIMEOUT_MS);
     return () => window.clearTimeout(watchdog);
@@ -447,6 +471,7 @@ export const TunnelShell: React.FC = () => {
             onLoad={() => {
               setFrameLoaded(true);
               setFrameError(false);
+              disconnectedRetryRef.current = false;
             }}
             onError={() => setFrameError(true)}
             style={{
@@ -591,7 +616,7 @@ export const TunnelShell: React.FC = () => {
             <div style={{ fontSize: 13, color: '#FCA5A5', fontWeight: 700, lineHeight: 1.5 }}>
               연결이 끊겼습니다 — 터널이 재시작되었을 수 있습니다. 새 링크로 다시 여세요.
             </div>
-            <button type="button" onClick={handleRetry} style={primaryButtonStyle}>
+            <button type="button" onClick={handleDisconnectedRetry} style={primaryButtonStyle}>
               다시 연결
             </button>
           </div>

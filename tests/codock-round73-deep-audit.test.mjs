@@ -209,12 +209,15 @@ describe('Codock Round 73 — tunnel auto-save, in-memory reload guard, SHA-256 
     const effectIdx = app.indexOf('// CDK-R73-01: tunnel embed mode — debounced auto-save of the PC workspace file');
     assert.ok(effectIdx > -1, 'auto-save effect block must exist');
     // CDK-R74-03/02: slice grew (offline retry fields, timer ref) → 4600 chars.
-    const slice = app.slice(effectIdx, effectIdx + 4600);
+    // CDK-R75-04/06: signature grew again (new-project seed + offline re-arm) → 4800 chars.
+    const slice = app.slice(effectIdx, effectIdx + 4800);
     assert.match(slice, /useEffect\(\(\) => \{/);
     assert.match(slice, /const scheduleProbe = classifyTunnelAutoSave\(\{/);
     assert.match(slice, /const timer = window\.setTimeout\(\(\) => \{/);
     assert.match(slice, /const currentHash = computeTunnelProjectContentHash\(latestProjectRef\.current\);/);
-    assert.match(slice, /contentChanged: currentHash !== tunnelLastSyncedHashRef\.current,/);
+    // CDK-R75-04: the unchanged check now also treats the untouched 404 studio-entry content as a seed
+    // (first edit creates the file) — resolveTunnelAutoSaveContentChanged(baselineHash, newProjectSeed, currentHash).
+    assert.match(slice, /contentChanged: resolveTunnelAutoSaveContentChanged\(\{\s*baselineHash: tunnelLastSyncedHashRef\.current,\s*newProjectSeed: tunnelNewProjectSeedRef\.current,\s*currentHash,\s*\}\),/);
     // CDK-R74-03: the timer now uses the decision delay (1500ms debounce or offline backoff).
     assert.match(slice, /\}, scheduleProbe\.delayMs\);/);
     assert.match(slice, /void saveTunnelProjectToPc\(latestProjectRef\.current, projectLoadGenRef\.current, \{ auto: true \}\);/);

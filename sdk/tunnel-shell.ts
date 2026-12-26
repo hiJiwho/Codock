@@ -243,6 +243,22 @@ export function presentTunnelShell(input: {
   };
 }
 
+export type TunnelDisconnectedRetryAction = 'reconnect' | 'recreate';
+
+/**
+ * CDK-R75-02: what the 「다시 연결」 button on the `disconnected` (`frameError`) banner should do.
+ * A loaded iframe may still hold unsaved in-memory edits, so the first retry only re-probes
+ * `/api/session` (never recreates the iframe). Only when the frame error persists after that
+ * reconnect attempt does the button fall back to recreating the iframe (`handleRetry`).
+ */
+export function classifyTunnelDisconnectedRetry(input: {
+  frameLoaded: boolean;
+  reconnectAttempted: boolean;
+}): TunnelDisconnectedRetryAction {
+  if (input.frameLoaded === true && input.reconnectAttempted !== true) return 'reconnect';
+  return 'recreate';
+}
+
 /** `Authorization` header value for the shell's `/api/session` probe (Bearer only, never a query token). */
 export function buildTunnelSessionAuthHeader(token: string): string {
   if (!isValidTunnelSessionToken(token)) {

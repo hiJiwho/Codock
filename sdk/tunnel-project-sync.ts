@@ -38,6 +38,18 @@
  * - `classifyTunnelConflictReloadPc` / `tunnelSaveConflictCopy(conflict)` / `tunnelConflictReloadPcUnreadableCopy`
  *   — 409 STALE with `exists:true, project:null` (PC file over 4MB or corrupt JSON) no longer claims the
  *   file vanished (CDK-R74-04).
+ *
+ * CDK-R75 additions (deep audit R75-CAND-01..06):
+ * - `isTunnelUnloadProjectTooLarge` — cheap lower-bound size check so `pagehide`/hidden-tab flush
+ *   skips the full `JSON.stringify` + SHA-256 for a project that is obviously over 64 KiB (CDK-R75-01).
+ * - `unreadable: 'not-project-object'` — a valid JSON file that is not an object (`[]`, `123`, `"x"`)
+ *   gets its own `unreadable-not-project-object` copy instead of “올바른 JSON이 아님” (CDK-R75-03).
+ * - `resolveTunnelAutoSaveContentChanged` — in a 404 (`new-project`) folder the untouched studio-entry
+ *   content is the seed, so no `codock.project.json` is created before the first edit (CDK-R75-04).
+ * - `classifyTunnelPcRecheck` — the 409 unreadable 「PC 파일 다시 확인」 button performs a real
+ *   `GET /api/project` re-check and applies the recovered file (CDK-R75-05).
+ * - `resolveTunnelOfflineRetryAttempt` — a new edit after the 5 offline backoff attempts are spent
+ *   re-arms the offline retry instead of leaving auto-save stopped (CDK-R75-06).
  */
 import { isValidTunnelSessionToken, isTunnelEditorEmbedLocation, readTunnelSessionTokenFromHash } from './tunnel-shell';
 import { P2P_FORBIDDEN_KEYS, scanJsonDuplicateOrTooDeep } from './p2p-mcp-protocol';
@@ -375,7 +387,7 @@ export interface TunnelSaveConflictCopy {
   overwriteTitle: string;
 }
 
-export type TunnelConflictPcUnreadable = 'too-large' | 'invalid-json';
+export type TunnelConflictPcUnreadable = 'too-large' | 'invalid-json' | 'not-project-object';
 
 export interface TunnelSaveConflictSummary {
   /** The PC file exists on disk (`409 conflict.exists`). */
@@ -390,6 +402,7 @@ export type TunnelConflictReloadPcOutcome =
   | 'apply-pc'
   | 'unreadable-too-large'
   | 'unreadable-invalid-json'
+  | 'unreadable-not-project-object'
   | 'unreadable'
   | 'missing';
 
@@ -409,6 +422,8 @@ export function classifyTunnelConflictReloadPc(input: {
   if (!input.exists) return 'missing';
   if (input.unreadable === 'too-large') return 'unreadable-too-large';
   if (input.unreadable === 'invalid-json') return 'unreadable-invalid-json';
+  // CDK-R75-03: valid JSON that is not a project object (`[]`, `123`, `"x"`) is not “corrupt JSON”.
+  if (input.unreadable === 'not-project-object') return 'unreadable-not-project-object';
   return 'unreadable';
 }
 
@@ -424,6 +439,13 @@ export function tunnelConflictReloadPcUnreadableCopy(outcome: TunnelConflictRelo
     return (
       'PC 작업 폴더의 codock.project.json 내용이 손상되어(올바른 JSON이 아님) 편집기로 불러올 수 없습니다. 파일은 그대로 보관됩니다. ' +
       '파일을 복구한 뒤 다시 시도하거나, 편집한 내용으로 덮어쓰기를 선택해 주세요.'
+    );
+  }
+  if (outcome === 'unreadable-not-project-object') {
+    // CDK-R75-03: valid JSON but not a project object (`[]`, `123`, `"x"`) — the JSON is fine.
+    return (
+      'PC 작업 폴더의 codock.project.json은 올바른 JSON이지만 프로젝트 형식(JSON 객체)이 아니라서 편집기로 불러올 수 없습니다. 파일은 그대로 보관됩니다. ' +
+      '프로젝트 파일을 복구한 뒤 다시 시도하거나, 편집한 내용으로 덮어쓰기를 선택해 주세요.'
     );
   }
   return (
@@ -442,6 +464,11 @@ export function tunnelSaveConflictCopy(conflict?: TunnelSaveConflictSummary | nu
     });
     if (outcome !== 'apply-pc' && outcome !== 'missing') {
       // CDK-R74-04: file exists but is unreadable (over 4MB / corrupt JSON) — never say it vanished.
+      // CDK-R75-03: a valid-JSON non-object file (`[]`, `123`) gets its own accurate overwrite wording.
+      const overwriteReason =
+        outcome === 'unreadable-not-project-object'
+          ? '프로젝트 형식(JSON 객체)이 아닌 PC 파일'
+          : '읽을 수 없는 PC 파일(4MB 초과 또는 JSON 손상)';
       return {
         title: 'PC 파일을 읽을 수 없어 덮어쓰지 않았습니다',
         message:
@@ -451,7 +478,7 @@ export function tunnelSaveConflictCopy(conflict?: TunnelSaveConflictSummary | nu
         reloadPcTitle: 'PC 작업 폴더의 codock.project.json을 다시 읽어 봅니다. 파일은 그대로 보관됩니다.',
         overwriteLabel: '내 내용으로 덮어쓰기',
         overwriteTitle:
-          '읽을 수 없는 PC 파일(4MB 초과 또는 JSON 손상)을 이 편집기의 내용으로 덮어씁니다. 기존 파일 내용은 복구할 수 없습니다.',
+          `${overwriteReason}을 이 편집기의 내용으로 덮어씁니다. 기존 파일 내용은 복구할 수 없습니다.`,
       };
     }
   }
@@ -663,6 +690,119 @@ export function planTunnelUnloadFlush(input: TunnelUnloadFlushInput): TunnelUnlo
   if (!input.contentChanged) return { action: 'draft-only', reason: 'unchanged' };
   if (!(input.bodyBytes <= TUNNEL_KEEPALIVE_MAX_BYTES)) return { action: 'draft-only', reason: 'too-large' };
   return { action: 'keepalive-put', bodyBytes: input.bodyBytes };
+}
+
+// ── CDK-R75-01: cheap size lower bound so the unload flush can skip serialize + SHA-256 ──
+
+/** Project string fields that dominate the `PUT /api/project` body size (Craft.js JSON, code, blocks). */
+export const TUNNEL_UNLOAD_SIZE_HINT_FIELDS = [
+  'uiJson',
+  'widgetUiJson',
+  'tsCode',
+  'dartCode',
+  'blocksXml',
+  'customHtml',
+  'customCss',
+] as const;
+
+/**
+ * CDK-R75-01: a cheap **lower bound** of the UTF-8 byte length of `buildTunnelProjectSaveBody(project)`.
+ * Sums the UTF-16 length of the large string fields only — no serialization, no hashing. Every JSON
+ * string is emitted with at least its code-unit length (escapes only add characters; non-ASCII UTF-8
+ * bytes are never fewer than the UTF-16 units), so a lower bound over 64 KiB proves the keepalive body
+ * is too large without running the expensive `JSON.stringify` + SHA-256 on a tab hide/close.
+ */
+export function estimateTunnelProjectBodyLowerBoundBytes(project: unknown): number {
+  if (!isPlainObject(project)) return 0;
+  let bytes = 0;
+  for (const key of TUNNEL_UNLOAD_SIZE_HINT_FIELDS) {
+    const value = project[key];
+    if (typeof value === 'string') bytes += value.length;
+  }
+  return bytes;
+}
+
+/**
+ * CDK-R75-01: true only when the cheap lower bound already exceeds the 64 KiB keepalive cap — the
+ * unload flush can then return draft-only `too-large` immediately (never reaching `keepalive-put`).
+ */
+export function isTunnelUnloadProjectTooLarge(
+  project: unknown,
+  maxBytes: number = TUNNEL_KEEPALIVE_MAX_BYTES,
+): boolean {
+  const max = typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes >= 0 ? maxBytes : TUNNEL_KEEPALIVE_MAX_BYTES;
+  return estimateTunnelProjectBodyLowerBoundBytes(project) > max;
+}
+
+// ── CDK-R75-04: untouched 404 (new-project) content is not an edit ──
+
+/**
+ * CDK-R75-04: decides whether the current editor content counts as changed for tunnel auto-save.
+ * - With a PC baseline (GET 200 / PUT 200): changed when the content hash differs from the baseline.
+ * - In a 404 (`new-project`) folder the baseline is null; the content snapshot taken when the studio
+ *   was entered (`newProjectSeed`) is the seed, so merely opening the studio (before any edit) does
+ *   NOT auto-create `codock.project.json` — the first real edit does.
+ */
+export function resolveTunnelAutoSaveContentChanged(input: {
+  baselineHash: string | null | undefined;
+  newProjectSeed: unknown;
+  currentHash: string;
+}): boolean {
+  if (typeof input.baselineHash === 'string') return input.currentHash !== input.baselineHash;
+  if (input.newProjectSeed !== null && input.newProjectSeed !== undefined) {
+    return input.currentHash !== computeTunnelProjectContentHash(input.newProjectSeed);
+  }
+  return true;
+}
+
+// ── CDK-R75-05: 「PC 파일 다시 확인」 GET /api/project re-check classification ──
+
+export type TunnelPcRecheckOutcome = TunnelConflictReloadPcOutcome | 'unauthorized' | 'error';
+
+/**
+ * CDK-R75-05: maps a fresh `GET /api/project` answer during the 409 unreadable-file re-check to what
+ * the editor should do: `apply-pc` (file is readable again → load it), `missing` (file deleted →
+ * new-project), an `unreadable-*` reason (still broken → keep banner) or `unauthorized`/`error`.
+ * The server tags its 413/500 read failures with `code` (`TOO_LARGE` / `INVALID_JSON` /
+ * `NOT_PROJECT_OBJECT`). A 200 without a project object is also `unreadable-not-project-object`.
+ */
+export function classifyTunnelPcRecheck(input: {
+  status: number | null | undefined;
+  parsedOk?: boolean;
+  errorCode?: string | null;
+}): TunnelPcRecheckOutcome {
+  const status = input.status;
+  if (status === 200) return input.parsedOk === true ? 'apply-pc' : 'unreadable-not-project-object';
+  if (status === 404) return 'missing';
+  if (status === 413) return 'unreadable-too-large';
+  if (status === 401 || status === 403) return 'unauthorized';
+  const code = String(input.errorCode ?? '').trim().toUpperCase();
+  if (status === 500) {
+    if (code === 'TOO_LARGE') return 'unreadable-too-large';
+    if (code === 'INVALID_JSON') return 'unreadable-invalid-json';
+    if (code === 'NOT_PROJECT_OBJECT') return 'unreadable-not-project-object';
+  }
+  return 'error';
+}
+
+// ── CDK-R75-06: re-arm the offline retry after a new edit once the attempt cap is spent ──
+
+/**
+ * CDK-R75-06: returns the offline retry attempt that the auto-save effect should use. When the
+ * backoff has spent `TUNNEL_OFFLINE_RETRY_MAX_ATTEMPTS` and the user made a new edit since the last
+ * attempt (`editedSinceLastAttempt`), the counter restarts at 0 so the 5s → 15s → 60s backoff is
+ * armed again. Without a new edit the exhausted state stays blocked (no endless polling).
+ */
+export function resolveTunnelOfflineRetryAttempt(input: {
+  status: TunnelProjectSyncStatus;
+  attempt: number;
+  editedSinceLastAttempt: boolean;
+}): number {
+  const raw = input.attempt;
+  const attempt = typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), TUNNEL_OFFLINE_RETRY_MAX_ATTEMPTS) : 0;
+  if (input.status !== 'offline') return attempt;
+  if (attempt < TUNNEL_OFFLINE_RETRY_MAX_ATTEMPTS) return attempt;
+  return input.editedSinceLastAttempt === true ? 0 : attempt;
 }
 
 // ── CDK-R73-02: tunnel reload guard that also protects in-memory edits ──
@@ -967,7 +1107,9 @@ export function parseTunnelProjectConflictBody(bodyText: string): TunnelProjectC
   const etag = typeof conflict.etag === 'string' && conflict.etag.trim() ? conflict.etag.trim() : null;
   const reason = typeof conflict.reason === 'string' && conflict.reason.trim() ? conflict.reason.trim() : null;
   const unreadable =
-    conflict.unreadable === 'too-large' || conflict.unreadable === 'invalid-json'
+    conflict.unreadable === 'too-large' ||
+    conflict.unreadable === 'invalid-json' ||
+    conflict.unreadable === 'not-project-object'
       ? (conflict.unreadable as TunnelConflictPcUnreadable)
       : null;
   return {
