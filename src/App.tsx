@@ -52,12 +52,19 @@ import {
   tunnelSaveConflictCopy,
   classifyTunnelAutoSave,
   classifyTunnelConflictReloadPc,
+  classifyTunnelPcRecheck,
   classifyTunnelReloadGuard,
   computeTunnelProjectContentHash,
+  isTunnelUnloadProjectTooLarge,
+  parseTunnelProjectErrorBody,
   planTunnelUnloadFlush,
+  resolveTunnelAutoSaveContentChanged,
+  resolveTunnelOfflineRetryAttempt,
   tunnelConflictReloadPcUnreadableCopy,
   tunnelServerErrorDetail,
   tunnelStorageBlockedNotice,
+  type TunnelConflictPcUnreadable,
+  type TunnelConflictReloadPcOutcome,
   type TunnelProjectSyncStatus,
   type TunnelTaskQueue,
 } from '../sdk/tunnel-project-sync';
@@ -338,11 +345,17 @@ export const App: React.FC = () => {
   const [tunnelSaveConflict, setTunnelSaveConflict] = useState<{
     pcProject: CodockProject | null;
     exists: boolean;
-    unreadable?: 'too-large' | 'invalid-json' | null;
+    unreadable?: TunnelConflictPcUnreadable | null;
   } | null>(null);
   // CDK-R74-03: consecutive offline auto-save retry attempt (0-based → 5s → 15s → 60s backoff).
   // Reset when the browser reports `online` or a tunnel save succeeds.
   const tunnelOfflineRetryAttemptRef = useRef(0);
+  // CDK-R75-06: editor snapshot the last offline retry attempt ran for — a newer edit (different object)
+  // re-arms the backoff after the attempt cap was spent.
+  const tunnelOfflineAttemptProjectRef = useRef<CodockProject | null>(null);
+  // CDK-R75-04: untouched studio-entry content in a 404 (`new-project`) folder — auto-save waits for
+  // the first real edit before creating `codock.project.json`.
+  const tunnelNewProjectSeedRef = useRef<CodockProject | null>(null);
   // CDK-R74-03: bumped by the `online` event while offline so the auto-save effect re-runs immediately.
   const [tunnelOnlineNonce, setTunnelOnlineNonce] = useState(0);
   // CDK-R74-02: handle of the pending 1.5s auto-save debounce timer (cleared by the unload keepalive flush).
@@ -995,6 +1008,10 @@ export const App: React.FC = () => {
         }
       }
       if (!tunnelEmbed) return;
+      // CDK-R75-01: a cheap lower-bound size check — a project whose large string fields already
+      // exceed the 64 KiB keepalive cap is too large for keepalive, so skip the expensive
+      // JSON.stringify + SHA-256 entirely (the plan could only answer draft-only `too-large`).
+      if (isTunnelUnloadProjectTooLarge(latest)) return;
       // CDK-R74-02: keepalive PUT for small projects when the content differs from the PC baseline.
       const body = buildTunnelProjectSaveBody(latest);
       const sentHash = computeTunnelProjectContentHash(latest);
@@ -1010,7 +1027,11 @@ export const App: React.FC = () => {
         sameProjectAsPc:
           tunnelLastSyncedHashRef.current === null ||
           (latest.meta?.id ?? null) === tunnelLastSyncedProjectIdRef.current,
-        contentChanged: sentHash !== tunnelLastSyncedHashRef.current,
+        contentChanged: resolveTunnelAutoSaveContentChanged({
+          baselineHash: tunnelLastSyncedHashRef.current,
+          newProjectSeed: tunnelNewProjectSeedRef.current,
+          currentHash: sentHash,
+        }),
         bodyBytes: new Blob([body]).size,
       });
       if (plan.action !== 'keepalive-put') return;
@@ -1097,6 +1118,23 @@ export const App: React.FC = () => {
   // browser reports online; the `online` event (tunnelOnlineNonce) restarts the schedule at 5s.
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    // CDK-R75-04: in a 404 (`new-project`) folder the content the studio was entered with is the
+    // seed — auto-save does not create `codock.project.json` until the user actually edits it.
+    if (screen !== 'studio') {
+      tunnelNewProjectSeedRef.current = null;
+    } else if (
+      tunnelSyncStatus === 'new-project' &&
+      tunnelLastSyncedHashRef.current === null &&
+      tunnelNewProjectSeedRef.current === null
+    ) {
+      tunnelNewProjectSeedRef.current = latestProjectRef.current;
+    }
+    // CDK-R75-06: a new edit after the offline backoff attempts were all spent re-arms the retry.
+    tunnelOfflineRetryAttemptRef.current = resolveTunnelOfflineRetryAttempt({
+      status: tunnelSyncStatus,
+      attempt: tunnelOfflineRetryAttemptRef.current,
+      editedSinceLastAttempt: latestProjectRef.current !== tunnelOfflineAttemptProjectRef.current,
+    });
     const scheduleProbe = classifyTunnelAutoSave({
       tunnelEmbed,
       screen,
@@ -1119,6 +1157,8 @@ export const App: React.FC = () => {
     const timer = window.setTimeout(() => {
       tunnelAutoSaveTimerRef.current = null;
       const currentHash = computeTunnelProjectContentHash(latestProjectRef.current);
+      // CDK-R75-06: remember which editor snapshot this attempt ran for (next edit → re-arm).
+      tunnelOfflineAttemptProjectRef.current = latestProjectRef.current;
       const decision = classifyTunnelAutoSave({
         tunnelEmbed,
         screen,
@@ -1133,7 +1173,11 @@ export const App: React.FC = () => {
         sameProjectAsPc:
           tunnelLastSyncedHashRef.current === null ||
           (latestProjectRef.current.meta?.id ?? null) === tunnelLastSyncedProjectIdRef.current,
-        contentChanged: currentHash !== tunnelLastSyncedHashRef.current,
+        contentChanged: resolveTunnelAutoSaveContentChanged({
+          baselineHash: tunnelLastSyncedHashRef.current,
+          newProjectSeed: tunnelNewProjectSeedRef.current,
+          currentHash,
+        }),
         online: !isOffline,
         offlineRetryAttempt: tunnelOfflineRetryAttemptRef.current,
       });
@@ -1967,6 +2011,90 @@ export const App: React.FC = () => {
     notify('로컬 드래프트로 계속 편집합니다. 잠시 후 PC 파일에 자동 저장됩니다(Ctrl+S로 즉시 저장).');
   }, [notify, tunnelDraftConflict]);
 
+  // CDK-R75-05: 「PC 파일 다시 확인」 — perform a real `GET /api/project` re-check instead of only
+  // showing a toast. If the PC file is readable again, its latest content is applied and the
+  // conflict banner closes. If it is still unreadable, the banner/baseline stay untouched and the
+  // accurate Korean copy is shown. A deleted file takes the existing new-project path.
+  const handleTunnelConflictRecheckPc = useCallback(
+    async (unreadableOutcome: TunnelConflictReloadPcOutcome) => {
+      const token = tunnelTokenRef.current;
+      if (!token) {
+        notify(tunnelConflictReloadPcUnreadableCopy(unreadableOutcome));
+        return;
+      }
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), TUNNEL_PROJECT_SYNC_TIMEOUT_MS);
+      const reqLoadGen = projectLoadGenRef.current;
+      try {
+        const res = await fetch('/api/project', {
+          method: 'GET',
+          headers: buildTunnelProjectAuthHeaders(token),
+          cache: 'no-store',
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          signal: controller.signal,
+        });
+        const bodyText = await res.text().catch(() => '');
+        if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
+        if (res.status === 200) {
+          const parsed = parseTunnelProjectResponseBody(bodyText);
+          const kind = classifyTunnelPcRecheck({ status: res.status, parsedOk: parsed.ok, errorCode: null });
+          if (kind === 'apply-pc' && parsed.ok) {
+            const loaded = migrateAndSanitizeProject(parsed.project, INITIAL_PROJECT).project;
+            lastBlockGeneratedTsRef.current = '';
+            tsDivergenceGuardRef.current.reset();
+            latestProjectRef.current = loaded;
+            activeProjectSessionIdRef.current += 1;
+            setProject(loaded);
+            setProjectSessionId((n) => n + 1);
+            tunnelEtagRef.current = parsed.etag;
+            tunnelMtimeMsRef.current = parsed.mtimeMs;
+            tunnelLastSyncedHashRef.current = computeTunnelProjectContentHash(loaded);
+            tunnelLastSyncedProjectIdRef.current = loaded.meta?.id ?? null;
+            setTunnelSaveConflict(null);
+            setTunnelSaveErrorDetail(null);
+            setTunnelSyncStatus(tunnelProjectSyncFromLoad('ok'));
+            notify('PC 파일을 다시 확인해 최신 내용을 불러왔습니다.');
+            return;
+          }
+          notify(tunnelConflictReloadPcUnreadableCopy('unreadable-not-project-object'));
+          return;
+        }
+        const errorInfo = parseTunnelProjectErrorBody(bodyText);
+        const kind = classifyTunnelPcRecheck({ status: res.status, parsedOk: false, errorCode: errorInfo.code });
+        if (kind === 'missing') {
+          setTunnelSaveConflict(null);
+          // PC file was removed on disk — continue as a new project; the next save recreates it.
+          tunnelEtagRef.current = null;
+          tunnelMtimeMsRef.current = null;
+          tunnelLastSyncedHashRef.current = null;
+          tunnelLastSyncedProjectIdRef.current = null;
+          setTunnelSaveErrorDetail(null);
+          setTunnelSyncStatus('new-project');
+          notify('PC 작업 폴더에서 codock.project.json이 삭제되어 새 프로젝트로 이어갑니다. 저장(Ctrl+S)하면 다시 만들어집니다.');
+          return;
+        }
+        if (kind === 'unauthorized') {
+          setTunnelSyncStatus('unauthorized');
+          notify(tunnelProjectSyncBadge('unauthorized').title);
+          return;
+        }
+        if (kind === 'error') {
+          notify('PC 파일을 다시 확인하지 못했습니다. PC의 Codock 연결을 확인한 뒤 다시 시도해 주세요.');
+          return;
+        }
+        notify(tunnelConflictReloadPcUnreadableCopy(kind));
+      } catch {
+        if (isMountedRef.current) {
+          notify('PC에 연결할 수 없어 파일을 다시 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+        }
+      } finally {
+        window.clearTimeout(timer);
+      }
+    },
+    [notify],
+  );
+
   // CDK-R72-04: resolve the 409 stale-save banner (PC 파일 다시 불러오기 / 내 내용으로 덮어쓰기).
   // CDK-R74-04: when the PC file exists but is unreadable (`exists:true, project:null` — over 4MB
   // or corrupt JSON) the banner and baseline stay; never say the file vanished and never clear
@@ -2009,8 +2137,10 @@ export const App: React.FC = () => {
     }
     // CDK-R74-04: PC 파일은 그대로 있는데 읽을 수 없음(4MB 초과 또는 JSON 손상).
     setTunnelSaveErrorDetail(null);
-    notify(tunnelConflictReloadPcUnreadableCopy(outcome));
-  }, [notify, tunnelSaveConflict]);
+    // CDK-R75-05: 「PC 파일 다시 확인」이 실제 GET /api/project 재조회를 수행합니다 — 배너·ETag·기준선은
+    // 재조회로 파일을 읽을 수 있게 되기 전까지 그대로 유지합니다.
+    void handleTunnelConflictRecheckPc(outcome);
+  }, [handleTunnelConflictRecheckPc, notify, tunnelSaveConflict]);
 
   const handleTunnelConflictOverwrite = useCallback(() => {
     if (!tunnelSaveConflict) return;

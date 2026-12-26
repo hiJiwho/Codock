@@ -425,7 +425,7 @@ export class TunnelEditorServer {
         return;
       }
       if (st.size > MAX_TUNNEL_EDITOR_PROJECT_BYTES) {
-        this.writeJson(res, 413, { error: 'Project file too large' });
+        this.writeJson(res, 413, { error: 'Project file too large', code: 'TOO_LARGE' });
         return;
       }
       const raw = await fh.readFile('utf8');
@@ -433,7 +433,12 @@ export class TunnelEditorServer {
       try {
         project = JSON.parse(raw) as unknown;
       } catch {
-        this.writeJson(res, 500, { error: 'Project file is not valid JSON' });
+        this.writeJson(res, 500, { error: 'Project file is not valid JSON', code: 'INVALID_JSON' });
+        return;
+      }
+      // CDK-R75-03: valid JSON that is not an object (`[]`, `123`, `"x"`) is not a project file.
+      if (!project || typeof project !== 'object' || Array.isArray(project)) {
+        this.writeJson(res, 500, { error: 'Project file is not a JSON object', code: 'NOT_PROJECT_OBJECT' });
         return;
       }
       // CDK-R72-04: expose the file mtime, size and a content ETag so the editor can send
@@ -618,7 +623,7 @@ export class TunnelEditorServer {
     etag: string | null;
     mtimeMs: number | null;
     project: Record<string, unknown> | null;
-    unreadable: 'too-large' | 'invalid-json' | null;
+    unreadable: 'too-large' | 'invalid-json' | 'not-project-object' | null;
   }> {
     const projectPath = path.join(this.workspaceDir, TUNNEL_PROJECT_FILE_NAME);
     const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
@@ -645,15 +650,19 @@ export class TunnelEditorServer {
       }
       const raw = await fh.readFile('utf8');
       let project: Record<string, unknown> | null = null;
+      // CDK-R75-03: distinguish a JSON syntax error (`invalid-json`) from valid JSON that is not a
+      // project object (`not-project-object` — `[]`, `123`, `"x"`, `null`) so the editor copy is accurate.
+      let unreadable: 'too-large' | 'invalid-json' | 'not-project-object' | null = null;
       try {
         const parsed = JSON.parse(raw) as unknown;
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
           project = parsed as Record<string, unknown>;
+        } else {
+          unreadable = 'not-project-object';
         }
       } catch {
-        project = null;
+        unreadable = 'invalid-json';
       }
-      const unreadable = project === null ? 'invalid-json' : null;
       return { exists: true, etag: makeTunnelProjectEtag(raw), mtimeMs: st.mtimeMs, project, unreadable };
     } finally {
       try {
