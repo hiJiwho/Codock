@@ -2643,7 +2643,7 @@ export const App: React.FC = () => {
               }}
               aria-hidden={mode !== 'blocks'}
             >
-              {hasMountedBlocks && (
+              {hasMountedBlocks && mode !== 'split' && (
                 <PanelErrorBoundary
                   panelName="블록 에디터"
                   resetKey={projectSessionId}
@@ -2667,7 +2667,7 @@ export const App: React.FC = () => {
               )}
             </div>
 
-            {hasMountedCode && (
+            {hasMountedCode && mode !== 'split' && (
               <div
                 className="workspace-code-host"
                 style={{

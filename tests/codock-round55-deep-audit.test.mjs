@@ -17,14 +17,28 @@ function sha256File(relPath) {
   return crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, relPath))).digest('hex');
 }
 
+const REQUIRED_DIST_FILES = [
+  'sdk/named-tunnel-config.js',
+  'sdk/ir-core.js',
+  'sdk/asset-utils.js',
+  'sdk/bdm-manifest.js',
+  'electron/exporters/webBdmExporter.js',
+];
+
 let compiledReady = false;
 function ensureCompiled() {
   if (compiledReady) return;
-  execFileSync(
-    process.execPath,
-    [path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', path.join(ROOT, 'tsconfig.electron.json')],
-    { cwd: ROOT, stdio: 'pipe' },
+  // CDK-R68-02 (R68-CAND-07): avoid rewriting dist-electron while parallel node --test workers require it
+  const allPresent = REQUIRED_DIST_FILES.every((rel) =>
+    fs.existsSync(path.join(ROOT, 'dist-electron', rel)),
   );
+  if (!allPresent) {
+    execFileSync(
+      process.execPath,
+      [path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', path.join(ROOT, 'tsconfig.electron.json')],
+      { cwd: ROOT, stdio: 'pipe', timeout: 60_000 },
+    );
+  }
   compiledReady = true;
 }
 
@@ -256,10 +270,10 @@ describe('Codock Round 55 Deep Cross-Audit & Real-World Stabilization (CDK-R55-0
   it('CDK-R55-09: Round 55 audit report exists and review guide aligns with main@96866904 / PR #196 / 976 tests', () => {
     assert.ok(fs.existsSync(path.join(ROOT, 'audit', 'codock_deep_audit_round55_2026-12-26.md')));
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /46fa3ce9/);
-    assert.match(guide, /PR #208/);
-    assert.match(guide, /1,276 tests/);
-    assert.match(guide, /feat\/codock-round67-deep-audit/);
+    assert.match(guide, /cbeb68ed/);
+    assert.match(guide, /PR #209/);
+    assert.match(guide, /1,306 tests/);
+    assert.match(guide, /feat\/codock-round68-deep-audit/);
   });
 
   it('CDK-R55-10a: bdm-manifest eliminates O(N^2) optional-chaining whitespace and O(N^3) import-from ReDoS', async () => {

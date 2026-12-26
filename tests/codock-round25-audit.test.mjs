@@ -40,7 +40,7 @@ describe('Codock Round 25 main.ts, tunnelManager, McpPanel & AssetStudioPanel re
   it('CDK-R25-04: McpPanel checks next.running before emitting MCP start success toast', () => {
     const src = readTextLf('src/panels/McpPanel.tsx');
     const start = src.indexOf('const toggleServer = async () =>');
-    const body = src.slice(start, start + 1000);
+    const body = src.slice(start, start + 1200);
     assert.ok(body.includes('if (!next.running)'));
     assert.ok(body.includes('MCP 서버 시작 실패:'));
     assert.ok(body.includes('MCP 서버를 시작하지 못했습니다.'));

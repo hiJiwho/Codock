@@ -547,14 +547,15 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     busyRef.current = true;
     setBusy(true);
     const actionVersion = ++statusVersionRef.current;
+    const prevSessionToken = sessionTokenRef.current;
     try {
       if (status.running) {
-        const next = redactStatusErrorWithToken(await api.stop(), sessionTokenRef.current);
+        const next = redactStatusErrorWithToken(await api.stop(), prevSessionToken);
         if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
         setShowToken(false);
         setStatus(next);
       } else {
-        const next = redactStatusErrorWithToken(await api.start(workspaceDir, withTunnel, project));
+        const next = redactStatusErrorWithToken(await api.start(workspaceDir, withTunnel, project), prevSessionToken);
         if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
         setStatus(next);
         if (!next.running) {
@@ -569,7 +570,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       }
     } catch (err) {
       if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
-      const msg = redactActiveTokens(err instanceof Error ? err.message : String(err));
+      const msg = redactWithExtraTokens(err instanceof Error ? err.message : String(err), prevSessionToken);
       setStatus((prev) => ({ ...prev, lastError: msg }));
       onNotify(`MCP 서버 오류: ${msg}`);
     } finally {

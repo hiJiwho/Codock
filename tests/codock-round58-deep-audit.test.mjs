@@ -24,7 +24,7 @@ describe('Codock Round 58 Deep Cross-Audit Regressions (CDK-R58-01..09)', () => 
     assert.match(src, /FIXED_ZIP_DATE\s*=\s*new Date\('1980-01-01T00:00:00\.000Z'\)/);
     assert.match(src, /zip\.file\('manifest\.json',\s*manifestJson,\s*\{\s*date:\s*FIXED_ZIP_DATE\s*\}\)/);
     assert.match(src, /zip\.file\('index\.html',\s*htmlBuffer,\s*\{\s*date:\s*FIXED_ZIP_DATE\s*\}\)/);
-    assert.match(src, /fs\.readdirSync\(blocklyMediaDir\)\.sort\(codeUnitCompare\)/);
+    assert.match(src, /fs\.readdirSync\(blocklyMediaDir\)\.sort\([\s\S]{0,120}codeUnitCompare/);
   });
 
   it('CDK-R58-01b: build-flutter-local.mjs bounds vswhere timeout, handles error/signal exit codes, and guards direct execution', () => {
@@ -267,11 +267,11 @@ describe('Codock Round 58 Deep Cross-Audit Regressions (CDK-R58-01..09)', () => 
     assert.match(report, /1,061/);
 
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /46fa3ce9/);
-    assert.match(guide, /PR #208/);
-    assert.match(guide, /1,276 tests/);
-    assert.match(guide, /feat\/codock-round67-deep-audit/);
+    assert.match(guide, /cbeb68ed/);
+    assert.match(guide, /PR #209/);
     assert.match(guide, /1,306 tests/);
+    assert.match(guide, /feat\/codock-round68-deep-audit/);
+    assert.match(guide, /1,336 tests/);
     assert.doesNotMatch(guide, /04c6427b/);
   });
 

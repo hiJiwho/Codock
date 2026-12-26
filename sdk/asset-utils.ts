@@ -289,7 +289,7 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     // Strip ASCII control/whitespace inside decoded text to catch schemes like `java\tscript:` or `data\n:text/html`
     // while keeping word boundaries before `data:` so text like `<text>Metadata: 2026</text>` is not falsely rejected.
     for (const src of [cssEscapesOnly, cssNoComments]) {
-      const compact = src.replace(/[\u0000-\u0020]+/g, '');
+      const compact = src.replace(/[\u0000-\u0020\u007f-\u009f\u200b-\u200f\u202a-\u202e\u202f\u2066-\u2069\ufeff\uD800-\uDFFF]+/g, '');
       if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(compact)) {
         return true;
       }

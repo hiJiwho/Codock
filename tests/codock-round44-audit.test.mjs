@@ -44,7 +44,7 @@ describe('Codock Round 44 deep audit regressions (CDK-R44-01..11)', () => {
       fs.writeFileSync(path.join(appDataDir, 'big.txt'), 'A'.repeat(5 * 1024 * 1024 + 32), 'utf8');
 
       const handlers = new Map();
-      const indexUrl = pathToFileURL(path.join(tmpDir, 'index.html')).href;
+      const indexUrl = pathToFileURL(fs.realpathSync(path.join(tmpDir, 'index.html'))).href;
       const fakeWebContents = {
         id: 1,
         mainFrame: { url: indexUrl },

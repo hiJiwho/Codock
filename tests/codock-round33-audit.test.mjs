@@ -44,7 +44,7 @@ describe('Codock Round 33 flutterBdmExporter, exportSafety & PreviewPane regress
 
   it('CDK-R33-02: exportFlutterBdm rejects non-file or empty module.evc with EVC_MISSING', () => {
     const src = readTextLf('electron/exporters/flutterBdmExporter.ts');
-    assert.ok(src.includes('!safeExists(fs.existsSync, outEvc) || !safeIsFile(fs.statSync, outEvc)'));
+    assert.ok(src.includes('if (!outEvcLstat)'));
     assert.ok(src.includes('if (evcBytes.length === 0)'));
     assert.ok(src.includes("errorCode: 'EVC_MISSING'"));
   });

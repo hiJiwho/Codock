@@ -334,8 +334,8 @@ export async function runPackSelfBdm(root = process.cwd()) {
       const realRoot = fs.realpathSync(root);
       const realMediaDir = fs.realpathSync(blocklyMediaDir);
       if (realMediaDir.startsWith(realRoot + path.sep)) {
-        // CDK-R65-07 / CDK-R67-07: single NFC-normalized deterministic sort (removed duplicate pre-sort)
-        const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare).sort(
+        // CDK-R65-07 / CDK-R68-02: single NFC-normalized deterministic sort (duplicate pre-sort removed)
+        const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(
           (a, b) => codeUnitCompare(a.normalize('NFC'), b.normalize('NFC')) || codeUnitCompare(a, b)
         );
         const openFlags = fs.constants.O_RDONLY | (typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0);
