@@ -166,7 +166,7 @@ function safeHtmlImageSrc(raw: unknown, fallback = ''): string {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
   if (!trimmed || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(trimmed)) return fallback;
-  if (/^(?:[\\/]{2}|(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):)/i.test(trimmed)) return fallback;
+  if (/^(?:[\\/]{2}|(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome|chrome-extension|moz-extension|ms-appx|view-source|resource|about):)/i.test(trimmed)) return fallback;
   if (/^data:/i.test(trimmed)) {
     if (/^data:image\/svg\+xml/i.test(trimmed)) {
       if (!isSafeAssetDataUri(trimmed)) return fallback;
@@ -183,7 +183,7 @@ function safeHtmlImageSrc(raw: unknown, fallback = ''): string {
 export function formatBgImageCss(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
   if (!s || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(s)) return '';
-  if (/^(?:[\\/]{2}|(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):)/i.test(s)) return '';
+  if (/^(?:[\\/]{2}|(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome|chrome-extension|moz-extension|ms-appx|view-source|resource|about):)/i.test(s)) return '';
   if (/^data:/i.test(s)) {
     if (/^data:image\/svg\+xml/i.test(s)) {
       if (!isSafeAssetDataUri(s)) return '';
@@ -465,8 +465,10 @@ const codock = (() => {
       if (__nativeStorage) {
         try {
           return __nativeStorage.getItem(k);
-        } catch {
-          __nativeStorage = null;
+        } catch (err) {
+          if (err && typeof err === 'object' && err.name === 'SecurityError') {
+            __nativeStorage = null;
+          }
         }
       }
       return null;
@@ -1010,7 +1012,7 @@ const codock = (() => {
             }
           }
         }
-        if (/[\\u0080-\\u009f\\u202a-\\u202e\\u2066-\\u2069\\uD800-\\uDFFF]/.test(s) || /^(?:[\\\\/]{2}|(?:ftp|chrome):)/i.test(s)) return;
+        if (/[\\u0080-\\u009f\\u202a-\\u202e\\u2066-\\u2069\\uD800-\\uDFFF]/.test(s) || /^(?:[\\\\/]{2}|(?:ftp|chrome|chrome-extension|moz-extension|ms-appx|view-source|resource|about):)/i.test(s)) return;
         el.src = s;
       },
       onClick: (id, fn) => {

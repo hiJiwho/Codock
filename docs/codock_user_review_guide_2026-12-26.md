@@ -1,6 +1,6 @@
 # Codock Studio 사용자 전체 피드백용 릴리스 체크리스트 (2026-12-26)
 
-- **대상 버전 / 기준**: `main` (`7feda980`, PR #206, `package.json` `0.9.7`, 1,220 tests) 기반 Round 65 전방위 심층 교차감사 · R64 교차 검증 · 테스트 1,245+ 돌파 (`feat/codock-round65-deep-audit`, 1,247 tests)
+- **대상 버전 / 기준**: `main` (`b1cbcf74`, PR #207, `package.json` `0.9.7`, 1,247 tests) 기반 Round 66 전방위 심층 교차감사 · R65 교차 검증 · 테스트 1,270+ 돌파 (`feat/codock-round66-deep-audit`, 1,276 tests)
 - **검증 상태 표기**:
   - `검증됨(테스트/코드 근거)`: 정적 코드 대조 및 `npm test` 단위/회귀 테스트 통과 확인
   - `실기 확인 필요`: 실제 브라우저·Electron 데스크톱 앱에서 클릭·네트워크·카메라·OS 다이얼로그 직접 확인 필요
@@ -125,7 +125,7 @@
   - [ ] `웹 에디터 열기` 클릭 → `https://edit.codock.753210.xyz/` 정상 로딩 확인 (`실기 확인 필요`)
 - **알려진 제한 · 주의사항 (릴리스 점검 메모)**:
   - **Linux 배포 에셋 정합성 (Round 51 조치 완료)**: `scripts/electron-signing-config.cjs` 및 `.github/workflows/build.yml`의 Linux 타깃이 `AppImage` + `tar.gz`이므로, `HomeScreen.tsx` 다운로드 카드와 본 가이드의 `.deb` 표기를 실제 배포 에셋(`.AppImage / .tar.gz`)으로 일치시켰습니다.
-  - **버전·릴리스 절차 (`package.json` `0.9.7` vs GitHub `releases/latest` `v0.5.1`)**: `v0.5.1` 이후 `package.json` 버전만 `0.9.7`까지 올라갔고 `v*` 태그가 발행되지 않았습니다. 현재 `main`(`7feda980`, Round 64 / PR #206 머지 완료) 기준으로 새 데스크톱 릴리스를 배포할 때는 `v0.9.7` 태그를 푸시하거나 GitHub Actions **Build Codock Studio**를 수동 `workflow_dispatch`(`publish_release: true`, `release_tag` 빈칸 → 기본값 `v0.9.7`)로 실행하면 Windows(`.exe`/`.zip`), Linux(`.AppImage`/`.tar.gz`), macOS(`.dmg`/`.zip`, 환경 허용 시 포함), 웹 BDM(`codock.web.BDM`)이 자동 첨부됩니다.
+  - **버전·릴리스 절차 (`package.json` `0.9.7` vs GitHub `releases/latest` `v0.5.1`)**: `v0.5.1` 이후 `package.json` 버전만 `0.9.7`까지 올라갔고 `v*` 태그가 발행되지 않았습니다. 현재 `main`(`b1cbcf74`, Round 65 / PR #207 머지 완료) 기준으로 새 데스크톱 릴리스를 배포할 때는 `v0.9.7` 태그를 푸시하거나 GitHub Actions **Build Codock Studio**를 수동 `workflow_dispatch`(`publish_release: true`, `release_tag` 빈칸 → 기본값 `v0.9.7`)로 실행하면 Windows(`.exe`/`.zip`), Linux(`.AppImage`/`.tar.gz`), macOS(`.dmg`/`.zip`, 환경 허용 시 포함), 웹 BDM(`codock.web.BDM`)이 자동 첨부됩니다.
   - **저사양(≤4GB RAM) 장비 웹 빌드 메모리 안정화 (`CDK-R55-11` / `CDK-R56-01`)**: Round 56부터 `package.json`의 `build:web`이 크로스플랫폼 헬퍼 `scripts/run-vite-build.mjs`를 호출해 사용자 `NODE_OPTIONS`에 `--max-old-space-size`가 없을 때 `--max-old-space-size=3072`를 자동 적용합니다(Windows/macOS/Linux 공통, 환경변수 없이 `npm run build` 실행 가능). 필요 시 직접 값을 지정해 덮어쓸 수도 있습니다:
     - Linux / macOS: `NODE_OPTIONS=--max-old-space-size=3072 npm run build:web`
     - Windows PowerShell: `$env:NODE_OPTIONS="--max-old-space-size=3072"; npm run build:web`

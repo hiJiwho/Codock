@@ -41,6 +41,8 @@ describe('CDK-R3-01 (P1): Sandboxed web popup preview isolation', () => {
 
     const wrapper = buildSandboxedPopupWrapperHtml('Demo <script>alert(1)</script>');
     assert.match(wrapper, /sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"/);
+    assert.match(wrapper, /http-equiv="Content-Security-Policy"/);
+    assert.match(wrapper, /default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none';/);
     assert.ok(!wrapper.includes('allow-same-origin'));
     assert.ok(!wrapper.includes('<script>alert(1)</script>'), 'title must be HTML-escaped');
 

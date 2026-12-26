@@ -292,11 +292,19 @@ export class PanelErrorBoundary extends React.Component<
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     this.retryInFlight = false;
-    console.error(
-      `[PanelErrorBoundary:${this.props.panelName}]`,
-      redactErrorText(error?.message || String(error)),
-      info.componentStack
-    );
+    try {
+      console.error(
+        `[PanelErrorBoundary:${this.props.panelName}]`,
+        redactErrorText(error?.message || String(error)),
+        info.componentStack
+      );
+    } catch {
+      console.error(
+        `[PanelErrorBoundary:${this.props.panelName}]`,
+        '알 수 없는 오류',
+        info.componentStack
+      );
+    }
   }
 
   componentDidUpdate(prevProps: PanelErrorBoundaryProps): void {

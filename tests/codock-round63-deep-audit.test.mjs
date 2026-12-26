@@ -208,7 +208,7 @@ describe('Codock Round 63 Deep Cross-Audit Regressions (CDK-R63-01..09)', () => 
     const src = readLf('electron/mcp/mcpServer.ts');
     const idx = src.indexOf('const safeStartErr = sanitizeTunnelStderrLine(');
     assert.ok(idx > 0);
-    const slice = src.slice(idx, idx + 280);
+    const slice = src.slice(idx, idx + 290);
     assert.match(slice, /this\.lastError = `MCP 서버 시작 실패: \$\{safeStartErr\}`;/);
   });
 
@@ -337,7 +337,7 @@ describe('Codock Round 63 Deep Cross-Audit Regressions (CDK-R63-01..09)', () => 
     const src = readLf('sdk/ir-core.ts');
     const idx = src.indexOf('function safeDartImageUrl');
     assert.ok(idx > 0);
-    const slice = src.slice(idx, idx + 280);
+    const slice = src.slice(idx, idx + 290);
     assert.match(slice, /\\u0000-\\u001f\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069\\uD800-\\uDFFF/);
   });
 
@@ -366,11 +366,11 @@ describe('Codock Round 63 Deep Cross-Audit Regressions (CDK-R63-01..09)', () => 
 
   it('CDK-R63-08b: docs/codock_user_review_guide_2026-12-26.md reflects Round 63 baseline (f8baa7e1 / PR #204 / 1,193 tests)', () => {
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /7feda980/);
-    assert.match(guide, /PR #206/);
-    assert.match(guide, /1,220 tests/);
-    assert.match(guide, /feat\/codock-round65-deep-audit/);
+    assert.match(guide, /b1cbcf74/);
+    assert.match(guide, /PR #207/);
     assert.match(guide, /1,247 tests/);
+    assert.match(guide, /feat\/codock-round66-deep-audit/);
+    assert.match(guide, /1,276 tests/);
     assert.doesNotMatch(guide, /b277cb6d/);
   });
 

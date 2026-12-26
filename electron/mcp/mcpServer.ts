@@ -319,7 +319,8 @@ export function loadRecoverySnapshotFromDir(
 export function clearRecoverySnapshotFromDir(workspaceDir: string): void {
   const snapPath = path.join(workspaceDir, RECOVERY_SNAPSHOT_FILE);
   try {
-    if (fs.existsSync(snapPath)) fs.unlinkSync(snapPath);
+    // CDK-R66-04: unlink directly so dangling symlinks are also removed (ENOENT ignored in catch)
+    fs.unlinkSync(snapPath);
   } catch {
     // ignore
   }

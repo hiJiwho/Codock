@@ -10,6 +10,10 @@
 export const POPUP_PREVIEW_SANDBOX_FLAGS =
   'allow-scripts allow-forms allow-modals allow-popups allow-downloads';
 
+// CDK-R66-01: CSP3 requires srcdoc iframes to inherit parent CSP; permit inline preview runtime/data/blob while keeping connect-src/default-src locked down
+export const POPUP_PREVIEW_WRAPPER_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none';";
+
 export function escapePopupHtmlText(value: string): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -26,7 +30,7 @@ export function buildSandboxedPopupWrapperHtml(title: string): string {
     '<html lang="ko">',
     '<head>',
     '<meta charset="UTF-8" />',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\';" />',
+    `<meta http-equiv="Content-Security-Policy" content="${POPUP_PREVIEW_WRAPPER_CSP}" />`,
     '<meta name="viewport" content="width=device-width,initial-scale=1" />',
     `<title>${safeTitle}</title>`,
     '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0A0D14;}iframe{display:block;width:100%;height:100%;border:0;background:#FFFFFF;}</style>',

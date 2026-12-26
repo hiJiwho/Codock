@@ -419,7 +419,7 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
     .replace(/&newline;/gi, '\n');
   const compactScheme = entityDecodedScheme.replace(/[\u0000-\u0020\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]+/g, '');
   if (/^data:/i.test(compactScheme)) return isSafeAssetDataUri(trimmed) ? trimmed : '';
-  if (/^(?:[\\/]{2}|(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):)/i.test(compactScheme)) return '';
+  if (/^(?:[\\/]{2}|(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome|chrome-extension|moz-extension|ms-appx|view-source|resource|about):)/i.test(compactScheme)) return '';
   if (trimmed.startsWith('asset:')) {
     const id = trimmed.slice('asset:'.length);
     const hit = assets.find((a) => (a.id === id || a.name === id) && isSafeAssetDataUri(a.dataUri));
