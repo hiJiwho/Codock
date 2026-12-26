@@ -260,6 +260,8 @@ export const App: React.FC = () => {
   }, [projectSessionId]);
   const lastDriveModifiedTimeRef = useRef<string | undefined>(undefined);
   const syncInFlightRef = useRef<boolean>(false);
+  const loginInFlightRef = useRef<boolean>(false);
+  const saveInFlightRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
   const authGenRef = useRef<number>(0);
   const projectLoadGenRef = useRef<number>(0);
@@ -425,6 +427,8 @@ export const App: React.FC = () => {
   }, []);
 
   const handleGoogleLogin = useCallback(async () => {
+    if (loginInFlightRef.current) return;
+    loginInFlightRef.current = true;
     const loginAuthGen = ++authGenRef.current;
     setDriveBusy(true);
     try {
@@ -441,6 +445,9 @@ export const App: React.FC = () => {
       if (!isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       notify(err instanceof Error ? err.message : 'Google Drive 로그인에 실패했습니다.');
     } finally {
+      if (authGenRef.current === loginAuthGen) {
+        loginInFlightRef.current = false;
+      }
       if (isMountedRef.current && authGenRef.current === loginAuthGen) {
         setDriveBusy(false);
       }
@@ -451,6 +458,7 @@ export const App: React.FC = () => {
     authGenRef.current += 1;
     syncGenRef.current += 1;
     syncInFlightRef.current = false;
+    loginInFlightRef.current = false;
     lastDriveModifiedTimeRef.current = undefined;
     clearGoogleAuth();
     setGoogleAuth(null);
@@ -903,6 +911,8 @@ export const App: React.FC = () => {
             target.closest?.('.monaco-editor, .blocklyWorkspace'))
       );
       if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditable) {
+        // CDK-R57-05: do not hijack '?' behind open non-blocking modals (allow toggle when only shortcut help is open)
+        if (hasAnyModal && !showShortcutHelp) return;
         e.preventDefault();
         setShowShortcutHelp((v) => {
           const next = !v;
@@ -910,6 +920,7 @@ export const App: React.FC = () => {
             setShowPalette(false);
             setShowSettings(false);
             setShowExport(false);
+            setShowOnboarding(false);
           }
           return next;
         });
@@ -925,6 +936,7 @@ export const App: React.FC = () => {
             setShowShortcutHelp(false);
             setShowSettings(false);
             setShowExport(false);
+            setShowOnboarding(false);
           }
           return next;
         });
@@ -1284,6 +1296,8 @@ export const App: React.FC = () => {
       }
       return;
     }
+    if (saveInFlightRef.current) return;
+    saveInFlightRef.current = true;
     try {
       const dir = project.workspaceDir || (await ws.getDefaultDir());
       if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
@@ -1327,6 +1341,8 @@ export const App: React.FC = () => {
       setAutoSaveStatus('error');
       setAutoSaveError(`저장 실패: ${msg}`);
       notify(`저장 실패: ${msg}`);
+    } finally {
+      saveInFlightRef.current = false;
     }
   }, [googleAuth, handleSyncToDrive, notify, project, triggerSaveFeedback]);
 
@@ -1970,6 +1986,8 @@ export const App: React.FC = () => {
             <button
               type="button"
               data-testid="codock-web-login-button"
+              disabled={driveBusy}
+              aria-busy={driveBusy}
               onClick={() => void handleGoogleLogin()}
               style={{
                 width: '100%',

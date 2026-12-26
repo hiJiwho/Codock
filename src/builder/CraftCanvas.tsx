@@ -323,6 +323,7 @@ const StageToolbar: React.FC<{
               <button
                 type="button"
                 className={`fb-seg-btn ${surface === 'main' ? 'active' : ''}`}
+                aria-pressed={surface === 'main'}
                 onClick={() => onSurface('main')}
                 title="메인 앱 화면 설계"
               >
@@ -331,6 +332,7 @@ const StageToolbar: React.FC<{
               <button
                 type="button"
                 className={`fb-seg-btn ${surface === 'widget' ? 'active' : ''}`}
+                aria-pressed={surface === 'widget'}
                 onClick={() => onSurface('widget')}
                 title="Bo-dock 홈 위젯 별도 설계"
               >

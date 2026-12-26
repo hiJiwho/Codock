@@ -377,7 +377,9 @@ export function canHostFeature(
     }
   }
   if (Array.isArray(sdk.capabilities)) {
-    return sdk.capabilities.includes(feature);
+    return sdk.capabilities.some(
+      (c) => typeof c === 'string' && c.trim() === feature && !FORBIDDEN_CAPABILITY_KEYS.has(c.trim())
+    );
   }
   if (sdk.capabilities && typeof sdk.capabilities === 'object') {
     return (
@@ -798,12 +800,16 @@ export function createCodockSDK(): CodockRuntimeAPI {
         el.style.setProperty(p, v);
       },
       addClass(id, className) {
-        if (typeof document === 'undefined') return;
-        document.getElementById(id)?.classList.add(className);
+        if (typeof document === 'undefined' || typeof className !== 'string') return;
+        const token = className.trim();
+        if (!token || /\s/.test(token)) return;
+        document.getElementById(id)?.classList.add(token);
       },
       removeClass(id, className) {
-        if (typeof document === 'undefined') return;
-        document.getElementById(id)?.classList.remove(className);
+        if (typeof document === 'undefined' || typeof className !== 'string') return;
+        const token = className.trim();
+        if (!token || /\s/.test(token)) return;
+        document.getElementById(id)?.classList.remove(token);
       },
       onClick(id, handler) {
         if (typeof document === 'undefined') return;

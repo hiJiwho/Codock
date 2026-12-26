@@ -130,15 +130,22 @@ class CodockErrorBoundary extends React.Component<
   }
 }
 
-// CDK-R56-08: one-shot guarded reload on Vite stale-chunk preload error (safe when sessionStorage throws)
+// CDK-R56-08 / CDK-R57-06: cooldown-guarded reload on Vite stale-chunk preload error (safe when sessionStorage throws)
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   const PRELOAD_RELOAD_KEY = 'codock_vite_preload_reloaded';
+  const PRELOAD_RELOAD_COOLDOWN_MS = 60_000;
   window.addEventListener('vite:preloadError', (event) => {
     try {
-      if (window.sessionStorage?.getItem(PRELOAD_RELOAD_KEY) === '1') {
+      const now = Date.now();
+      const raw = window.sessionStorage?.getItem(PRELOAD_RELOAD_KEY);
+      if (raw === '1') {
         return;
       }
-      window.sessionStorage?.setItem(PRELOAD_RELOAD_KEY, '1');
+      const prevTs = raw ? Number(raw) : NaN;
+      if (Number.isFinite(prevTs) && now - prevTs >= 0 && now - prevTs < PRELOAD_RELOAD_COOLDOWN_MS) {
+        return;
+      }
+      window.sessionStorage?.setItem(PRELOAD_RELOAD_KEY, String(now));
     } catch {
       // Restricted storage / Safari Private Mode: avoid infinite reload loop
       return;

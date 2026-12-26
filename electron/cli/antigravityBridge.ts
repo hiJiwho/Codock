@@ -430,10 +430,19 @@ export class AntigravityCliBridge {
       this.sessions.delete(sessionId);
       if (child.exitCode === null && child.signalCode === null) {
         this.terminating.add(child);
-        const cleanup = () => { this.terminating.delete(child); };
+        let fallback: ReturnType<typeof setTimeout> | null = null;
+        const cleanup = () => {
+          this.terminating.delete(child);
+          if (fallback !== null) {
+            clearTimeout(fallback);
+            fallback = null;
+          }
+          child.removeListener('exit', cleanup);
+          child.removeListener('close', cleanup);
+        };
         child.once('exit', cleanup);
         child.once('close', cleanup);
-        const fallback = setTimeout(cleanup, 10_000);
+        fallback = setTimeout(cleanup, 10_000);
         fallback.unref?.();
       }
       child.stdout?.removeAllListeners('data');
@@ -455,10 +464,19 @@ export class AntigravityCliBridge {
       this.sessions.delete(id);
       if (child.exitCode === null && child.signalCode === null) {
         this.terminating.add(child);
-        const cleanup = () => { this.terminating.delete(child); };
+        let fallback: ReturnType<typeof setTimeout> | null = null;
+        const cleanup = () => {
+          this.terminating.delete(child);
+          if (fallback !== null) {
+            clearTimeout(fallback);
+            fallback = null;
+          }
+          child.removeListener('exit', cleanup);
+          child.removeListener('close', cleanup);
+        };
         child.once('exit', cleanup);
         child.once('close', cleanup);
-        const fallback = setTimeout(cleanup, 10_000);
+        fallback = setTimeout(cleanup, 10_000);
         fallback.unref?.();
       }
       child.stdout?.removeAllListeners('data');

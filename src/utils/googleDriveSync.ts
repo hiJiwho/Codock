@@ -166,10 +166,10 @@ export function loadGoogleAuth(): GoogleAuthSession | null {
         if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
           parsed = candidate as Partial<GoogleAuthSession>;
         } else {
-          window.localStorage.removeItem(GOOGLE_AUTH_STORAGE_KEY);
+          clearGoogleAuth();
         }
       } catch {
-        window.localStorage.removeItem(GOOGLE_AUTH_STORAGE_KEY);
+        clearGoogleAuth();
       }
       const trimmedToken = typeof parsed?.accessToken === 'string' ? parsed.accessToken.trim() : '';
       if (trimmedToken) {
@@ -671,7 +671,7 @@ export async function saveDriveProject(
   options?: { expectedModifiedTime?: string; forceOverwrite?: boolean }
 ): Promise<DriveProjectFile> {
   const token = assertNonEmptyAccessToken(accessToken);
-  const safeId = (project.meta.id || 'codock-project')
+  const safeId = (typeof project?.meta?.id === 'string' && project.meta.id.trim() ? project.meta.id : 'codock-project')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-_]+/g, '-')

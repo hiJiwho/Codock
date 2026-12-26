@@ -76,7 +76,7 @@ export function writeLocalDraftThrottled(
     if (res.ok) {
       tracker.lastBackupAt = now;
     }
-    return { ...res, hash, backedUp: res.ok };
+    return { ...res, hash, backedUp: res.ok && !res.retriedAfterCleanup };
   }
 
   const savedAt = new Date(now).toISOString();
@@ -95,6 +95,6 @@ export function writeLocalDraftThrottled(
     if (res.ok) {
       tracker.lastBackupAt = now;
     }
-    return { ...res, hash, backedUp: res.ok };
+    return { ...res, hash, backedUp: res.ok && !res.retriedAfterCleanup };
   }
 }

@@ -1216,6 +1216,7 @@ export class P2pMcpTransport {
         this.pending.delete(id);
         reject(new Error(`P2P JSON-RPC 요청 시간 초과 (${method})`));
       }, safeTimeoutMs);
+      (timer as unknown as { unref?: () => void }).unref?.();
 
       this.pending.set(id, { resolve, reject, timer });
       try {
@@ -1331,8 +1332,16 @@ export class P2pMcpTransport {
     const activeDc = this.dc;
     const activeGen = this.opGen;
     this.activeInboundRequests += 1;
+    let inboundTimer: ReturnType<typeof setTimeout> | null = null;
     try {
-      const result = await this.requestHandler(request.method, request.params ?? {});
+      const handlerPromise = Promise.resolve(this.requestHandler(request.method, request.params ?? {}));
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        inboundTimer = setTimeout(() => {
+          reject(new P2pGuestMcpError('Inbound request timed out', -32000));
+        }, P2P_DEFAULT_RPC_TIMEOUT_MS);
+        (inboundTimer as unknown as { unref?: () => void }).unref?.();
+      });
+      const result = await Promise.race([handlerPromise, timeoutPromise]);
       if (hasId && this.dc === activeDc && this.opGen === activeGen) {
         this.sendRawResponse({ jsonrpc: '2.0', id: normalizedId, result });
       }
@@ -1348,6 +1357,10 @@ export class P2pMcpTransport {
         });
       }
     } finally {
+      if (inboundTimer !== null) {
+        clearTimeout(inboundTimer);
+        inboundTimer = null;
+      }
       if (this.opGen === activeGen) {
         this.activeInboundRequests = Math.max(0, this.activeInboundRequests - 1);
       }

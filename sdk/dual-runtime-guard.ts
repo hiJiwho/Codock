@@ -524,7 +524,7 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
   let dualBlockCount = 0;
 
   // 1. Scan `codock.dual({ bdm: ..., standalone: ... })` calls
-  const dualCallRe = /\bcodock\.dual\s*(?:<[^>]*>\s*)?\(/g;
+  const dualCallRe = new RegExp(`${SDK_RECEIVER}\\s*\\??\\.\\s*dual\\s*(?:<[^>]*>\\s*)?\\(`, 'g');
   let dm: RegExpExecArray | null;
   while ((dm = dualCallRe.exec(masked)) !== null) {
     const openParen = dm.index + dm[0].length - 1;

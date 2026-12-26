@@ -1254,6 +1254,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <button
                 type="button"
                 className="btn"
+                disabled={driveBusy}
+                aria-busy={driveBusy}
                 onClick={onGoogleLogin}
                 title="Google Drive 로그인"
                 aria-label="Google Drive 로그인"
