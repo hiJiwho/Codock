@@ -8,6 +8,7 @@
  *   codock pack-flutter [dir] [outDir]
  *   codock pack-electron [dir] [--platforms win32-x64,darwin-arm64,linux-x64]
  *   codock mcp [dir] [--tunnel] [--port 47821]
+ *   codock edit [dir] [--tunnel] [--port 47821]
  */
 import fs from 'fs';
 import path from 'path';
@@ -41,6 +42,7 @@ Commands:
   codock pack-flutter [dir] [outDir]                     *.flutter.BDM (tier: second, dart_eval) 패키징
   codock pack-electron [dir] [--platforms list] [outDir] Windows/macOS/Linux Electron 앱 번들 익스포트
   codock mcp [dir] [--tunnel] [--port N]                 MCP 서버 (+ Cloudflare Tunnel) 단독 실행
+  codock edit [dir] [--tunnel] [--port N]                웹 에디터 UI 서빙 (+ --tunnel 명시 시에만 Quick Tunnel 역방향 터널)
 `);
     return;
   }
@@ -52,6 +54,7 @@ Commands:
     'pack-flutter',
     'pack-electron',
     'mcp',
+    'edit',
   ]);
   if (!KNOWN_COMMANDS.has(cmd)) {
     console.error(`[codock] 알 수 없는 명령어: ${cmd}`);
@@ -67,6 +70,122 @@ Commands:
     const project = loadProjectFromDir(targetDir);
     const saved = saveProjectToDir(targetDir, project);
     console.log(`[codock] 프로젝트 초기화 완료: ${saved}`);
+    return;
+  }
+
+  if (cmd === 'edit') {
+    const withTunnel = rest.includes('--tunnel');
+    const portFlagEq = rest.find((a) => a.startsWith('--port='));
+    const portIdx = rest.indexOf('--port');
+    const unknownFlags = rest.filter((a) => {
+      if (!a.startsWith('-')) return false;
+      if (a === '--tunnel' || a === '--port' || a.startsWith('--port=')) return false;
+      return true;
+    });
+    if (unknownFlags.length > 0) {
+      console.error(`[codock] edit 명령에서 알 수 없는 옵션입니다: ${unknownFlags.join(', ')} (허용: --tunnel, --port N)`);
+      process.exit(1);
+    }
+    if (portFlagEq && !portFlagEq.slice('--port='.length).trim()) {
+      console.error('[codock] --port= 옵션에 1~65535 범위의 포트 번호를 지정하세요.');
+      process.exit(1);
+    }
+    if (!portFlagEq && portIdx >= 0) {
+      const nextPort = rest[portIdx + 1];
+      if (!nextPort || nextPort.startsWith('-')) {
+        console.error('[codock] --port 뒤에 1~65535 범위의 포트 번호를 지정하세요.');
+        process.exit(1);
+      }
+    }
+    const rawEditPort = (portFlagEq
+      ? portFlagEq.slice('--port='.length)
+      : portIdx >= 0
+        ? rest[portIdx + 1]
+        : '47821').trim();
+    const editPort = /^\d+$/.test(rawEditPort) ? Number(rawEditPort) : NaN;
+    if (!Number.isInteger(editPort) || editPort < 1 || editPort > 65535) {
+      console.error(`[codock] 잘못된 포트 번호입니다: ${rawEditPort}`);
+      process.exit(1);
+    }
+    const editConsumed = new Set();
+    if (portIdx >= 0 && rest[portIdx + 1] && !rest[portIdx + 1].startsWith('-')) editConsumed.add(portIdx + 1);
+    const editPositionals = rest.filter((a, idx) => !a.startsWith('-') && !editConsumed.has(idx));
+    if (editPositionals.length > 0) {
+      console.error(`[codock] edit 명령에 예상치 못한 위치 인자가 있습니다: ${editPositionals.join(', ')}`);
+      process.exit(1);
+    }
+
+    const { TunnelEditorServer, createTunnelSessionToken } = require(
+      path.join(distElectron, 'cli', 'tunnelEditorServer.js')
+    );
+    const { CloudflareTunnelManager } = require(
+      path.join(distElectron, 'mcp', 'tunnelManager.js')
+    );
+    const { buildTunnelShellUrl } = require(
+      path.resolve(__dirname, '..', 'dist-electron', 'sdk', 'tunnel-shell.js')
+    );
+    let codockVersion = '0.0.0';
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
+      if (typeof pkg.version === 'string') codockVersion = pkg.version;
+    } catch {
+      // version is informational only
+    }
+
+    const token = createTunnelSessionToken();
+    const editor = new TunnelEditorServer({
+      workspaceDir: targetDir,
+      serveDir: path.resolve(__dirname, '..', 'dist'),
+      token,
+      port: editPort,
+      codockVersion,
+      onLog: (m) => console.log(m),
+    });
+    let status;
+    try {
+      status = await editor.start();
+    } catch (err) {
+      console.error(`[codock] 에디터 서버를 시작하지 못했습니다: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+    const localUrl = `http://127.0.0.1:${status.port}/#token=${token}`;
+    console.log(`[codock] 로컬 주소(127.0.0.1 전용): ${localUrl}`);
+    console.log('[codock] 보안: 세션 토큰은 주소의 # 조각(fragment)으로만 전달됩니다. 쿼리(?token=)에 넣지 마세요.');
+    console.log('[codock] 웹 버전(codock.753210.xyz)에는 MCP가 없습니다 — 이 CLI가 띄운 터널의 로컬 서버로만 연결됩니다.');
+
+    const tunnel = withTunnel ? new CloudflareTunnelManager() : null;
+    if (tunnel) {
+      const tState = await tunnel.start(status.port, (m) => console.log(m));
+      if (tState?.url) {
+        editor.setTunnelUrl(tState.url);
+        try {
+          const shellUrl = buildTunnelShellUrl(tState.url, token);
+          console.log(`[codock] 역방향 터널 주소(브라우저에서 열기): ${shellUrl}`);
+        } catch (err) {
+          console.error(`[codock] 터널 주소를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`);
+          process.exitCode = 1;
+        }
+      } else {
+        console.error(`[codock] 터널 시작 실패(로컬 주소만 사용 가능): ${tState?.error || '알 수 없는 오류'}`);
+        process.exitCode = 1;
+      }
+    }
+
+    let shuttingDown = false;
+    const shutdown = async () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      try {
+        if (tunnel) await tunnel.stopAsync((m) => console.log(m));
+        await editor.stop();
+      } catch (err) {
+        console.error('[codock] 종료 중 오류:', err);
+        process.exitCode = 1;
+      }
+      process.exit(process.exitCode ?? 0);
+    };
+    process.on('SIGINT', () => { void shutdown(); });
+    process.on('SIGTERM', () => { void shutdown(); });
     return;
   }
 

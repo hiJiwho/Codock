@@ -15,11 +15,14 @@
   - **1-클릭 스타터 템플릿**: 오늘의 급식 알리미(BDM 3rd), 학급 타이머 위젯(BDM 2nd), 로컬 파일 메모장(Electron)
 - **3-Target Export & Bo-dock Store PR**:
   - `*.web.BDM` (`tier: third`, `widget.html` 자동 빌드), `*.flutter.BDM` (`tier: second`, 현재 준비 중 — `dart_eval` `module.evc` 컴파일러 설치 후 `CODOCK_EVC_COMPILER` 환경변수 지정 및 Codock Studio 재시작 시 활성화; 미설정 시 `Flutter 독립 앱(*-flutter-app.zip)` 또는 `.web.BDM` 사용), Electron 멀티 OS
+  - `*-flutter-app.zip`은 **Android · iOS · Windows · macOS** 빌드 템플릿(`.github/workflows/build.yml`, `build-ios`는 `macos-latest`)을 포함합니다. iOS는 macOS + Xcode + CocoaPods가 필요하며, Windows/Linux에서는 GitHub Actions로 빌드합니다 (Flutter web 타깃은 제외).
   - `Bodock-store` Schema v3 & `store-pr-bot` 사전 검증(`auto-merge` / `needs-maintainer-review` / `rejected`) 및 PR 명령어 복사
 - **AI 2-모드**:
   - **MCP 서버(14종 도구) + Cloudflare Tunnel**: Bearer Token 인증 + `cloudflared` 1-클릭 터널
+  - **CLI 역방향 터널 (`codock edit --tunnel`)**: 로컬 CLI(47821, 127.0.0.1 전용)가 웹 에디터를 서빙하고 `https://codock.753210.xyz/?tunnel=<encoded-trycloudflare-url>#token=<세션토큰>` 주소를 출력합니다. 토큰은 fragment(`#token=`)로만 전달하며, 웹 셸에는 MCP가 없습니다.
   - **임베드 Antigravity CLI**: `antigravity` / `gemini` / Shell 터미널 내장 실행
   - API 명세서: [docs/CODOCK_API_REFERENCE.md](docs/CODOCK_API_REFERENCE.md)
+  - 사용자 흐름 ① 데스크톱 · ② 웹/폰 + GitHub Actions/정적 배포 · Bo-dock SDK URL 참조: [docs/TWO_USER_FLOWS_AND_DEPLOY.md](docs/TWO_USER_FLOWS_AND_DEPLOY.md)
 
 ## 다운로드 & 릴리스 절차 (GitHub Actions / Releases)
 `Actions` 탭의 **Build Codock Studio** 워크플로우 또는 GitHub Releases에서 OS/아키텍처별 빌드 결과물을 다운로드할 수 있습니다.
@@ -28,7 +31,7 @@
 - `codock-macOS-x64` (Intel Mac `.dmg` / `.zip` — 태그 릴리스 / 수동 `workflow_dispatch` 시 빌드)
 - `codock-Linux-x64` (`.AppImage` / `.tar.gz`)
 - `codock-web-bdm` (`codock.web.BDM`)
-- **릴리스 발행 절차**: `main` 푸시만으로는 GitHub Release가 자동 생성되지 않으므로(현재 `package.json` `0.9.7` vs 공개 `releases/latest` `v0.5.1`), 새 데스크톱 릴리스 발행 시 `vX.Y.Z` 태그를 푸시하거나 **Build Codock Studio**를 `workflow_dispatch`(`publish_release: true`, `release_tag` 미입력 시 `v<package.json version>`)로 실행합니다.
+- **릴리스 발행 절차**: `main` 푸시만으로는 GitHub Release가 자동 생성되지 않으므로(현재 `package.json` `0.9.8` vs 공개 `releases/latest` `v0.5.1`), 새 데스크톱 릴리스 발행 시 `v0.9.8` 태그를 푸시하거나 **Build Codock Studio**를 `workflow_dispatch`(`publish_release: true`, `release_tag` 미입력 시 `v<package.json version>`)로 실행합니다.
 - Electron 코드서명 · macOS 공증 · 자동 업데이트 활성화 가이드: [docs/SIGNING_AND_UPDATES.md](docs/SIGNING_AND_UPDATES.md)
 
 ## 로컬 개발 & 테스트

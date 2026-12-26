@@ -1888,42 +1888,68 @@ export async function extractZipFileToDir(
         continue;
       }
 
-      try {
-        if (fs.lstatSync(dest).isSymbolicLink()) {
-          await fs.promises.unlink(dest);
-        }
-      } catch (lstatErr) {
-        if ((lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT') throw lstatErr;
+      if (entry.compressedSize !== 0 && entry.compressionMethod !== 0 && entry.compressionMethod !== 8) {
+        throw createDownloadError(
+          `지원하지 않는 ZIP 압축 방식(${entry.compressionMethod}): ${entry.fileName}`
+        );
       }
 
-      if (entry.compressedSize === 0) {
-        await fs.promises.writeFile(dest, Buffer.alloc(0));
-      } else {
-        if (entry.compressionMethod !== 0 && entry.compressionMethod !== 8) {
+      // CDK-R69-01: open the destination ONCE with O_NOFOLLOW (never follow a symlink swapped in after lstat)
+      // and verify via fstatSync that the descriptor is a regular single-link file before writing bytes.
+      let destFd: number;
+      try {
+        destFd = fs.openSync(
+          dest,
+          fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW ?? 0),
+          0o600
+        );
+      } catch (openErr) {
+        const openCode = (openErr as NodeJS.ErrnoException)?.code;
+        if (openCode === 'ELOOP' || openCode === 'EMLINK') {
+          throw createDownloadError(`ZIP 항목 대상이 심볼릭 링크입니다(${entry.fileName}).`, { retryable: false });
+        }
+        throw openErr;
+      }
+      let streamOwnsDestFd = false;
+      try {
+        const destFstat = fs.fstatSync(destFd);
+        if (!destFstat.isFile() || destFstat.nlink !== 1) {
           throw createDownloadError(
-            `지원하지 않는 ZIP 압축 방식(${entry.compressionMethod}): ${entry.fileName}`
+            `ZIP 항목 대상이 안전한 일반 파일이 아닙니다(${entry.fileName}).`,
+            { retryable: false }
           );
         }
-        const readStream = fs.createReadStream(zipFilePath, {
-          start: dataStart,
-          end: dataStart + entry.compressedSize - 1,
-        });
-        const writeStream = fs.createWriteStream(dest);
-        const limiter = createByteLimitTransform(
-          maxEntryBytes,
-          maxTotalBytes - totalExtractedBytes,
-          entry.fileName,
-          (n) => {
-            totalExtractedBytes += n;
+        if (entry.compressedSize !== 0) {
+          const readStream = fs.createReadStream(zipFilePath, {
+            start: dataStart,
+            end: dataStart + entry.compressedSize - 1,
+          });
+          const writeStream = fs.createWriteStream('', { fd: destFd, autoClose: true });
+          streamOwnsDestFd = true;
+          const limiter = createByteLimitTransform(
+            maxEntryBytes,
+            maxTotalBytes - totalExtractedBytes,
+            entry.fileName,
+            (n) => {
+              totalExtractedBytes += n;
+            }
+          );
+          const pipeOpts = signal ? { signal } : undefined;
+          if (entry.compressionMethod === 0) {
+            await (pipeOpts ? pipeline(readStream, limiter, writeStream, pipeOpts) : pipeline(readStream, limiter, writeStream));
+          } else {
+            await (pipeOpts
+              ? pipeline(readStream, zlib.createInflateRaw(), limiter, writeStream, pipeOpts)
+              : pipeline(readStream, zlib.createInflateRaw(), limiter, writeStream));
           }
-        );
-        const pipeOpts = signal ? { signal } : undefined;
-        if (entry.compressionMethod === 0) {
-          await (pipeOpts ? pipeline(readStream, limiter, writeStream, pipeOpts) : pipeline(readStream, limiter, writeStream));
-        } else {
-          await (pipeOpts
-            ? pipeline(readStream, zlib.createInflateRaw(), limiter, writeStream, pipeOpts)
-            : pipeline(readStream, zlib.createInflateRaw(), limiter, writeStream));
+        }
+      } finally {
+        if (!streamOwnsDestFd) {
+          try {
+            fs.closeSync(destFd);
+          } catch {
+            // ignore close error
+          }
         }
       }
 

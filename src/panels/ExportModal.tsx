@@ -80,6 +80,7 @@ if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
   Write-Host "     winget install --id Microsoft.VisualStudio.2022.BuildTools -e"
   Write-Host ""
   Write-Host "로컬 설치 없이 빌드하려면 .github/workflows/build.yml (GitHub Actions)을 사용하세요." -ForegroundColor Green
+  Write-Host "iOS 빌드는 macOS + Xcode가 필요합니다 (Windows에서는 GitHub Actions build-ios 잡 사용)." -ForegroundColor Yellow
   exit 1
 }
 
@@ -119,6 +120,11 @@ if [ "$OS_NAME" = "Darwin" ]; then
 fi
 TARGET="\${1:-$DEFAULT_TARGET}"
 
+if [ "$TARGET" = "ios" ] && [ "$OS_NAME" != "Darwin" ]; then
+  echo "[오류] iOS 빌드는 macOS + Xcode가 필요합니다. macOS에서 실행하거나 GitHub Actions의 build-ios 잡(macos-latest)을 사용하세요."
+  exit 1
+fi
+
 echo "[Codock] Flutter 로컬 빌드 환경 확인 중 (OS: $OS_NAME, 타깃: $TARGET)..."
 
 if ! command -v flutter >/dev/null 2>&1; then
@@ -138,10 +144,15 @@ if ! command -v flutter >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ "$OS_NAME" = "Darwin" ] && [ "$TARGET" = "macos" ]; then
+if [ "$OS_NAME" = "Darwin" ] && { [ "$TARGET" = "macos" ] || [ "$TARGET" = "ios" ]; }; then
   if ! xcode-select -p >/dev/null 2>&1; then
     echo "[오류] Xcode Command Line Tools가 필요합니다: xcode-select --install"
     echo "로컬 설치 없이 빌드하려면 .github/workflows/build.yml (GitHub Actions)을 사용하세요."
+    exit 1
+  fi
+  if [ "$TARGET" = "ios" ] && ! command -v pod >/dev/null 2>&1; then
+    echo "[오류] iOS 빌드에는 CocoaPods가 필요합니다: brew install cocoapods (또는 sudo gem install cocoapods)"
+    echo "로컬 설치 없이 빌드하려면 .github/workflows/build.yml의 build-ios 잡(GitHub Actions, macos-latest)을 사용하세요."
     exit 1
   fi
 elif [ "$OS_NAME" = "Linux" ] && [ "$TARGET" = "linux" ]; then
@@ -164,8 +175,13 @@ flutter create --platforms="$PLATFORM" .
 echo "[Codock] flutter pub get"
 flutter pub get
 
-echo "[Codock] flutter build $TARGET --release"
-flutter build "$TARGET" --release
+if [ "$TARGET" = "ios" ]; then
+  echo "[Codock] flutter build ios --release --no-codesign (iOS는 macOS + Xcode 필요)"
+  flutter build ios --release --no-codesign
+else
+  echo "[Codock] flutter build $TARGET --release"
+  flutter build "$TARGET" --release
+fi
 
 echo "[Codock] 빌드 완료! 출력 경로: build/"
 `;
@@ -189,20 +205,22 @@ function buildLocalReadmeMd(appName: string): string {
   chmod +x ./build-local.sh
   ./build-local.sh            # macOS는 macos, Linux는 linux 자동 선택
   ./build-local.sh apk        # Android APK 빌드
+  ./build-local.sh ios        # iOS 빌드 (macOS + Xcode + CocoaPods 필요, --no-codesign)
   \`\`\`
 
 ### OS별 최소 필수 도구
 - **공통**: Git + Flutter SDK (Dart 포함)
 - **Windows**: Visual Studio Build Tools (\`Desktop development with C++\` 워크로드만 선택) 또는 Android SDK(APK 빌드 시)
-- **macOS**: \`xcode-select --install\` (Xcode Command Line Tools)
+- **macOS**: \`xcode-select --install\` (Xcode Command Line Tools) — iOS 빌드는 Xcode 앱 + CocoaPods(\`brew install cocoapods\`)까지 필요
 - **Linux**: \`clang\`, \`cmake\`, \`ninja-build\`, \`pkg-config\`, \`libgtk-3-dev\`
+- **iOS**: macOS + Xcode 필요 (Windows/Linux에서는 GitHub Actions의 \`build-ios\` 잡 사용)
 
 ## 2. 로컬 설치 없이 빌드하기 (GitHub Actions Fallback)
 
 로컬에 Flutter SDK를 설치하지 않아도 \`.github/workflows/build.yml\`을 통해 클라우드에서 자동 빌드할 수 있습니다.
 1. 이 폴더를 GitHub 저장소에 push합니다.
 2. GitHub 저장소의 **Actions → workflow_dispatch (Run workflow)** 를 실행합니다.
-3. 완료 후 Artifacts에서 \`app-android\`(APK), \`app-windows\`(ZIP), \`app-macos\`(ZIP)를 다운로드합니다.
+3. 완료 후 Artifacts에서 \`app-android\`(APK), \`app-ios\`(Runner.app ZIP), \`app-windows\`(ZIP), \`app-macos\`(ZIP)를 다운로드합니다.
 `;
 }
 
@@ -860,7 +878,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       zip.file('build-local.ps1', buildLocalWindowsPs1(project.meta.name));
       zip.file('build-local.sh', buildLocalPosixSh(project.meta.name), { unixPermissions: '755' });
       zip.file('BUILD_LOCAL.md', buildLocalReadmeMd(project.meta.name));
-      const safeWorkflowName = JSON.stringify(`Build ${project.meta.name.replace(/[\r\n]+/g, ' ').trim()} (Android · Windows · macOS)`);
+      const safeWorkflowName = JSON.stringify(`Build ${project.meta.name.replace(/[\r\n]+/g, ' ').trim()} (Android · iOS · Windows · macOS)`);
       zip.file(
         '.github/workflows/build.yml',
         `name: ${safeWorkflowName}
@@ -901,6 +919,16 @@ jobs:
       - run: ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/*.app app-macos.zip
       - uses: actions/upload-artifact@v4
         with: { name: app-macos, path: app-macos.zip }
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter create --platforms=ios . && flutter pub get && flutter build ios --release --no-codesign
+      - run: cd build/ios/iphoneos && zip -qry ../../../app-ios.zip Runner.app
+      - uses: actions/upload-artifact@v4
+        with: { name: app-ios, path: app-ios.zip }
 `,
       );
       const blob = await zip.generateAsync({ type: 'blob' });
@@ -1541,7 +1569,7 @@ jobs:
               <div style={{ minWidth: 0 }}>
                 <strong>Flutter 외부 독립 앱 (*-flutter-app.zip)</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  pubspec.yaml + lib/main.dart + build-local 스크립트 · 독립 Flutter 프로젝트(Android/Windows/macOS 빌드용)
+                  pubspec.yaml + lib/main.dart + build-local 스크립트 · 독립 Flutter 프로젝트(Android/iOS/Windows/macOS 빌드용)
                 </div>
               </div>
             </div>
@@ -1557,6 +1585,13 @@ jobs:
             >
               <Download size={13} /> 패키지 빌드
             </button>
+          </div>
+          <div
+            data-testid="codock-export-flutter-ios-notice"
+            style={{ fontSize: 11, color: '#475569', marginTop: 6, lineHeight: 1.5 }}
+          >
+            ℹ iOS 빌드는 macOS + Xcode가 필요합니다. Windows/Linux에서는 내보낸 zip 안의 GitHub Actions
+            (<code>macos-latest</code> · <code>build-ios</code> 잡)로 빌드하세요.
           </div>
           {Boolean(flutterAppBlockedReason) && (
             <div

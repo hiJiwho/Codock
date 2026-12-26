@@ -131,7 +131,7 @@
     "targets": ["web-bdm", "flutter-bdm"],
     "bdmTier": "third",
     "requiredPermissions": ["neis", "theme", "toast"],
-    "minCodockVersion": "0.9.7",
+    "minCodockVersion": "0.9.8",
     "minKernelVersion": "0.8.0.0",
     "bridgeProtocol": "bodock-ipc-v2"
   }

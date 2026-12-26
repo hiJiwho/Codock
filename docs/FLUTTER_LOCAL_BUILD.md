@@ -40,6 +40,7 @@ Codock은 런타임 경계와 동작 신뢰성을 보장하기 위해 아래 전
 xcode-select --install
 brew install --cask flutter
 ```
+- **iOS 빌드 (`ios`)**: 위 도구에 더해 **Xcode 앱**(App Store)과 **CocoaPods**(`brew install cocoapods` 또는 `sudo gem install cocoapods`)가 필요합니다. iOS 빌드는 **macOS + Xcode 전용**이며 Windows/Linux에서는 GitHub Actions의 `build-ios` 잡(`macos-latest`)을 사용하세요.
 
 ### Linux (Ubuntu / Debian 기준)
 ```bash
@@ -64,6 +65,7 @@ sudo apt-get update && sudo apt-get install -y git curl clang cmake ninja-build 
   chmod +x ./build-local.sh
   ./build-local.sh               # macOS는 macos, Linux는 linux 자동 감지
   ./build-local.sh apk           # Android APK 릴리즈 빌드
+  ./build-local.sh ios           # iOS 릴리즈 빌드 (macOS + Xcode + CocoaPods 필요, --no-codesign)
   ```
 
 ### 방법 B: Codock 저장소 CLI 헬퍼 사용
@@ -73,6 +75,9 @@ node scripts/build-flutter-local.mjs --project ./my-flutter-app --check-only
 
 # 2) 플랫폼 파일 생성 + 의존성 설치 + 릴리즈 빌드 실행
 node scripts/build-flutter-local.mjs --project ./my-flutter-app
+
+# 3) iOS 빌드 (macOS + Xcode + CocoaPods 필요, --no-codesign)
+node scripts/build-flutter-local.mjs --project ./my-flutter-app --target ios
 ```
 
 ---
@@ -87,3 +92,6 @@ node scripts/build-flutter-local.mjs --project ./my-flutter-app
    - `app-android` (`app-release.apk`)
    - `app-windows` (`app-windows.zip`)
    - `app-macos` (`app-macos.zip`)
+   - `app-ios` (`app-ios.zip` — `Runner.app`, `macos-latest` · `build-ios` 잡, `--no-codesign`)
+
+> Flutter **web 타깃은 내보내기 템플릿에서 제외**됩니다(사용자 지시). 웹은 `.web.BDM` 또는 웹 배포 번들을 사용하세요.

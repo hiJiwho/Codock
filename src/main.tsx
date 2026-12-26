@@ -1,6 +1,8 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
+import { TunnelShell } from './panels/TunnelShell';
+import { isTunnelShellRequest } from '../sdk/tunnel-shell';
 import { clearLocalDraftStorage } from '../sdk/project-resilience';
 import { redactErrorText } from './utils/errorRedaction';
 import './styles/studio.css';
@@ -187,10 +189,14 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   });
 }
 
+// CDK-R69: `?tunnel=...#token=...` links from `codock edit --tunnel` render the site shell instead of the app.
+const isTunnelShellPage =
+  typeof window !== 'undefined' && isTunnelShellRequest(typeof window.location?.search === 'string' ? window.location.search : '');
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <CodockErrorBoundary>
-      <App />
+      {isTunnelShellPage ? <TunnelShell /> : <App />}
     </CodockErrorBoundary>
   </React.StrictMode>
 );

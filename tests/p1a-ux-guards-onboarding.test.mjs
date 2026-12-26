@@ -55,9 +55,9 @@ function collectToolboxBlockTypes(toolbox) {
 }
 
 describe('P1a Version Guard', () => {
-  it('keeps package.json version at 0.9.7', () => {
+  it('keeps package.json version at 0.9.8', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '0.9.7');
+    assert.equal(pkg.version, '0.9.8');
   });
 });
 

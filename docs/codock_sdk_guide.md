@@ -88,3 +88,33 @@ Codock은 스크래치(Scratch) 방식의 **`+ 확장(SDK) 추가`** 기능을 �
 ## 4. 레퍼런스 샘플
 
 저장소의 `examples/bodock-sdk/codock-sdk.json` 파일은 `hiJiwho/bodock-sdk` 공개 저장소에 그대로 배포할 수 있도록 스키마 v1 규칙을 모두 준수하는 Bo-dock 공식 확장 샘플입니다.
+
+---
+
+## 5. Bo-dock 공식 SDK URL 참조 스키마 (Round 69 · `hiJiwho/bodock-sdk`)
+
+보독 공식 SDK 확장 저장소는 **`https://github.com/hiJiwho/bodock-sdk`** 이며, 매니페스트는 저장소 루트의 `codock-sdk.json`입니다. `sdk/codock-sdk-extension.ts`가 아래 참조 스키마를 제공합니다.
+
+```ts
+import {
+  BODOCK_SDK_REPO_URL,
+  BODOCK_SDK_MANIFEST_PATH,
+  buildBodockSdkUrlReference,
+  normalizeGitHubSdkUrl,
+} from './sdk/codock-sdk-extension';
+
+BODOCK_SDK_REPO_URL;          // 'https://github.com/hiJiwho/bodock-sdk'
+BODOCK_SDK_MANIFEST_PATH;     // 'codock-sdk.json'
+buildBodockSdkUrlReference(); // { id: 'bodock-sdk', repoUrl, ref: 'HEAD', manifestPath, manifestUrl }
+// manifestUrl: https://raw.githubusercontent.com/hiJiwho/bodock-sdk/HEAD/codock-sdk.json
+```
+
+| 필드 | 값 | 규칙 |
+| --- | --- | --- |
+| `id` | `bodock-sdk` | 확장 ID (소문자 영숫자·하이픈, `sys-`/`mod-` 금지) |
+| `repoUrl` | `https://github.com/hiJiwho/bodock-sdk` | HTTPS · `github.com`만 허용 |
+| `ref` | `HEAD`(기본) 또는 브랜치/태그 | `^[A-Za-z0-9._-]{1,128}$`(`.`/`..` 금지), 잘못된 값은 `HEAD` 폴백 |
+| `manifestPath` | `codock-sdk.json` | 고정 경로 |
+| `manifestUrl` | `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/<ref>/codock-sdk.json` | `normalizeGitHubSdkUrl(BODOCK_SDK_REPO_URL)` 결과와 일치 |
+
+블록 툴박스의 `+ 확장(SDK) 추가`에 `https://github.com/hiJiwho/bodock-sdk`를 입력하면 위 스키마로 정규화·검증·로드됩니다. 저장소가 아직 없거나 비공개이면 HTTP 404 오류가 표시됩니다.
