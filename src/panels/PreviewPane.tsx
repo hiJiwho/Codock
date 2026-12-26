@@ -155,6 +155,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   }, [appendLog, paused, shouldMount, stopped]);
 
   const handleStop = useCallback(() => {
+    if (stoppedRef.current) return;
     stoppedRef.current = true;
     activeBuildVersionRef.current += 1;
     setBuildError(null);
@@ -234,11 +235,11 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
     }
     const immediateKey = `${project.meta.id}:${targetScenario}:${restartCount}:${surfaceMode}`;
     const isImmediate = lastImmediateBuildKeyRef.current !== immediateKey;
-    lastImmediateBuildKeyRef.current = immediateKey;
     const delayMs = isImmediate ? 0 : PREVIEW_BUILD_DEBOUNCE_MS;
 
     const timerId = window.setTimeout(() => {
       if (!active || activeBuildVersionRef.current !== docVersion) return;
+      lastImmediateBuildKeyRef.current = immediateKey;
       setBuildError(null);
       void (async () => {
         try {

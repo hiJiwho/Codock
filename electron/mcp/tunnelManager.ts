@@ -62,8 +62,13 @@ function isRegularFileNoSymlink(filePath: string): boolean {
 
 export function resolveCloudflaredBinary(): { bin: string; bundled: boolean } {
   const exeName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
-  const envBin = process.env.CLOUDFLARED_BIN || '';
-  if (envBin && isRegularFileNoSymlink(envBin)) {
+  const envBin = (process.env.CLOUDFLARED_BIN || '').trim();
+  if (
+    envBin &&
+    path.isAbsolute(envBin) &&
+    !/[\u0000-\u001f\u007f]/.test(envBin) &&
+    isRegularFileNoSymlink(envBin)
+  ) {
     return { bin: envBin, bundled: true };
   }
   const bundledCandidates = [
@@ -113,7 +118,7 @@ export class CloudflareTunnelManager {
   getState(): TunnelState {
     const { bundled } = resolveCloudflaredBinary();
     return {
-      running: this.proc !== null && !this.proc.killed && this.proc.exitCode === null,
+      running: this.proc !== null && !this.proc.killed && this.proc.exitCode === null && this.proc.signalCode === null,
       url: this.url,
       error: this.error,
       bundled,
@@ -299,6 +304,7 @@ export class CloudflareTunnelManager {
 
   stop(onLog?: (msg: string) => void): void {
     this.startSeq += 1;
+    this.error = null;
     if (this.proc) {
       this.proc.stdout?.removeAllListeners('data');
       this.proc.stderr?.removeAllListeners('data');

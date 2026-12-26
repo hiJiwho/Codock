@@ -240,6 +240,10 @@ function maskBit(mask: number, r: number, c: number): boolean {
 
 export function encodeP2pQrMatrix(text: string): QrMatrixResult | null {
   if (typeof text !== 'string' || text.length === 0) return null;
+  // CDK-R54-03: reject lone UTF-16 surrogates instead of silently encoding U+FFFD
+  if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text)) {
+    return null;
+  }
   const bytes = new TextEncoder().encode(text);
   if (bytes.length > P2P_QR_MAX_BYTES) return null;
   const version = selectVersion(bytes.length);

@@ -175,6 +175,7 @@ function PanelErrorFallbackView({
           color: 'var(--text-secondary, #475569)',
           marginBottom: 10,
           lineHeight: 1.5,
+          overflowWrap: 'anywhere',
         }}
       >
         {chunkErr
@@ -270,8 +271,8 @@ export class PanelErrorBoundary extends React.Component<
   }
 
   componentDidUpdate(prevProps: PanelErrorBoundaryProps): void {
-    this.retryInFlight = false;
     if (prevProps.resetKey !== this.props.resetKey) {
+      this.retryInFlight = false;
       if (this.state.error) {
         try {
           if (isChunkLoadError(this.state.error)) {
@@ -297,8 +298,12 @@ export class PanelErrorBoundary extends React.Component<
     if (this.retryInFlight || this.state.retryCount >= MAX_PANEL_MANUAL_RETRIES) return;
     this.retryInFlight = true;
     try {
-      if (this.state.error && isChunkLoadError(this.state.error)) {
-        resetFailedLazyModules();
+      try {
+        if (this.state.error && isChunkLoadError(this.state.error)) {
+          resetFailedLazyModules();
+        }
+      } catch {
+        // Do not block retry recovery if cache reset throws
       }
       this.setState(
         (prev) => {
@@ -342,7 +347,11 @@ export class PanelErrorBoundary extends React.Component<
       retryCount: 0,
       retryNonce: prev.retryNonce + 1,
     }));
-    this.props.onFallbackAction?.();
+    try {
+      this.props.onFallbackAction?.();
+    } catch {
+      // Do not crash fallback recovery if callback throws
+    }
   };
 
   render(): React.ReactNode {

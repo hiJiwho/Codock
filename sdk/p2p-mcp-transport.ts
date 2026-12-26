@@ -837,15 +837,23 @@ export class P2pMcpTransport {
     }
   }
 
-  private gatherIceCandidates(pc: P2pPeerConnectionLike): Promise<P2pIceCandidate[]> {
-    return new Promise((resolve) => {
+  private gatherIceCandidates(pc: P2pPeerConnectionLike): {
+    promise: Promise<P2pIceCandidate[]>;
+    startTimeout: () => void;
+  } {
+    let startTimeoutFn = () => {};
+    const promise = new Promise<P2pIceCandidate[]>((resolve) => {
       const collected: P2pIceCandidate[] = [];
       let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
 
       const finish = (result: P2pIceCandidate[] = collected) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
         if (this.cancelIceGather === cancel) {
           this.cancelIceGather = null;
         }
@@ -861,7 +869,16 @@ export class P2pMcpTransport {
       };
       this.cancelIceGather = cancel;
 
-      const timer = setTimeout(() => finish(collected), this.iceGatherTimeoutMs);
+      // CDK-R54-03: start ICE gather timeout only after setLocalDescription resolves
+      // so slow SDP generation cannot exhaust the gather window before ICE starts.
+      startTimeoutFn = () => {
+        if (settled || timer !== null) return;
+        if (pc.iceGatheringState === 'complete') {
+          finish(collected);
+          return;
+        }
+        timer = setTimeout(() => finish(collected), this.iceGatherTimeoutMs);
+      };
 
       pc.onicecandidate = (ev) => {
         if (!ev || !ev.candidate || !ev.candidate.candidate) {
@@ -891,6 +908,7 @@ export class P2pMcpTransport {
         finish(collected);
       }
     });
+    return { promise, startTimeout: startTimeoutFn };
   }
 
   public async createOffer(): Promise<P2pSessionActionResult<P2pOfferResult>> {
@@ -908,7 +926,7 @@ export class P2pMcpTransport {
       const channel = pc.createDataChannel(P2P_DATACHANNEL_LABEL, { ordered: true });
       this.attachDataChannel(channel);
 
-      const icePromise = this.gatherIceCandidates(pc);
+      const iceGather = this.gatherIceCandidates(pc);
       const offer = await pc.createOffer();
       if (this.opGen !== activeGen || this.pc !== pc) {
         this.cancelIceGather?.();
@@ -924,7 +942,8 @@ export class P2pMcpTransport {
         this.cancelIceGather?.();
         return { ok: false, error: 'Offer 생성이 취소되었습니다.' };
       }
-      const gatheredIce = await icePromise;
+      iceGather.startTimeout();
+      const gatheredIce = await iceGather.promise;
       if (this.opGen !== activeGen || this.pc !== pc) {
         return { ok: false, error: 'Offer 생성이 취소되었습니다.' };
       }
@@ -1016,7 +1035,7 @@ export class P2pMcpTransport {
         }
       }
 
-      const icePromise = this.gatherIceCandidates(pc);
+      const iceGather = this.gatherIceCandidates(pc);
       const answer = await pc.createAnswer();
       if (this.opGen !== activeGen || this.pc !== pc) {
         this.cancelIceGather?.();
@@ -1032,7 +1051,8 @@ export class P2pMcpTransport {
         this.cancelIceGather?.();
         return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
       }
-      const gatheredIce = await icePromise;
+      iceGather.startTimeout();
+      const gatheredIce = await iceGather.promise;
       if (this.opGen !== activeGen || this.pc !== pc) {
         return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
       }
@@ -1324,7 +1344,9 @@ export class P2pMcpTransport {
         });
       }
     } finally {
-      this.activeInboundRequests = Math.max(0, this.activeInboundRequests - 1);
+      if (this.opGen === activeGen) {
+        this.activeInboundRequests = Math.max(0, this.activeInboundRequests - 1);
+      }
     }
   }
 
@@ -1338,6 +1360,7 @@ export class P2pMcpTransport {
 
   private teardownPeerOnly(): void {
     this.opGen += 1;
+    this.activeInboundRequests = 0;
     if (this.cancelIceGather) {
       const cancel = this.cancelIceGather;
       this.cancelIceGather = null;

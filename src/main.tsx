@@ -38,6 +38,7 @@ class CodockErrorBoundary extends React.Component<
           }}
         >
           <div
+            role="alert"
             style={{
               maxWidth: 520,
               width: '100%',
@@ -57,8 +58,9 @@ class CodockErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={() => {
-                  this.setState({ error: null });
-                  window.location.reload();
+                  if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+                    window.location.reload();
+                  }
                 }}
                 style={{
                   background: '#3B82F6',
@@ -81,8 +83,9 @@ class CodockErrorBoundary extends React.Component<
                   } catch {
                     // ignore
                   }
-                  this.setState({ error: null });
-                  window.location.reload();
+                  if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+                    window.location.reload();
+                  }
                 }}
                 style={{
                   background: 'transparent',

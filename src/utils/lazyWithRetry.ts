@@ -69,7 +69,7 @@ export function clearDynamicImportFailureCache(cacheKey?: string): void {
       Array.from(activeBackoffCancels).some((e) => e.key === normalized);
     // CDK-R53-04: bound keyCacheGenerations to prevent unbounded growth across single-key resets
     const MAX_KEY_CACHE_GENERATIONS = 256;
-    if (keyCacheGenerations.size >= MAX_KEY_CACHE_GENERATIONS && !keyCacheGenerations.has(normalized)) {
+    if (hasActiveState && keyCacheGenerations.size >= MAX_KEY_CACHE_GENERATIONS && !keyCacheGenerations.has(normalized)) {
       importCacheGeneration += 1;
       keyCacheGenerations.clear();
     } else if (hasActiveState || keyCacheGenerations.has(normalized)) {

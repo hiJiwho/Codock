@@ -222,7 +222,7 @@ function hasUnsafeRelativeEntryPath(entry: string): boolean {
     const trimmed = current.trim();
     if (
       /[\u0000-\u001f\u007f]/.test(current) ||
-      /^[a-zA-Z]:/.test(trimmed) ||
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) ||
       trimmed.includes('..') ||
       trimmed.startsWith('/') ||
       trimmed.includes('\\')
@@ -249,7 +249,7 @@ function hasUnsafeRelativeEntryPath(entry: string): boolean {
   }
   return (
     /[\u0000-\u001f\u007f]/.test(current) ||
-    /^[a-zA-Z]:/.test(current) ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(current) ||
     current.includes('..') ||
     current.startsWith('/') ||
     current.includes('\\')
@@ -416,6 +416,8 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
     const c = manifest.compat;
     if (!c || typeof c !== 'object' || Array.isArray(c)) {
       errors.push('compat는 객체여야 합니다.');
+    } else if (Object.getOwnPropertyNames(c).some((k) => MANIFEST_FORBIDDEN_PROTO_KEYS.has(k))) {
+      errors.push('compat 객체에 금지된 프로토타입 키가 포함되어 있습니다.');
     } else {
       if (c.minKernelVersion !== undefined && (typeof c.minKernelVersion !== 'string' || !BDM_SEMVER_REGEX.test(c.minKernelVersion))) {
         errors.push('compat.minKernelVersion은 유효한 SemVer 형식이어야 합니다.');
@@ -463,6 +465,8 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
     const w = manifest.widget;
     if (!w || typeof w !== 'object' || Array.isArray(w)) {
       errors.push('widget은 객체여야 합니다.');
+    } else if (Object.getOwnPropertyNames(w).some((k) => MANIFEST_FORBIDDEN_PROTO_KEYS.has(k))) {
+      errors.push('widget 객체에 금지된 프로토타입 키가 포함되어 있습니다.');
     } else {
       const spanFields = ['defaultSpanX', 'defaultSpanY', 'minSpanX', 'minSpanY', 'maxSpanX', 'maxSpanY'] as const;
       for (const field of spanFields) {
@@ -507,6 +511,10 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
         const item = manifest.widgets[idx];
         if (!item || typeof item !== 'object' || Array.isArray(item)) {
           errors.push(`widgets[${idx}]는 위젯 객체여야 합니다.`);
+          continue;
+        }
+        if (Object.getOwnPropertyNames(item).some((k) => MANIFEST_FORBIDDEN_PROTO_KEYS.has(k))) {
+          errors.push(`widgets[${idx}]에 금지된 프로토타입 키가 포함되어 있습니다.`);
           continue;
         }
         const safeId = typeof item.id === 'string' ? item.id : '';
@@ -1148,11 +1156,11 @@ export function detectPrivilegedApis(rawCode: string): string[] {
   while ((m = globalBracketRe.exec(code)) !== null) found.add(m[0]);
   const reflectRe = /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*\(?\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*(?:codock|codockDesktop)\b|\s*\[\s*['"`](?:codock|codockDesktop)['"`]\s*\])|(?:codock|codockDesktop)\b)\s*\)?\s*,\s*['"`](node\w*|net|os|fs)['"`]/g;
   while ((m = reflectRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
-  const destructureRe = /\{[^}]{0,256}\b(node|net|os)\b[^}]{0,256}\}\s*=\s*\(?\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*codock\b|\s*\[\s*['"`]codock['"`]\s*\])|codock\b)\s*\)?/g;
+  const destructureRe = /\{\s*[^}]{0,256}\b(node|net|os)\b[^}]{0,256}\}\s*=\s*\(?\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*codock\b|\s*\[\s*['"`]codock['"`]\s*\])|codock\b)\s*\)?/g;
   while ((m = destructureRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
   const desktopRe = /\bcodockDesktop\s*(?:\??\.\s*[A-Za-z_$][\w$]*|(?:\?\.)?\s*\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])/g;
   while ((m = desktopRe.exec(code)) !== null) found.add(m[0]);
-  const nodeGlobalsRe = /\b(?:child_process|process\s*(?:\??\.\s*(?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|versions|kill|chdir|stdin)\b|(?:\?\.)?\s*\[\s*['"`](?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|versions|kill|chdir|stdin)['"`]\s*\])|(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor|Object\s*\.\s*getOwnPropertyDescriptors)\s*\(\s*\(?\s*(?:process|globalThis|window|global|self|frames|top|parent|codock|BodockSDK|codockDesktop)\b|Reflect\s*(?:\??\.\s*apply|(?:\?\.)?\s*\[\s*['"`]apply['"`]\s*\])\s*(?:\?\.)?\s*\(\s*(?:\(\s*(?:[^()]*,\s*)?)?(?:eval|Function)\b|(?:window|globalThis|global|self|frames|top|parent)\s*(?:\??\.\s*(?:process|require|eval|Function|Worker|SharedWorker)\b|(?:\?\.)?\s*\[\s*['"`](?:process|require|eval|Function|Worker|SharedWorker)['"`]\s*\])|module\s*(?:\??\.\s*constructor\b|(?:\?\.)?\s*\[\s*['"`]constructor['"`]\s*\])|import\s*\.\s*meta\b|(?:new\s+(?:(?:window|globalThis|self)\s*\.\s*)?|Reflect\s*\.\s*construct\s*\(\s*)(?:Worker|SharedWorker|Function)\b|navigator\s*\??\.\s*serviceWorker\b|WebAssembly\s*\??\.\s*(?:instantiate|instantiateStreaming|compile|compileStreaming|Module)\b|importScripts\s*(?:\?\.)?\s*\(|createElement\s*(?:\?\.)?\s*\(\s*['"`]script['"`]\s*\)|(?:require|import|getBuiltinModule)\s*(?:\?\.)?\s*\(\s*['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|crypto|perf_hooks|trace_events|readline)(?:\/[a-z0-9._-]+)*(?:[?#][^'"`\s)]*)?['"`]\s*(?:,|\))|import\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|crypto|perf_hooks|trace_events|readline)(?:\/[a-z0-9._-]+)*(?:[?#][^'"`\s)]*)?['"`]|(?:eval|Function)\s*(?:(?:\?\.)?\s*\(|`|\??\.\s*(?:call|apply|bind)\b|(?:\?\.)?\s*\[\s*['"`](?:call|apply|bind)['"`]\s*\])|with\s*\(\s*(?:codock|BodockSDK|globalThis|window|self)\s*\))|\{\s*[^}]{0,256}\b(?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|kill|chdir)\b[^}]{0,256}\}\s*=\s*\(?\s*process\b|\(\s*(?:[^\s()][^()]{0,120}?(?:,|&&|\|\||\?|:|(?<![=!<>])=(?![=>]))\s*)?(?:\(\s*)?(?:eval|Function|import|require)!?(?:\s+as\s+[^\s():,][^():,]{0,63}(?:\s+[^\s():,][^():,]{0,63}){0,4})?(?:\s*:\s*[^\s():,][^():,]{0,63})?(?:\s*\)!?)?\s*\)!?\s*(?:\?\.\s*(?:\(|(?:call|apply|bind)\b|\[\s*['"`](?:call|apply|bind)['"`]\s*\])|\.\s*(?:call|apply|bind)\b|\[\s*['"`](?:call|apply|bind)['"`]\s*\]|\(|`)|\{\s*[^}]{0,256}\b(?:eval|Function)\b[^}]{0,256}\}\s*=\s*\(?\s*(?:window|globalThis|global|self|frames|top|parent)\b|Function\s*(?:\?\.)?\.\s*prototype\s*(?:\?\.)?\.\s*(?:call|apply|bind)\b|new\s*\(\s*(?:(?:window|globalThis|self)\s*\.\s*)?Function\s*\)\s*\(|(?:\?\.)?\.\s*constructor\s*(?:\??\.\s*constructor\b|(?:\?\.)?\s*\[\s*['"`]constructor['"`]\s*\]|(?:\?\.)?\s*\()|(?:\?\.\s*)?\[\s*['"`]constructor['"`]\s*\]/g;
+  const nodeGlobalsRe = /\b(?:child_process|process\s*(?:\??\.\s*(?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|versions|kill|chdir|stdin)\b|(?:\?\.)?\s*\[\s*['"`](?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|versions|kill|chdir|stdin)['"`]\s*\])|(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor|Object\s*\.\s*getOwnPropertyDescriptors)\s*\(\s*\(?\s*(?:process|globalThis|window|global|self|frames|top|parent|codock|BodockSDK|codockDesktop)\b|Reflect\s*(?:\??\.\s*apply|(?:\?\.)?\s*\[\s*['"`]apply['"`]\s*\])\s*(?:\?\.)?\s*\(\s*(?:\(\s*(?:[^()]*,\s*)?)?(?:eval|Function)\b|(?:window|globalThis|global|self|frames|top|parent)\s*(?:\??\.\s*(?:process|require|eval|Function|Worker|SharedWorker)\b|(?:\?\.)?\s*\[\s*['"`](?:process|require|eval|Function|Worker|SharedWorker)['"`]\s*\])|module\s*(?:\??\.\s*constructor\b|(?:\?\.)?\s*\[\s*['"`]constructor['"`]\s*\])|import\s*\.\s*meta\b|(?:new\s+(?:(?:window|globalThis|self)\s*\.\s*)?|Reflect\s*\.\s*construct\s*\(\s*)(?:Worker|SharedWorker|Function)\b|navigator\s*\??\.\s*serviceWorker\b|WebAssembly\s*\??\.\s*(?:instantiate|instantiateStreaming|compile|compileStreaming|Module)\b|importScripts\s*(?:\?\.)?\s*\(|createElement\s*(?:\?\.)?\s*\(\s*['"`]script['"`]\s*\)|(?:require|import|getBuiltinModule)\s*(?:\?\.)?\s*\(\s*['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|crypto|perf_hooks|trace_events|readline)(?:\/[a-z0-9._-]+)*(?:[?#][^'"`\s)]*)?['"`]\s*(?:,|\))|import\s+(?:[\w*{}\s,]+\s+from\s+)?['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|crypto|perf_hooks|trace_events|readline)(?:\/[a-z0-9._-]+)*(?:[?#][^'"`\s)]*)?['"`]|(?:eval|Function)\s*(?:(?:\?\.)?\s*\(|`|\??\.\s*(?:call|apply|bind)\b|(?:\?\.)?\s*\[\s*['"`](?:call|apply|bind)['"`]\s*\])|with\s*\(\s*(?:codock|BodockSDK|globalThis|window|self)\s*\))|\{\s*[^}]{0,256}\b(?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|kill|chdir)\b[^}]{0,256}\}\s*=\s*\(?\s*process\b|\(\s*(?:[^\s()][^()]{0,120}?(?:,|&&|\|\||\?|:|(?<![=!<>])=(?![=>]))\s*)?(?:\(\s*)?(?:eval|Function|import|require)!?(?:\s+as\s+[^\s():,]{1,64}(?:\s+[^\s():,]{1,64}){0,4})?(?:\s*:\s*[^\s():,]{1,64})?(?:\s*\)!?)?\s*\)!?\s*(?:\?\.\s*(?:\(|(?:call|apply|bind)\b|\[\s*['"`](?:call|apply|bind)['"`]\s*\])|\.\s*(?:call|apply|bind)\b|\[\s*['"`](?:call|apply|bind)['"`]\s*\]|\(|`)|\{\s*[^}]{0,256}\b(?:eval|Function)\b[^}]{0,256}\}\s*=\s*\(?\s*(?:window|globalThis|global|self|frames|top|parent)\b|Function\s*(?:\?\.)?\.\s*prototype\s*(?:\?\.)?\.\s*(?:call|apply|bind)\b|new\s*\(\s*(?:(?:window|globalThis|self)\s*\.\s*)?Function\s*\)\s*\(|(?:\?\.)?\.\s*constructor\s*(?:\??\.\s*constructor\b|(?:\?\.)?\s*\[\s*['"`]constructor['"`]\s*\]|(?:\?\.)?\s*\()|(?:\?\.\s*)?\[\s*['"`]constructor['"`]\s*\]/g;
   while ((m = nodeGlobalsRe.exec(code)) !== null) found.add(m[0]);
   return Array.from(found);
 }
@@ -1225,7 +1233,9 @@ export function normalizeBdmCategory(category?: string): string {
   const trimmed = (category ?? '').trim();
   if (!trimmed) return '';
   const lower = trimmed.toLowerCase();
-  return LEGACY_CATEGORY_ALIASES[lower] ?? trimmed;
+  return Object.prototype.hasOwnProperty.call(LEGACY_CATEGORY_ALIASES, lower)
+    ? LEGACY_CATEGORY_ALIASES[lower]
+    : trimmed;
 }
 
 export const DEFAULT_BDM_MODES: readonly BodockMode[] = ['classroom', 'teacher', 'student'];

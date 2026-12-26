@@ -681,26 +681,26 @@ export function createCodockSDK(): CodockRuntimeAPI {
     },
     ui: {
       getText(id) {
-        return document.getElementById(id)?.textContent ?? '';
+        return (typeof document !== 'undefined' ? document.getElementById(id)?.textContent : null) ?? '';
       },
       setText(id, text) {
-        const el = document.getElementById(id);
+        const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
         if (el) el.textContent = text;
       },
       getValue(id) {
-        const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+        const el = (typeof document !== 'undefined' ? document.getElementById(id) : null) as HTMLInputElement | HTMLTextAreaElement | null;
         return el?.value ?? '';
       },
       setValue(id, value) {
-        const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+        const el = (typeof document !== 'undefined' ? document.getElementById(id) : null) as HTMLInputElement | HTMLTextAreaElement | null;
         if (el) el.value = value;
       },
       setVisible(id, visible) {
-        const el = document.getElementById(id);
+        const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
         if (el) el.style.display = visible ? '' : 'none';
       },
       setProgress(id, pct) {
-        const el = document.getElementById(id);
+        const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
         if (!el) return;
         const numericPct = Number(pct);
         const clamped = Number.isFinite(numericPct) ? Math.max(0, Math.min(100, numericPct)) : 0;
@@ -714,7 +714,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         el.setAttribute('data-progress', String(clamped));
       },
       setBg(id, color) {
-        const el = document.getElementById(id);
+        const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
         const v = String(color ?? '').trim();
         const vu = v.replace(/\/\*[\s\S]*?\*\//g, '');
         if (
@@ -729,7 +729,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         el.style.backgroundColor = v;
       },
       setImage(id, url) {
-        const el = document.getElementById(id);
+        const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
         if (!el || typeof url !== 'string') return;
         const trimmed = url.trim();
         if (!trimmed || /[\r\n\0]/.test(trimmed)) return;
@@ -748,7 +748,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         }
       },
       setStyle(id, prop, value) {
-        const el = document.getElementById(id);
+        const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
         const p = String(prop ?? '').trim().toLowerCase();
         const v = String(value ?? '').trim();
         const vu = v.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -767,18 +767,21 @@ export function createCodockSDK(): CodockRuntimeAPI {
         el.style.setProperty(p, v);
       },
       addClass(id, className) {
+        if (typeof document === 'undefined') return;
         document.getElementById(id)?.classList.add(className);
       },
       removeClass(id, className) {
+        if (typeof document === 'undefined') return;
         document.getElementById(id)?.classList.remove(className);
       },
       onClick(id, handler) {
+        if (typeof document === 'undefined') return;
         document.getElementById(id)?.addEventListener('click', () => {
           void handler();
         });
       },
       onChange(id, handler) {
-        const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+        const el = (typeof document !== 'undefined' ? document.getElementById(id) : null) as HTMLInputElement | HTMLTextAreaElement | null;
         el?.addEventListener('input', () => {
           void handler(el.value);
         });

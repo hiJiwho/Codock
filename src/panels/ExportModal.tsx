@@ -987,7 +987,7 @@ jobs:
     setBusy(true);
     try {
       if (window.codockElectron) {
-        const resList = await window.codockElectron.export.electronApp(
+        const rawResList = await window.codockElectron.export.electronApp(
           project,
           targetPlatforms,
           useAutoDownload,
@@ -996,6 +996,9 @@ jobs:
           { enforceDualRuntime }
         );
         if (!isRunCurrent(requestId, signal, gen)) return;
+        const resList: ExportResult[] = Array.isArray(rawResList)
+          ? rawResList.filter((r): r is ExportResult => Boolean(r && typeof r === 'object'))
+          : [{ ok: false, target: 'electron', message: '잘못된 Electron 내보내기 응답 형식입니다.' }];
         setResults(resList);
         const failedCount = resList.filter((r) => !r.ok).length;
         onNotify(

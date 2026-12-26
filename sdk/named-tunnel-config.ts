@@ -325,6 +325,11 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
         continue;
       }
     }
+    if (code === 38 && i + 5 < n && text.slice(i, i + 6).toLowerCase() === '&nbsp;') {
+      // CDK-R54-02: treat named &nbsp; entity as ignorable gap
+      i += 6;
+      continue;
+    }
     if (code === 38 && i + 3 < n && text.charCodeAt(i + 1) === 35) {
       // CDK-R53-01: O(1) bounded forward scan (max 10 chars) to prevent O(N^2) DoS on unclosed "&#" runs
       const searchEnd = Math.min(n, i + 11);
@@ -360,30 +365,73 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
     i += 1;
   }
 
-  // Pass 2: iteratively decode percent-encoding (%XX) up to 16 layers while preserving original spans
-  // and filtering out post-decode whitespace/invisible gaps (%20, %09, %0a, %0d, %2520)
+  // Pass 2: iteratively decode percent-encoding (%XX) up to 16 layers while preserving original spans,
+  // assembling multi-byte UTF-8 sequences (%E2%80%8B, %C2%A0, %EF%BB%BF, %EF%BD%85) so invisible/fullwidth
+  // percent-encoded code points are stripped/folded cleanly (CDK-R54-02).
+  const readPercentByteAt = (arr: NormalizedSpanChar[], idx: number): number => {
+    if (
+      idx + 2 < arr.length &&
+      arr[idx].ch === '%' &&
+      arr[idx + 1].ch.length === 1 &&
+      arr[idx + 2].ch.length === 1 &&
+      isHexDigitCode(arr[idx + 1].ch.charCodeAt(0)) &&
+      isHexDigitCode(arr[idx + 2].ch.charCodeAt(0))
+    ) {
+      return parseInt(arr[idx + 1].ch + arr[idx + 2].ch, 16);
+    }
+    return -1;
+  };
   for (let pass = 0; pass < 16; pass += 1) {
     let changed = false;
     const nextUnits: NormalizedSpanChar[] = [];
     let j = 0;
     while (j < units.length) {
-      if (
-        units[j].ch === '%' &&
-        j + 2 < units.length &&
-        units[j + 1].ch.length === 1 &&
-        units[j + 2].ch.length === 1 &&
-        isHexDigitCode(units[j + 1].ch.charCodeAt(0)) &&
-        isHexDigitCode(units[j + 2].ch.charCodeAt(0))
-      ) {
-        const val = parseInt(units[j + 1].ch + units[j + 2].ch, 16);
-        if (!isIgnorableGapCode(val)) {
+      const b0 = readPercentByteAt(units, j);
+      if (b0 >= 0) {
+        let cp = b0;
+        let consumed = 3;
+        if (b0 >= 0xc2 && b0 <= 0xdf) {
+          const b1 = readPercentByteAt(units, j + 3);
+          if (b1 >= 0x80 && b1 <= 0xbf) {
+            cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
+            consumed = 6;
+          }
+        } else if (b0 >= 0xe0 && b0 <= 0xef) {
+          const b1 = readPercentByteAt(units, j + 3);
+          const b2 = readPercentByteAt(units, j + 6);
+          if (
+            b1 >= 0x80 && b1 <= 0xbf &&
+            b2 >= 0x80 && b2 <= 0xbf &&
+            !(b0 === 0xe0 && b1 < 0xa0) &&
+            !(b0 === 0xed && b1 >= 0xa0)
+          ) {
+            cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
+            consumed = 9;
+          }
+        } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+          const b1 = readPercentByteAt(units, j + 3);
+          const b2 = readPercentByteAt(units, j + 6);
+          const b3 = readPercentByteAt(units, j + 9);
+          if (
+            b1 >= 0x80 && b1 <= 0xbf &&
+            b2 >= 0x80 && b2 <= 0xbf &&
+            b3 >= 0x80 && b3 <= 0xbf &&
+            !(b0 === 0xf0 && b1 < 0x90) &&
+            !(b0 === 0xf4 && b1 >= 0x90)
+          ) {
+            cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+            consumed = 12;
+          }
+        }
+        const norm = cp <= 0xffff ? normalizeDecodedCodePoint(cp) : String.fromCodePoint(cp);
+        if (norm !== null) {
           nextUnits.push({
-            ch: String.fromCharCode(val),
+            ch: norm,
             start: units[j].start,
-            end: units[j + 2].end,
+            end: units[j + consumed - 1].end,
           });
         }
-        j += 3;
+        j += consumed;
         changed = true;
       } else {
         nextUnits.push(units[j]);

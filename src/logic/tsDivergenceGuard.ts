@@ -156,7 +156,7 @@ export function createBlockTsSyncController(
     },
 
     markManualTsEdit(tsCode: string): boolean {
-      if (normalizeLineEndings(tsCode) === normalizeLineEndings(lastAcceptedTs)) {
+      if (normalizeLineEndings(tsCode).trim() === normalizeLineEndings(lastAcceptedTs).trim()) {
         return false;
       }
       lastAcceptedTs = tsCode;

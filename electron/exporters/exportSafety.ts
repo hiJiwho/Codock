@@ -136,7 +136,7 @@ export function writeBufferAtomic(
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
     const errCode = (err as NodeJS.ErrnoException)?.code;
-    if (createdTmp || (errCode && errCode !== 'EEXIST' && (errCode === 'ENOSPC' || errCode === 'EIO'))) {
+    if (createdTmp || (errCode && errCode !== 'EEXIST')) {
       try {
         fs.unlinkSync(tmpPath);
       } catch {
