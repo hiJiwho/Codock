@@ -219,7 +219,7 @@ jobs:
           CF_TARGET: ${{ matrix.cf_target }}
         run: |
           mkdir -p vendor/bin
-          tmp="$(mktemp "${RUNNER_TEMP:-/tmp}/cf.XXXXXX.tgz")"
+          tmp="$(mktemp "${RUNNER_TEMP:-/tmp}/cf-tgz.XXXXXX")"
           trap 'rm -f "$tmp"' EXIT
           download_and_verify() {
             local asset="$1"

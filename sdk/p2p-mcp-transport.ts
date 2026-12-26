@@ -1153,6 +1153,9 @@ export class P2pMcpTransport {
     const pc = this.pc;
     try {
       this.transition('connecting', 'Answer 적용 및 P2P 연결 수립 중...');
+      if (this.opGen !== activeGen || this.pc !== pc) {
+        return { ok: false, error: 'Answer 적용이 취소되었습니다.' };
+      }
       await pc.setRemoteDescription({ type: 'answer', sdp: decoded.payload.sdp });
       if (this.opGen !== activeGen || this.pc !== pc) {
         return { ok: false, error: 'Answer 적용이 취소되었습니다.' };

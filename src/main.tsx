@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import { clearLocalDraftStorage } from '../sdk/project-resilience';
+import { redactErrorText } from './utils/errorRedaction';
 import './styles/studio.css';
 
 interface ErrorBoundaryState {
@@ -41,18 +42,7 @@ class CodockErrorBoundary extends React.Component<
   }
 
   private static redactErrorText(raw: string): string {
-    return raw
-      .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
-      .replace(/([?&#](?:access_|refresh_|id_)?token=)[^&\s#]+/gi, '$1[REDACTED]')
-      .replace(/([?&#](?:api_?key|client_secret|secret|password)=)[^&\s#]+/gi, '$1[REDACTED]')
-      .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
-      .replace(/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, 'Basic [REDACTED]')
-      .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
-      .replace(/\bBearer%20[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
-      .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
-      .replace(/\beyJ[A-Za-z0-9_-]{24,}={0,2}\b/g, '[TOKEN_REDACTED]')
-      .replace(/\beyJ[A-Za-z0-9_-]{24,}={0,2}(?![A-Za-z0-9_=-])/g, '[TOKEN_REDACTED]')
-      .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]');
+    return redactErrorText(raw);
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {

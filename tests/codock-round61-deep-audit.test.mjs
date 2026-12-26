@@ -253,11 +253,13 @@ describe('Codock Round 61 Deep Cross-Audit Regressions (CDK-R61-01..09)', () => 
 
   it('CDK-R61-06b: src/main.tsx ErrorBoundary redacts URL credentials, query/fragment tokens, TUNNEL_TOKEN, Bearer%20, and dotless eyJ tokens', () => {
     const src = readLf('src/main.tsx');
-    assert.match(src, /socks5h\?\):\\\/\\\/\)\[\^\\s\/@\]\+@/);
-    assert.match(src, /\(\[\?&#\]\(\?:access_\|refresh_\|id_\)\?token=\)\[\^&\\s#\]\+/);
-    assert.match(src, /\\bTUNNEL_TOKEN\\s\*=\\s\*/);
-    assert.match(src, /\\bBearer%20/);
-    assert.match(src, /\\beyJ\[A-Za-z0-9_-\]\{24,\}=\{0,2\}\\b/);
+    const redactorSrc = readLf('src/utils/errorRedaction.ts');
+    assert.match(src, /redactErrorText\(raw\)/);
+    assert.match(redactorSrc, /socks5h\?\):\\\/\\\/\)\[\^\\s\/@\]\+@/);
+    assert.match(redactorSrc, /\(\[\?&#\]\(\?:\(\?:access_\|refresh_\|id_\)\?token\|api\[_-\]\?key/);
+    assert.match(redactorSrc, /\\bTUNNEL_TOKEN\\s\*=\\s\*/);
+    assert.match(redactorSrc, /\\bBearer\(\?:%20\|\\s\+\)/);
+    assert.match(redactorSrc, /eyJ\[A-Za-z0-9_-\]\{24,\}=\{0,2\}\(\?!\[A-Za-z0-9_=-\]\)/);
   });
 
   it('CDK-R61-06c: McpPanel scrubs generic secrets + sets aria-invalid, and ExportModal bumps runGenerationRef on unmount + sanitizes errors', () => {
@@ -322,11 +324,11 @@ describe('Codock Round 61 Deep Cross-Audit Regressions (CDK-R61-01..09)', () => 
 
   it('CDK-R61-08b: review guide is synced to Round 61 baseline (154aece8 / PR #202 / 1,113 -> 1,139 tests)', () => {
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /b277cb6d/);
-    assert.match(guide, /PR #203/);
-    assert.match(guide, /1,139 tests/);
-    assert.match(guide, /feat\/codock-round62-deep-audit/);
+    assert.match(guide, /f8baa7e1/);
+    assert.match(guide, /PR #204/);
     assert.match(guide, /1,165 tests/);
+    assert.match(guide, /feat\/codock-round63-deep-audit/);
+    assert.match(guide, /1,193 tests/);
     assert.doesNotMatch(guide, /964f5382/);
   });
 

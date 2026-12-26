@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useModalA11y } from '../utils/useModalA11y';
+import { useBackdropDismiss } from '../utils/useBackdropDismiss';
 import { X } from 'lucide-react';
 import { canConvertProjectKind, type ConversionProjectKind } from '../../sdk/conversion-rules';
 import { normalizeBdmCategory } from '../../sdk/bdm-manifest';
@@ -95,6 +96,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useModalA11y(dialogRef, onClose);
+  const backdropProps = useBackdropDismiss(onClose);
 
   const trimmedId = (meta.id || '').trim();
   const idValid = MODULE_ID_RE.test(trimmedId) && !trimmedId.includes('..');
@@ -106,7 +108,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
   const widgetActive = widgetAllowed && Boolean(meta.widgetEnabled);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" {...backdropProps}>
       <div
         ref={dialogRef}
         tabIndex={-1}

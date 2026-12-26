@@ -238,9 +238,11 @@ describe('Codock Round 60 Deep Cross-Audit Regressions (CDK-R60-01..09)', () => 
 
   it('CDK-R60-06c: main.tsx redacts tokens in ErrorBoundary and guards backward clock jumps on vite:preloadError', () => {
     const src = readLf('src/main.tsx');
-    assert.match(src, /\.replace\(\/\\bBearer\\s\+\[A-Za-z0-9\._~\+\/-\]\+=\*\/gi,\s*'Bearer \[REDACTED\]'\)/);
-    assert.match(src, /\.replace\(\/\\beyJ\[A-Za-z0-9_-\]\{6,\}\\.\[A-Za-z0-9_-\]\{6,\}\\.\[A-Za-z0-9_-\]\{6,\}\/g,\s*'\[JWT_REDACTED\]'\)/);
-    assert.match(src, /\.replace\(\/\\bcdk_\[A-Za-z0-9_-\]\{8,\}\/g,\s*'cdk_\[REDACTED\]'\)/);
+    const redactorSrc = readLf('src/utils/errorRedaction.ts');
+    assert.match(src, /redactErrorText\(raw\)/);
+    assert.match(redactorSrc, /Bearer\(\?:%20\|\\s\+\)/);
+    assert.match(redactorSrc, /eyJ\[A-Za-z0-9_-\]\{6,\}\\\.\[A-Za-z0-9_-\]\{6,\}\\\.\[A-Za-z0-9_-\]\{6,\}/);
+    assert.match(redactorSrc, /cdk_\[A-Za-z0-9_-\]\{8,\}/);
     assert.match(src, /now < prevTs \|\| now - prevTs < PRELOAD_RELOAD_COOLDOWN_MS/);
   });
 
@@ -286,11 +288,11 @@ describe('Codock Round 60 Deep Cross-Audit Regressions (CDK-R60-01..09)', () => 
 
   it('CDK-R60-08b: user review guide is synchronized on main@964f5382 / PR #201 / 1,087 -> 1,113 tests / feat/codock-round60-deep-audit', () => {
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /b277cb6d/);
-    assert.match(guide, /PR #203/);
-    assert.match(guide, /1,139 tests/);
-    assert.match(guide, /feat\/codock-round62-deep-audit/);
+    assert.match(guide, /f8baa7e1/);
+    assert.match(guide, /PR #204/);
     assert.match(guide, /1,165 tests/);
+    assert.match(guide, /feat\/codock-round63-deep-audit/);
+    assert.match(guide, /1,193 tests/);
     assert.doesNotMatch(guide, /ac263f01/);
   });
 

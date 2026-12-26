@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { isChunkLoadError, resetFailedLazyModules } from '../utils/lazyWithRetry';
 import { useModalA11y } from '../utils/useModalA11y';
+import { redactErrorText } from '../utils/errorRedaction';
+import { useBackdropDismiss } from '../utils/useBackdropDismiss';
 
 export const MAX_PANEL_MANUAL_RETRIES = 3;
 
@@ -36,15 +38,12 @@ function ModalErrorBackdrop({
   useModalA11y(dialogRef, () => {
     onClose?.();
   }, true);
+  const backdropProps = useBackdropDismiss(() => onClose?.(), Boolean(onClose));
 
   return (
     <div
       className="modal-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && onClose) {
-          onClose();
-        }
-      }}
+      {...backdropProps}
     >
       <div
         ref={dialogRef}
@@ -180,7 +179,7 @@ function PanelErrorFallbackView({
       >
         {chunkErr
           ? '네트워크 연결이 불안정하거나 새 버전이 배포되어 필요한 화면 파일(청크)을 불러올 수 없습니다. 다시 시도하거나 페이지를 새로고침해 주세요.'
-          : error.message || '예기치 않은 렌더링 오류가 발생했습니다.'}
+          : redactErrorText(String(error.message || '')) || '예기치 않은 렌더링 오류가 발생했습니다.'}
       </p>
       {retryExhausted && (
         <p
@@ -263,7 +262,13 @@ export class PanelErrorBoundary extends React.Component<
 
   static getDerivedStateFromError(error: Error): Partial<PanelErrorBoundaryState> {
     const raw: unknown = error;
-    if (raw instanceof Error) return { error: raw };
+    if (raw instanceof Error) {
+      const safeMsg = redactErrorText(String(raw.message || ''));
+      if (safeMsg === raw.message) return { error: raw };
+      const redacted = new Error(safeMsg);
+      if (raw.name) redacted.name = raw.name;
+      return { error: redacted };
+    }
     let msg = '예기치 않은 렌더링 오류가 발생했습니다.';
     if (typeof raw === 'string' && raw.trim()) {
       msg = raw;
@@ -277,6 +282,7 @@ export class PanelErrorBoundary extends React.Component<
         // null-prototype object
       }
     }
+    msg = redactErrorText(msg) || '예기치 않은 렌더링 오류가 발생했습니다.';
     const normalized = new Error(msg);
     if (raw && typeof raw === 'object' && typeof (raw as { name?: unknown }).name === 'string') {
       normalized.name = (raw as { name: string }).name;
@@ -286,7 +292,11 @@ export class PanelErrorBoundary extends React.Component<
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     this.retryInFlight = false;
-    console.error(`[PanelErrorBoundary:${this.props.panelName}]`, error, info.componentStack);
+    console.error(
+      `[PanelErrorBoundary:${this.props.panelName}]`,
+      redactErrorText(error?.message || String(error)),
+      info.componentStack
+    );
   }
 
   componentDidUpdate(prevProps: PanelErrorBoundaryProps): void {
@@ -438,13 +448,12 @@ export function ModalLoadingFallback({
   useModalA11y(dialogRef, () => {
     onClose?.();
   }, true);
+  const backdropProps = useBackdropDismiss(() => onClose?.(), Boolean(onClose));
 
   return (
     <div
       className="modal-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && onClose) onClose();
-      }}
+      {...backdropProps}
     >
       <div
         ref={dialogRef}

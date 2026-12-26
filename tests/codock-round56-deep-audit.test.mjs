@@ -217,7 +217,7 @@ describe('Codock Round 56 Deep Cross-Audit & Low-RAM Build Stabilization (CDK-R5
 
     const appSrc = readLf('src/App.tsx');
     assert.match(appSrc, /useModalA11y\(driveConflictRef, \(\) => \{ if \(!driveBusy\) setDriveConflict\(null\); \}, Boolean\(driveConflict\)\);/);
-    assert.match(appSrc, /onClick=\{\(\) => \{ if \(!driveBusy\) setDriveConflict\(null\); \}\}/);
+    assert.match(appSrc, /(?:onClick=\{|useBackdropDismiss\()\(\) => \{ if \(!driveBusy\) setDriveConflict\(null\); \}/);
     assert.match(appSrc, /data-testid="codock-split-tab-blocks"[\s\S]{0,200}tabIndex=\{splitLogicPane === 'blocks' \? 0 : -1\}/);
     assert.match(appSrc, /data-testid="codock-split-tab-code"[\s\S]{0,200}tabIndex=\{splitLogicPane === 'code' \? 0 : -1\}/);
   });
@@ -255,10 +255,10 @@ describe('Codock Round 56 Deep Cross-Audit & Low-RAM Build Stabilization (CDK-R5
     assert.match(report, /1,012/);
 
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /b277cb6d/);
-    assert.match(guide, /PR #203/);
-    assert.match(guide, /1,139 tests/);
-    assert.match(guide, /feat\/codock-round62-deep-audit/);
+    assert.match(guide, /f8baa7e1/);
+    assert.match(guide, /PR #204/);
+    assert.match(guide, /1,165 tests/);
+    assert.match(guide, /feat\/codock-round63-deep-audit/);
     assert.match(guide, /scripts\/run-vite-build\.mjs/);
     assert.match(guide, /--max-old-space-size=3072/);
     assert.match(guide, /dom_r51_w51\.mjs/);

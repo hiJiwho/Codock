@@ -1806,7 +1806,7 @@ function hexToDartColor(hex: unknown, fallback = '0xFF0A0D14'): string {
 function safeDartImageUrl(raw: unknown): string {
   if (typeof raw !== 'string') return DEFAULT_DART_IMAGE_URL;
   const trimmed = raw.trim();
-  if (!trimmed || /[\r\n\0]/.test(trimmed)) return DEFAULT_DART_IMAGE_URL;
+  if (!trimmed || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(trimmed)) return DEFAULT_DART_IMAGE_URL;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {

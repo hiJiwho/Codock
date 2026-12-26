@@ -291,7 +291,7 @@ describe('Codock Round 45 deep audit regressions (CDK-R45-01..17)', () => {
     assert.match(yml, /Missing SHA-256 digest in GitHub release metadata/);
     assert.match(yml, /CF_TARGET: \$\{\{ matrix\.cf_target \}\}/);
     assert.match(yml, /Build & Package Electron App\n\s+shell: bash\n\s+env:\n\s+NPM_SCRIPT: \$\{\{ matrix\.script \}\}/);
-    assert.match(yml, /tmp="\$\(mktemp "\$\{RUNNER_TEMP:-\/tmp\}\/cf\.XXXXXX\.tgz"\)"/);
+    assert.match(yml, /tmp="\$\(mktemp "\$\{RUNNER_TEMP:-\/tmp\}\/cf(?:-tgz\.XXXXXX|\.XXXXXX\.tgz)"\)"/);
     assert.match(yml, /trap 'rm -f "\$tmp"' EXIT/);
     assert.match(yml, /firebase-tools@13\.31\.1/);
     assert.doesNotMatch(yml, /--token "\$FIREBASE_TOKEN"/);

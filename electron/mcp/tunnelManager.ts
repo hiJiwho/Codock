@@ -14,11 +14,11 @@ export function sanitizeTunnelStderrLine(raw: string): string {
     .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
     .replace(/("token"\s*:\s*)"(?:\\.|[^"\\])*"/gi, '$1"[REDACTED]"')
     .replace(/([?&](?:access_token|refresh_token|id_token|api_?key|token|key)=)[^&\s"'#]+/gi, '$1[REDACTED]')
-    .replace(/(\b(?:access_token|refresh_token|id_token|api_?key|client_secret)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"'&,]+)/gi, '$1[REDACTED]')
-    .replace(/\bBearer(?:\s+|%20)[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
-    .replace(/(^|[^A-Za-z0-9-])eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_=-])/g, '$1[JWT_REDACTED]')
-    .replace(/(^|[^A-Za-z0-9-])eyJ[A-Za-z0-9_-]{24,}={0,2}(?![A-Za-z0-9_=-])/g, '$1[JWT_REDACTED]')
-    .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]')
+    .replace(/(\b(?:access_token|refresh_token|id_token|api[_-]?key|client_secret)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"'&,]+)/gi, '$1[REDACTED]')
+    .replace(/\bBearer(?:\s+|%20)(?:[A-Za-z0-9._~+/-]|%[0-9A-Fa-f]{2})+=*/gi, 'Bearer [REDACTED]')
+    .replace(/(^|[^A-Za-z0-9])eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_=-])/g, '$1[JWT_REDACTED]')
+    .replace(/(^|[^A-Za-z0-9])eyJ[A-Za-z0-9_-]{24,}={0,2}(?![A-Za-z0-9_=-])/g, '$1[JWT_REDACTED]')
+    .replace(/(^|[^A-Za-z0-9])cdk_[A-Za-z0-9_-]{8,}/g, '$1cdk_[REDACTED]')
     .trim()
     .slice(0, 512);
 }
@@ -227,11 +227,15 @@ export class CloudflareTunnelManager {
       let rollingStderr = '';
       let stderrOversized = false;
       const trackStderrLine = (combinedOutput: string, text: string) => {
+        const wasOversized = stderrOversized;
         const hasNl = /\r?\n/.test(text);
         if (hasNl) stderrOversized = false;
-        const lines = combinedOutput.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-        if (lines.length > 0 && (!stderrOversized || hasNl)) {
-          lastStderrLine = sanitizeTunnelStderrLine(lines[lines.length - 1]).slice(0, 512);
+        const lines = combinedOutput.split(/\r?\n/);
+        const candidateLines = (wasOversized && hasNl ? lines.slice(1) : lines)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (candidateLines.length > 0 && (!wasOversized || hasNl)) {
+          lastStderrLine = sanitizeTunnelStderrLine(candidateLines[candidateLines.length - 1]).slice(0, 512);
         }
         if (combinedOutput.length > 2048 && !/\r?\n/.test(combinedOutput.slice(-2048))) stderrOversized = true;
       };

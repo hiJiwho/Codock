@@ -2097,11 +2097,20 @@ async function ensureCachedRuntimeInner(
     signal,
   };
 
+  const pathPresentNoFollow = (targetPath: string): boolean => {
+    try {
+      fs.lstatSync(targetPath);
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException)?.code !== 'ENOENT';
+    }
+  };
+
   if (validateElectronRuntimeDir(cachePlatformDir, platform).valid) {
     return cachePlatformDir;
   }
 
-  if (fs.existsSync(cachePlatformDir)) {
+  if (pathPresentNoFollow(cachePlatformDir)) {
     await removePathWithRetry(cachePlatformDir, fsRetryOpts);
   }
 
@@ -2214,7 +2223,7 @@ async function ensureCachedRuntimeInner(
     let promotedCache = false;
     await fs.promises.mkdir(path.dirname(cachePlatformDir), { recursive: true });
     try {
-      if (fs.existsSync(cachePlatformDir)) {
+      if (pathPresentNoFollow(cachePlatformDir)) {
         await renamePathWithRetry(cachePlatformDir, cacheBackupDir, fsRetryOpts);
         movedCacheToBackup = true;
       }
@@ -2227,7 +2236,7 @@ async function ensureCachedRuntimeInner(
         }).catch(() => {});
       }
     } catch (swapErr) {
-      if (movedCacheToBackup && !promotedCache && !fs.existsSync(cachePlatformDir)) {
+      if (movedCacheToBackup && !promotedCache && !pathPresentNoFollow(cachePlatformDir)) {
         await renamePathWithRetry(cacheBackupDir, cachePlatformDir, {
           attempts: fsRetryOpts.attempts,
           delayMs: fsRetryOpts.delayMs,
@@ -2242,7 +2251,7 @@ async function ensureCachedRuntimeInner(
     }).catch(() => {
       // ignore cleanup error
     });
-    if (fs.existsSync(cachePlatformDir) && !validateElectronRuntimeDir(cachePlatformDir, platform).valid) {
+    if (pathPresentNoFollow(cachePlatformDir) && !validateElectronRuntimeDir(cachePlatformDir, platform).valid) {
       await removePathWithRetry(cachePlatformDir, {
         attempts: fsRetryOpts.attempts,
         delayMs: fsRetryOpts.delayMs,
