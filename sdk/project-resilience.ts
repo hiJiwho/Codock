@@ -8,6 +8,7 @@
 
 import { isSafeAssetDataUri } from './asset-utils';
 import { sanitizeInstalledSdkExtensions } from './codock-sdk-extension';
+import { normalizeProjectId } from './bdm-manifest';
 
 export const CODOCK_PROJECT_SCHEMA_VERSION = 2;
 
@@ -241,8 +242,18 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     }
   }
 
-  if (typeof sanitizedMeta.id !== 'string' || !sanitizedMeta.id.trim()) {
-    sanitizedMeta.id = fallbackMeta.id || 'my-classroom-app';
+  // CDK-R65-02: normalize meta.id against BDM_ID_REGEX, reserved prefixes, and Codock self-module IDs
+  const normalizedId = normalizeProjectId(
+    typeof sanitizedMeta.id === 'string' ? sanitizedMeta.id : '',
+    {
+      fallback:
+        typeof fallbackMeta.id === 'string' && fallbackMeta.id.trim()
+          ? fallbackMeta.id
+          : 'my-classroom-app',
+    },
+  );
+  if (sanitizedMeta.id !== normalizedId) {
+    sanitizedMeta.id = normalizedId;
     repairedFields.push('meta.id');
   }
   if (typeof sanitizedMeta.name !== 'string' || !sanitizedMeta.name.trim()) {

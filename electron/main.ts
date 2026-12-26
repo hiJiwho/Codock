@@ -729,7 +729,7 @@ function registerIpcHandlers(): void {
       throw new Error(`허용된 경로 범위를 벗어난 열기 요청입니다: ${resolvedTarget}`);
     }
     try {
-      if (!fs.existsSync(resolvedTarget)) return;
+      if (!pathPresentNoFollow(resolvedTarget)) return;
       const realTarget = fs.realpathSync(resolvedTarget);
       if (!isPathWithinAllowedRoots(realTarget, allowedRoots)) {
         throw new Error(`허용된 경로 범위를 벗어난 심볼릭 링크입니다: ${realTarget}`);

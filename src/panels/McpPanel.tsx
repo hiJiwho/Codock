@@ -297,7 +297,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         onStateChange: (nextState, detail) => {
           if (!isMountedRef.current) return;
           setP2pState(nextState);
-          if (detail !== undefined) setP2pDetail(detail);
+          if (detail !== undefined) setP2pDetail(redactActiveTokens(detail));
         },
         onLog: (msg) => {
           if (!isMountedRef.current) return;
@@ -373,7 +373,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     }
     const inspected = inspectP2pSignalingCode(raw, p2pInspectOpts);
     if (!inspected.ok) {
-      setP2pError(`시그널링 코드 검증 실패: ${inspected.error}`);
+      setP2pError(`시그널링 코드 검증 실패: ${redactActiveTokens(inspected.error)}`);
       return;
     }
     if (inspected.role === 'offer' && p2pState === 'connected') {
@@ -486,7 +486,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       const toolsRes = await p2pRef.current.sendRequest('tools/list', {});
       if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
       const summary = JSON.stringify({ initialize: initRes, tools: toolsRes }, null, 2);
-      setP2pRpcResult(summary);
+      setP2pRpcResult(redactActiveTokens(summary));
       appendLogLine('[P2P] MCP JSON-RPC initialize + tools/list 응답 수신 완료');
       onNotify('P2P MCP JSON-RPC 연결 확인 완료');
     } catch (err) {

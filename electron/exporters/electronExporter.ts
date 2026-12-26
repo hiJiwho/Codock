@@ -321,11 +321,12 @@ function getRequiredRuntimePaths(platform: ElectronTargetPlatform): {
 function validateAsarHeader(asarPath: string): ElectronRuntimeValidationResult {
   let fd: number | undefined;
   try {
-    const stat = fs.statSync(asarPath);
-    if (!stat.isFile() || stat.size < 16) {
-      return { valid: false, reason: 'default_app.asar 파일이 비어 있거나 너무 작습니다.' };
+    const stat = fs.lstatSync(asarPath);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 16) {
+      return { valid: false, reason: 'default_app.asar 파일이 심볼릭 링크이거나 너무 작습니다.' };
     }
-    fd = fs.openSync(asarPath, 'r');
+    const openFlags = fs.constants.O_RDONLY | (typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0);
+    fd = fs.openSync(asarPath, openFlags);
     const header = Buffer.alloc(16);
     const bytesRead = fs.readSync(fd, header, 0, 16, 0);
     if (bytesRead < 16) {
@@ -397,7 +398,7 @@ export function validateElectronRuntimeDir(
   }
 
   const asarPath = path.join(runtimeDir, required.asar);
-  if (!fs.existsSync(asarPath)) {
+  if (!pathPresentNoFollow(asarPath)) {
     return { valid: false, reason: `필수 파일이 없습니다(${required.asar}).` };
   }
   const asarCheck = validateAsarHeader(asarPath);
@@ -2559,14 +2560,7 @@ export async function exportElectronApp(
               });
             }
           } catch (err) {
-            const targetPresentNoFollow = (() => {
-              try {
-                fs.lstatSync(targetDir);
-                return true;
-              } catch (lstatErr) {
-                return (lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT';
-              }
-            })();
+            const targetPresentNoFollow = pathPresentNoFollow(targetDir);
             if (movedExistingToBackup && !promotedNew && !targetPresentNoFollow) {
               await renamePathWithRetry(backupDir, targetDir, {
                 attempts: fsRetryOpts.attempts,

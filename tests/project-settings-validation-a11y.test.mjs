@@ -18,16 +18,12 @@ test('ProjectSettingsModal accepts both 3-part and 4-part SemVer and links versi
   assert.match(src, /aria-describedby=\{!versionValid \? 'settings-module-version-hint' : undefined\}/);
 });
 
-test('ProjectSettingsModal validates module ID (empty, leading dot, .. traversal) with aria-invalid and aria-describedby', () => {
-  const reMatch = src.match(/const MODULE_ID_RE = (\/[^/]+\/);/);
-  assert.ok(reMatch, 'MODULE_ID_RE must be defined');
-  const idRe = new RegExp(reMatch[1].slice(1, -1));
-  assert.equal(idRe.test('my-bodock-module'), true);
-  assert.equal(idRe.test('app_1.0'), true);
-  assert.equal(idRe.test(''), false);
-  assert.equal(idRe.test('.hidden'), false);
-  assert.equal(idRe.test('-dash'), false);
-  assert.match(src, /const idValid = MODULE_ID_RE\.test\(trimmedId\) && !trimmedId\.includes\('\.\.'\);/);
+test('ProjectSettingsModal validates module ID via shared validateProjectId with aria-invalid and aria-describedby', () => {
+  assert.doesNotMatch(src, /const MODULE_ID_RE\s*=/);
+  assert.match(src, /validateProjectId/);
+  assert.match(src, /const idValidation = validateProjectId\(trimmedId\);/);
+  assert.match(src, /const idValid = idValidation\.valid;/);
+  assert.match(src, /replace\(\/\[\^a-z0-9-\]\/g,\s*'-'\)/);
   assert.match(src, /aria-invalid=\{!idValid\}/);
   assert.match(src, /aria-describedby=\{!idValid \? 'settings-module-id-hint' : undefined\}/);
 });

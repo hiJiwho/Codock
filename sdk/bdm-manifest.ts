@@ -60,6 +60,31 @@ export function isCodockSelfModule(meta: { id?: string; name?: string }): boolea
   return false;
 }
 
+export type ProjectIdInvalidReason = 'format' | 'reserved_prefix' | 'codock_self';
+
+export interface ProjectIdValidationResult {
+  valid: boolean;
+  reason: ProjectIdInvalidReason | null;
+}
+
+/**
+ * Shared project/module ID validator aligned with validateBdmManifest and Store PR rules
+ * (CDK-R65-01): kebab-case 2..64 chars, no reserved prefixes (sys-/mod-), no Codock self-module IDs.
+ */
+export function validateProjectId(rawId: string): ProjectIdValidationResult {
+  const trimmed = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!BDM_ID_REGEX.test(trimmed)) {
+    return { valid: false, reason: 'format' };
+  }
+  if (BODOCK_RESERVED_ID_PREFIXES.some((p) => trimmed.startsWith(p))) {
+    return { valid: false, reason: 'reserved_prefix' };
+  }
+  if (isCodockSelfModule({ id: trimmed })) {
+    return { valid: false, reason: 'codock_self' };
+  }
+  return { valid: true, reason: null };
+}
+
 export interface NormalizeProjectIdOptions {
   fallback?: string;
   avoidReservedPrefix?: boolean;
@@ -101,7 +126,7 @@ export function normalizeProjectId(
       .replace(/(^|-)co-?dock(?=-|[0-9]|$)/g, '$1app')
       .replace(/-{2,}/g, '-')
       .replace(/^-+|-+$/g, '');
-    id = !replaced || replaced === 'app' || replaced === 'app-app' || isCodockSelfModule({ id: replaced })
+    id = !replaced || /^app(?:-app)*$/.test(replaced) || isCodockSelfModule({ id: replaced })
       ? safeFallback
       : replaced;
   }
@@ -348,7 +373,7 @@ const MAX_MANIFEST_WIDGETS = 16;
 const MAX_MANIFEST_MODES = 4;
 const MANIFEST_FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 // CDK-R61-02: reject C0/C1, Bidi override controls, and lone UTF-16 surrogates across manifest URLs & metadata
-const MANIFEST_UNSAFE_CTRL_OR_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/;
+const MANIFEST_UNSAFE_CTRL_OR_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u202f\u2066-\u2069\ufeff\uD800-\uDFFF]/;
 const GITHUB_SDK_ALLOWED_HOSTS = new Set(['github.com', 'raw.githubusercontent.com']);
 const GITHUB_SDK_SEGMENT_RE = /^[A-Za-z0-9._-]{1,100}$/;
 
@@ -1222,7 +1247,7 @@ export function normalizeCodeForSecurityScan(input: string): string {
     .replace(/\\\r?\n/g, '')
     .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (_, hex) => {
       const cp = parseInt(hex, 16);
-      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : '';
     })
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))

@@ -56,7 +56,8 @@ function escapeDart(s: string): string {
     .replace(/\n/g, '\\n')
     .replace(/\0/g, '')
     .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
+    .replace(/\u2029/g, '\\u2029')
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
 export function isValidCraftUiJson(uiJson?: string): boolean {
@@ -514,8 +515,10 @@ const codock = (() => {
             }
           }
           ks.forEach((k) => __nativeStorage.removeItem(k));
-        } catch {
-          __nativeStorage = null;
+        } catch (err) {
+          if (err && typeof err === 'object' && err.name === 'SecurityError') {
+            __nativeStorage = null;
+          }
         }
       }
       for (const k of Array.from(__memoryStore.keys())) {

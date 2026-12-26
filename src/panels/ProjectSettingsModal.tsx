@@ -3,7 +3,7 @@ import { useModalA11y } from '../utils/useModalA11y';
 import { useBackdropDismiss } from '../utils/useBackdropDismiss';
 import { X } from 'lucide-react';
 import { canConvertProjectKind, type ConversionProjectKind } from '../../sdk/conversion-rules';
-import { normalizeBdmCategory } from '../../sdk/bdm-manifest';
+import { BODOCK_RESERVED_ID_PREFIXES, normalizeBdmCategory, validateProjectId } from '../../sdk/bdm-manifest';
 import type { CodockProjectMeta } from '../types/project';
 
 interface ProjectSettingsModalProps {
@@ -13,7 +13,6 @@ interface ProjectSettingsModalProps {
 }
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:\.\d+)?$/;
-const MODULE_ID_RE = /^[a-z0-9][a-z0-9._-]*$/;
 const clampSpan = (v: number) => (Number.isFinite(v) ? Math.max(1, Math.min(6, Math.round(v) || 1)) : 1);
 
 const PROJECT_KIND_OPTIONS: Array<{ value: ConversionProjectKind; label: string }> = [
@@ -99,7 +98,14 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
   const backdropProps = useBackdropDismiss(onClose);
 
   const trimmedId = (meta.id || '').trim();
-  const idValid = MODULE_ID_RE.test(trimmedId) && !trimmedId.includes('..');
+  const idValidation = validateProjectId(trimmedId);
+  const idValid = idValidation.valid;
+  const idHintText =
+    idValidation.reason === 'reserved_prefix'
+      ? `예약 접두사(${BODOCK_RESERVED_ID_PREFIXES.join(', ')})는 사용할 수 없습니다`
+      : idValidation.reason === 'codock_self'
+        ? 'Codock 자체 모듈 ID(codock/co-dock)는 사용할 수 없습니다'
+        : '영문 소문자·숫자·하이픈(kebab-case) 2~64자';
   const versionValid = SEMVER_RE.test((meta.version || '').trim());
   const spanX = clampSpan(meta.defaultSpanX);
   const spanY = clampSpan(meta.defaultSpanY);
@@ -140,12 +146,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
         <div className="settings-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           <div className="field-group">
             <label htmlFor="settings-module-id" className="field-label">
-              모듈 ID (소문자/숫자/하이픈){' '}
-              {!idValid && (
-                <span id="settings-module-id-hint" style={{ color: '#B45309', fontWeight: 600 }}>
-                  · 영문 소문자·숫자로 시작 (.. 불가)
-                </span>
-              )}
+              모듈 ID (소문자/숫자/하이픈)
             </label>
             <input
               id="settings-module-id"
@@ -153,19 +154,19 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               aria-invalid={!idValid}
               aria-describedby={!idValid ? 'settings-module-id-hint' : undefined}
               value={meta.id}
-              onChange={(e) => patch('id', e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, '-'))}
+              onChange={(e) => patch('id', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))}
               placeholder="my-bodock-module"
               style={!idValid ? { borderColor: '#B45309' } : undefined}
             />
+            {!idValid && (
+              <div id="settings-module-id-hint" role="alert" style={{ fontSize: 11.5, color: '#B45309', fontWeight: 600, marginTop: 4 }}>
+                · {idHintText}
+              </div>
+            )}
           </div>
           <div className="field-group">
             <label htmlFor="settings-module-version" className="field-label">
-              버전 (SemVer 3~4자리){' '}
-              {!versionValid && (
-                <span id="settings-module-version-hint" style={{ color: '#B45309', fontWeight: 600 }}>
-                  · 예: 0.1.0 또는 0.1.0.0
-                </span>
-              )}
+              버전 (SemVer 3~4자리)
             </label>
             <input
               id="settings-module-version"
@@ -177,6 +178,11 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               placeholder="0.1.0.0"
               style={!versionValid ? { borderColor: '#B45309' } : undefined}
             />
+            {!versionValid && (
+              <div id="settings-module-version-hint" role="alert" style={{ fontSize: 11.5, color: '#B45309', fontWeight: 600, marginTop: 4 }}>
+                · 예: 0.1.0 또는 0.1.0.0
+              </div>
+            )}
           </div>
           <div className="field-group">
             <label htmlFor="settings-module-name" className="field-label">앱 / 모듈 이름</label>
