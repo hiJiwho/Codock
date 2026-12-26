@@ -55,8 +55,17 @@ class CodockErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    // CDK-R62-06: redact secrets before logging boundary errors to console
-    console.error('[CodockErrorBoundary]', CodockErrorBoundary.redactErrorText(error?.message || String(error)), info.componentStack);
+    // CDK-R62-06 / CDK-R67-05: redact secrets & guard non-Error thrown values (e.g. Object.create(null))
+    try {
+      const msg = error?.message || String(error);
+      console.error('[CodockErrorBoundary]', CodockErrorBoundary.redactErrorText(msg), info?.componentStack);
+    } catch {
+      try {
+        console.error('[CodockErrorBoundary]', '알 수 없는 오류', info?.componentStack);
+      } catch {
+        // ignore console failure
+      }
+    }
   }
 
   render() {

@@ -191,12 +191,23 @@ function readRegularFileUtf8(
   }
 }
 
+// CDK-R67-04: detect existing paths including dangling symlinks without following targets
+function pathPresentNoFollow(targetPath: string): boolean {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch (err) {
+    const code = err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+    return code !== 'ENOENT';
+  }
+}
+
 export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
   const filePath = path.join(workspaceDir, PROJECT_FILE);
   const backupPath = path.join(workspaceDir, PROJECT_BACKUP_FILE);
   const defaults = createDefaultProject(workspaceDir);
 
-  if (fs.existsSync(filePath)) {
+  if (pathPresentNoFollow(filePath)) {
     let primaryCorrupt = false;
     let primaryRawForQuarantine: string | null = null;
     try {
@@ -226,7 +237,7 @@ export function loadProjectFromDir(workspaceDir: string): StoredCodockProject {
       }
     }
 
-    if (fs.existsSync(backupPath)) {
+    if (pathPresentNoFollow(backupPath)) {
       try {
         const bakRaw = readRegularFileUtf8(backupPath, workspaceDir);
         const bakParsed = JSON.parse(bakRaw) as Partial<StoredCodockProject>;
@@ -259,7 +270,7 @@ export function saveProjectToDir(workspaceDir: string, project: StoredCodockProj
   if (Buffer.byteLength(payload, 'utf8') > MAX_WORKSPACE_PROJECT_BYTES) {
     throw new Error(`Project file exceeds size limit (${MAX_WORKSPACE_PROJECT_BYTES} bytes).`);
   }
-  if (fs.existsSync(filePath)) {
+  if (pathPresentNoFollow(filePath)) {
     try {
       const prevRaw = readRegularFileUtf8(filePath, workspaceDir);
       const prevParsed = JSON.parse(prevRaw) as Partial<StoredCodockProject>;
@@ -299,7 +310,7 @@ export function loadRecoverySnapshotFromDir(
   workspaceDir: string,
 ): { ok: boolean; savedAt: string | null; project: StoredCodockProject | null } {
   const snapPath = path.join(workspaceDir, RECOVERY_SNAPSHOT_FILE);
-  if (!fs.existsSync(snapPath)) return { ok: true, savedAt: null, project: null };
+  if (!pathPresentNoFollow(snapPath)) return { ok: true, savedAt: null, project: null };
   try {
     const raw = readRegularFileUtf8(snapPath, workspaceDir);
     const parsed = JSON.parse(raw) as { savedAt?: string; project?: unknown };

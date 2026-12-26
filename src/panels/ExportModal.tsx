@@ -965,14 +965,15 @@ jobs:
       const dl = await downloadBlob(blob, `${project.meta.id}-web-deploy.zip`, () => isRunCurrent(requestId, signal, gen));
       if (!isRunCurrent(requestId, signal, gen)) return;
       const msg = `${project.meta.id}-web-deploy.zip 다운로드 완료 (HTML/JS 분리)`;
+      // CDK-R67-05: redact warnings/messages in web-deploy bundle results symmetrically
       setResults([
-        {
+        redactExportResult({
           ok: true,
           target: 'web-deploy',
           outputPath: dl.outputPath,
           message: msg,
           warnings: warnings.length > 0 ? warnings : undefined,
-        },
+        }),
       ]);
       onNotify(msg);
     } catch (e) {

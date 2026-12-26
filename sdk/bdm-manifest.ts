@@ -472,7 +472,7 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   if (typeof manifest.id !== 'string' || !BDM_ID_REGEX.test(manifest.id)) {
     errors.push('id는 영문 소문자/숫자/하이픈(kebab-case) 2~64자여야 합니다.');
   } else if (isReservedProjectId(manifest.id)) {
-    errors.push(`id("${manifest.id}")에는 예약 접두사(${BODOCK_RESERVED_ID_PREFIXES.join(', ')})를 사용할 수 없습니다.`);
+    errors.push(`id("${manifest.id}")에는 예약 ID/접두사(sys, mod, ${BODOCK_RESERVED_ID_PREFIXES.join(', ')})를 사용할 수 없습니다.`);
   }
   if (typeof manifest.name !== 'string' || !manifest.name.trim() || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(manifest.name)) {
     errors.push('name이 비어 있거나 허용되지 않는 제어/방향 문자가 포함되어 있습니다.');

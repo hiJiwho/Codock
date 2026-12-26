@@ -10,9 +10,9 @@
 export const POPUP_PREVIEW_SANDBOX_FLAGS =
   'allow-scripts allow-forms allow-modals allow-popups allow-downloads';
 
-// CDK-R66-01: CSP3 requires srcdoc iframes to inherit parent CSP; permit inline preview runtime/data/blob while keeping connect-src/default-src locked down
+// CDK-R66-01 / CDK-R67-06: CSP3 requires srcdoc iframes to inherit parent CSP; permit inline preview runtime/data/blob while locking down connect-src, base-uri, and form-action
 export const POPUP_PREVIEW_WRAPPER_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none';";
+  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none';";
 
 export function escapePopupHtmlText(value: string): string {
   return String(value ?? '')
