@@ -1382,10 +1382,7 @@ export const App: React.FC = () => {
   const handleJumpToCode = useCallback(
     (compId: string, eventType: 'click' | 'change') => {
       if (latestProjectRef.current.meta.projectKind === 'bodock-flutter') {
-        setSplitLogicPane('code');
-        setMode('split');
-        notify(`Flutter 프로젝트에서는 main.dart에서 '${compId}' 이벤트를 편집하세요.`);
-        return;
+        setSplitLogicPane('code'); setMode('split'); return notify(`Flutter: main.dart에서 '${compId}' 편집`);
       }
       const fnName = eventType === 'click' ? 'onClick' : 'onChange';
       const escapedId = JSON.stringify(compId);
