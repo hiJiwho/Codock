@@ -77,16 +77,60 @@ const DEFAULT_COMP_ID_OPTIONS: Array<[string, string]> = [
   ['card_main', 'card_main'],
 ];
 
+export interface CodockCompIdOptionInput {
+  compId: string;
+  label?: string;
+  type?: string;
+}
+
 let dynamicCompIdOptions: Array<[string, string]> = [...DEFAULT_COMP_ID_OPTIONS];
+let projectCompIdEntries: Array<{ compId: string; type: string; label: string }> = [];
+
+/**
+ * CDK-R70-06: semantic hint per COMP_ID block type so a freshly added block starts on the
+ * project's *actual* component (e.g. 모둠 편성기's `btn_make_groups`) instead of the starter
+ * example IDs (`btn_save`, `input_notice`) that do not exist in that project.
+ */
+const BLOCK_COMP_ID_TYPE_HINTS: Record<string, readonly string[]> = {
+  codock_on_click: ['button'],
+  codock_on_change: ['input', 'textarea', 'select', 'switch', 'toggle', 'checkbox'],
+  codock_get_value: ['input', 'textarea', 'select', 'switch', 'toggle'],
+  codock_set_value: ['input', 'textarea', 'select'],
+  codock_set_text: ['text', 'stat', 'badge', 'alert'],
+  codock_get_text: ['text', 'stat', 'badge', 'alert'],
+  codock_set_visible: ['card', 'box', 'container', 'row', 'column', 'page'],
+  codock_set_bg: ['card', 'box', 'container', 'row', 'column', 'page'],
+  codock_set_progress: ['progress'],
+  codock_set_image: ['image'],
+  codock_ui_set_style: ['card', 'box', 'container', 'row', 'column', 'page', 'text', 'button'],
+};
+
+/** Picks the best real project compId for a block type (type-hint match, else the first entry). */
+export function pickPreferredCompId(
+  blockType: string,
+  entries: ReadonlyArray<{ compId: string; type?: string; label?: string }>,
+): string {
+  if (!Array.isArray(entries) || entries.length === 0) return '';
+  const valid = entries.filter((e) => typeof e?.compId === 'string' && e.compId.trim());
+  if (valid.length === 0) return '';
+  const hints = BLOCK_COMP_ID_TYPE_HINTS[blockType] || [];
+  for (const hint of hints) {
+    const match = valid.find((e) => String(e.type ?? '').toLowerCase().includes(hint));
+    if (match) return match.compId.trim();
+  }
+  return valid[0].compId.trim();
+}
 
 export function setCodockCompIdOptions(
-  entries: Array<{ compId: string; label?: string }>
+  entries: CodockCompIdOptionInput[]
 ): void {
   if (!Array.isArray(entries)) {
     dynamicCompIdOptions = [...DEFAULT_COMP_ID_OPTIONS];
+    projectCompIdEntries = [];
     return;
   }
   const next: Array<[string, string]> = [];
+  const nextEntries: Array<{ compId: string; type: string; label: string }> = [];
   const seen = new Set<string>();
   for (const e of entries) {
     const id = typeof e?.compId === 'string' ? e.compId.trim() : '';
@@ -94,16 +138,72 @@ export function setCodockCompIdOptions(
     seen.add(id);
     const display = e.label && e.label !== id ? `${id} (${e.label})` : id;
     next.push([display, id]);
+    nextEntries.push({
+      compId: id,
+      type: typeof e.type === 'string' ? e.type : '',
+      label: typeof e.label === 'string' ? e.label : id,
+    });
   }
+  projectCompIdEntries = nextEntries;
   dynamicCompIdOptions = next.length > 0 ? next : [...DEFAULT_COMP_ID_OPTIONS];
+}
+
+/** Entries as received from the project's UI tree (empty when the project has no compIds yet). */
+export function getProjectCompIdEntries(): Array<{ compId: string; type: string; label: string }> {
+  return projectCompIdEntries.map((e) => ({ ...e }));
 }
 
 function getDynamicCompIdMenu(currentVal?: string): Array<[string, string]> {
   const list = [...dynamicCompIdOptions];
   if (currentVal && !list.some(([, v]) => v === currentVal)) {
-    list.unshift([currentVal, currentVal]);
+    // Keep a block's existing (possibly stale) reference selectable — flagged so the user can fix it.
+    list.unshift([`${currentVal} · 없는 UI ID`, currentVal]);
   }
   return list.length > 0 ? list : [['comp_1', 'comp_1']];
+}
+
+function escapeToolboxXmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Builds the flyout block XML with the project's real compId pre-selected (CDK-R70-06).
+ * Falls back to a plain `<block type>` when the project has no UI components yet.
+ */
+export function buildToolboxBlockXml(blockType: string): string {
+  const safeType = String(blockType || '').replace(/[^A-Za-z0-9_]/g, '');
+  const preferred = pickPreferredCompId(blockType, projectCompIdEntries);
+  if (!preferred) return `<block type="${safeType}"></block>`;
+  return `<block type="${safeType}"><field name="COMP_ID">${escapeToolboxXmlText(preferred)}</field></block>`;
+}
+
+function toolboxBlockItem(blockType: string): { kind: 'block'; type: string; blockxml?: string } {
+  if (!BLOCK_COMP_ID_TYPE_HINTS[blockType]) return { kind: 'block', type: blockType };
+  const preferred = pickPreferredCompId(blockType, projectCompIdEntries);
+  if (!preferred) return { kind: 'block', type: blockType };
+  return { kind: 'block', type: blockType, blockxml: buildToolboxBlockXml(blockType) };
+}
+
+const MAX_COMP_ID_FIELD_LENGTH = 64;
+
+/**
+ * CDK-R70-06: a COMP_ID dropdown must still accept an existing block's id even when that id is
+ * no longer in the project UI list (loading older blocks XML must never be silently rewritten);
+ * the menu shows such a value flagged as `없는 UI ID` so the user can fix it.
+ */
+function allowAnyCompIdValue(dropdown: Blockly.FieldDropdown): void {
+  (dropdown as unknown as { doClassValidation_: (value: unknown) => string | null }).doClassValidation_ =
+    function (this: Blockly.FieldDropdown, value: unknown): string | null {
+      if (typeof value !== 'string') return null;
+      const trimmed = value.trim();
+      if (!trimmed || trimmed.length > MAX_COMP_ID_FIELD_LENGTH) return null;
+      return trimmed;
+    };
 }
 
 const COMP_ID_BLOCK_TYPES = [
@@ -830,6 +930,7 @@ export function registerCodockBlocks(): void {
             const currentVal = typeof this?.getValue === 'function' ? String(this.getValue() || '') : '';
             return getDynamicCompIdMenu(currentVal || defaultVal);
           });
+          allowAnyCompIdValue(dropdown);
           input.insertFieldAt(idx, dropdown, 'COMP_ID');
           break;
         }
@@ -964,6 +1065,7 @@ export function registerDynamicSdkExtension(ext: InstalledCodockSdkExtension): v
                   const currentVal = typeof this?.getValue === 'function' ? String(this.getValue() || '') : '';
                   return getDynamicCompIdMenu(currentVal || defaultVal);
                 });
+                allowAnyCompIdValue(dropdown);
                 input.insertFieldAt(idx, dropdown, arg.name);
                 break;
               }
@@ -1039,9 +1141,7 @@ export function getCodockToolbox(
 ) {
   const isBodock = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
 
-  return {
-    kind: 'categoryToolbox',
-    contents: [
+  const rawContents = [
       {
         kind: 'category',
         name: 'UI 이벤트',
@@ -1213,7 +1313,26 @@ export function getCodockToolbox(
           type: blk.type,
         })),
       })),
-    ],
+    ];
+
+  // CDK-R70-06: flyout blocks for COMP_ID blocks carry the project's real compId via blockxml.
+  const contents = rawContents.map((cat) => {
+    const catContents = (cat as { contents?: unknown }).contents;
+    if (!Array.isArray(catContents)) return cat;
+    return {
+      ...cat,
+      contents: catContents.map((item) => {
+        const blockItem = item as { kind?: string; type?: unknown; blockxml?: string };
+        if (blockItem && blockItem.kind === 'block' && typeof blockItem.type === 'string') {
+          return toolboxBlockItem(blockItem.type);
+        }
+        return item;
+      }),
+    };
+  });
+  return {
+    kind: 'categoryToolbox',
+    contents,
   };
 }
 

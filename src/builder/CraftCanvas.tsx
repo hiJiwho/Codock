@@ -1,4 +1,5 @@
 import { isValidCraftUiJson } from '../../sdk/ir-core';
+import { createInspectorHistoryGrouper, isInspectorTextEntryValue } from '../../sdk/inspector-history-grouping';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Editor, Frame, Element, useEditor } from '@craftjs/core';
 import {
@@ -77,6 +78,9 @@ import {
   FreeCanvas,
   FreeItem,
 } from './components';
+
+// CDK-R70-05: one debounce grouper for inspector text edits (reset on undo/redo & selection change).
+const inspectorHistoryGrouper = createInspectorHistoryGrouper();
 
 interface CraftCanvasProps {
   projectId?: string;
@@ -347,7 +351,10 @@ const StageToolbar: React.FC<{
           type="button"
           className="fb-icon-btn"
           disabled={!canUndo}
-          onClick={() => actions.history.undo()}
+          onClick={() => {
+            inspectorHistoryGrouper.reset();
+            actions.history.undo();
+          }}
           title="실행 취소 (Undo)"
           aria-label="실행 취소 (Undo)"
         >
@@ -357,7 +364,10 @@ const StageToolbar: React.FC<{
           type="button"
           className="fb-icon-btn"
           disabled={!canRedo}
-          onClick={() => actions.history.redo()}
+          onClick={() => {
+            inspectorHistoryGrouper.reset();
+            actions.history.redo();
+          }}
           title="다시 실행 (Redo)"
           aria-label="다시 실행 (Redo)"
         >
@@ -1302,6 +1312,12 @@ const Inspector: React.FC<{
     };
   });
 
+  // CDK-R70-05: selecting another node always ends the current typing undo group.
+  const selectedNodeId = selected ? selected.id : '';
+  useEffect(() => {
+    inspectorHistoryGrouper.reset();
+  }, [selectedNodeId]);
+
   if (!selected) {
     return (
       <aside className="fb-inspector">
@@ -1332,6 +1348,18 @@ const Inspector: React.FC<{
   const UNSAFE_PROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const updateProp = (key: string, value: unknown) => {
     if (UNSAFE_PROP_KEYS.has(key)) return;
+    // CDK-R70-05: consecutive text edits on the same field are debounce-grouped into ONE undo entry
+    // (first keystroke → new entry, following keystrokes within the window → merge into it).
+    if (isInspectorTextEntryValue(value)) {
+      const apply = inspectorHistoryGrouper.decide(selected.id, key) === 'merge'
+        ? actions.history.merge()
+        : actions;
+      apply.setProp(selected.id, (p: Record<string, unknown>) => {
+        p[key] = value;
+      });
+      return;
+    }
+    inspectorHistoryGrouper.reset();
     actions.history.throttle(INSPECTOR_HISTORY_THROTTLE_MS).setProp(selected.id, (p: Record<string, unknown>) => {
       p[key] = value;
     });
@@ -1962,10 +1990,12 @@ const KeyboardShortcutsBridge: React.FC = () => {
           if (e.shiftKey) {
             if (query.history.canRedo()) {
               e.preventDefault();
+              inspectorHistoryGrouper.reset();
               actions.history.redo();
             }
           } else if (query.history.canUndo()) {
             e.preventDefault();
+            inspectorHistoryGrouper.reset();
             actions.history.undo();
           }
         } catch {
@@ -1978,6 +2008,7 @@ const KeyboardShortcutsBridge: React.FC = () => {
         try {
           if (query.history.canRedo()) {
             e.preventDefault();
+            inspectorHistoryGrouper.reset();
             actions.history.redo();
           }
         } catch {

@@ -8,7 +8,7 @@
  * - Linux:   clang, cmake, ninja, pkg-config, GTK3 (`gtk+-3.0`)
  *
  * Usage:
- *   node scripts/build-flutter-local.mjs [--project <dir>] [--target windows|macos|linux|apk|web] [--check-only]
+ *   node scripts/build-flutter-local.mjs [--project <dir>] [--target windows|macos|linux|apk|ios] [--check-only]
  */
 
 import { existsSync, statSync } from 'node:fs';
@@ -185,6 +185,16 @@ function detectEnvironment(target) {
         missingInstallHints.push('xcode-select --install (iOS 빌드는 App Store의 Xcode 앱 설치 권장)');
       }
       if (target === 'ios') {
+        // CDK-R70-10: `xcode-select -p` also succeeds with Command Line Tools only, which cannot
+        // run `flutter build ios`. Require the full Xcode app (`xcodebuild -version` → "Xcode ...").
+        const xcodeRes = spawnSync('xcodebuild', ['-version'], { stdio: 'pipe', encoding: 'utf8', timeout: 10000 });
+        const hasFullXcode = xcodeRes.status === 0 && /^Xcode\b/m.test(xcodeRes.stdout || '');
+        checks.push({ name: 'Xcode 앱 (xcodebuild -version)', ok: hasFullXcode });
+        if (!hasFullXcode) {
+          missingInstallHints.push(
+            'App Store에서 Xcode 앱을 설치한 뒤 sudo xcode-select -s /Applications/Xcode.app 를 실행하세요 (Command Line Tools만으로는 iOS 빌드 불가).',
+          );
+        }
         const hasCocoapods = commandExists('pod', ['--version']);
         checks.push({ name: 'CocoaPods (pod)', ok: hasCocoapods });
         if (!hasCocoapods) {

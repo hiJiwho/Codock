@@ -16,6 +16,35 @@ export const TUNNEL_EDITOR_DEFAULT_PORT = 47821;
 export const TUNNEL_SESSION_TOKEN_RE = /^cdk_[0-9a-f]{36}$/;
 export const MAX_TUNNEL_PARAM_LENGTH = 512;
 
+/** CDK-R70-03: shell UX timeouts (connect quickly, never leave a spinner for long). */
+export const TUNNEL_SESSION_CHECK_TIMEOUT_MS = 4000;
+export const TUNNEL_IFRAME_LOAD_TIMEOUT_MS = 8000;
+export const TUNNEL_FOCUS_RECHECK_MIN_INTERVAL_MS = 10_000;
+
+/** CDK-R70-03: token placeholder used whenever an error/status string is rendered. */
+export const TUNNEL_TOKEN_REDACTION = 'cdk_••••';
+
+/**
+ * CDK-R70-03: least-privilege sandbox flags for the tunnel-served editor iframe.
+ * - allow-scripts + allow-same-origin: required for the SPA + its own localStorage drafts.
+ * - allow-forms: editor dialogs/export forms.
+ * - allow-downloads: `.web.BDM` / export downloads (blob download inside the iframe).
+ * - allow-popups (+ escape-sandbox): "새 팝업 창으로 앱 실행" preview window behaves as a normal window.
+ * - allow-modals: preview alert/confirm.
+ * Deliberately NOT granted: allow-top-navigation / allow-top-navigation-by-user-activation,
+ * so the tunneled page can never navigate the outer `codock.753210.xyz` shell away (phishing guard).
+ */
+export const TUNNEL_IFRAME_SANDBOX =
+  'allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-modals';
+
+/** Masks any tunnel session token (and `#token=` fragment values) before text is rendered or logged. */
+export function redactTunnelSecret(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/cdk_[0-9a-fA-F]{8,64}/g, TUNNEL_TOKEN_REDACTION)
+    .replace(/(#token=)[^\s&"'<>]+/gi, `$1${TUNNEL_TOKEN_REDACTION}`);
+}
+
 const TRYCLOUDFLARE_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
 const CONTROL_OR_SPACE_RE = /[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]/;
 const LOOPBACK_HOST_RE = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
@@ -112,10 +141,81 @@ export function readTunnelSessionTokenFromHash(hash: string): string | null {
   }
 }
 
+export type TunnelShellParseErrorCode =
+  | 'malformed-search'
+  | 'query-token'
+  | 'missing-tunnel'
+  | 'invalid-tunnel'
+  | 'duplicate-tunnel'
+  | 'malformed-hash'
+  | 'missing-token'
+  | 'invalid-token';
+
 export type TunnelShellLocation =
   | { active: false }
   | { active: true; ok: true; tunnelUrl: string; token: string; iframeSrc: string }
-  | { active: true; ok: false; error: string };
+  | { active: true; ok: false; code: TunnelShellParseErrorCode; error: string };
+
+/** CDK-R70-03: maps a parse failure to one of the two pre-connect cards (① 주소 오류 / ② 토큰 오류). */
+export function classifyTunnelShellParseFailure(code: TunnelShellParseErrorCode): 'invalid-address' | 'missing-token' {
+  return code === 'missing-token' || code === 'invalid-token' ? 'missing-token' : 'invalid-address';
+}
+
+export type TunnelShellSessionState = 'checking' | 'ok' | 'expired' | 'offline';
+export type TunnelShellPhase = 'connecting' | 'connected' | 'expired' | 'offline' | 'disconnected';
+
+/** Classifies the `/api/session` probe result. 401/403 → expired; anything else non-200 → offline. */
+export function classifyTunnelSessionResponse(status: number | null | undefined): TunnelShellSessionState {
+  if (status === 200) return 'ok';
+  if (status === 401 || status === 403) return 'expired';
+  return 'offline';
+}
+
+/**
+ * Derives the shell status card from the session probe and iframe lifecycle.
+ * ③ expired > ④ offline > ⑦ disconnected > ⑥ connected > ⑤ connecting
+ */
+export function deriveTunnelShellPhase(input: {
+  sessionState: TunnelShellSessionState;
+  frameLoaded: boolean;
+  frameError: boolean;
+  frameTimedOut?: boolean;
+}): TunnelShellPhase {
+  if (input.sessionState === 'expired') return 'expired';
+  if (input.sessionState === 'offline') return 'offline';
+  if (input.frameError) return 'disconnected';
+  if (input.sessionState === 'ok' && input.frameLoaded) return 'connected';
+  if (input.sessionState === 'ok' && input.frameTimedOut) return 'offline';
+  return 'connecting';
+}
+
+/** `Authorization` header value for the shell's `/api/session` probe (Bearer only, never a query token). */
+export function buildTunnelSessionAuthHeader(token: string): string {
+  if (!isValidTunnelSessionToken(token)) {
+    throw new Error('세션 토큰 형식이 올바르지 않습니다. (cdk_ + 36자리 소문자 16진수)');
+  }
+  return `Bearer ${token}`;
+}
+
+/** True only for the two Codock sites allowed to frame the tunnel editor and probe `/api/session`. */
+export function isAllowedTunnelShellOrigin(origin: string | undefined): boolean {
+  if (typeof origin !== 'string') return false;
+  const raw = origin.trim();
+  if (!raw || raw === 'null') return false;
+  return (CODOCK_SHELL_ORIGINS as readonly string[]).includes(raw);
+}
+
+/**
+ * CDK-R70-04: true when the page is the web editor loaded inside the tunnel shell iframe —
+ * a single-label `*.trycloudflare.com` origin whose `#token=` fragment is a valid session token.
+ * In that mode the editor runs against the user's own PC (local drafts) and never shows the
+ * Google Drive login gate or first-run onboarding.
+ */
+export function isTunnelEditorEmbedLocation(hostname: string, hash: string): boolean {
+  const host = typeof hostname === 'string' ? hostname.trim().toLowerCase() : '';
+  if (!host || !TRYCLOUDFLARE_HOST_RE.test(host)) return false;
+  return readTunnelSessionTokenFromHash(hash) !== null;
+}
 
 /** True when the current page URL is the `?tunnel=` shell entry (regardless of validity). */
 export function isTunnelShellRequest(search: string): boolean {
@@ -141,35 +241,38 @@ export function parseTunnelShellLocation(search: string, hash: string): TunnelSh
   try {
     params = new URLSearchParams(stripLeading(typeof search === 'string' ? search : '', '?'));
   } catch {
-    return { active: true, ok: false, error: '주소의 쿼리 문자열을 해석할 수 없습니다.' };
+    return { active: true, ok: false, code: 'malformed-search', error: '주소의 쿼리 문자열을 해석할 수 없습니다.' };
   }
   if (params.has('token')) {
     return {
       active: true,
       ok: false,
+      code: 'query-token',
       error: '보안을 위해 세션 토큰은 쿼리(?token=)로 전달할 수 없습니다. 링크의 #token=... 조각을 그대로 사용해 주세요.',
     };
   }
   const tunnelRaw = params.get('tunnel');
   const tunnelCheck = validateTunnelQueryParam(tunnelRaw);
   if (!tunnelCheck.ok) {
-    return { active: true, ok: false, error: tunnelCheck.error };
+    const isMissing = typeof tunnelRaw !== 'string' || !tunnelRaw.trim();
+    return { active: true, ok: false, code: isMissing ? 'missing-tunnel' : 'invalid-tunnel', error: tunnelCheck.error };
   }
   if (params.getAll('tunnel').length > 1) {
-    return { active: true, ok: false, error: 'tunnel 파라미터는 하나만 허용됩니다.' };
+    return { active: true, ok: false, code: 'duplicate-tunnel', error: 'tunnel 파라미터는 하나만 허용됩니다.' };
   }
 
   let hashParams: URLSearchParams;
   try {
     hashParams = new URLSearchParams(stripLeading(typeof hash === 'string' ? hash : '', '#'));
   } catch {
-    return { active: true, ok: false, error: '주소의 # 조각을 해석할 수 없습니다.' };
+    return { active: true, ok: false, code: 'malformed-hash', error: '주소의 # 조각을 해석할 수 없습니다.' };
   }
   const token = hashParams.get('token');
   if (!token) {
     return {
       active: true,
       ok: false,
+      code: 'missing-token',
       error: '세션 토큰(#token=...)이 없습니다. CLI가 출력한 주소 전체(?tunnel=...#token=...)를 복사해 주세요.',
     };
   }
@@ -177,6 +280,7 @@ export function parseTunnelShellLocation(search: string, hash: string): TunnelSh
     return {
       active: true,
       ok: false,
+      code: 'invalid-token',
       error: '세션 토큰 형식이 올바르지 않습니다. CLI가 출력한 주소를 다시 복사해 주세요.',
     };
   }

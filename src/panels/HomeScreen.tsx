@@ -36,6 +36,7 @@ import {
   type RuntimeEngine,
 } from '../types/project';
 import type { DriveProjectFile, GoogleAuthSession } from '../utils/googleDriveSync';
+import type { LocalProjectLibraryEntry } from '../../sdk/local-project-library';
 import { getFlutterBdmAvailability } from '../../sdk/conversion-rules';
 import { isElectronOnlyCode, normalizeProjectId } from '../../sdk/bdm-manifest';
 import {
@@ -93,6 +94,14 @@ interface HomeScreenProps {
   onGoogleLogout: () => void;
   onRefreshDrive: () => void;
   onOpenDriveProject: (file: DriveProjectFile) => void;
+  /** CDK-R70-02: saved local copies list + actions */
+  localProjects?: LocalProjectLibraryEntry[];
+  onOpenLocalProject?: (entry: LocalProjectLibraryEntry) => void;
+  onDuplicateLocalProject?: (entry: LocalProjectLibraryEntry) => void;
+  onDeleteLocalProject?: (entry: LocalProjectLibraryEntry) => void;
+  onDuplicateCurrentProject?: () => void;
+  /** CDK-R70-04: true inside the CLI tunnel shell iframe (no Drive login / onboarding) */
+  tunnelMode?: boolean;
 }
 
 const CLASS_TIMER_UI_JSON = JSON.stringify({
@@ -1085,6 +1094,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onGoogleLogout,
   onRefreshDrive,
   onOpenDriveProject,
+  localProjects,
+  onOpenLocalProject,
+  onDuplicateLocalProject,
+  onDeleteLocalProject,
+  onDuplicateCurrentProject,
+  tunnelMode = false,
 }) => {
   const [coding, setCoding] = useState<CodingPreference>('blocks');
   const [name, setName] = useState('새 학급 앱');
@@ -1241,6 +1256,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <LogOut size={13} /> 로그아웃
                 </button>
               </>
+            ) : tunnelMode ? (
+              <span
+                data-testid="codock-tunnel-mode-badge"
+                className="drive-status-pill synced"
+                title="내 PC 터널 세션 · 로그인 없이 이 브라우저에 자동 저장됩니다"
+              >
+                <Globe size={14} aria-hidden="true" /> 내 PC 터널 · 로그인 불필요
+              </span>
             ) : (
               <button
                 type="button"
@@ -1355,6 +1378,97 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </button>
               )}
             </div>
+          </div>
+        )}
+
+        {/* CDK-R70-02: Local project copies ("내 프로젝트 (로컬 사본)") */}
+        {(onDuplicateCurrentProject || (localProjects && localProjects.length > 0)) && (
+          <div
+            data-testid="codock-local-projects-section"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              padding: 16,
+              borderRadius: 18,
+              background: '#F8FAFC',
+              border: '1px solid #E2E8F0',
+            }}
+          >
+            <div className="panel-heading" style={{ color: '#334155' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Layers size={14} aria-hidden="true" /> 내 프로젝트 (로컬 사본)
+              </span>
+              <span>{localProjects ? localProjects.length : 0}개</span>
+            </div>
+            <div style={{ fontSize: 12.5, color: '#475569', lineHeight: 1.55 }}>
+              스튜디오 상단 「사본」 버튼으로 현재 프로젝트를 다른 이름·ID 의 사본으로 이 브라우저에 보관합니다. 사본을 열면 작업 드래프트와 별도로 이어서 편집할 수 있습니다.
+            </div>
+            {localProjects && localProjects.length > 0 ? (
+              <div className="home-card-grid-3" style={{ gap: 10 }}>
+                {localProjects.map((entry) => (
+                  <div
+                    key={entry.slotId}
+                    data-testid={`codock-local-project-card-${entry.slotId}`}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      background: '#FFFFFF',
+                      border: '1px solid #CBD5E1',
+                      borderRadius: 14,
+                      padding: '12px 12px',
+                    }}
+                  >
+                    <div style={{ fontSize: 13.5, fontWeight: 800, color: '#0F172A', wordBreak: 'break-word' }}>
+                      {entry.name}
+                    </div>
+                    <div style={{ fontSize: 11, color: '#64748B' }}>
+                      {formatSafeKoDateTime(entry.savedAt) ?? '이 브라우저에 보관됨'}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto' }}>
+                      {onOpenLocalProject && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          data-testid={`codock-local-project-open-${entry.slotId}`}
+                          onClick={() => onOpenLocalProject(entry)}
+                          aria-label={`사본 열기: ${entry.name}`}
+                        >
+                          열기
+                        </button>
+                      )}
+                      {onDuplicateLocalProject && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid={`codock-local-project-duplicate-${entry.slotId}`}
+                          onClick={() => onDuplicateLocalProject(entry)}
+                          aria-label={`사본 다시 복사: ${entry.name}`}
+                        >
+                          복사
+                        </button>
+                      )}
+                      {onDeleteLocalProject && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid={`codock-local-project-delete-${entry.slotId}`}
+                          onClick={() => onDeleteLocalProject(entry)}
+                          aria-label={`사본 삭제: ${entry.name}`}
+                        >
+                          삭제
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ fontSize: 12.5, color: '#64748B' }}>
+                아직 저장된 사본이 없습니다. 스튜디오에서 「사본」 버튼을 누르면 여기에 표시됩니다.
+              </div>
+            )}
           </div>
         )}
 
@@ -1664,7 +1778,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
 
         {/* Saved Google Drive appDataFolder Projects (visible when signed in) */}
-        {googleAuth && (
+        {googleAuth && !tunnelMode && (
           <div
             style={{
               display: 'flex',
