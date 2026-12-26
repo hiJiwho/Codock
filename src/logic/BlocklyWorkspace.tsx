@@ -364,19 +364,21 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         } else {
           if (ev.type === Blockly.Events.BLOCK_CREATE || ev.type === Blockly.Events.BLOCK_DELETE || ev.type === Blockly.Events.BLOCK_MOVE || ev.type === Blockly.Events.BLOCK_CHANGE) {
             lastEmittedXmlRef.current = xmlText;
-          pendingSyncRef.current = true;
-          queuedSyncPayload = { xmlText, ts: '' };
-          if (!syncMicrotaskScheduled) {
-            syncMicrotaskScheduled = true;
-            queueMicrotask(() => {
-              syncMicrotaskScheduled = false;
-              const p = queuedSyncPayload; queuedSyncPayload = null; pendingSyncRef.current = false;
-              if (hasDeferredExternalXmlRef.current && !disposed && workspaceRef.current === ws) {
-                hasDeferredExternalXmlRef.current = false; setDeferredSyncTick((t) => t + 1); return;
-              }
-              if (p && !disposed && workspaceRef.current === ws && !isStaleSession()) onSyncRef.current(p.xmlText, p.ts);
-            });
-          }
+            pendingSyncRef.current = true;
+            queuedSyncPayload = { xmlText, ts: '' };
+            if (!syncMicrotaskScheduled) {
+              syncMicrotaskScheduled = true;
+              queueMicrotask(() => {
+                syncMicrotaskScheduled = false;
+                const p = queuedSyncPayload; queuedSyncPayload = null; pendingSyncRef.current = false;
+                if (hasDeferredExternalXmlRef.current && !disposed && workspaceRef.current === ws) {
+                  hasDeferredExternalXmlRef.current = false; setDeferredSyncTick((t) => t + 1); return;
+                }
+                if (p && !disposed && workspaceRef.current === ws && !isStaleSession()) {
+                  try { onSyncRef.current(p.xmlText, p.ts); } catch { setXmlRecoveryNotice('블록 동기화 중 일시적인 오류가 발생했습니다. 마지막 정상 상태를 유지합니다.'); }
+                }
+              });
+            }
           }
         }
       } catch {

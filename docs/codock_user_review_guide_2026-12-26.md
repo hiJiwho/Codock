@@ -1,6 +1,6 @@
 # Codock Studio 사용자 전체 피드백용 릴리스 체크리스트 (2026-12-26)
 
-- **대상 버전 / 기준**: `main` (`04c6427b`, PR #195, `package.json` `0.9.7`, 956 tests) 기반 Round 54 심층 교차감사 및 실사용 안정화 (`feat/codock-round54-cross-audit-stabilization`, 976 tests)
+- **대상 버전 / 기준**: `main` (`96866904`, PR #196, `package.json` `0.9.7`, 976 tests) 기반 Round 55 전방위 교차감사 및 실사용 안정화 (`feat/codock-round55-deep-audit`, 992 tests)
 - **검증 상태 표기**:
   - `검증됨(테스트/코드 근거)`: 정적 코드 대조 및 `npm test` 단위/회귀 테스트 통과 확인
   - `실기 확인 필요`: 실제 브라우저·Electron 데스크톱 앱에서 클릭·네트워크·카메라·OS 다이얼로그 직접 확인 필요

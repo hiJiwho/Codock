@@ -1186,6 +1186,7 @@ export const App: React.FC = () => {
     setShowExport(false);
     setShowSettings(false);
     setShowPalette(false);
+    setSplitLogicPane(template.coding === 'typescript' ? 'code' : 'blocks');
     setMode('visual');
     setPendingDraftOverwrite(null);
     setScreen('studio');
@@ -1324,11 +1325,16 @@ export const App: React.FC = () => {
 
   // Run in a NEW POPUP WINDOW (Native Electron BrowserWindow or browser popup)
   const handleRunPopup = async () => {
+    // CDK-R55-07: read latestProjectRef.current so Ctrl/Cmd+R outside split mode never runs a stale closure snapshot
+    const project = latestProjectRef.current;
     if (window.codockElectron?.preview) {
+      const reqPopupGen = ++popupRunGenRef.current;
       try {
         await window.codockElectron.preview.open(project);
+        if (!isMountedRef.current || popupRunGenRef.current !== reqPopupGen) return;
         notify(`새 팝업 창에서 '${project.meta.name}' 실행됨`);
       } catch (err) {
+        if (!isMountedRef.current || popupRunGenRef.current !== reqPopupGen) return;
         const msg = err instanceof Error ? err.message : String(err);
         notify(`팝업 실행 실패: ${msg}`);
       }
@@ -1587,7 +1593,9 @@ export const App: React.FC = () => {
     if (!wc) return;
     void wc
       .toggleMaximize()
-      .then((maximized) => setIsMaximized(Boolean(maximized)))
+      .then((maximized) => {
+        if (isMountedRef.current) setIsMaximized(Boolean(maximized));
+      })
       .catch(() => undefined);
   };
 
@@ -3236,6 +3244,8 @@ export const App: React.FC = () => {
               role="dialog"
               aria-modal="true"
               aria-labelledby="drive-conflict-title"
+              aria-describedby="drive-conflict-desc"
+              aria-busy={driveBusy}
               tabIndex={-1}
               className="modal-card"
               style={{ maxWidth: 460 }}
@@ -3244,7 +3254,7 @@ export const App: React.FC = () => {
               <h3 id="drive-conflict-title" style={{ margin: 0, fontSize: 16 }}>
                 Google Drive 동기화 충돌
               </h3>
-              <p style={{ margin: '8px 0', fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              <p id="drive-conflict-desc" style={{ margin: '8px 0', fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                 Google Drive에 더 최신 버전({driveConflict.remoteModifiedTime})이 저장되어 있습니다. 어떻게 처리할까요?
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -3252,6 +3262,15 @@ export const App: React.FC = () => {
                   type="button"
                   className="btn btn-sm"
                   disabled={driveBusy}
+                  onClick={() => setDriveConflict(null)}
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={driveBusy}
+                  aria-busy={driveBusy}
                   onClick={() => {
                     const fileId = driveConflict.fileId;
                     setDriveConflict(null);

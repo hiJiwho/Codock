@@ -247,13 +247,26 @@ function hasUnsafeRelativeEntryPath(entry: string): boolean {
       return true;
     }
   }
-  return (
+  if (
     /[\u0000-\u001f\u007f]/.test(current) ||
     /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(current) ||
     current.includes('..') ||
     current.startsWith('/') ||
-    current.includes('\\')
-  );
+    current.includes('\\') ||
+    current.includes(':')
+  ) {
+    return true;
+  }
+  // CDK-R55-03: reject Windows reserved device names and trailing dots/spaces in any path segment
+  const segments = current.split('/').filter(Boolean);
+  for (const seg of segments) {
+    if (/[ .]$/.test(seg)) return true;
+    const base = seg.split('.')[0].toUpperCase();
+    if (/^(?:CON|PRN|AUX|NUL|COM[0-9\u00b2\u00b3\u00b9]|LPT[0-9\u00b2\u00b3\u00b9])$/.test(base)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const SAFE_IMAGE_DATA_URI_RE = /^data:image\/(?:png|jpe?g|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i;
@@ -1156,7 +1169,7 @@ export function detectPrivilegedApis(rawCode: string): string[] {
   while ((m = globalBracketRe.exec(code)) !== null) found.add(m[0]);
   const reflectRe = /\b(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor)\s*\(\s*\(?\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*(?:codock|codockDesktop)\b|\s*\[\s*['"`](?:codock|codockDesktop)['"`]\s*\])|(?:codock|codockDesktop)\b)\s*\)?\s*,\s*['"`](node\w*|net|os|fs)['"`]/g;
   while ((m = reflectRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
-  const destructureRe = /\{\s*[^}]{0,256}\b(node|net|os)\b[^}]{0,256}\}\s*=\s*\(?\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*codock\b|\s*\[\s*['"`]codock['"`]\s*\])|codock\b)\s*\)?/g;
+  const destructureRe = /\{\s*[^}]{0,256}\b(node|net|os)\b[^}]{0,256}\s*\}\s*=\s*\(?\s*(?:(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.)?(?:\.\s*codock\b|\s*\[\s*['"`]codock['"`]\s*\])|codock\b)\s*\)?/g;
   while ((m = destructureRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
   const desktopRe = /\bcodockDesktop\s*(?:\??\.\s*[A-Za-z_$][\w$]*|(?:\?\.)?\s*\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])/g;
   while ((m = desktopRe.exec(code)) !== null) found.add(m[0]);

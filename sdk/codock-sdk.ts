@@ -389,6 +389,37 @@ export function canHostFeature(
   return resolveBodockHostMode(sdk) === 'full';
 }
 
+const DEFAULT_SDK_FETCH_TIMEOUT_MS = 15_000;
+
+async function fetchWithTimeout(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = DEFAULT_SDK_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const callerSignal = init?.signal;
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort();
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    if (callerSignal) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+    }
+  }
+}
+
 export function createCodockSDK(): CodockRuntimeAPI {
   const rawBodock = typeof window !== 'undefined' ? window.BodockSDK : undefined;
   const hasBodockBridge = Boolean(rawBodock);
@@ -795,12 +826,12 @@ export function createCodockSDK(): CodockRuntimeAPI {
     },
     net: {
       async fetchJson<T = unknown>(url: string, init?: RequestInit): Promise<T> {
-        const res = await fetch(url, init);
+        const res = await fetchWithTimeout(url, init);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return (await res.json()) as T;
       },
       async fetchText(url: string, init?: RequestInit): Promise<string> {
-        const res = await fetch(url, init);
+        const res = await fetchWithTimeout(url, init);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.text();
       },
@@ -1139,7 +1170,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
           return parsed as T;
         }
         const url = `${this.getModuleUrl(cleanModId)}/api/${encodeURIComponent(cleanAction)}`;
-        const res = await fetch(url, {
+        const res = await fetchWithTimeout(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload ?? {}),

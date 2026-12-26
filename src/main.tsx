@@ -14,8 +14,22 @@ class CodockErrorBoundary extends React.Component<
 > {
   state: ErrorBoundaryState = { error: null };
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { error };
+  static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    if (error instanceof Error) return { error };
+    let msg = '예기치 않은 렌더링 오류가 발생했습니다.';
+    if (typeof error === 'string' && error.trim()) {
+      msg = error;
+    } else if (error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string') {
+      msg = (error as { message: string }).message || msg;
+    } else if (error !== null && error !== undefined) {
+      try {
+        const s = String(error);
+        if (s && s !== '[object Object]') msg = s;
+      } catch {
+        // null-prototype object
+      }
+    }
+    return { error: new Error(msg) };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {

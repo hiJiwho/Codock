@@ -320,14 +320,23 @@ function splitSafeArchiveFilename(rawName: string): { base: string; ext: string 
 
 const activeMainDownloadPaths = new Set<string>();
 
+function pathPresentNoFollow(targetPath: string): boolean {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code !== 'ENOENT';
+  }
+}
+
 function claimMainDownloadPath(downloadsDir: string, base: string, ext: string): { savePath: string; existedBefore: boolean } {
   let { filePath: savePath } = resolveCollisionSafePath(downloadsDir, base, ext, { avoidCollision: true });
   let attempts = 0;
-  while ((activeMainDownloadPaths.has(savePath) || fs.existsSync(savePath)) && attempts < 16) {
+  while ((activeMainDownloadPaths.has(savePath) || pathPresentNoFollow(savePath)) && attempts < 16) {
     attempts += 1;
     savePath = path.join(downloadsDir, `${base}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}${ext}`);
   }
-  const existedBefore = fs.existsSync(savePath);
+  const existedBefore = pathPresentNoFollow(savePath);
   activeMainDownloadPaths.add(savePath);
   return { savePath, existedBefore };
 }

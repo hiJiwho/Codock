@@ -113,13 +113,14 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="project-settings-title"
+        aria-describedby="project-settings-desc"
         className="modal-card"
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div>
             <h2 id="project-settings-title" style={{ fontSize: 16, fontWeight: 800 }}>Bo-dock v2.0 매니페스트 & 프로젝트 설정</h2>
-            <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+            <p id="project-settings-desc" style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
               .web.BDM / .flutter.BDM 및 Electron 패키지 메타데이터에 그대로 반영됩니다.
             </p>
           </div>

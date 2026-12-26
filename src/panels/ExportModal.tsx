@@ -1097,6 +1097,7 @@ jobs:
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-modal-title"
+        aria-describedby="export-modal-desc"
         className="modal-card"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
@@ -1110,7 +1111,7 @@ jobs:
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <h2 id="export-modal-title" style={{ fontSize: 16, fontWeight: 800 }}>Codock 5-Target Export</h2>
-            <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+            <p id="export-modal-desc" style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
               Craft.js + TypeScript 프로젝트에서 Bo-dock 모듈 및 멀티 OS 앱을 즉시 빌드합니다.
             </p>
           </div>
@@ -1441,6 +1442,7 @@ jobs:
           </div>
 
           <fieldset disabled={!isElectronEnv} style={{ border: 'none', margin: 0, padding: 0, display: 'contents' }}>
+            <legend className="sr-only">Electron 빌드 플랫폼 및 런타임 옵션</legend>
             <div className="pill-row">
               {ALL_PLATFORMS.map((p) => (
                 <label key={p.id} className="checkbox-pill">
