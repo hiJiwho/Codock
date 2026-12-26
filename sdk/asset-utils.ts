@@ -528,10 +528,19 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
       let closeIdx = -1;
       if (quote) {
         const skipQuoteScan = (quote === '"' && noCloseDoubleQuote) || (quote === "'" && noCloseSingleQuote);
-        const qEnd = skipQuoteScan ? -1 : out.indexOf(quote, valStart);
-        if (qEnd === -1) {
-          if (quote === '"') noCloseDoubleQuote = true;
-          else noCloseSingleQuote = true;
+        let qEnd = -1;
+        if (!skipQuoteScan) {
+          const quoteLimit = Math.min(n, valStart + 2049);
+          for (let k = valStart; k < quoteLimit; k += 1) {
+            if (out[k] === quote) {
+              qEnd = k;
+              break;
+            }
+          }
+          if (qEnd === -1 && quoteLimit === n) {
+            if (quote === '"') noCloseDoubleQuote = true;
+            else noCloseSingleQuote = true;
+          }
         }
         if (qEnd !== -1 && qEnd > valStart && qEnd - valStart <= 2048) {
           valEnd = qEnd;

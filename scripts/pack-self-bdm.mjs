@@ -343,7 +343,7 @@ export async function runPackSelfBdm(root = process.cwd()) {
         if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
         const realFull = fs.realpathSync(full);
         if (!realFull.startsWith(realMediaDir + path.sep)) continue;
-        const zipEntryPath = `blockly/media/${entry}`;
+        const zipEntryPath = `blockly/media/${entry}`.normalize('NFC');
         const zipEntryPathLower = zipEntryPath.normalize('NFC').replace(/\/+$/, '').toLowerCase();
         if (seenZipPaths.has(zipEntryPath) || seenZipPathsLower.has(zipEntryPathLower)) {
           console.error(`[pack-self-bdm] Duplicate ZIP entry path collision: ${zipEntryPath}`);

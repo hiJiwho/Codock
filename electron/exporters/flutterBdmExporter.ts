@@ -18,6 +18,7 @@ import {
   FLUTTER_BDM_COMPILER_UNAVAILABLE_REASON,
   type ConversionProjectKind,
 } from '../../sdk/conversion-rules';
+import { sanitizeDartPackageName } from '../../sdk/flutter-pubspec';
 import { findDuplicateCompIds, isValidCraftUiJson } from '../../sdk/ir-core';
 import { analyzeDualRuntimeCompliance } from '../../sdk/dual-runtime-guard';
 import { buildFlutterDartSource } from './irTranspiler';
@@ -290,14 +291,8 @@ function safeIsDir(
   }
 }
 
-function buildEvcPkgName(rawId: string): string {
-  const cleaned = rawId
-    .trim()
-    .toLowerCase()
-    .replace(/-/g, '_')
-    .replace(/[^a-z0-9_]/g, '_');
-  if (!cleaned) return 'codock_module';
-  return /^[0-9]/.test(cleaned) ? `mod_${cleaned}` : cleaned;
+export function buildEvcPkgName(rawId: string): string {
+  return sanitizeDartPackageName(rawId);
 }
 
 /**

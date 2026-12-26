@@ -17,6 +17,7 @@ import {
   normalizeGitHubSdkUrl,
 } from '../../sdk/codock-sdk-extension';
 import { useModalA11y } from '../utils/useModalA11y';
+import { useBackdropDismiss } from '../utils/useBackdropDismiss';
 import {
   createClickAutoConnectController,
   type BlocklyEventLike,
@@ -84,6 +85,12 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       if (!extLoading) setExtModalOpen(false);
     },
     extModalOpen,
+  );
+  const extModalBackdropProps = useBackdropDismiss(
+    () => {
+      if (!extLoading) setExtModalOpen(false);
+    },
+    extModalOpen && !extLoading,
   );
 
   const normalizedExtPreview = extUrlInput.trim() ? normalizeGitHubSdkUrl(extUrlInput) : null;
@@ -794,9 +801,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         <div
           className="codock-sdk-modal-backdrop"
           role="presentation"
-          onClick={(ev) => {
-            if (ev.target === ev.currentTarget && !extLoading) setExtModalOpen(false);
-          }}
+          {...extModalBackdropProps}
         >
           <div
             ref={extModalRef}

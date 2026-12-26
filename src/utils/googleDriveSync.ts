@@ -497,7 +497,7 @@ function sanitizeDriveErrorDetail(detail: string): string {
     .replace(/Bearer(?:%20|\s+)(?:[A-Za-z0-9._\-~+/]|%[0-9A-Fa-f]{2})+=*/gi, 'Bearer [REDACTED]')
     .replace(/\bya29\.[A-Za-z0-9._-]+/g, '[REDACTED_TOKEN]')
     .replace(/("(?:access_token|refresh_token|id_token|api[_-]?key|client_secret)"\s*:\s*)"(?:\\.|[^"\\])*"/gi, '$1"[REDACTED]"')
-    .replace(/(\b(?:access_token|refresh_token|id_token|api[_-]?key|client_secret)\s*=\s*)[^&\s"'#]+/gi, '$1[REDACTED]')
+    .replace(/(\b(?:access_token|refresh_token|id_token|api[_-]?key|client_secret)\s*[:=]\s*)[^&\s"'#]+/gi, '$1[REDACTED]')
     .replace(/(^|[^A-Za-z0-9])eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_=-])/g, '$1[JWT_REDACTED]')
     .replace(/(^|[^A-Za-z0-9])eyJ[A-Za-z0-9_-]{24,}={0,2}(?![A-Za-z0-9_=-])/g, '$1[TOKEN_REDACTED]')
     .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')

@@ -457,6 +457,20 @@ export interface WebDeployBundleResult {
  * Enforces dual-runtime (BDM + Standalone) compliance by default unless
  * `options.enforceDualRuntime === false`.
  */
+/**
+ * Sanitizes a project ID for Cloudflare Workers `wrangler.toml` `name`:
+ * lowercase ASCII letters/digits/hyphens only, no leading/trailing hyphen, <= 63 chars.
+ */
+export function sanitizeWranglerWorkerName(rawId: string): string {
+  const normalized = String(rawId ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 63)
+    .replace(/-+$/g, '');
+  return normalized || 'codock-app';
+}
+
 export async function buildWebDeployBundleFiles(
   project: WebBdmPackageProjectInput,
   options?: WebDeployBundleOptions
@@ -520,7 +534,7 @@ export async function buildWebDeployBundleFiles(
     throw err;
   }
   const wranglerToml =
-    `name = ${JSON.stringify(project.meta.id)}\n` +
+    `name = ${JSON.stringify(sanitizeWranglerWorkerName(project.meta.id))}\n` +
     `compatibility_date = "2026-01-01"\n\n` +
     `[assets]\n` +
     `directory = "."\n` +

@@ -37,7 +37,7 @@ import {
 } from '../types/project';
 import type { DriveProjectFile, GoogleAuthSession } from '../utils/googleDriveSync';
 import { getFlutterBdmAvailability } from '../../sdk/conversion-rules';
-import { isElectronOnlyCode } from '../../sdk/bdm-manifest';
+import { isElectronOnlyCode, normalizeProjectId } from '../../sdk/bdm-manifest';
 import {
   CLASSROOM_EXTRA_PRESETS,
   MEAL_NOTIFIER_TS,
@@ -1061,16 +1061,7 @@ const BRANCH_CARDS: BranchCardSpec[] = [
 ];
 
 export function sanitizeHomeProjectId(rawName: string): string {
-  const base =
-    rawName
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'codock-app';
-  if (/^(sys|mod)(-|$)/.test(base)) {
-    return `app-${base}`;
-  }
-  return base;
+  return normalizeProjectId(rawName, { fallback: 'class-app' });
 }
 
 function formatSafeKoDateTime(value: number | string | null | undefined): string | null {
