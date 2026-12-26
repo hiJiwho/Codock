@@ -646,18 +646,32 @@ export function redactNamedTunnelTokenInText(text: string, token: string): strin
   if (typeof token !== 'string' || token.length < 8) return text;
 
   const variants = new Set<string>();
+  // CDK-R78-01: `encodeURIComponent` throws `URIError: URI malformed` for an unpaired UTF-16
+  // surrogate. The Named Tunnel token field in McpPanel calls this redactor on the raw input
+  // (any 8+ chars, before validation), so a pasted/truncated emoji there crashed every log line.
+  // Encode only when well-formed; the literal variant is still registered so plain matches mask.
+  const safeEncodeUriComponent = (value: string): string | null => {
+    try {
+      return encodeURIComponent(value);
+    } catch {
+      return null;
+    }
+  };
   const addEncodedVariants = (raw: string) => {
     if (raw.length < 8) return;
     variants.add(raw);
-    const encUpper = encodeURIComponent(raw);
+    const encUpper = safeEncodeUriComponent(raw);
+    if (encUpper === null) return;
     const encLower = encUpper.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase());
     variants.add(encUpper);
     variants.add(encLower);
-    const dblUpper = encodeURIComponent(encUpper);
+    const dblUpper = safeEncodeUriComponent(encUpper);
+    if (dblUpper === null) return;
     const dblLower = dblUpper.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase());
     variants.add(dblUpper);
     variants.add(dblLower);
-    const triUpper = encodeURIComponent(dblUpper);
+    const triUpper = safeEncodeUriComponent(dblUpper);
+    if (triUpper === null) return;
     variants.add(triUpper);
     variants.add(triUpper.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()));
   };

@@ -71,7 +71,8 @@ export function encodeBase64Bytes(bytes: Uint8Array): string {
 }
 
 export function encodeSvgDataUri(svg: string): string {
-  const cleaned = svg.trim();
+  // CDK-R78-07: non-string / null input must not throw on `.trim()`.
+  const cleaned = (typeof svg === 'string' ? svg : String(svg ?? '')).trim();
   if (typeof Buffer !== 'undefined') {
     return `data:image/svg+xml;base64,${Buffer.from(cleaned, 'utf8').toString('base64')}`;
   }
@@ -80,14 +81,17 @@ export function encodeSvgDataUri(svg: string): string {
 }
 
 export function inferAssetMimeType(fileName: string, providedMime = ''): string {
-  const lowerMime = providedMime.trim().toLowerCase().split(';')[0].trim();
+  // CDK-R78-07: tolerate null / non-string upload fields (IPC payload, corrupted asset record).
+  const safeFileName = typeof fileName === 'string' ? fileName : '';
+  const safeProvidedMime = typeof providedMime === 'string' ? providedMime : '';
+  const lowerMime = safeProvidedMime.trim().toLowerCase().split(';')[0].trim();
   if (lowerMime === 'image/svg+xml' || lowerMime === 'image/png') return lowerMime;
   if (lowerMime === 'audio/wav' || lowerMime === 'audio/x-wav' || lowerMime === 'audio/wave') {
     return 'audio/wav';
   }
   if (lowerMime === 'audio/mpeg' || lowerMime === 'audio/mp3') return 'audio/mpeg';
 
-  const ext = fileName.trim().toLowerCase().split('.').pop() || '';
+  const ext = safeFileName.trim().toLowerCase().split('.').pop() || '';
   if (ext === 'svg') return 'image/svg+xml';
   if (ext === 'png') return 'image/png';
   if (ext === 'wav') return 'audio/wav';
@@ -101,6 +105,10 @@ export function validateAssetFile(opts: {
   sizeBytes: number;
   existingAssets?: CodockAsset[];
 }): AssetValidationResult {
+  // CDK-R78-07: a missing/null payload is an invalid upload, not a TypeError.
+  if (!opts || typeof opts !== 'object') {
+    return { ok: false, error: '에셋 파일 정보가 올바르지 않습니다.' };
+  }
   const normalizedMime = inferAssetMimeType(opts.name, opts.mimeType);
   let kind: CodockAssetKind | undefined;
 
@@ -351,10 +359,13 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
 }
 
 export function estimateDataUriBytes(dataUri: string): number {
-  const commaIdx = dataUri.indexOf(',');
-  if (commaIdx === -1) return dataUri.length;
-  const header = dataUri.slice(0, commaIdx).toLowerCase();
-  const payload = dataUri.slice(commaIdx + 1);
+  // CDK-R78-07: null / non-string input counts as 0 bytes instead of throwing on `.indexOf`.
+  const safeUri = typeof dataUri === 'string' ? dataUri : '';
+  if (!safeUri) return 0;
+  const commaIdx = safeUri.indexOf(',');
+  if (commaIdx === -1) return safeUri.length;
+  const header = safeUri.slice(0, commaIdx).toLowerCase();
+  const payload = safeUri.slice(commaIdx + 1);
   if (header.endsWith(';base64')) {
     const clean = payload.replace(/\s+/g, '');
     const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
@@ -464,15 +475,20 @@ function normalizeAssetList(assets: unknown): CodockAsset[] {
  * characters like U+0130 ('İ' -> 'i\u0307'), keeping indices aligned with input.
  */
 export function foldAsciiLower(input: string): string {
+  // CDK-R78-07: non-string input folds to an empty string instead of throwing on `.replace`.
+  if (typeof input !== 'string') return '';
   return input.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
 }
 
 export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): string {
-  if (!html || !assets || assets.length === 0) return html;
+  // CDK-R78-03: R77-05 hardened the other asset-list helpers; a non-array `assets` value
+  // (corrupted project JSON) still threw `TypeError: assets is not iterable` in the loops below.
+  const list = normalizeAssetList(assets);
+  if (typeof html !== 'string' || !html || list.length === 0) return html;
 
   const lookup = new Map<string, string>();
   // Register name-based keys first, then id-based keys so an asset.id is never overwritten by another asset's name
-  for (const asset of assets) {
+  for (const asset of list) {
     if (!asset?.dataUri || !isSafeAssetDataUri(asset.dataUri)) continue;
     lookup.set(`asset:${asset.name}`, asset.dataUri);
     lookup.set(`assets/${asset.name}`, asset.dataUri);
@@ -480,7 +496,7 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
     lookup.set(asset.name, asset.dataUri);
     lookup.set(`./${asset.name}`, asset.dataUri);
   }
-  for (const asset of assets) {
+  for (const asset of list) {
     if (!asset?.dataUri || !isSafeAssetDataUri(asset.dataUri)) continue;
     lookup.set(`asset:${asset.id}`, asset.dataUri);
     lookup.set(`assets/${asset.id}`, asset.dataUri);

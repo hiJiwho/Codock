@@ -41,6 +41,16 @@ function cleanName(raw: unknown, fallback: string): string {
 
 const COPY_NAME_SUFFIX_RE = /^(.*?)\s*\(\s*사본(?:\s*\d+)?\s*\)$/u;
 
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
+/**
+ * CDK-R78-04: `Number.isFinite` alone accepts timestamps `new Date(ms).toISOString()` rejects
+ * (e.g. `1e20` → RangeError: Invalid time value). Out-of-range values fall back to now.
+ */
+function safeTimestampMs(raw: unknown): number {
+  return typeof raw === 'number' && Number.isFinite(raw) && Math.abs(raw) <= MAX_DATE_MS ? raw : Date.now();
+}
+
 /**
  * Builds the next free copy name: `X (사본)`, `X (사본 2)`, `X (사본 3)` …
  * A previous `(사본 N)` suffix on the source name is replaced, never stacked twice.
@@ -117,7 +127,7 @@ export function createLocalProjectCopy(
   if (!cloned || typeof cloned !== 'object' || Array.isArray(cloned)) {
     throw new Error('사본으로 만들 프로젝트 데이터가 없습니다.');
   }
-  const now = typeof options?.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now();
+  const now = safeTimestampMs(options?.now);
   const meta = extractMeta(cloned);
   // CDK-R77-02: same non-array tolerance as buildCopyName/buildLocalCopyProjectId (CDK-R76-06) — the
   // `existingNames`/`existingIds` spread must not throw `TypeError: … is not iterable` for corrupted
@@ -184,7 +194,9 @@ export function parseLocalProjectLibrary(raw: string | null | undefined): LocalP
 }
 
 export function serializeLocalProjectLibrary(entries: readonly LocalProjectLibraryEntry[]): string {
-  return JSON.stringify(entries.slice(0, LOCAL_PROJECT_LIBRARY_MAX_ITEMS));
+  // CDK-R78-06: a non-array list (corrupted storage state / caller) serializes as an empty list.
+  const list = Array.isArray(entries) ? entries.slice(0, LOCAL_PROJECT_LIBRARY_MAX_ITEMS) : [];
+  return JSON.stringify(list);
 }
 
 /** Newest copy first; replaces an entry with the same slotId; caps the list length. */
@@ -192,14 +204,23 @@ export function upsertLocalProjectEntry(
   entries: readonly LocalProjectLibraryEntry[],
   entry: LocalProjectLibraryEntry,
 ): LocalProjectLibraryEntry[] {
-  return [entry, ...entries.filter((e) => e.slotId !== entry.slotId)].slice(0, LOCAL_PROJECT_LIBRARY_MAX_ITEMS);
+  // CDK-R78-06: tolerate a non-array list / null entries instead of throwing on `.filter`.
+  const list = (Array.isArray(entries) ? entries : []).filter(
+    (e) => Boolean(e) && typeof e === 'object',
+  );
+  if (!entry || typeof entry !== 'object') {
+    return list.slice(0, LOCAL_PROJECT_LIBRARY_MAX_ITEMS);
+  }
+  return [entry, ...list.filter((e) => e.slotId !== entry.slotId)].slice(0, LOCAL_PROJECT_LIBRARY_MAX_ITEMS);
 }
 
 export function removeLocalProjectEntry(
   entries: readonly LocalProjectLibraryEntry[],
   slotId: string,
 ): LocalProjectLibraryEntry[] {
-  return entries.filter((e) => e.slotId !== slotId);
+  // CDK-R78-06: a non-array list has nothing to remove.
+  if (!Array.isArray(entries)) return [];
+  return entries.filter((e) => Boolean(e) && typeof e === 'object' && e.slotId !== slotId);
 }
 
 /**
@@ -242,7 +263,7 @@ export function pruneLocalProjectLibraryBySize(
   entries: readonly LocalProjectLibraryEntry[],
   maxBytes: number = LOCAL_PROJECT_LIBRARY_MAX_BYTES,
 ): LocalProjectLibraryEntry[] {
-  const list = entries.slice(0, LOCAL_PROJECT_LIBRARY_MAX_ITEMS);
+  const list = Array.isArray(entries) ? entries.slice(0, LOCAL_PROJECT_LIBRARY_MAX_ITEMS) : [];
   const limit = typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : LOCAL_PROJECT_LIBRARY_MAX_BYTES;
   // CDK-R77-03: compare real UTF-8 storage bytes (not UTF-16 code units) against the byte cap.
   while (list.length > 0 && measureUtf8Bytes(serializeLocalProjectLibrary(list)) > limit) {

@@ -311,6 +311,35 @@ export function tierToKind(tier: BodockTier): BodockModKind {
 }
 
 /**
+ * CDK-R78-02: replaces unpaired UTF-16 surrogates with U+FFFD (the substitution `TextEncoder`
+ * makes) so a percent-encoding step can never throw `URIError: URI malformed`.
+ */
+function toWellFormedUriText(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += text[i] + text[i + 1];
+        i += 1;
+      } else {
+        out += '\ufffd';
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      out += '\ufffd';
+      continue;
+    }
+    out += text[i];
+  }
+  return out;
+}
+
+const SYSTEM_MODULE_HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
  * Resolves a Bo-dock v2.0 canonical Web URL from module id & tier:
  * - system: `https://<mod>.sys.mod.bodock.753210.xyz`
  * - first/second/third: `https://fast.bodock.753210.xyz/?module=<id>`
@@ -320,9 +349,15 @@ export function resolveBodockWebModuleUrl(
   tier: BodockTier,
   _role: 'class' | 'teacher' | 'student' | 'all' = 'class'
 ): string {
-  const cleanId = id.trim().toLowerCase();
+  // CDK-R78-02: well-formed text so `encodeURIComponent` never throws on lone surrogates, and a
+  // system-tier id becomes a host label only when it is a safe single DNS label (a raw id such as
+  // `evil.example:8080/x@y` or `foo/../bar` could otherwise rewrite the host or path).
+  const cleanId = toWellFormedUriText(typeof id === 'string' ? id : '').trim().toLowerCase();
   if (tier === 'system') {
-    return `https://${cleanId.replace(/^sys-/, '')}.sys.mod.bodock.753210.xyz`;
+    const label = cleanId.replace(/^sys-/, '');
+    if (SYSTEM_MODULE_HOST_LABEL_RE.test(label)) {
+      return `https://${label}.sys.mod.bodock.753210.xyz`;
+    }
   }
   return `https://fast.bodock.753210.xyz/?module=${encodeURIComponent(cleanId)}`;
 }

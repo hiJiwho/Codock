@@ -9,6 +9,8 @@ import {
 
 export const AUTOSAVE_BACKUP_INTERVAL_MS = 15_000;
 
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
 export interface AutosaveBackupTracker {
   lastBackupAt: number;
 }
@@ -43,8 +45,10 @@ export function writeLocalDraftThrottled(
   tracker: AutosaveBackupTracker,
   options?: { now?: number; forceBackup?: boolean }
 ): ThrottledDraftWriteResult {
+  // CDK-R78-04: finite-but-out-of-range timestamps (`1e20`) pass `Number.isFinite` yet make
+  // `new Date(now).toISOString()` throw RangeError on the fast path — fall back to now.
   const now =
-    typeof options?.now === 'number' && Number.isFinite(options.now)
+    typeof options?.now === 'number' && Number.isFinite(options.now) && Math.abs(options.now) <= MAX_DATE_MS
       ? options.now
       : Date.now();
   let serialized: string;

@@ -64,7 +64,9 @@ function escapeDart(s: string): string {
 }
 
 export function isValidCraftUiJson(uiJson?: string): boolean {
-  if (!uiJson || !uiJson.trim()) return false;
+  // CDK-R78-05: a validator must answer false for non-string input (corrupted project JSON,
+  // MCP args) instead of throwing `uiJson.trim is not a function`.
+  if (typeof uiJson !== 'string' || !uiJson.trim()) return false;
   try {
     const parsed = JSON.parse(uiJson);
     return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.ROOT && typeof parsed.ROOT === 'object' && !Array.isArray(parsed.ROOT) && (parsed.ROOT.nodes === undefined || Array.isArray(parsed.ROOT.nodes)));
@@ -74,7 +76,7 @@ export function isValidCraftUiJson(uiJson?: string): boolean {
 }
 
 export function findDuplicateCompIds(uiJson?: string): string[] {
-  if (!isValidCraftUiJson(uiJson)) return [];
+  if (typeof uiJson !== 'string' || !isValidCraftUiJson(uiJson)) return [];
   const parsed = JSON.parse(uiJson!) as CraftSerializedTree;
   const seen = new Set<string>();
   const duplicates = new Set<string>();
