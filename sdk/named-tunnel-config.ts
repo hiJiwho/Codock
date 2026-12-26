@@ -216,6 +216,8 @@ function isHexDigitCode(code: number): boolean {
 }
 
 function isIgnorableGapCode(code: number): boolean {
+  // CDK-R52-01 / CDK-R53-01: strip ASCII/Unicode whitespace & invisible format/bidi/filler chars
+  // while preserving all valid token characters (A-Za-z0-9._~+/=-).
   return (
     code === 9 ||
     code === 10 ||
@@ -225,15 +227,22 @@ function isIgnorableGapCode(code: number): boolean {
     code === 32 ||
     code === 0x00a0 ||
     code === 0x00ad ||
+    code === 0x034f ||
+    code === 0x061c ||
+    code === 0x115f ||
+    code === 0x1160 ||
     code === 0x1680 ||
+    code === 0x17b4 ||
+    code === 0x17b5 ||
+    code === 0x180e ||
     (code >= 0x2000 && code <= 0x200f) ||
-    code === 0x2028 ||
-    code === 0x2029 ||
-    code === 0x202f ||
+    (code >= 0x2028 && code <= 0x202f) ||
     code === 0x205f ||
-    code === 0x2060 ||
+    (code >= 0x2060 && code <= 0x206f) ||
     code === 0x3000 ||
-    code === 0xfeff
+    code === 0x3164 ||
+    code === 0xfeff ||
+    code === 0xffa0
   );
 }
 
@@ -317,9 +326,16 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
       }
     }
     if (code === 38 && i + 3 < n && text.charCodeAt(i + 1) === 35) {
-      // Bounded numeric/hex HTML entity decoding (&#43;, &#x2b;)
-      const semiIdx = text.indexOf(';', i + 2);
-      if (semiIdx > i + 2 && semiIdx - i <= 10) {
+      // CDK-R53-01: O(1) bounded forward scan (max 10 chars) to prevent O(N^2) DoS on unclosed "&#" runs
+      const searchEnd = Math.min(n, i + 11);
+      let semiIdx = -1;
+      for (let k = i + 3; k < searchEnd; k += 1) {
+        if (text.charCodeAt(k) === 59) {
+          semiIdx = k;
+          break;
+        }
+      }
+      if (semiIdx > i + 2) {
         const body = text.slice(i + 2, semiIdx);
         let val = Number.NaN;
         if ((body[0] === 'x' || body[0] === 'X') && /^[0-9a-fA-F]{1,6}$/.test(body.slice(1))) {

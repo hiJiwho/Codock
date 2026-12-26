@@ -1597,6 +1597,7 @@ jobs:
               data-testid="codock-export-store-pr-cmd-btn"
               className="btn btn-sm"
               disabled={busy || !storeValidation.result.valid || !webBdmCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason)}
+              aria-busy={busy}
               aria-describedby={storePrBlockedReason ? 'codock-export-store-pr-blocked-msg' : undefined}
               onClick={() => void copyStorePrCmd()}
               title={storePrBlockedReason || 'hiJiwho/Bodock-store PR 생성 명령어 복사'}
@@ -1609,6 +1610,7 @@ jobs:
             <div
               id="codock-export-store-pr-blocked-msg"
               data-testid="codock-export-store-pr-blocked"
+              role="alert"
               style={{ fontSize: 11.5, color: '#DC2626', marginTop: 4 }}
             >
               ✕ {storePrBlockedReason}

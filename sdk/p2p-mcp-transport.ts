@@ -630,7 +630,11 @@ export class P2pMcpTransport {
     }
     this.createPc = options.createPeerConnection ?? defaultCreatePeerConnection;
     this.iceServers = iceServers;
-    this.iceGatherTimeoutMs = options.iceGatherTimeoutMs ?? P2P_DEFAULT_ICE_GATHER_TIMEOUT_MS;
+    const rawGatherTimeout = options.iceGatherTimeoutMs ?? P2P_DEFAULT_ICE_GATHER_TIMEOUT_MS;
+    this.iceGatherTimeoutMs =
+      typeof rawGatherTimeout === 'number' && Number.isFinite(rawGatherTimeout) && rawGatherTimeout >= 1
+        ? Math.min(Math.floor(rawGatherTimeout), P2P_MAX_RPC_TIMEOUT_MS)
+        : P2P_DEFAULT_ICE_GATHER_TIMEOUT_MS;
     const rawTtl = options.ttlMs ?? P2P_DEFAULT_TTL_MS;
     this.ttlMs =
       typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0
@@ -679,10 +683,30 @@ export class P2pMcpTransport {
     this.onLog?.(`[P2P] ${msg}`);
   }
 
+  private getSafeNowMs(): number {
+    const rawNow = this.now();
+    return typeof rawNow === 'number' && Number.isFinite(rawNow) && rawNow > 0
+      ? Math.floor(rawNow)
+      : Date.now();
+  }
+
+  private getSafeClockSkewMs(): number {
+    const rawSkew = this.codecOptions?.maxClockSkewMs ?? P2P_MAX_CLOCK_SKEW_MS;
+    return typeof rawSkew === 'number' && Number.isFinite(rawSkew) && rawSkew >= 0
+      ? Math.min(Math.floor(rawSkew), P2P_MAX_CLOCK_SKEW_MS)
+      : P2P_MAX_CLOCK_SKEW_MS;
+  }
+
   private getEffectiveCodecOptions(): P2pCodecOptions {
+    const rawCodecNow = this.codecOptions?.nowMs;
+    const safeNowMs =
+      typeof rawCodecNow === 'number' && Number.isFinite(rawCodecNow) && rawCodecNow > 0
+        ? Math.floor(rawCodecNow)
+        : this.getSafeNowMs();
     return {
       ...this.codecOptions,
-      nowMs: this.codecOptions?.nowMs ?? this.now(),
+      nowMs: safeNowMs,
+      maxClockSkewMs: this.getSafeClockSkewMs(),
       ...(this.origin && !this.codecOptions?.allowedOrigins
         ? { allowedOrigins: [this.origin] }
         : {}),
@@ -690,13 +714,8 @@ export class P2pMcpTransport {
   }
 
   private recordNonceOrReject(nonce: string, expiresAt?: number): boolean {
-    const rawNow = this.now();
-    const now = Number.isFinite(rawNow) && rawNow > 0 ? rawNow : Date.now();
-    const rawSkew = this.codecOptions?.maxClockSkewMs ?? 60_000;
-    const skew =
-      Number.isFinite(rawSkew) && rawSkew >= 0
-        ? Math.min(rawSkew, P2P_MAX_CLOCK_SKEW_MS)
-        : 60_000;
+    const now = this.getSafeNowMs();
+    const skew = this.getSafeClockSkewMs();
     if (this.seenNonces.has(nonce)) {
       return false;
     }
@@ -721,7 +740,7 @@ export class P2pMcpTransport {
   }
 
   private checkSlidingWindow(timestamps: number[], limit: number): boolean {
-    const now = this.now();
+    const now = this.getSafeNowMs();
     const cutoff = now - 1_000;
     while (timestamps.length > 0 && timestamps[0] <= cutoff) {
       timestamps.shift();
@@ -879,11 +898,13 @@ export class P2pMcpTransport {
       return { ok: false, error: '이미 시그널링 코드를 생성 중입니다. 잠시 후 다시 시도해 주세요.' };
     }
     const gen = ++this.opGen;
+    let activeGen = gen;
+    let pc: P2pPeerConnectionLike | null = null;
     try {
       this.transition('creating-offer', 'Offer 및 ICE 후보 수집 중...');
-      const pc = this.setupPeerConnection();
+      pc = this.setupPeerConnection();
       // setupPeerConnection calls teardownPeerOnly which bumps opGen; re-capture active generation
-      const activeGen = this.opGen;
+      activeGen = this.opGen;
       const channel = pc.createDataChannel(P2P_DATACHANNEL_LABEL, { ordered: true });
       this.attachDataChannel(channel);
 
@@ -910,7 +931,7 @@ export class P2pMcpTransport {
 
       const sdp = pc.localDescription?.sdp || offer.sdp;
       const iceCandidates = deduplicateIceAgainstSdp(sdp, gatheredIce);
-      const nowMs = this.now();
+      const nowMs = this.getSafeNowMs();
       const sessionId = generateP2pSessionId();
       const nonce = generateP2pNonce();
       const payload: P2pSignalingPayload = {
@@ -945,7 +966,8 @@ export class P2pMcpTransport {
         iceCandidateCount: iceCandidates.length,
       };
     } catch (err) {
-      if (this.opGen < gen) {
+      // CDK-R53-03: opGen is monotonically increasing; guard with !== activeGen to prevent stale rejections from tearing down a newer session
+      if (this.opGen !== activeGen || (pc !== null && this.pc !== pc)) {
         return { ok: false, error: 'Offer 생성이 취소되었습니다.' };
       }
       const msg = err instanceof Error ? err.message : String(err);
@@ -973,10 +995,12 @@ export class P2pMcpTransport {
     }
 
     const gen = ++this.opGen;
+    let activeGen = gen;
+    let pc: P2pPeerConnectionLike | null = null;
     try {
       this.transition('creating-answer', 'Offer 수락 및 Answer 생성 중...');
-      const pc = this.setupPeerConnection();
-      const activeGen = this.opGen;
+      pc = this.setupPeerConnection();
+      activeGen = this.opGen;
       await pc.setRemoteDescription({ type: 'offer', sdp: decoded.payload.sdp });
       if (this.opGen !== activeGen || this.pc !== pc) {
         return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
@@ -1015,7 +1039,7 @@ export class P2pMcpTransport {
 
       const sdp = pc.localDescription?.sdp || answer.sdp;
       const iceCandidates = deduplicateIceAgainstSdp(sdp, gatheredIce);
-      const nowMs = this.now();
+      const nowMs = this.getSafeNowMs();
       const payload: P2pSignalingPayload = {
         v: P2P_PROTOCOL_VERSION,
         role: 'answer',
@@ -1049,7 +1073,7 @@ export class P2pMcpTransport {
         iceCandidateCount: iceCandidates.length,
       };
     } catch (err) {
-      if (this.opGen < gen) {
+      if (this.opGen !== activeGen || (pc !== null && this.pc !== pc)) {
         return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
       }
       const msg = err instanceof Error ? err.message : String(err);
@@ -1106,6 +1130,9 @@ export class P2pMcpTransport {
       this.log(`Answer 수락 완료 (sessionId=${this.sessionId})`);
       return { ok: true, sessionId: this.sessionId };
     } catch (err) {
+      if (this.opGen !== activeGen || this.pc !== pc) {
+        return { ok: false, error: 'Answer 적용이 취소되었습니다.' };
+      }
       const msg = err instanceof Error ? err.message : String(err);
       this.teardownPeerOnly();
       this.transition('failed', msg);
@@ -1137,8 +1164,8 @@ export class P2pMcpTransport {
     }
 
     const safeTimeoutMs =
-      typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
-        ? Math.min(timeoutMs, P2P_MAX_RPC_TIMEOUT_MS)
+      typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs >= 1
+        ? Math.min(Math.floor(timeoutMs), P2P_MAX_RPC_TIMEOUT_MS)
         : P2P_DEFAULT_RPC_TIMEOUT_MS;
 
     const id = this.nextRpcId++;
@@ -1276,14 +1303,17 @@ export class P2pMcpTransport {
       return;
     }
 
+    // CDK-R53-03: bind inbound RPC response to originating dc/opGen so late completions cannot leak into a reconnected session
+    const activeDc = this.dc;
+    const activeGen = this.opGen;
     this.activeInboundRequests += 1;
     try {
       const result = await this.requestHandler(request.method, request.params ?? {});
-      if (hasId) {
+      if (hasId && this.dc === activeDc && this.opGen === activeGen) {
         this.sendRawResponse({ jsonrpc: '2.0', id: normalizedId, result });
       }
     } catch (err) {
-      if (hasId) {
+      if (hasId && this.dc === activeDc && this.opGen === activeGen) {
         const isKnownGuestErr = err instanceof P2pGuestMcpError;
         const code = isKnownGuestErr ? err.code : -32603;
         const message = isKnownGuestErr ? err.message : 'Internal error';
@@ -1349,6 +1379,8 @@ export class P2pMcpTransport {
     // CDK-R52-04: clear session-scoped seenNonces on explicit close() so a saturated
     // cache (256 active nonces) cannot lock out reconnection for up to 5 minutes.
     this.seenNonces.clear();
+    this.inboundMsgTimestamps = [];
+    this.invalidMsgTimestamps = [];
     if (this.state !== 'closed') {
       this.transition('closed', 'P2P 세션 종료');
     }
@@ -1362,6 +1394,8 @@ export class P2pMcpTransport {
     // CDK-R52-04: clear session-scoped seenNonces on explicit reset() to allow clean
     // reconnection recovery after 256-nonce saturation while keeping active-session fail-closed.
     this.seenNonces.clear();
+    this.inboundMsgTimestamps = [];
+    this.invalidMsgTimestamps = [];
     this.transition('idle');
   }
 }

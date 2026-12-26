@@ -67,7 +67,12 @@ export function clearDynamicImportFailureCache(cacheKey?: string): void {
       failedChunkCooldown.has(normalized) ||
       inFlightImports.has(normalized) ||
       Array.from(activeBackoffCancels).some((e) => e.key === normalized);
-    if (hasActiveState || keyCacheGenerations.has(normalized)) {
+    // CDK-R53-04: bound keyCacheGenerations to prevent unbounded growth across single-key resets
+    const MAX_KEY_CACHE_GENERATIONS = 256;
+    if (keyCacheGenerations.size >= MAX_KEY_CACHE_GENERATIONS && !keyCacheGenerations.has(normalized)) {
+      importCacheGeneration += 1;
+      keyCacheGenerations.clear();
+    } else if (hasActiveState || keyCacheGenerations.has(normalized)) {
       keyCacheGenerations.set(normalized, (keyCacheGenerations.get(normalized) ?? 0) + 1);
     }
     failedChunkCooldown.delete(normalized);
@@ -128,7 +133,7 @@ export async function retryDynamicImport<T>(
   // CDK-R52-02: unify lookup/store/delete on trimmed normalizedKey & refresh LRU recency on cooldown hit
   if (normalizedKey) {
     const cached = failedChunkCooldown.get(normalizedKey);
-    if (cached && nowFn() - cached.failedAt < cooldownMs) {
+    if (cached && cooldownMs > 0 && nowFn() - cached.failedAt < cooldownMs) {
       failedChunkCooldown.delete(normalizedKey);
       failedChunkCooldown.set(normalizedKey, cached);
       throw cached.error;
