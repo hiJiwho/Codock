@@ -80,10 +80,23 @@ export interface BodockSdkUrlReference {
   manifestUrl: string;
 }
 
+/**
+ * CDK-R70-09: strict git-ref guard for Bo-dock SDK URL references. Rejects `..` anywhere
+ * (e.g. `a..b`, `...`), `@{`, a trailing `.` / `.lock`, and anything not starting with [A-Za-z0-9].
+ */
+export function isSafeBodockSdkRef(ref: unknown): ref is string {
+  if (typeof ref !== 'string') return false;
+  const trimmed = ref.trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(trimmed)) return false;
+  if (trimmed.includes('..') || trimmed.includes('@{')) return false;
+  if (trimmed.endsWith('.') || trimmed.endsWith('.lock')) return false;
+  return true;
+}
+
 /** Builds the strict GitHub URL reference for the Bo-dock official SDK manifest (ref defaults to HEAD). */
 export function buildBodockSdkUrlReference(ref = 'HEAD'): BodockSdkUrlReference {
   const trimmed = typeof ref === 'string' ? ref.trim() : '';
-  const safeRef = /^[A-Za-z0-9._-]{1,128}$/.test(trimmed) && trimmed !== '.' && trimmed !== '..' ? trimmed : 'HEAD';
+  const safeRef = isSafeBodockSdkRef(trimmed) ? trimmed : 'HEAD';
   return {
     id: 'bodock-sdk',
     repoUrl: BODOCK_SDK_REPO_URL,

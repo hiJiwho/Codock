@@ -20,6 +20,7 @@ import {
   buildTunnelEditorCsp,
   isAllowedTunnelEditorHost,
   isAllowedTunnelEditorOrigin,
+  isAllowedTunnelShellOrigin,
   isValidTunnelSessionToken,
   validateTunnelQueryParam,
 } from '../../sdk/tunnel-shell';
@@ -260,6 +261,7 @@ export class TunnelEditorServer {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Vary', 'Origin');
   }
 
   private writeJson(res: ServerResponse, status: number, body: unknown): void {
@@ -276,10 +278,6 @@ export class TunnelEditorServer {
       this.writeJson(res, 403, { error: 'Host not allowed' });
       return;
     }
-    if (!isAllowedTunnelEditorOrigin(req.headers.origin, this.tunnelUrl)) {
-      this.writeJson(res, 403, { error: 'Origin not allowed' });
-      return;
-    }
 
     const method = (req.method || 'GET').toUpperCase();
     let parsed: URL;
@@ -290,6 +288,32 @@ export class TunnelEditorServer {
       return;
     }
     const pathname = parsed.pathname;
+
+    // CDK-R70-07: the only cross-origin API access granted to the two Codock shell origins is the
+    // read-only, Bearer-protected `/api/session` probe (GET + CORS preflight OPTIONS). Every other
+    // path still requires a loopback/tunnel Origin. No credentials, no wildcard CORS, no other /api/*.
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    const shellOrigin = isAllowedTunnelShellOrigin(originHeader) ? originHeader : null;
+    const isShellSessionProbe = shellOrigin !== null && pathname === '/api/session' && (method === 'GET' || method === 'OPTIONS');
+    if (isShellSessionProbe) {
+      res.setHeader('Access-Control-Allow-Origin', shellOrigin);
+    }
+    if (method === 'OPTIONS') {
+      if (!isShellSessionProbe) {
+        this.writeJson(res, 403, { error: 'CORS preflight not allowed' });
+        return;
+      }
+      res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Accept');
+      res.setHeader('Access-Control-Max-Age', '600');
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (!isShellSessionProbe && !isAllowedTunnelEditorOrigin(req.headers.origin, this.tunnelUrl)) {
+      this.writeJson(res, 403, { error: 'Origin not allowed' });
+      return;
+    }
 
     if (pathname === '/api/health') {
       if (method !== 'GET' && method !== 'HEAD') {
@@ -335,20 +359,19 @@ export class TunnelEditorServer {
 
   private handleProjectRead(res: ServerResponse): void {
     const projectPath = path.join(this.workspaceDir, 'codock.project.json');
-    let raw: string;
+    // CDK-R70-08: open with O_NOFOLLOW once and validate the opened descriptor with fstatSync
+    // (no lstat→read TOCTOU window; a symlink swapped in afterwards yields ELOOP/403).
+    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+    let fd: number;
     try {
-      const st = fs.lstatSync(projectPath);
-      if (st.isSymbolicLink() || !st.isFile()) {
+      fd = fs.openSync(projectPath, fs.constants.O_RDONLY | noFollow);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') {
         this.writeJson(res, 404, { error: 'Project not found' });
         return;
       }
-      if (st.size > MAX_TUNNEL_EDITOR_PROJECT_BYTES) {
-        this.writeJson(res, 413, { error: 'Project file too large' });
-        return;
-      }
-      raw = fs.readFileSync(projectPath, 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      if (code === 'ELOOP' || code === 'EISDIR') {
         this.writeJson(res, 404, { error: 'Project not found' });
         return;
       }
@@ -356,10 +379,32 @@ export class TunnelEditorServer {
       return;
     }
     try {
-      const project = JSON.parse(raw) as unknown;
+      const st = fs.fstatSync(fd);
+      if (!st.isFile()) {
+        this.writeJson(res, 404, { error: 'Project not found' });
+        return;
+      }
+      if (st.size > MAX_TUNNEL_EDITOR_PROJECT_BYTES) {
+        this.writeJson(res, 413, { error: 'Project file too large' });
+        return;
+      }
+      const raw = fs.readFileSync(fd, 'utf8');
+      let project: unknown;
+      try {
+        project = JSON.parse(raw) as unknown;
+      } catch {
+        this.writeJson(res, 500, { error: 'Project file is not valid JSON' });
+        return;
+      }
       this.writeJson(res, 200, { ok: true, project });
     } catch {
-      this.writeJson(res, 500, { error: 'Project file is not valid JSON' });
+      this.writeJson(res, 500, { error: 'Failed to read project' });
+    } finally {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close error (fd already closed)
+      }
     }
   }
 
@@ -414,14 +459,34 @@ export class TunnelEditorServer {
         this.writeJson(res, 403, { error: 'Forbidden' });
         return;
       }
-      let st: fs.Stats;
+      // CDK-R70-08: open ONCE with O_NOFOLLOW and stream from the validated descriptor
+      // (realpath→stat→open by path could follow a symlink swapped in between).
+      const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+      let fd: number;
       try {
-        st = fs.statSync(realFile);
+        fd = fs.openSync(realFile, fs.constants.O_RDONLY | noFollow);
       } catch {
         this.writeJson(res, 404, { error: 'Not found' });
         return;
       }
+      let st: fs.Stats;
+      try {
+        st = fs.fstatSync(fd);
+      } catch {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close error
+        }
+        this.writeJson(res, 404, { error: 'Not found' });
+        return;
+      }
       if (!st.isFile()) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close error
+        }
         this.writeJson(res, 404, { error: 'Not found' });
         return;
       }
@@ -431,10 +496,26 @@ export class TunnelEditorServer {
         'Content-Length': String(st.size),
       });
       if (method === 'HEAD') {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close error
+        }
         res.end();
         return;
       }
-      const stream = fs.createReadStream(realFile);
+      let stream: fs.ReadStream;
+      try {
+        stream = fs.createReadStream('', { fd, autoClose: true });
+      } catch {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close error
+        }
+        this.writeJson(res, 500, { error: 'Failed to read file' });
+        return;
+      }
       stream.on('error', () => {
         if (!res.writableEnded) res.end();
       });

@@ -134,3 +134,19 @@
     - Linux / macOS: `NODE_OPTIONS=--max-old-space-size=3072 npm run build:web`
     - Windows PowerShell: `$env:NODE_OPTIONS="--max-old-space-size=3072"; npm run build:web`
   - **실dist 자동화 하네스(`dom_r51_w51.mjs`) 드리프트 참고 (`CDK-R55-11`)**: 외부 W51 실dist 점검에서 관찰된 4건(`W51c` 로그인 전용 Drive 저장 selector의 게스트 `null`, `W51d` R54 위젯 비활성 `title` 문구 갱신, `W51i` `Esc` 닫기 정상, `W51j` 하네스 자체 503×2 의도적 주입)은 제품 결함이 아닌 하네스 기대값 드리프트로 확인되었습니다.
+
+---
+
+## ⑧ Round 70 (2026-12-27) — 사본 만들기 · 터널 셸 7종 상태 · Undo 입력 그룹핑 · 블록 실제 UI ID
+
+- **기준**: `main@04d26cee0a44e122e07bfc674ca490b5b77861ea` (PR #211 v0.9.8 + PR #212 SDK URL 매핑 + PR #213 `CDK-R70-01` 핫픽스, `package.json` `0.9.8`), 브랜치 `feat/codock-round70-ux-tunnelshell` (PR #214), **`1,401 tests` · 166 suites PASS**
+- **단계별 확인 시나리오**:
+  - [ ] **프로젝트 사본 만들기 (`CDK-R70-02`)**: 스튜디오 상단 「사본」 버튼(`data-testid="codock-duplicate-project-btn"`) 클릭 → 토스트 `사본을 만들었습니다: '<이름> (사본)'` → 홈 「내 프로젝트 (로컬 사본)」 섹션(`codock-local-projects-section`)에 새 항목 표시 → `열기`로 사본을 별도 버전으로 편집, `복사`로 `(사본 2)` 생성, `삭제`는 확인 모달(`codock-library-delete-modal`) 후 제거. 사본 ID는 `<id>-copy`/`<id>-copy-2`… 로 중복 없이 정규화되고 원본 드래프트·Google Drive 파일은 바뀌지 않습니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **터널 셸 7종 상태 (`CDK-R70-03`)**: `?tunnel=` 주소 오류(①)·`#token=` 누락/형식 오류(②)·세션 만료 401(③)·PC 꺼짐/터널 끊김(④)·연결 중 스피너(⑤)·연결됨 초록 점(⑥)·iframe 연결 끊김 배너(⑦)가 각각 명확한 한국어 카드로 표시되고, 오류/상태 문구 어디에도 세션 토큰(`cdk_…`)이 보이지 않는지 확인합니다. 연결됨 상태에서는 주기 폴링 없이 탭 복귀(`focus`/`visibilitychange`) 시에만 가볍게 재확인합니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **iframe sandbox (`CDK-R70-03`)**: 터널 셸 iframe에 `sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-modals"`가 적용돼 편집기의 「새 팝업 창으로 앱 실행」과 `.web.BDM` 다운로드는 동작하되, 상위 `codock.753210.xyz` 셸로의 최상위 이동(`allow-top-navigation*`)은 불가합니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **터널 임베드 모드 (`CDK-R70-04`)**: `https://<이름>.trycloudflare.com/#token=cdk_…`에서 열린 편집기가 온보딩·Google Drive 로그인 게이트 없이 바로 로컬 저장으로 시작하고, 홈에 「내 PC 터널 · 로그인 불필요」 배지(`codock-tunnel-mode-badge`)가 보이는지 확인합니다. 일반 `edit.codock.753210.xyz` 배포는 기존 로그인 게이트/게스트 시작이 그대로입니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **Undo 입력 그룹핑 (`CDK-R70-05`)**: 인스펙터 텍스트를 연속으로 입력한 뒤 실행 취소 1회 → 타이핑 묶음 전체가 한 번에 되돌아가고, 0.8초 이상 쉰 뒤 다시 입력하면 별도 엔트리로 동작합니다. 선택 노드를 바꾸거나 Undo/Redo 후에는 새 엔트리로 시작합니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **블록 실제 UI ID (`CDK-R70-06`)**: 모둠 편성기처럼 `btn_make_groups`/`input_students`를 쓰는 프로젝트의 「UI 이벤트」 플라이아웃이 `버튼 btn_make_groups 클릭했을 때`처럼 **프로젝트의 실제 UI ID**로 시작하고, 기존 블록의 없는 ID는 `… · 없는 UI ID`로 표시되는지 확인합니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **터널 서버 CORS·fd 강화 (`CDK-R70-07`/`CDK-R70-08`)**: 셸 origin(`https://codock.753210.xyz`, `https://edit.codock.753210.xyz`)에서 `GET /api/session`(Bearer)만 CORS 허용(그 외 경로/origin 403), `/api/project`·정적 파일은 `O_NOFOLLOW` fd 오픈-후-`fstat` 검증으로 심볼릭 링크를 거부합니다. (`검증됨(테스트/코드 근거)`)
+- **불변 계약**: `googleDriveSync.ts` 134·402행 `console.warn` (`CDK-R37-03`), 픽스처 2종 SHA-256, `.github/workflows/*`·금지 파일 무수정, 크로스플랫폼 3 OS 유지.
+- **상세**: `audit/codock_deep_audit_round70_2026-12-27.md`

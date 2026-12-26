@@ -135,6 +135,8 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     }
   };
 
+  const compIdSignature = compIds.map((c) => `${c.compId}:${c.type || ''}`).join('|');
+
   useEffect(() => {
     setCodockCompIdOptions(compIds);
   }, [compIds]);
@@ -143,9 +145,10 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     syncDynamicSdkExtensions(sdkExtensions);
     const ws = workspaceRef.current;
     if (ws) {
+      // CDK-R70-06: the flyout blocks' default COMP_ID comes from the project's real compIds.
       ws.updateToolbox(getCodockToolbox(projectKind, sdkExtensions));
     }
-  }, [projectKind, sdkExtensions]);
+  }, [projectKind, sdkExtensions, compIdSignature]);
 
   const isMountedRef = useRef(true);
 

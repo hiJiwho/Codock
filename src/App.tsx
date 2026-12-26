@@ -29,6 +29,17 @@ import {
 import { createReloadableLazy as lazy, retryDynamicImport } from './utils/lazyWithRetry';
 const CraftCanvas = lazy(() => retryDynamicImport(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas })), { cacheKey: 'CraftCanvas' }));
 import { buildDriveCopyProjectId } from '../sdk/bdm-manifest';
+import { isTunnelEditorEmbedLocation } from '../sdk/tunnel-shell';
+import {
+  LOCAL_PROJECT_LIBRARY_KEY,
+  createLocalProjectCopy,
+  parseLocalProjectLibrary,
+  pruneLocalProjectLibraryBySize,
+  removeLocalProjectEntry,
+  serializeLocalProjectLibrary,
+  upsertLocalProjectEntry,
+  type LocalProjectLibraryEntry,
+} from '../sdk/local-project-library';
 import { STARTER_UI_JSON } from './builder/starterUiJson';
 const BlocklyWorkspace = lazy(() => retryDynamicImport(() => import('./logic/BlocklyWorkspace').then((m) => ({ default: m.BlocklyWorkspace })), { cacheKey: 'BlocklyWorkspace' }));
 import {
@@ -195,6 +206,15 @@ const INITIAL_PROJECT: CodockProject = {
 type DriveSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
 export const App: React.FC = () => {
+  // CDK-R70-04: when the web editor runs inside the tunnel shell iframe (*.trycloudflare.com + #token=),
+  // it is the user's own PC session — skip the Google Drive login gate and first-run onboarding.
+  const tunnelEmbed = useMemo(
+    () =>
+      typeof window !== 'undefined' && window.location
+        ? isTunnelEditorEmbedLocation(window.location.hostname, window.location.hash)
+        : false,
+    [],
+  );
   const [screen, setScreen] = useState<'home' | 'studio'>('home');
   const isMac = useMemo(() => isMacPlatform(), []);
   const [project, setProject] = useState<CodockProject>(INITIAL_PROJECT);
@@ -220,7 +240,7 @@ export const App: React.FC = () => {
   const [showExport, setShowExport] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
-  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => (tunnelEmbed ? false : !hasCompletedOnboarding()));
   const [paletteQuery, setPaletteQuery] = useState('');
   const [paletteActiveIndex, setPaletteActiveIndex] = useState(0);
   const [paletteScrollSeq, setPaletteScrollSeq] = useState(0);
@@ -232,6 +252,16 @@ export const App: React.FC = () => {
   // Real Google Drive OAuth & appDataFolder sync state
   const [googleAuth, setGoogleAuth] = useState<GoogleAuthSession | null>(() => loadGoogleAuth());
   const [driveFiles, setDriveFiles] = useState<DriveProjectFile[]>([]);
+  // CDK-R70-02: local project library ("내 프로젝트 — 로컬 사본") kept beside the single working draft.
+  const [localProjects, setLocalProjects] = useState<LocalProjectLibraryEntry[]>(() => {
+    try {
+      const storage = getLocalStorageSafe();
+      return parseLocalProjectLibrary(storage ? storage.getItem(LOCAL_PROJECT_LIBRARY_KEY) : null);
+    } catch {
+      return [];
+    }
+  });
+  const [pendingLibraryDelete, setPendingLibraryDelete] = useState<LocalProjectLibraryEntry | null>(null);
   const [activeDriveFileId, setActiveDriveFileId] = useState<string | undefined>(undefined);
   const [driveSyncStatus, setDriveSyncStatus] = useState<DriveSyncStatus>('idle');
   const [driveBusy, setDriveBusy] = useState(false);
@@ -757,6 +787,9 @@ export const App: React.FC = () => {
         } catch {
           // ignore malformed external storage payload
         }
+      } else if (e.key === LOCAL_PROJECT_LIBRARY_KEY) {
+        // CDK-R70-02: keep the local project library in sync when another tab duplicates/deletes a copy.
+        setLocalProjects(parseLocalProjectLibrary(e.newValue));
       } else if (e.key === null) {
         const nextAuth = loadGoogleAuth();
         const accountChanged =
@@ -1239,6 +1272,126 @@ export const App: React.FC = () => {
     applySelectTemplate(template);
   };
 
+  // CDK-R70-02: "사본 만들기" — clone the current project into the browser-local project library
+  // with a new id + `(사본)` name, leaving the working project and its draft untouched.
+  const persistLocalProjects = useCallback(
+    (entries: LocalProjectLibraryEntry[]): boolean => {
+      const storage = getLocalStorageSafe();
+      if (!storage) {
+        notify('브라우저 저장소에 접근할 수 없어 사본을 보관하지 못했습니다.');
+        return false;
+      }
+      const pruned = pruneLocalProjectLibraryBySize(entries);
+      try {
+        storage.setItem(LOCAL_PROJECT_LIBRARY_KEY, serializeLocalProjectLibrary(pruned));
+      } catch (err) {
+        const isQuota =
+          err instanceof DOMException && (err.name === 'QuotaExceededError' || err.code === 22);
+        notify(
+          isQuota
+            ? '브라우저 저장 공간이 부족해 사본을 저장하지 못했습니다. 오래된 사본을 삭제해 주세요.'
+            : '사본을 브라우저 저장소에 보관하지 못했습니다.'
+        );
+        return false;
+      }
+      setLocalProjects(pruned);
+      return true;
+    },
+    [notify]
+  );
+
+  const libraryExistingNames = useCallback(
+    () => [...localProjects.map((e) => e.name), latestProjectRef.current.meta?.name || ''],
+    [localProjects]
+  );
+
+  const libraryExistingIds = useCallback(
+    () => [
+      ...localProjects.map((e) => {
+        const meta = (e.project as { meta?: Record<string, unknown> } | undefined)?.meta;
+        return typeof meta?.id === 'string' ? meta.id : '';
+      }),
+      latestProjectRef.current.meta?.id || '',
+    ],
+    [localProjects]
+  );
+
+  const handleDuplicateCurrentProject = useCallback(() => {
+    let copy: LocalProjectLibraryEntry;
+    try {
+      copy = createLocalProjectCopy(latestProjectRef.current, {
+        existingNames: libraryExistingNames(),
+        existingIds: libraryExistingIds(),
+      });
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '사본을 만들지 못했습니다.');
+      return;
+    }
+    if (persistLocalProjects(upsertLocalProjectEntry(localProjects, copy))) {
+      notify(`사본을 만들었습니다: '${copy.name}' — 홈의 「내 프로젝트 (로컬 사본)」에서 열 수 있습니다.`);
+    }
+  }, [libraryExistingIds, libraryExistingNames, localProjects, notify, persistLocalProjects]);
+
+  const handleDuplicateLibraryEntry = useCallback(
+    (entry: LocalProjectLibraryEntry) => {
+      let copy: LocalProjectLibraryEntry;
+      try {
+        copy = createLocalProjectCopy(entry.project, {
+          existingNames: libraryExistingNames(),
+          existingIds: libraryExistingIds(),
+        });
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '사본을 만들지 못했습니다.');
+        return;
+      }
+      if (persistLocalProjects(upsertLocalProjectEntry(localProjects, copy))) {
+        notify(`'${entry.name}'의 사본을 만들었습니다: '${copy.name}'`);
+      }
+    },
+    [libraryExistingIds, libraryExistingNames, localProjects, notify, persistLocalProjects]
+  );
+
+  const applyOpenLocalProject = (entry: LocalProjectLibraryEntry) => {
+    try {
+      const loaded = migrateAndSanitizeProject(entry.project as unknown as CodockProject, INITIAL_PROJECT).project;
+      projectLoadGenRef.current += 1;
+      popupRunGenRef.current += 1;
+      resetDriveStateOnProjectSwitch();
+      activeProjectSessionIdRef.current += 1;
+      setProjectSessionId((n) => n + 1);
+      lastBlockGeneratedTsRef.current = '';
+      tsDivergenceGuardRef.current.reset();
+      latestProjectRef.current = loaded;
+      setProject(loaded);
+      setPendingDraftOverwrite(null);
+      setMode('visual');
+      setScreen('studio');
+      notify(`'${entry.name}' 프로젝트를 불러왔습니다.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '프로젝트를 불러오지 못했습니다.');
+    }
+  };
+
+  const handleOpenLocalProject = (entry: LocalProjectLibraryEntry) => {
+    if (!window.codockElectron?.workspace && hasLocalDraft && project.meta?.name !== entry.name) {
+      setPendingDraftOverwrite({
+        label: `'${entry.name}' 사본 열기`,
+        onConfirm: () => applyOpenLocalProject(entry),
+      });
+      return;
+    }
+    applyOpenLocalProject(entry);
+  };
+
+  const handleConfirmDeleteLocalProject = () => {
+    const target = pendingLibraryDelete;
+    if (!target) return;
+    setPendingLibraryDelete(null);
+    if (persistLocalProjects(removeLocalProjectEntry(localProjects, target.slotId))) {
+      notify(`'${target.name}' 사본을 삭제했습니다.`);
+    }
+  };
+
   const handleOpenFolder = async () => {
     const ws = window.codockElectron?.workspace;
     if (!ws) return void notify('폴더 열기는 Electron 데스크톱 앱에서 지원됩니다.');
@@ -1583,6 +1736,7 @@ export const App: React.FC = () => {
   const showWindowControls = isElectron && electronPlatform !== 'darwin';
   const [isMaximized, setIsMaximized] = useState(true);
   const [storageMode, setStorageMode] = useState<'cloud' | 'local' | null>(() => {
+    if (tunnelEmbed) return 'local';
     try {
       const saved = window.localStorage.getItem('codock_storage_mode');
       return saved === 'cloud' || saved === 'local' ? saved : null;
@@ -1912,6 +2066,10 @@ export const App: React.FC = () => {
   const paletteBackdropProps = useBackdropDismiss(() => setShowPalette(false), showPalette);
   const driveConflictBackdropProps = useBackdropDismiss(() => { if (!driveBusy) setDriveConflict(null); }, Boolean(driveConflict) && !driveBusy);
   const shortcutHelpBackdropProps = useBackdropDismiss(() => setShowShortcutHelp(false), showShortcutHelp);
+  const libraryDeleteBackdropProps = useBackdropDismiss(
+    () => setPendingLibraryDelete(null),
+    Boolean(pendingLibraryDelete)
+  );
 
   const draftOverwriteModal = pendingDraftOverwrite ? (
     <div
@@ -2230,9 +2388,58 @@ export const App: React.FC = () => {
           onGoogleLogout={handleGoogleLogout}
           onRefreshDrive={() => void refreshDriveFiles()}
           onOpenDriveProject={(file) => void handleOpenDriveProject(file)}
+          localProjects={localProjects}
+          onOpenLocalProject={handleOpenLocalProject}
+          onDuplicateLocalProject={handleDuplicateLibraryEntry}
+          onDeleteLocalProject={(entry) => setPendingLibraryDelete(entry)}
+          onDuplicateCurrentProject={hasLocalDraft ? handleDuplicateCurrentProject : undefined}
+          tunnelMode={tunnelEmbed}
         />
         {onboardingOverlay}
         {draftOverwriteModal}
+        {pendingLibraryDelete && (
+          <div
+            className="modal-backdrop"
+            data-testid="codock-library-delete-modal"
+            {...libraryDeleteBackdropProps}
+          >
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="library-delete-title"
+              className="modal-card"
+              style={{ maxWidth: 420, gap: 14 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 id="library-delete-title" style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+                이 사본을 삭제할까요?
+              </h2>
+              <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55, margin: 0 }}>
+                「내 프로젝트 (로컬 사본)」의 <strong>&apos;{pendingLibraryDelete.name}&apos;</strong> 을(를) 브라우저 저장소에서 삭제합니다.
+                작업 중인 드래프트와 Google Drive 파일은 그대로 남습니다.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  data-testid="codock-library-delete-cancel"
+                  onClick={() => setPendingLibraryDelete(null)}
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  data-testid="codock-library-delete-confirm"
+                  style={{ background: '#DC2626', borderColor: '#B91C1C' }}
+                  onClick={handleConfirmDeleteLocalProject}
+                >
+                  삭제
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {draftMigrationBanner}
         {toast && <div className="toast-bar" role="status" aria-live="polite">{toast}</div>}
       </div>
@@ -2418,10 +2625,12 @@ export const App: React.FC = () => {
                 title={
                   isElectron
                     ? '로컬 PC 저장 모드'
-                    : `이 브라우저의 로컬 저장소에 자동 저장됨 (${autoSaveStatusLabel})`
+                    : tunnelEmbed
+                      ? '내 PC 터널 세션 · 이 브라우저에 자동 저장됨'
+                      : `이 브라우저의 로컬 저장소에 자동 저장됨 (${autoSaveStatusLabel})`
                 }
               >
-                <span>{isElectron ? '로컬(PC)' : '로컬(브라우저)'}</span>
+                <span>{isElectron ? '로컬(PC)' : tunnelEmbed ? '내 PC 터널' : '로컬(브라우저)'}</span>
                 {!isElectron && (
                   <span
                     data-testid="codock-autosave-status"
@@ -2431,22 +2640,24 @@ export const App: React.FC = () => {
                   </span>
                 )}
               </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={driveBusy}
-                aria-busy={driveBusy}
-                onClick={() => void handleGoogleLogin()}
-                style={{
-                  background: '#EFF6FF',
-                  borderColor: '#BFDBFE',
-                  color: '#1D4ED8',
-                }}
-                title={driveBusy ? 'Google Drive 로그인 중...' : 'Google Drive 로그인'}
-                aria-label="Google Drive 로그인"
-              >
-                <Cloud size={14} /> Drive 로그인
-              </button>
+              {!tunnelEmbed && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={driveBusy}
+                  aria-busy={driveBusy}
+                  onClick={() => void handleGoogleLogin()}
+                  style={{
+                    background: '#EFF6FF',
+                    borderColor: '#BFDBFE',
+                    color: '#1D4ED8',
+                  }}
+                  title={driveBusy ? 'Google Drive 로그인 중...' : 'Google Drive 로그인'}
+                  aria-label="Google Drive 로그인"
+                >
+                  <Cloud size={14} /> Drive 로그인
+                </button>
+              )}
             </>
           )}
           <button
@@ -2475,6 +2686,16 @@ export const App: React.FC = () => {
             aria-label="폴더 열기"
           >
             <FolderOpen size={14} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-testid="codock-duplicate-project-btn"
+            onClick={handleDuplicateCurrentProject}
+            title="현재 프로젝트의 사본을 만들어 「내 프로젝트 (로컬 사본)」에 보관"
+            aria-label="프로젝트 사본 만들기"
+          >
+            <Copy size={14} /> 사본
           </button>
           <button
             type="button"
