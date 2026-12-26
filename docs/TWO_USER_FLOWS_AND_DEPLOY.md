@@ -120,3 +120,19 @@ normalizeGitHubSdkUrl('https://github.com/hiJiwho/bodock-sdk'); // { valid: true
 
 - 블록 툴박스의 **`+ 확장(SDK) 추가`** 에 `https://github.com/hiJiwho/bodock-sdk`를 입력하면 이 스키마로 정규화·검증·로드됩니다(HTTPS + `github.com`/`raw.githubusercontent.com`만 허용).
 - 저장소가 아직 생성되지 않았거나 비공개이면 로드 오류 메시지(`HTTP 404` 등)가 표시됩니다.
+
+### 4.1 Bo-dock SDK URL 실제 매핑 (라이브 vs 전환 예정 — 2026-12-27 기준)
+
+`hiJiwho/bodock-sdk` 공개 저장소는 아직 생성 전(GitHub App `Administration` 권한 필요)입니다. 아래 두 주소를 코드·문서에서 구분해 사용합니다 (`sdk/codock-sdk-extension.ts`의 `BODOCK_SDK_LIVE_RAW_BASE`, `BODOCK_SDK_PLANNED_RAW_BASE`, `resolveBodockSdkAssetUrls()`).
+
+| 자산 | 지금 당장 살아있는 실제 URL (`live`) | 리포 생성 후 전환 예정 URL (`planned`) |
+| --- | --- | --- |
+| SDK 번들(원샷 스크립트) | `https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.js` | `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.js` |
+| SDK ES 모듈 | `https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.mjs` | `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.mjs` |
+| TypeScript 타입 | `https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.d.ts` | `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.d.ts` |
+| CLI | `https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-cli.mjs` | `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-cli.mjs` |
+| BDM 매니페스트 `sdk` 필드 | `"sdk": "https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.js"` | `"sdk": "https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.js"` |
+
+- BDM 매니페스트 예시: `{ "id": "my-class-module", "version": "1.0.0", "tier": "third", "sdk": "<위 live URL>", "sdkVersion": "2.0.0" }`
+- `codock-sdk.json` 확장 매니페스트(선언적 블록 확장)는 `https://github.com/hiJiwho/bodock-sdk` URL 참조 스키마(§4 상단)를 사용합니다.
+- 전환 시점: `hiJiwho/bodock-sdk` 리포가 생성되면 `planned` 주소가 표준이 됩니다(현재는 `live`만 동작).

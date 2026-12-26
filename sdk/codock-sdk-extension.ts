@@ -40,6 +40,38 @@ export const ALLOWED_SDK_HOSTS = new Set(['github.com', 'raw.githubusercontent.c
 /** Canonical URL reference schema for the official Bo-dock SDK extension repository (`hiJiwho/bodock-sdk`). */
 export const BODOCK_SDK_REPO_URL = 'https://github.com/hiJiwho/bodock-sdk';
 export const BODOCK_SDK_MANIFEST_PATH = 'codock-sdk.json';
+
+/** Live Bo-dock SDK v2.0.0 asset URLs that work TODAY (files live inside hiJiwho/Bodock). */
+export const BODOCK_SDK_LIVE_RAW_BASE = 'https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk';
+/** Planned dedicated repo URLs once the public hiJiwho/bodock-sdk repo exists (`main` branch). */
+export const BODOCK_SDK_PLANNED_RAW_BASE = 'https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main';
+export type BodockSdkAssetKind = 'bundle' | 'module' | 'types' | 'cli';
+export const BODOCK_SDK_ASSET_FILES: Record<BodockSdkAssetKind, string> = {
+  bundle: 'bodock-sdk.js',
+  module: 'bodock-sdk.mjs',
+  types: 'bodock-sdk.d.ts',
+  cli: 'bodock-cli.mjs',
+};
+export interface BodockSdkAssetUrlMap {
+  live: Record<BodockSdkAssetKind, string>;
+  planned: Record<BodockSdkAssetKind, string>;
+}
+
+/**
+ * Maps each Bo-dock SDK asset kind to its CURRENT live raw URL (hiJiwho/Bodock path) and its
+ * planned dedicated-repo raw URL (hiJiwho/bodock-sdk main). The repo `hiJiwho/bodock-sdk` is not
+ * created yet, so runtime references should prefer `live` until it exists.
+ */
+export function resolveBodockSdkAssetUrls(): BodockSdkAssetUrlMap {
+  const live = {} as Record<BodockSdkAssetKind, string>;
+  const planned = {} as Record<BodockSdkAssetKind, string>;
+  for (const kind of Object.keys(BODOCK_SDK_ASSET_FILES) as BodockSdkAssetKind[]) {
+    live[kind] = `${BODOCK_SDK_LIVE_RAW_BASE}/${BODOCK_SDK_ASSET_FILES[kind]}`;
+    planned[kind] = `${BODOCK_SDK_PLANNED_RAW_BASE}/${BODOCK_SDK_ASSET_FILES[kind]}`;
+  }
+  return { live, planned };
+}
+
 export interface BodockSdkUrlReference {
   id: 'bodock-sdk';
   repoUrl: string;

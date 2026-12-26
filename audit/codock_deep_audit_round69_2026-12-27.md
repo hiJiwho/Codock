@@ -4,7 +4,7 @@
 - **Base Commit**: `main@c81faa0ba950de75a23d134537dca05037183784` (PR #210 / Round 68 squash merge, `1,336/1,336 PASS`, 164 suites)
 - **Working Branch**: `feat/codock-round69-v098-ios-tunnel`
 - **Version**: `package.json` `0.9.7` → **`0.9.8`** (통일)
-- **Test Baseline → Result**: `1,336 / 1,336` PASS (164 suites) → **`1,364 / 1,364` PASS** (`165` suites, `+28` new tests — `tests/codock-round69-deep-audit.test.mjs`, **1,360+ 목표 달성**)
+- **Test Baseline → Result**: `1,336 / 1,336` PASS (164 suites) → **`1,366 / 1,366` PASS** (`165` suites, `+30` new tests — `tests/codock-round69-deep-audit.test.mjs`, **1,360+ 목표 달성**; 후속 PR에서 Bo-dock SDK 라이브/전환 URL 매핑 테스트 2개 추가)
 - **Scope**: (1) 버전 0.9.8 통일, (2) Flutter `iOS` 내보내기 타깃(Flutter `web` 타깃 제외), (3) CLI 역방향 터널(`codock edit --tunnel`) + `codock.753210.xyz` 셸(`?tunnel=...#token=...`), (4) 두 사용자 흐름·GitHub Actions/정적 배포 가이드·Bo-dock SDK URL 참조 스키마, (5) R69 선제 감사 후보(`R69-CAND-01`, `R69-CAND-02`, `R69-CAND-03`) 정리.
 
 ---
@@ -19,9 +19,9 @@
 | `CDK-R69-04` | (`R69-CAND-01`) `extractZipFileToDir` 심볼릭 링크 TOCTOU | `electron/exporters/electronExporter.ts`: 사전 `lstat`+unlink 후 경로 기반 `writeFile(dest)`/`createWriteStream(dest)`를 제거하고, 대상 파일을 `O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW`로 **한 번만 open** → `fstatSync`로 `isFile()` + `nlink === 1` 검증 → `createWriteStream('', { fd: destFd, autoClose: true })`로 스트림 연결(0바이트 엔트리도 같은 fd 경로). `ELOOP`는 `ZIP 항목 대상이 심볼릭 링크입니다` 오류로 안전 실패. `tests/electron-exporter-zip-method-guard.test.mjs`를 새 패턴에 맞춰 동기화. |
 | `CDK-R69-05` | (`R69-CAND-03`) `StringDecoder` flush 패리티 | `electron/mcp/tunnelManager.ts`(`stderrDecoder.end()`/`stdoutDecoder.end()`, R68-05 반영분)와 `electron/cli/antigravityBridge.ts`(`close` 핸들러의 `stdoutDecoder.end()`/`stderrDecoder.end()`)를 실파일 대조로 확인하고 회귀 테스트 고정. |
 | `CDK-R69-06` | (`R69-CAND-02`) `escapeInlineScript` 문자군 패리티 | R68 `CDK-R68-03`에서 반영된 `escapeInlineScript`(Bidi `\u202a-\u202e`, `\u2066-\u2069`, 제로폭 `\u200b-\u200f`, `\u202f`, `\ufeff`, DEL/C1 `\u007f-\u009f`) 동작을 회귀 테스트로 고정(원문 문자 미포함, `\uXXXX` 이스케이프 확인). |
-| `CDK-R69-07` | 두 사용자 흐름 문서화 + GitHub Actions/정적 배포 가이드 + `bodock-sdk` URL 참조 스키마 | 신규 `docs/TWO_USER_FLOWS_AND_DEPLOY.md`: 흐름 ① 데스크톱(로컬 앱/CLI 터널→AI 편집→로컬 빌드) vs 흐름 ② 웹/폰(AI 환경 CLI 설치→터미널 주소→브라우저 편집→GitHub Actions 빌드), `.github/workflows/build.yml` 4개 잡(`build-android`/`build-ios`/`build-windows`/`build-macos`), 정적 배포(웹 배포 번들·Firebase Hosting), 보안 경계 표. `sdk/codock-sdk-extension.ts`에 `BODOCK_SDK_REPO_URL`·`BODOCK_SDK_MANIFEST_PATH`·`BodockSdkUrlReference`·`buildBodockSdkUrlReference()` 추가(`https://github.com/hiJiwho/bodock-sdk` → `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/HEAD/codock-sdk.json`), `docs/codock_sdk_guide.md`에 스키마 표 추가. |
+| `CDK-R69-07` | 두 사용자 흐름 문서화 + GitHub Actions/정적 배포 가이드 + `bodock-sdk` URL 참조 스키마 | 신규 `docs/TWO_USER_FLOWS_AND_DEPLOY.md`: 흐름 ① 데스크톱(로컬 앱/CLI 터널→AI 편집→로컬 빌드) vs 흐름 ② 웹/폰(AI 환경 CLI 설치→터미널 주소→브라우저 편집→GitHub Actions 빌드), `.github/workflows/build.yml` 4개 잡(`build-android`/`build-ios`/`build-windows`/`build-macos`), 정적 배포(웹 배포 번들·Firebase Hosting), 보안 경계 표. `sdk/codock-sdk-extension.ts`에 `BODOCK_SDK_REPO_URL`·`BODOCK_SDK_MANIFEST_PATH`·`BodockSdkUrlReference`·`buildBodockSdkUrlReference()` 추가(`https://github.com/hiJiwho/bodock-sdk` → `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/HEAD/codock-sdk.json`), `BODOCK_SDK_LIVE_RAW_BASE`/`BODOCK_SDK_PLANNED_RAW_BASE`/`resolveBodockSdkAssetUrls()` 추가 — **지금 살아있는 URL** `https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.js`(`.mjs`/`.d.ts`/`bodock-cli.mjs`) → **리포 생성 후 전환 예정** `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.js` 매핑을 두 문서(`docs/TWO_USER_FLOWS_AND_DEPLOY.md` §4.1, `docs/codock_sdk_guide.md` §5.1)에 명시. `docs/codock_sdk_guide.md`에 스키마 표 추가. |
 | `CDK-R69-08` | 문서 동기화 | `docs/codock_user_review_guide_2026-12-26.md`에 Round 69(`c81faa0`, PR #210, `0.9.8`, `feat/codock-round69-v098-ios-tunnel`) 기준·iOS 안내·터널 셸·릴리스 절차를 추가(기존 R67/R68 기준 문자열과 `⌘`/`8,192자`/`Quick 전체 / Named UI만` 회귀 문구 보존). `README.md`에 역방향 터널·iOS·두 흐름 문서 링크 반영. |
-| `CDK-R69-09` | 테스트 | 신규 `tests/codock-round69-deep-audit.test.mjs` — **28개** 테스트 추가(`1,336 + 28 = 1,364`) — 버전 0.9.8, iOS 타깃(스크립트 실행·템플릿·UI 공지·문서), `tunnel-shell` 검증/URL 형식(fragment 토큰)/CSP/Host·Origin, `TunnelEditorServer` 실 HTTP 동작(정적 서빙·401/403/404/405/503·경로 탐색 차단·터널 Host 허용·MCP 없음), CLI `edit` 인자 검증, 셸 컴포넌트/`main.tsx`, `extractZipFileToDir` 심볼릭 링크 거부(런타임), `StringDecoder`/`escapeInlineScript`, 문서·SDK URL 참조, 감사 보고서, 불변 계약, 크로스플랫폼, 빈 catch 금지 회귀. |
+| `CDK-R69-09` | 테스트 | 신규 `tests/codock-round69-deep-audit.test.mjs` — **30개** 테스트 추가(`1,336 + 30 = 1,366`) — 버전 0.9.8, iOS 타깃(스크립트 실행·템플릿·UI 공지·문서), `tunnel-shell` 검증/URL 형식(fragment 토큰)/CSP/Host·Origin, `TunnelEditorServer` 실 HTTP 동작(정적 서빙·401/403/404/405/503·경로 탐색 차단·터널 Host 허용·MCP 없음), CLI `edit` 인자 검증, 셸 컴포넌트/`main.tsx`, `extractZipFileToDir` 심볼릭 링크 거부(런타임), `StringDecoder`/`escapeInlineScript`, 문서·SDK URL 참조(라이브 vs 전환 매핑 포함), 감사 보고서, 불변 계약, 크로스플랫폼, 빈 catch 금지 회귀. |
 
 ---
 
@@ -52,6 +52,6 @@
 ## 4. 검증 결과
 
 - `npm run typecheck`: PASS
-- `npm test`: **`1,364 / 1,364` PASS** (165 suites, 0 fail) — 신규 `tests/codock-round69-deep-audit.test.mjs` 28개 포함
+- `npm test`: **`1,366 / 1,366` PASS** (165 suites, 0 fail) — 신규 `tests/codock-round69-deep-audit.test.mjs` 30개 포함
 - `npm run build` / `npm run build:web`: CI(Typecheck & Web BDM) PASS — 로컬 샌드박스는 2GB 데이터 ulimit으로 Vite 번들 단계만 불가하여 CI가 검증
 - PR CI 3/3 및 머지 후 `main` CI 3/3 PASS (증거: `evidence/codock_slot2_gemini_r69_2026-12-27/SUMMARY.md`)

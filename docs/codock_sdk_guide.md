@@ -118,3 +118,21 @@ buildBodockSdkUrlReference(); // { id: 'bodock-sdk', repoUrl, ref: 'HEAD', manif
 | `manifestUrl` | `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/<ref>/codock-sdk.json` | `normalizeGitHubSdkUrl(BODOCK_SDK_REPO_URL)` 결과와 일치 |
 
 블록 툴박스의 `+ 확장(SDK) 추가`에 `https://github.com/hiJiwho/bodock-sdk`를 입력하면 위 스키마로 정규화·검증·로드됩니다. 저장소가 아직 없거나 비공개이면 HTTP 404 오류가 표시됩니다.
+
+### 5.1 라이브 vs 전환 예정 URL 매핑 (2026-12-27)
+
+`hiJiwho/bodock-sdk` 저장소는 아직 미생성(권한 대기)이며, Bodock 리포 안의 SDK 파일이 지금 바로 접근 가능한 실제 URL입니다.
+
+| 자산 | 라이브(지금 동작) `BODOCK_SDK_LIVE_RAW_BASE` | 전환 예정 `BODOCK_SDK_PLANNED_RAW_BASE` |
+| --- | --- | --- |
+| bundle | `https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.js` | `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.js` |
+| module | `https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.mjs` | `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.mjs` |
+| types | `https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.d.ts` | `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.d.ts` |
+| cli | `https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-cli.mjs` | `https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-cli.mjs` |
+
+```ts
+import { resolveBodockSdkAssetUrls } from './sdk/codock-sdk-extension';
+const urls = resolveBodockSdkAssetUrls();
+urls.live.bundle;     // https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.js
+urls.planned.bundle;  // https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.js
+```

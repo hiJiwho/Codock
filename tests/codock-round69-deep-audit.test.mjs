@@ -594,6 +594,46 @@ describe('Codock Round 69 — v0.9.8, Flutter iOS target, CLI reverse tunnel, sh
     assert.match(guide, /https:\/\/github\.com\/hiJiwho\/bodock-sdk/);
   });
 
+  it('CDK-R69-07b: Bo-dock SDK live vs planned URL mapping — hiJiwho/Bodock path works today, bodock-sdk repo is the planned switch', () => {
+    const sdk = require(path.join(ROOT, 'dist-electron/sdk/codock-sdk-extension.js'));
+    assert.equal(sdk.BODOCK_SDK_LIVE_RAW_BASE, 'https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk');
+    assert.equal(sdk.BODOCK_SDK_PLANNED_RAW_BASE, 'https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main');
+    assert.deepEqual(sdk.BODOCK_SDK_ASSET_FILES, {
+      bundle: 'bodock-sdk.js',
+      module: 'bodock-sdk.mjs',
+      types: 'bodock-sdk.d.ts',
+      cli: 'bodock-cli.mjs',
+    });
+    const urls = sdk.resolveBodockSdkAssetUrls();
+    assert.deepEqual(urls.live, {
+      bundle: 'https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.js',
+      module: 'https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.mjs',
+      types: 'https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.d.ts',
+      cli: 'https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-cli.mjs',
+    });
+    assert.deepEqual(urls.planned, {
+      bundle: 'https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.js',
+      module: 'https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.mjs',
+      types: 'https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.d.ts',
+      cli: 'https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-cli.mjs',
+    });
+  });
+
+  it('CDK-R69-07c: both SDK docs map the live URL and the planned bodock-sdk URL clearly', () => {
+    const live = 'https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.js';
+    const planned = 'https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.js';
+    for (const rel of ['docs/TWO_USER_FLOWS_AND_DEPLOY.md', 'docs/codock_sdk_guide.md']) {
+      const doc = readLf(rel);
+      assert.ok(doc.includes(live), `${rel} must include the live SDK URL`);
+      assert.ok(doc.includes(planned), `${rel} must include the planned SDK URL`);
+      assert.match(doc, /resolveBodockSdkAssetUrls|BODOCK_SDK_LIVE_RAW_BASE/);
+      assert.match(doc, /BODOCK_SDK_PLANNED_RAW_BASE/);
+    }
+    const modal = readLf('docs/TWO_USER_FLOWS_AND_DEPLOY.md');
+    assert.match(modal, /"sdk": "https:\/\/raw\.githubusercontent\.com\/hiJiwho\/Bodock\/main\/sdk\/bodock-sdk\/bodock-sdk\.js"/);
+    assert.match(modal, /"sdkVersion": "2\.0\.0"/);
+  });
+
   // ── CDK-R69-06..09: audit report, invariants, cross-platform ──
 
   it('CDK-R69-06: Round 69 audit report exists and records CDK-R69-01..09 with the v0.9.8 baseline', () => {
@@ -604,8 +644,10 @@ describe('Codock Round 69 — v0.9.8, Flutter iOS target, CLI reverse tunnel, sh
     assert.match(report, /CDK-R69-09/);
     assert.match(report, /0\.9\.8/);
     assert.match(report, /1,360/);
+    assert.match(report, /1,366/);
     assert.match(report, /R69-CAND-01/);
     assert.match(report, /R69-CAND-03/);
+    assert.match(report, /hiJiwho\/Bodock\/main\/sdk\/bodock-sdk\/bodock-sdk\.js/);
   });
 
   it('CDK-R69-07: immutable contracts preserved — googleDriveSync warn lines 134/402 and fixture SHA-256', () => {
