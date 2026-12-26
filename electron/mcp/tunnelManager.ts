@@ -10,8 +10,8 @@ export function sanitizeTunnelStderrLine(raw: string): string {
     .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
     .replace(/((?:https?|wss?|socks5h?):\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]')
     .replace(/((?:https?|wss?|socks5h?):\/\/[^\s#]+)#[^\s]*/gi, '$1#[REDACTED]')
-    .replace(/(--?tok[e]n(?:=|\s+))(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi, '$1[REDACTED]')
-    .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi, '$1[REDACTED]')
+    .replace(/(--?tok[e]n(?:=|\s+))(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
+    .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
     .replace(/("token"\s*:\s*)"(?:\\.|[^"\\])*"/gi, '$1"[REDACTED]"')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
     .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
@@ -231,7 +231,7 @@ export class CloudflareTunnelManager {
         rollingOutput = combinedOutput.slice(-2048);
         if (isStderr) {
           rollingStderr = rollingOutput;
-          const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          const lines = combinedOutput.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
           if (lines.length > 0) lastStderrLine = sanitizeTunnelStderrLine(lines[lines.length - 1]).slice(0, 512);
         } else {
           rollingStdout = rollingOutput;

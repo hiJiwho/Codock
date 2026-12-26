@@ -578,6 +578,10 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
       break;
     }
     seenTokens.add(nextToken);
+    if (page === MAX_DRIVE_LIST_PAGES - 1) {
+      // CDK-R61-07: surface explicit warning when Drive pagination hits MAX_DRIVE_LIST_PAGES cap
+      console.warn(`[googleDriveSync] listDriveProjects reached page limit (${MAX_DRIVE_LIST_PAGES}); results may be truncated`);
+    }
     pageToken = nextToken;
   }
 

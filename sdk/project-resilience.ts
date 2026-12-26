@@ -60,6 +60,7 @@ export interface SafeWriteDraftResult {
   ok: boolean;
   savedAt?: string;
   retriedAfterCleanup?: boolean;
+  backupFailed?: boolean;
   code?: StorageErrorCode;
   message?: string;
 }
@@ -644,24 +645,31 @@ export function safeWriteLocalDraft<T extends Record<string, any>>(
   }
 
   // Preserve previous valid draft in rolling backup slot (best effort; skip if corrupt or huge)
+  // CDK-R61-07: report backupFailed when a distinct prior draft existed but could not be backed up (>=750KB or error)
+  let backupFailed = false;
   try {
     const prevRaw = storage.getItem(DRAFT_STORAGE_KEY);
     const prevSavedAt = storage.getItem(DRAFT_SAVED_AT_KEY);
-    if (prevRaw && prevRaw !== payload && prevRaw.length < 750_000) {
-      const prevParsed = JSON.parse(prevRaw);
-      if (isPlainObject(prevParsed) && isPlainObject(prevParsed.meta)) {
-        storage.setItem(DRAFT_RECOVERY_BACKUP_KEY, prevRaw);
-        if (prevSavedAt) storage.setItem(DRAFT_RECOVERY_SAVED_AT_KEY, prevSavedAt);
+    if (prevRaw && prevRaw !== payload) {
+      if (prevRaw.length >= 750_000) {
+        backupFailed = true;
+      } else {
+        const prevParsed = JSON.parse(prevRaw);
+        if (isPlainObject(prevParsed) && isPlainObject(prevParsed.meta)) {
+          storage.setItem(DRAFT_RECOVERY_BACKUP_KEY, prevRaw);
+          if (prevSavedAt) storage.setItem(DRAFT_RECOVERY_SAVED_AT_KEY, prevSavedAt);
+        }
       }
     }
   } catch {
     // Ignore backup parse/quota failures; primary write takes precedence.
+    backupFailed = true;
   }
 
   try {
     storage.setItem(DRAFT_STORAGE_KEY, payload);
     storage.setItem(DRAFT_SAVED_AT_KEY, nowIso);
-    return { ok: true, savedAt: nowIso };
+    return backupFailed ? { ok: true, savedAt: nowIso, backupFailed: true } : { ok: true, savedAt: nowIso };
   } catch (err) {
     const code = classifyStorageError(err);
     if (code === 'QUOTA_EXCEEDED') {

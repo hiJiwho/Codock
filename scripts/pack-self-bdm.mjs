@@ -295,6 +295,8 @@ export async function runPackSelfBdm(root = process.cwd()) {
   // at the exact path relative to root `index.html` that `new URL(..., document.baseURI)` resolves.
   const auxiliaryFiles = [];
   const seenZipPaths = new Set(['index.html', 'manifest.json']);
+  // CDK-R61-01: prevent cross-OS case-insensitive ZIP path collisions (Windows/macOS)
+  const seenZipPathsLower = new Set(['index.html', 'manifest.json']);
   // CDK-R60-01: sort by final resolved zipPath for deterministic ZIP central-directory ordering
   const resolvedBundleEntries = [];
   for (const item of bundleItems) {
@@ -305,11 +307,13 @@ export async function runPackSelfBdm(root = process.cwd()) {
   }
   resolvedBundleEntries.sort((a, b) => codeUnitCompare(a.zipPath, b.zipPath));
   for (const { item, zipPath } of resolvedBundleEntries) {
-    if (seenZipPaths.has(zipPath)) {
+    const zipPathLower = zipPath.toLowerCase();
+    if (seenZipPaths.has(zipPath) || seenZipPathsLower.has(zipPathLower)) {
       console.error(`[pack-self-bdm] Duplicate ZIP entry path collision: ${zipPath}`);
       process.exit(1);
     }
     seenZipPaths.add(zipPath);
+    seenZipPathsLower.add(zipPathLower);
     const content = item.type === 'chunk' ? toBuffer(item.code) : toBuffer(item.source);
     zip.file(zipPath, content, { date: FIXED_ZIP_DATE, createFolders: false });
     auxiliaryFiles.push(zipPath);
@@ -330,11 +334,13 @@ export async function runPackSelfBdm(root = process.cwd()) {
         const realFull = fs.realpathSync(full);
         if (!realFull.startsWith(realMediaDir + path.sep)) continue;
         const zipEntryPath = `blockly/media/${entry}`;
-        if (seenZipPaths.has(zipEntryPath)) {
+        const zipEntryPathLower = zipEntryPath.toLowerCase();
+        if (seenZipPaths.has(zipEntryPath) || seenZipPathsLower.has(zipEntryPathLower)) {
           console.error(`[pack-self-bdm] Duplicate ZIP entry path collision: ${zipEntryPath}`);
           process.exit(1);
         }
         seenZipPaths.add(zipEntryPath);
+        seenZipPathsLower.add(zipEntryPathLower);
         zip.file(zipEntryPath, fs.readFileSync(realFull), { date: FIXED_ZIP_DATE, createFolders: false });
       }
     }

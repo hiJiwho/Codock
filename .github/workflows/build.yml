@@ -128,7 +128,7 @@ jobs:
             meta_json=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 60 --proto '=https' --proto-redir '=https' --tlsv1.2 -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest)
             local url expected
             url=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.browser_download_url) || '');" "$asset")
-            expected=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
+            expected=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); const d = String((a && a.digest) || '').replace(/^sha256:/i, '').trim().toLowerCase(); console.log(/^[0-9a-f]{64}$/.test(d) ? d : '');" "$asset")
             if [[ "$url" != https://github.com/cloudflare/cloudflared/releases/download/* ]]; then
               echo "Unexpected cloudflared download URL for $asset: $url" >&2
               exit 1
@@ -228,7 +228,7 @@ jobs:
             meta_json=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 60 --proto '=https' --proto-redir '=https' --tlsv1.2 -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest)
             local url expected
             url=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.browser_download_url) || '');" "$asset")
-            expected=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
+            expected=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); const d = String((a && a.digest) || '').replace(/^sha256:/i, '').trim().toLowerCase(); console.log(/^[0-9a-f]{64}$/.test(d) ? d : '');" "$asset")
             if [[ "$url" != https://github.com/cloudflare/cloudflared/releases/download/* ]]; then
               echo "Unexpected cloudflared download URL for $asset: $url" >&2
               exit 1
@@ -248,11 +248,11 @@ jobs:
           }
           if [ "${CF_TARGET}" = "mac-arm64" ]; then
             download_and_verify "cloudflared-darwin-arm64.tgz" "$tmp"
-            tar -xzf "$tmp" -C vendor/bin
+            tar -xzf "$tmp" -C vendor/bin cloudflared
             chmod +x vendor/bin/cloudflared
           else
             download_and_verify "cloudflared-darwin-amd64.tgz" "$tmp"
-            tar -xzf "$tmp" -C vendor/bin
+            tar -xzf "$tmp" -C vendor/bin cloudflared
             chmod +x vendor/bin/cloudflared
           fi
           ls -lh vendor/bin/

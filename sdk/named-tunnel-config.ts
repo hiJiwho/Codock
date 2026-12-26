@@ -229,13 +229,11 @@ function isHexDigitCode(code: number): boolean {
 function isIgnorableGapCode(code: number): boolean {
   // CDK-R52-01 / CDK-R53-01: strip ASCII/Unicode whitespace & invisible format/bidi/filler chars
   // while preserving all valid token characters (A-Za-z0-9._~+/=-).
+  // CDK-R61-04: also strip C0 (0x00-0x1f) and DEL/C1 (0x7f-0x9f) control characters
   return (
-    code === 9 ||
-    code === 10 ||
-    code === 11 ||
-    code === 12 ||
-    code === 13 ||
+    (code >= 0x00 && code <= 0x1f) ||
     code === 32 ||
+    (code >= 0x7f && code <= 0x9f) ||
     code === 0x00a0 ||
     code === 0x00ad ||
     code === 0x034f ||
@@ -300,10 +298,18 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
         slashEnd += 1;
       }
       const nextIdx = slashEnd;
-      if (nextIdx < n && text.charCodeAt(nextIdx) === 47) {
-        units.push({ ch: '/', start: i, end: nextIdx + 1 });
-        i = nextIdx + 1;
-        continue;
+      if (nextIdx < n) {
+        const nextCode = text.charCodeAt(nextIdx);
+        if (nextCode === 47) {
+          units.push({ ch: '/', start: i, end: nextIdx + 1 });
+          i = nextIdx + 1;
+          continue;
+        }
+        // CDK-R61-04: treat JSON-escaped whitespace (\n, \r, \t, \f, \v) as ignorable gap
+        if (nextCode === 110 || nextCode === 114 || nextCode === 116 || nextCode === 102 || nextCode === 118) {
+          i = nextIdx + 1;
+          continue;
+        }
       }
       if (
         nextIdx + 3 < n &&
@@ -494,6 +500,13 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
         let handled = false;
         if (slashEnd < units.length && units[slashEnd].ch === '/') {
           nextUnits.push({ ch: '/', start: units[j].start, end: units[slashEnd].end });
+          j = slashEnd + 1;
+          changed = true;
+          handled = true;
+        } else if (
+          slashEnd < units.length &&
+          (units[slashEnd].ch === 'n' || units[slashEnd].ch === 'r' || units[slashEnd].ch === 't' || units[slashEnd].ch === 'f' || units[slashEnd].ch === 'v')
+        ) {
           j = slashEnd + 1;
           changed = true;
           handled = true;

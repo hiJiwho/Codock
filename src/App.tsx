@@ -890,6 +890,7 @@ export const App: React.FC = () => {
           if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return true;
           let cur: Element | null = el;
           while (cur) {
+            if (cur.hasAttribute('inert') || cur.getAttribute('aria-hidden') === 'true') return false;
             const style = window.getComputedStyle(cur);
             if (style.display === 'none' || style.visibility === 'hidden') return false;
             cur = cur.parentElement;
@@ -1541,6 +1542,7 @@ export const App: React.FC = () => {
       Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => {
         let cur: Element | null = el;
         while (cur) {
+          if (cur.hasAttribute('inert') || cur.getAttribute('aria-hidden') === 'true') return false;
           const s = window.getComputedStyle(cur);
           if (s.display === 'none' || s.visibility === 'hidden') return false;
           cur = cur.parentElement;
@@ -1549,10 +1551,12 @@ export const App: React.FC = () => {
       });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
+      const isModalStateOpen = showExport || showSettings || showShortcutHelp || showPalette || showOnboarding;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
+        if (isDomModalOpen()) return;
+        if (isModalStateOpen) return;
         if (screen === 'studio' && !driveConflict && !pendingDraftOverwrite) {
-          if (isDomModalOpen()) return;
           if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('.monaco-editor')) {
             document.activeElement.blur();
           }
@@ -1564,7 +1568,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [driveConflict, handleSave, pendingDraftOverwrite, screen]);
+  }, [driveConflict, handleSave, pendingDraftOverwrite, screen, showExport, showOnboarding, showPalette, showSettings, showShortcutHelp]);
 
   const isElectron = Boolean(window.codockElectron?.isElectron);
   const electronPlatform = window.codockElectron?.platform ?? '';

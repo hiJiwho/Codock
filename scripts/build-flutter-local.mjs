@@ -11,7 +11,7 @@
  *   node scripts/build-flutter-local.mjs [--project <dir>] [--target windows|macos|linux|apk|web] [--check-only]
  */
 
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';

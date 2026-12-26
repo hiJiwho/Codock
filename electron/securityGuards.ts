@@ -674,7 +674,9 @@ export function maskHtmlForCspInjection(docHtml: string): string {
  */
 export function injectCspMetaSafe(docHtml: string, csp: string): string {
   const masked = maskHtmlForCspInjection(docHtml);
-  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${csp}" />`;
+  // CDK-R61-03: escape attribute-breaking characters in CSP value
+  const safeCsp = String(csp).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${safeCsp}" />`;
   const headMatch = /<head\b[^>]*>/i.exec(masked);
   if (headMatch) {
     const idx = headMatch.index + headMatch[0].length;

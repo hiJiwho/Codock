@@ -223,6 +223,16 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+// CDK-R61-03: track active in-process staging/download/backup entries so concurrent calls never delete them
+const activeStagingEntries = new Set<string>();
+
+export function registerActiveStagingEntry(name: string): () => void {
+  activeStagingEntries.add(name);
+  return () => {
+    activeStagingEntries.delete(name);
+  };
+}
+
 export async function cleanupStaleStagingEntries(
   parentDir: string,
   platform: string,
@@ -237,7 +247,7 @@ export async function cleanupStaleStagingEntries(
     const backupPrefix = `${platform}.backup-`;
     const cutoff = Date.now() - Math.max(0, staleAgeMs);
     for (const name of entries) {
-      if (excludeNames.has(name)) continue;
+      if (excludeNames.has(name) || activeStagingEntries.has(name)) continue;
       const prefix = name.startsWith(stagingPrefix)
         ? stagingPrefix
         : name.startsWith(downloadPrefix)
@@ -351,7 +361,17 @@ export function validateElectronRuntimeDir(
   platform: ElectronTargetPlatform
 ): ElectronRuntimeValidationResult {
   try {
-    if (!fs.existsSync(runtimeDir) || !fs.statSync(runtimeDir).isDirectory()) {
+    // CDK-R61-03: reject symlinked runtime cache directory before validation/copy
+    let lstat: fs.Stats;
+    try {
+      lstat = fs.lstatSync(runtimeDir);
+    } catch {
+      return { valid: false, reason: '런타임 캐시 디렉터리가 없습니다.' };
+    }
+    if (lstat.isSymbolicLink()) {
+      return { valid: false, reason: '런타임 캐시 디렉터리가 심볼릭 링크입니다.' };
+    }
+    if (!lstat.isDirectory()) {
       return { valid: false, reason: '런타임 캐시 디렉터리가 없습니다.' };
     }
     const entries = fs.readdirSync(runtimeDir);
@@ -1700,9 +1720,25 @@ export async function extractZipFileToDir(
       if (!isStrictChildPath(resolvedStaging, dest)) {
         throw createDownloadError(`ZIP 경로 탈출이 감지되었습니다(${entry.fileName}).`, { retryable: false });
       }
+      const unixFileType = (entry.externalAttr >>> 16) & 0o170000;
+      const isDirectory =
+        rawRel.endsWith('/') ||
+        unixFileType === 0o040000 ||
+        ((entry.externalAttr & 0x10) !== 0 && entry.compressedSize === 0 && entry.uncompressedSize === 0);
+
+      // CDK-R61-03: classify using computed isDirectory and record implicit ancestor dirs against seenLowerFiles
       const canonicalRel = path.relative(resolvedStaging, dest).replace(/\\/g, '/').toLowerCase();
       if (canonicalRel) {
-        if (rawRel.endsWith('/')) {
+        const canonicalSegments = canonicalRel.split('/').filter(Boolean);
+        let ancestorRel = '';
+        for (let segIdx = 0; segIdx < canonicalSegments.length - 1; segIdx += 1) {
+          ancestorRel = ancestorRel ? `${ancestorRel}/${canonicalSegments[segIdx]}` : canonicalSegments[segIdx];
+          if (seenLowerFiles.has(ancestorRel)) {
+            throw createDownloadError(`ZIP 대소문자 충돌 엔트리가 감지되었습니다(${entry.fileName}).`, { retryable: false });
+          }
+          seenLowerDirs.add(ancestorRel);
+        }
+        if (isDirectory) {
           if (seenLowerFiles.has(canonicalRel)) {
             throw createDownloadError(`ZIP 대소문자 충돌 엔트리가 감지되었습니다(${entry.fileName}).`, { retryable: false });
           }
@@ -1732,12 +1768,6 @@ export async function extractZipFileToDir(
           }
         }
       }
-
-      const unixFileType = (entry.externalAttr >>> 16) & 0o170000;
-      const isDirectory =
-        rawRel.endsWith('/') ||
-        unixFileType === 0o040000 ||
-        ((entry.externalAttr & 0x10) !== 0 && entry.compressedSize === 0 && entry.uncompressedSize === 0);
 
       if (isDirectory) {
         try {
@@ -2082,6 +2112,8 @@ async function ensureCachedRuntimeInner(
   const tempZipName = `${platform}.download-${uniqueToken}.zip`;
   const stagingDir = path.join(cacheParentDir, stagingName);
   const tempZipPath = path.join(cacheParentDir, tempZipName);
+  const releaseStaging = registerActiveStagingEntry(stagingName);
+  const releaseTempZip = registerActiveStagingEntry(tempZipName);
 
   await cleanupStaleStagingEntries(
     cacheParentDir,
@@ -2223,6 +2255,8 @@ async function ensureCachedRuntimeInner(
     }).catch(() => {
       // ignore temp zip cleanup error
     });
+    releaseStaging();
+    releaseTempZip();
   }
 
   return cachePlatformDir;

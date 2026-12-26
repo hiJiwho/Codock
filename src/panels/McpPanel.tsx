@@ -153,6 +153,17 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   sessionTokenRef.current = status.token ?? '';
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // CDK-R61-06: generic secret pattern scrubber so tokens in early errors/logs (before refs populate or after clear) are still redacted
+  const scrubGenericSecrets = (text: string): string =>
+    text
+      .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
+      .replace(/([?&#](?:access_|refresh_|id_)?token=)[^&\s#]+/gi, '$1[REDACTED]')
+      .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
+      .replace(/\bBearer(?:%20|\s+)[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+      .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
+      .replace(/\beyJ[A-Za-z0-9_-]{24,}={0,2}\b/g, '[TOKEN_REDACTED]')
+      .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]');
+
   const redactActiveTokens = (text: string): string => {
     const activeNamedToken = namedTokenRef.current.trim();
     const activeSessionToken = sessionTokenRef.current.trim();
@@ -163,7 +174,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     if (activeSessionToken.length >= 8) {
       out = redactNamedTunnelTokenInText(out, activeSessionToken);
     }
-    return out;
+    return scrubGenericSecrets(out);
   };
 
   const redactWithExtraTokens = (text: string, ...extraTokens: Array<string | null | undefined>): string => {
@@ -200,7 +211,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     if (preRedacted.length > MAX_MCP_LOG_LINE_CHARS && activeSessionToken.length >= 8) {
       safeLine = redactNamedTunnelTokenInText(safeLine, activeSessionToken);
     }
-    setLogs((prev) => [...prev.slice(-80), safeLine]);
+    setLogs((prev) => [...prev.slice(-80), scrubGenericSecrets(safeLine)]);
   };
 
   useEffect(() => {
@@ -1041,6 +1052,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
             placeholder="codock-p2p:v1:..."
             spellCheck={false}
             autoComplete="off"
+            aria-invalid={Boolean(remotePreview && !remotePreview.ok)}
             aria-describedby="mcp-p2p-remote-status"
           />
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
