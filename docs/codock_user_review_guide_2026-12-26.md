@@ -265,3 +265,20 @@
   - [ ] **1,595+ 테스트 돌파 (`CDK-R77-08`)**: 신규 `tests/codock-round77-deep-audit.test.mjs` 30개가 추가되어 전체 테스트가 1,595개를 넘었습니다(`1,602 tests`). (`검증됨(테스트/코드 근거)`)
 - **불변 계약**: `googleDriveSync.ts` 134·402행 `console.warn` (`CDK-R37-03`), 픽스처 2종 SHA-256, `.github/workflows/*`·금지 파일 무수정, 크로스플랫폼 3 OS 유지.
 - **상세**: `audit/codock_deep_audit_round77_2026-12-27.md`
+
+---
+
+## ⑯ Round 78 (2026-12-27) — 고립 서로게이트 마스킹·모듈 URL 안전화 · 비배열/문자열 경계 · 타임스탬프 범위
+
+- **기준**: `main@23ee1ff3daf85659f3c505c25734efd0fdd72d5d` (PR #221, Round 77, `1,602/1,602 PASS · 173 suites`), 브랜치 `feat/codock-round78-fuzz-audit` (PR #222), **`1,625+ tests` PASS** (`1,636 tests · 174 suites`)
+- **단계별 확인 시나리오**:
+  - [ ] **토큰 마스킹이 깨진 유니코드에도 안전 (`CDK-R78-01`)**: MCP 패널의 Named Tunnel 토큰 입력칸에 짝 없는 서로게이트(잘린 이모지 등)가 섞인 8자 이상 문자열을 붙여넣어도, 로그·오류 문구 마스킹이 `URIError`로 멈추지 않고 그대로 동작합니다. 정상 토큰은 리터럴·퍼센트 인코딩 변형 모두 기존처럼 `[REDACTED_TUNNEL_TOKEN]`으로 가려집니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **모듈 URL이 안전한 호스트만 만듦 (`CDK-R78-02`)**: Bo-dock 웹 모듈 주소 계산에서 시스템 모듈 ID가 안전한 단일 DNS 라벨일 때만 `*.sys.mod.bodock.753210.xyz` 호스트를 만들고, 포트·경로·`@`·공백·점·과길이 ID는 정규 `https://fast.bodock.753210.xyz/?module=…` 주소로 폴백합니다. 고립 서로게이트가 든 ID도 `URIError` 없이 `%EF%BF%BD`로 인코딩됩니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **에셋 인라인 처리 비배열 내성 (`CDK-R78-03`)**: 프로젝트 에셋 목록이 손상되어 비배열(숫자·객체)이어도 `inlineAssetDataUris`가 `TypeError` 없이 원본 HTML을 그대로 돌려줍니다. 정상 목록의 `asset:<id>`·파일명 인라인은 기존과 같습니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **범위 밖 시간값에도 사본·자동저장 안전 (`CDK-R78-04`)**: `createLocalProjectCopy` 옵션의 `now`나 자동 저장 `writeLocalDraftThrottled`의 `now`에 `1e20` 같은 범위 밖 유한 숫자가 들어와도 `RangeError` 없이 현재 시각으로 폴백해 유효한 `savedAt`을 기록합니다. 정상 `now`는 종전과 같은 값을 만듭니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **Craft.js JSON 검증기 계약 (`CDK-R78-05`)**: `isValidCraftUiJson`·`findDuplicateCompIds`가 문자열이 아닌 값(객체·숫자·불리언·null)에 `TypeError` 대신 각각 `false`·`[]`로 답합니다. 정상 UI JSON 판정과 중복 `compId` 검출은 그대로입니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **로컬 사본 목록 연산 비배열 내성 (`CDK-R78-06`)**: 내 프로젝트(로컬 사본) 목록의 크기 정리·직렬화·추가(덮어쓰기)·삭제가 손상된 비배열 목록이나 `null` 항목에서도 오류 없이 동작합니다(빈 목록으로 취급). 정상 목록의 정리·병합·삭제 순서와 3MB UTF-8 상한은 동일합니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **에셋 도우미 문자열 경계 (`CDK-R78-07`)**: `inferAssetMimeType`·`encodeSvgDataUri`·`estimateDataUriBytes`·`foldAsciiLower`·`validateAssetFile`이 `null`/비문자열/비객체 입력에도 예외 없이 각각 기본값(MIME 추론, 빈 data URI, 0바이트, `''`, `{ ok: false }`)을 돌려줍니다. 정상 입력 결과는 변하지 않습니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **1,625+ 테스트 돌파 (`CDK-R78-08`)**: 신규 `tests/codock-round78-deep-audit.test.mjs` 34개가 추가되어 전체 테스트가 1,625개를 넘었습니다(`1,636 tests · 174 suites`). (`검증됨(테스트/코드 근거)`)
+- **불변 계약**: `googleDriveSync.ts` 134·402행 `console.warn` (`CDK-R37-03`), 픽스처 2종 SHA-256, `.github/workflows/*`·금지 파일 무수정, 크로스플랫폼 3 OS 유지.
+- **상세**: `audit/codock_deep_audit_round78_2026-12-27.md`
