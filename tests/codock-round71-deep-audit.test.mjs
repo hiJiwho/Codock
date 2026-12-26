@@ -143,7 +143,9 @@ describe('Codock Round 71 — reverse tunnel PUT/GET workspace sync & deep audit
     assert.equal(sync.classifyTunnelProjectSaveStatus(401), 'unauthorized');
     assert.equal(sync.classifyTunnelProjectSaveStatus(403), 'unauthorized');
     assert.equal(sync.classifyTunnelProjectSaveStatus(413), 'too-large');
-    for (const other of [0, 400, 404, 409, 415, 500, null, undefined]) {
+    // CDK-R72-04: 409 is now its own stale-conflict outcome (If-Match / mtime mismatch).
+    assert.equal(sync.classifyTunnelProjectSaveStatus(409), 'conflict');
+    for (const other of [0, 400, 404, 415, 500, null, undefined]) {
       assert.equal(sync.classifyTunnelProjectSaveStatus(other), 'error', `status ${String(other)} → error`);
     }
     assert.equal(sync.tunnelProjectSyncFromLoad('ok'), 'loaded');
@@ -635,7 +637,8 @@ describe('Codock Round 71 — reverse tunnel PUT/GET workspace sync & deep audit
     assert.match(app, /setTunnelSyncStatus\(tunnelProjectSyncFromLoad\('ok'\)\);/);
     assert.match(app, /setScreen\('studio'\);/);
     // Save path: localStorage draft is still written first (local backup), then PUT /api/project.
-    assert.match(app, /method: 'PUT',\s*headers: buildTunnelProjectAuthHeaders\(token, \{ json: true \}\),\s*body: buildTunnelProjectSaveBody\(currentProject\),/);
+    // CDK-R72-04: the PUT now carries `If-Match` through buildTunnelProjectSaveHeaders(token, etag).
+    assert.match(app, /method: 'PUT',\s*headers: buildTunnelProjectSaveHeaders\(\w+, \w+\),\s*body: buildTunnelProjectSaveBody\(currentProject\),/);
     assert.match(app, /const saveOutcome = classifyTunnelProjectSaveStatus\(res\.status\);/);
     assert.match(app, /setTunnelSyncStatus\('offline'\);\s*notify\('PC에 연결할 수 없어 로컬 백업에만 저장했습니다\.'\);/);
     // Studio topbar badge + home banner are wired; the old autosave testid stays.

@@ -28,7 +28,11 @@ import {
 } from '../../sdk/tunnel-shell';
 import {
   TUNNEL_PROJECT_FILE_NAME,
+  createTunnelTaskQueue,
+  makeTunnelProjectEtag,
+  scanTunnelProjectJsonText,
   validateTunnelProjectPayload,
+  type TunnelTaskQueue,
 } from '../../sdk/tunnel-project-sync';
 
 export { TUNNEL_EDITOR_DEFAULT_PORT };
@@ -126,6 +130,9 @@ export class TunnelEditorServer {
   private port: number | null = null;
   private tunnelUrl: string | null = null;
   private lastError: string | null = null;
+  // CDK-R72-03: every `PUT /api/project` disk write (conflict check + temp→rename) runs through
+  // this FIFO queue so two overlapping saves can never rename out of order.
+  private readonly projectWriteQueue: TunnelTaskQueue = createTunnelTaskQueue();
 
   constructor(options: TunnelEditorServerOptions) {
     if (!options || typeof options.workspaceDir !== 'string' || !options.workspaceDir.trim()) {
@@ -413,7 +420,11 @@ export class TunnelEditorServer {
         this.writeJson(res, 500, { error: 'Project file is not valid JSON' });
         return;
       }
-      this.writeJson(res, 200, { ok: true, project });
+      // CDK-R72-04: expose the file mtime, size and a content ETag so the editor can send
+      // `If-Match` on save and detect external (MCP/CLI/other editor) changes with 409.
+      const etag = makeTunnelProjectEtag(raw);
+      res.setHeader('ETag', etag);
+      this.writeJson(res, 200, { ok: true, project, mtimeMs: st.mtimeMs, size: st.size, etag });
     } catch {
       this.writeJson(res, 500, { error: 'Failed to read project' });
     } finally {
@@ -483,9 +494,17 @@ export class TunnelEditorServer {
           this.writeJson(res, 400, { error: 'Empty request body' });
           return;
         }
+        const rawJson = Buffer.concat(chunks).toString('utf8');
+        // CDK-R72-05: reject duplicate keys / excessive nesting before JSON.parse (and prototype
+        // keys are rejected by validateTunnelProjectPayload below).
+        const jsonScan = scanTunnelProjectJsonText(rawJson);
+        if (!jsonScan.ok) {
+          this.writeJson(res, 400, { error: jsonScan.error });
+          return;
+        }
         let payload: unknown;
         try {
-          payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          payload = JSON.parse(rawJson);
         } catch {
           this.writeJson(res, 400, { error: 'Request body is not valid JSON' });
           return;
@@ -495,29 +514,171 @@ export class TunnelEditorServer {
           this.writeJson(res, 400, { error: check.error });
           return;
         }
-        const saved = this.writeProjectAtomic(check.project);
-        this.writeJson(res, 200, {
-          ok: true,
-          savedAt: saved.savedAt,
-          bytes: saved.bytes,
-          file: TUNNEL_PROJECT_FILE_NAME,
+        // CDK-R72-04: optional optimistic concurrency — `If-Match: <etag>` and/or `baseMtimeMs`.
+        const ifMatch =
+          typeof req.headers['if-match'] === 'string' ? req.headers['if-match'].trim() : '';
+        const payloadRecord = payload as Record<string, unknown>;
+        const rawBaseMtime = payloadRecord.baseMtimeMs;
+        let baseMtimeMs: number | null | undefined;
+        if (rawBaseMtime === undefined) {
+          baseMtimeMs = undefined;
+        } else if (rawBaseMtime === null) {
+          baseMtimeMs = null;
+        } else if (typeof rawBaseMtime === 'number' && Number.isFinite(rawBaseMtime)) {
+          baseMtimeMs = rawBaseMtime;
+        } else {
+          this.writeJson(res, 400, { error: 'baseMtimeMs는 숫자 또는 null이어야 합니다.' });
+          return;
+        }
+        // CDK-R72-03: serialize conflict check + atomic write through the FIFO queue.
+        void this.projectWriteQueue.enqueue(() => {
+          this.commitProjectWrite(res, check.project, ifMatch, baseMtimeMs);
         });
       } catch (err) {
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (code === 'ELOOP' || code === 'EISDIR' || code === 'ENOTDIR') {
-          this.writeJson(res, 409, { error: 'Project path is not a regular file' });
-          return;
-        }
-        if (code === 'ERR_TOO_LARGE' || code === 'EFBIG') {
-          this.writeJson(res, 413, { error: 'Project file too large (max 4MB)' });
-          return;
-        }
-        this.writeJson(res, 500, { error: 'Failed to save project' });
+        this.writeJsonOnProjectWriteError(res, err);
       }
     });
   }
 
-  private writeProjectAtomic(project: Record<string, unknown>): { savedAt: string; bytes: number } {
+  private writeJsonOnProjectWriteError(res: ServerResponse, err: unknown): void {
+    if (res.writableEnded || res.headersSent) return;
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ELOOP' || code === 'EISDIR' || code === 'ENOTDIR') {
+      this.writeJson(res, 409, { error: 'Project path is not a regular file' });
+      return;
+    }
+    if (code === 'ERR_TOO_LARGE' || code === 'EFBIG') {
+      this.writeJson(res, 413, { error: 'Project file too large (max 4MB)' });
+      return;
+    }
+    this.writeJson(res, 500, { error: 'Failed to save project' });
+  }
+
+  /**
+   * CDK-R72-03/04: runs inside the serialized write queue — re-checks the on-disk ETag/mtime
+   * (409 Conflict with the latest project when stale) and only then writes atomically.
+   */
+  private commitProjectWrite(
+    res: ServerResponse,
+    project: Record<string, unknown>,
+    ifMatch: string,
+    baseMtimeMs: number | null | undefined,
+  ): void {
+    if (res.writableEnded || res.destroyed) return;
+    try {
+      const conflict = this.detectProjectWriteConflict(ifMatch, baseMtimeMs);
+      if (conflict) {
+        this.writeJson(res, 409, {
+          error: 'Project file changed on disk',
+          code: 'STALE',
+          conflict,
+        });
+        return;
+      }
+      const saved = this.writeProjectAtomic(project);
+      this.writeJson(res, 200, {
+        ok: true,
+        savedAt: saved.savedAt,
+        bytes: saved.bytes,
+        file: TUNNEL_PROJECT_FILE_NAME,
+        etag: saved.etag,
+        mtimeMs: saved.mtimeMs,
+      });
+    } catch (err) {
+      this.writeJsonOnProjectWriteError(res, err);
+    }
+  }
+
+  /**
+   * CDK-R72-04: reads the current `codock.project.json` (O_NOFOLLOW, fstat-validated) for the
+   * optimistic concurrency check. Throws ELOOP for a symlink / non-regular entry.
+   */
+  private readProjectFileSnapshot(): {
+    exists: boolean;
+    etag: string | null;
+    mtimeMs: number | null;
+    project: Record<string, unknown> | null;
+  } {
+    const projectPath = path.join(this.workspaceDir, TUNNEL_PROJECT_FILE_NAME);
+    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+    let fd: number;
+    try {
+      fd = fs.openSync(projectPath, fs.constants.O_RDONLY | noFollow);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        return { exists: false, etag: null, mtimeMs: null, project: null };
+      }
+      throw err;
+    }
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile()) {
+        const err = new Error('Project path is not a regular file') as NodeJS.ErrnoException;
+        err.code = 'ELOOP';
+        throw err;
+      }
+      if (st.size > MAX_TUNNEL_EDITOR_PROJECT_BYTES) {
+        return { exists: true, etag: null, mtimeMs: st.mtimeMs, project: null };
+      }
+      const raw = fs.readFileSync(fd, 'utf8');
+      let project: Record<string, unknown> | null = null;
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          project = parsed as Record<string, unknown>;
+        }
+      } catch {
+        project = null;
+      }
+      return { exists: true, etag: makeTunnelProjectEtag(raw), mtimeMs: st.mtimeMs, project };
+    } finally {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close error (fd already closed)
+      }
+    }
+  }
+
+  /** Returns a conflict payload when `If-Match` / `baseMtimeMs` no longer match the file on disk. */
+  private detectProjectWriteConflict(
+    ifMatch: string,
+    baseMtimeMs: number | null | undefined,
+  ): Record<string, unknown> | null {
+    const hasIfMatch = ifMatch.length > 0 && ifMatch !== '*';
+    const hasBase = baseMtimeMs !== undefined;
+    if (!hasIfMatch && !hasBase) return null;
+    const current = this.readProjectFileSnapshot();
+    let stale = false;
+    let reason = '';
+    if (hasIfMatch) {
+      if (!current.exists || !current.etag || current.etag !== ifMatch) {
+        stale = true;
+        reason = current.exists ? 'etag-mismatch' : 'missing';
+      }
+    }
+    if (!stale && hasBase) {
+      if (baseMtimeMs === null) {
+        if (current.exists) {
+          stale = true;
+          reason = 'already-exists';
+        }
+      } else if (!current.exists || current.mtimeMs === null || current.mtimeMs !== baseMtimeMs) {
+        stale = true;
+        reason = current.exists ? 'mtime-mismatch' : 'missing';
+      }
+    }
+    if (!stale) return null;
+    return {
+      exists: current.exists,
+      reason,
+      etag: current.etag,
+      mtimeMs: current.mtimeMs,
+      project: current.project,
+    };
+  }
+
+  private writeProjectAtomic(project: Record<string, unknown>): { savedAt: string; bytes: number; etag: string; mtimeMs: number | null } {
     const projectPath = path.join(this.workspaceDir, TUNNEL_PROJECT_FILE_NAME);
     // Refuse to overwrite a symlink or a non-regular entry (defence in depth; the rename below
     // would replace the entry itself, but never follow it).
@@ -576,7 +737,14 @@ export class TunnelEditorServer {
         }
       }
     }
-    return { savedAt: new Date().toISOString(), bytes: buf.length };
+    const savedAt = new Date().toISOString();
+    let mtimeMs: number | null = null;
+    try {
+      mtimeMs = fs.statSync(projectPath).mtimeMs;
+    } catch {
+      mtimeMs = null;
+    }
+    return { savedAt, bytes: buf.length, etag: makeTunnelProjectEtag(content), mtimeMs };
   }
 
   private handleStatic(req: IncomingMessage, res: ServerResponse, rawPathname: string, method: string): void {
