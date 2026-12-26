@@ -163,8 +163,9 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
   const UNSAFE_SVG_MARKUP_RE =
     /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<!(?:doctype|entity)\b|<\?xml-stylesheet\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\b|(?:^|[^a-z0-9-])(?:-[a-z]{1,16}-)?image-set\s*\(|url\s*\(\s*(?!(?:#[^)'"\s]+|'#[^)'"]+'|"#[^)"]+")\s*\))/i;
   // Linear-time O(N) tag scanner for <image> and <a>/<mpath>/<textpath> href attributes (prevents quadratic ReDoS)
+  // CDK-R62-02: scan ALL SVG opening tags (including <pattern>, <linearGradient>, <radialGradient>, <filter>, <cursor>) for unsafe href/xlink:href
   const hasUnsafeSvgTagHref = (input: string): boolean => {
-    const tagRe = /<\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\s/>])/gi;
+    const tagRe = /<\s*(?:[a-z0-9_.-]+:)?([a-z][a-z0-9_.-]*)(?=[\s/>])/gi;
     const len = input.length;
     let m: RegExpExecArray | null;
     while ((m = tagRe.exec(input)) !== null) {
@@ -489,16 +490,70 @@ export function inlineAssetDataUris(html: string, assets: CodockAsset[] = []): s
     );
 
     // 2. CSS url(...) declarations (both inline style="..." and <style> blocks)
-    out = out.replace(
-      /url\(\s*(["']?)([^"')]+)\1\s*\)/gi,
-      (match, quote: string, val: string) => {
-        const dataUri = resolveKey(val);
-        if (!dataUri) return match;
-        const outQuote = quote || "'";
-        return `url(${outQuote}${dataUri}${outQuote})`;
+    // CDK-R62-02: linear-time O(N) url(...) scanner prevents quadratic ReDoS on unclosed `url(` floods
+    const lowerOut = out.toLowerCase();
+    if (!lowerOut.includes('url(')) return out;
+    let rewritten = '';
+    let pos = 0;
+    const n = out.length;
+    while (pos < n) {
+      const idx = lowerOut.indexOf('url(', pos);
+      if (idx === -1) {
+        rewritten += out.slice(pos);
+        break;
       }
-    );
-    return out;
+      rewritten += out.slice(pos, idx);
+      let cursor = idx + 4;
+      while (cursor < n && (out[cursor] === ' ' || out[cursor] === '\t' || out[cursor] === '\n' || out[cursor] === '\r' || out[cursor] === '\f')) {
+        cursor += 1;
+      }
+      let quote = '';
+      if (cursor < n && (out[cursor] === '"' || out[cursor] === "'")) {
+        quote = out[cursor];
+        cursor += 1;
+      }
+      const valStart = cursor;
+      let valEnd = -1;
+      let closeIdx = -1;
+      if (quote) {
+        const qEnd = out.indexOf(quote, valStart);
+        if (qEnd !== -1 && qEnd > valStart) {
+          valEnd = qEnd;
+          let afterQ = qEnd + 1;
+          while (afterQ < n && (out[afterQ] === ' ' || out[afterQ] === '\t' || out[afterQ] === '\n' || out[afterQ] === '\r' || out[afterQ] === '\f')) {
+            afterQ += 1;
+          }
+          if (afterQ < n && out[afterQ] === ')') {
+            closeIdx = afterQ;
+          }
+        }
+      } else {
+        let k = valStart;
+        const limit = Math.min(n, valStart + 2048);
+        while (k < limit) {
+          const ch = out[k];
+          if (ch === ')' || ch === '(' || ch === '"' || ch === "'") break;
+          k += 1;
+        }
+        if (k < n && out[k] === ')' && k > valStart) {
+          valEnd = k;
+          closeIdx = k;
+        }
+      }
+      if (closeIdx !== -1 && valEnd > valStart) {
+        const rawVal = out.slice(valStart, valEnd);
+        const dataUri = resolveKey(rawVal);
+        if (dataUri) {
+          const outQuote = quote || "'";
+          rewritten += `url(${outQuote}${dataUri}${outQuote})`;
+          pos = closeIdx + 1;
+          continue;
+        }
+      }
+      rewritten += out.slice(idx, idx + 4);
+      pos = idx + 4;
+    }
+    return rewritten;
   };
 
   // Preserve <script>...</script> blocks untouched using a linear-time O(N) scanner (CDK-R55-02)

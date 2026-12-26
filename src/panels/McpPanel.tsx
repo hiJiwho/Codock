@@ -157,11 +157,12 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   const scrubGenericSecrets = (text: string): string =>
     text
       .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
-      .replace(/([?&#](?:access_|refresh_|id_)?token=)[^&\s#]+/gi, '$1[REDACTED]')
+      .replace(/([?&#](?:(?:access_|refresh_|id_)?token|api_?key|client_secret|secret|password)=)[^&\s#]+/gi, '$1[REDACTED]')
       .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
+      .replace(/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, 'Basic [REDACTED]')
       .replace(/\bBearer(?:%20|\s+)[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
-      .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
-      .replace(/\beyJ[A-Za-z0-9_-]{24,}={0,2}\b/g, '[TOKEN_REDACTED]')
+      .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_=-])/g, '[JWT_REDACTED]')
+      .replace(/\beyJ[A-Za-z0-9_-]{24,}={0,2}(?![A-Za-z0-9_=-])/g, '[TOKEN_REDACTED]')
       .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]');
 
   const redactActiveTokens = (text: string): string => {

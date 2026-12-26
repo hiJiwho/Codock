@@ -118,7 +118,16 @@ function assertValidProjectPayload(project: unknown, context: string): StoredCod
   if (meta.useNodeJs !== undefined && typeof meta.useNodeJs !== 'boolean') {
     throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}: meta.useNodeJs는 boolean이어야 합니다).`);
   }
+  // CDK-R62-03: validate optional meta.description / meta.author / workspaceDir string types
+  for (const mField of ['description', 'author'] as const) {
+    if (meta[mField] !== undefined && typeof meta[mField] !== 'string') {
+      throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}: meta.${mField}는 문자열이어야 합니다).`);
+    }
+  }
   const projObj = project as Record<string, unknown>;
+  if (projObj.workspaceDir !== undefined && typeof projObj.workspaceDir !== 'string') {
+    throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}: workspaceDir는 문자열이어야 합니다).`);
+  }
   for (const field of ['customHtml', 'customCss', 'tsCode'] as const) {
     if (projObj[field] !== undefined && typeof projObj[field] !== 'string') {
       throw new Error(`유효하지 않은 프로젝트 페이로드입니다 (${context}: ${field}는 문자열이어야 합니다).`);

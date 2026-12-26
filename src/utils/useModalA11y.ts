@@ -49,15 +49,18 @@ function getVisibleFocusables(root: HTMLElement): HTMLElement[] {
     if (typeof el.matches === 'function' && el.matches(':disabled')) return false;
     if (el.closest('[inert], [aria-hidden="true"]')) return false;
     // CDK-R61-06: walk ancestors for display:none / visibility:hidden so position:fixed inside hidden containers is skipped
-    let cur: HTMLElement | null = el;
-    while (cur) {
-      const st = window.getComputedStyle(cur);
-      if (st.display === 'none' || st.visibility === 'hidden') return false;
-      cur = cur.parentElement;
+    const hasComputedStyle = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function';
+    if (hasComputedStyle) {
+      let cur: HTMLElement | null = el;
+      while (cur) {
+        const st = window.getComputedStyle(cur);
+        if (st.display === 'none' || st.visibility === 'hidden') return false;
+        cur = cur.parentElement;
+      }
     }
     if (el === document.activeElement) return true;
-    const style = window.getComputedStyle(el);
-    return el.offsetParent !== null || style.position === 'fixed';
+    const style = hasComputedStyle ? window.getComputedStyle(el) : null;
+    return el.offsetParent !== null || style?.position === 'fixed';
   });
 }
 

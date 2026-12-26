@@ -2251,15 +2251,20 @@ export const App: React.FC = () => {
             type="text"
             className="project-name-input"
             value={project.meta.name}
-            onChange={(e) =>
-              setProject((p) => ({
-                ...p,
-                meta: {
-                  ...p.meta,
-                  name: e.target.value,
-                },
-              }))
-            }
+            onChange={(e) => {
+              const nextName = e.target.value;
+              setProject((p) => {
+                const next = {
+                  ...p,
+                  meta: {
+                    ...p.meta,
+                    name: nextName,
+                  },
+                };
+                latestProjectRef.current = next;
+                return next;
+              });
+            }}
             title="프로젝트 이름"
             aria-label="프로젝트 이름"
           />
@@ -2875,7 +2880,7 @@ export const App: React.FC = () => {
                   <AssetStudioPanel
                     projectId={project.meta.id}
                     assets={project.assets || []}
-                    onChangeAssets={(assets) => setProject((p) => ({ ...p, assets }))}
+                    onChangeAssets={handleChangeAssets}
                     onNotify={notify}
                     compact
                   />

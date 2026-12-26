@@ -40,8 +40,24 @@ class CodockErrorBoundary extends React.Component<
     return { error: new Error(msg) };
   }
 
+  private static redactErrorText(raw: string): string {
+    return raw
+      .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
+      .replace(/([?&#](?:access_|refresh_|id_)?token=)[^&\s#]+/gi, '$1[REDACTED]')
+      .replace(/([?&#](?:api_?key|client_secret|secret|password)=)[^&\s#]+/gi, '$1[REDACTED]')
+      .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
+      .replace(/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, 'Basic [REDACTED]')
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+      .replace(/\bBearer%20[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+      .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
+      .replace(/\beyJ[A-Za-z0-9_-]{24,}={0,2}\b/g, '[TOKEN_REDACTED]')
+      .replace(/\beyJ[A-Za-z0-9_-]{24,}={0,2}(?![A-Za-z0-9_=-])/g, '[TOKEN_REDACTED]')
+      .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]');
+  }
+
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error('[CodockErrorBoundary]', error, info.componentStack);
+    // CDK-R62-06: redact secrets before logging boundary errors to console
+    console.error('[CodockErrorBoundary]', CodockErrorBoundary.redactErrorText(error?.message || String(error)), info.componentStack);
   }
 
   render() {
@@ -74,15 +90,7 @@ class CodockErrorBoundary extends React.Component<
               화면 렌더링 중 오류가 발생했습니다
             </h2>
             <p style={{ fontSize: 13, color: '#94A3B8', marginBottom: 14, lineHeight: 1.5 }}>
-              {String(this.state.error.message || '')
-                .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
-                .replace(/([?&#](?:access_|refresh_|id_)?token=)[^&\s#]+/gi, '$1[REDACTED]')
-                .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
-                .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
-                .replace(/\bBearer%20[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
-                .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
-                .replace(/\beyJ[A-Za-z0-9_-]{24,}={0,2}\b/g, '[TOKEN_REDACTED]')
-                .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]')}
+              {CodockErrorBoundary.redactErrorText(String(this.state.error.message || ''))}
             </p>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button

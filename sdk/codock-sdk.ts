@@ -765,7 +765,20 @@ export function createCodockSDK(): CodockRuntimeAPI {
       setBg(id, color) {
         const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
         const v = String(color ?? '').trim();
-        const vu = v.replace(/\/\*[\s\S]*?\*\//g, '');
+        const vu = (() => {
+          if (!v.includes('/*')) return v;
+          let out = '';
+          let i = 0;
+          while (i < v.length) {
+            const st = v.indexOf('/*', i);
+            if (st === -1) { out += v.slice(i); break; }
+            out += v.slice(i, st);
+            const en = v.indexOf('*/', st + 2);
+            if (en === -1) break;
+            i = en + 2;
+          }
+          return out;
+        })();
         if (
           !el ||
           !v ||
@@ -800,7 +813,20 @@ export function createCodockSDK(): CodockRuntimeAPI {
         const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
         const p = String(prop ?? '').trim().toLowerCase();
         const v = String(value ?? '').trim();
-        const vu = v.replace(/\/\*[\s\S]*?\*\//g, '');
+        const vu = (() => {
+          if (!v.includes('/*')) return v;
+          let out = '';
+          let i = 0;
+          while (i < v.length) {
+            const st = v.indexOf('/*', i);
+            if (st === -1) { out += v.slice(i); break; }
+            out += v.slice(i, st);
+            const en = v.indexOf('*/', st + 2);
+            if (en === -1) break;
+            i = en + 2;
+          }
+          return out;
+        })();
         if (
           !el ||
           !/^[a-z-]+$/.test(p) ||
@@ -828,20 +854,27 @@ export function createCodockSDK(): CodockRuntimeAPI {
         document.getElementById(id)?.classList.remove(token);
       },
       onClick(id, handler) {
-        if (typeof document === 'undefined') return;
-        document.getElementById(id)?.addEventListener('click', () => {
+        if (typeof document === 'undefined') return () => {};
+        const el = document.getElementById(id);
+        if (!el) return () => {};
+        const listener = () => {
           void Promise.resolve().then(() => handler()).catch(() => {
             // prevent unhandled rejection from async click handlers (CDK-R60-07)
           });
-        });
+        };
+        el.addEventListener('click', listener);
+        return () => el.removeEventListener('click', listener);
       },
       onChange(id, handler) {
         const el = (typeof document !== 'undefined' ? document.getElementById(id) : null) as HTMLInputElement | HTMLTextAreaElement | null;
-        el?.addEventListener('input', () => {
+        if (!el) return () => {};
+        const listener = () => {
           void Promise.resolve().then(() => handler(el.value)).catch(() => {
             // prevent unhandled rejection from async change handlers (CDK-R60-07)
           });
-        });
+        };
+        el.addEventListener('input', listener);
+        return () => el.removeEventListener('input', listener);
       },
       async close() {
         if (hasBodock && window.BodockSDK?.ui?.close) {
@@ -1204,7 +1237,11 @@ export function createCodockSDK(): CodockRuntimeAPI {
           body: JSON.stringify(payload ?? {}),
         });
         if (!res.ok) throw new Error(`sysApi(${sysModId}.${action}) HTTP ${res.status}`);
-        return (await res.json()) as T;
+        try {
+          return (await res.json()) as T;
+        } catch {
+          throw new Error(`sysApi(${sysModId}.${action}) 응답 JSON 파싱 실패`);
+        }
       },
     },
   };

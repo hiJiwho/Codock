@@ -22,7 +22,7 @@ const EXTERNAL_OR_SPECIAL_URI_RE =
   /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 
 function normalizeRelPath(raw) {
-  if (typeof raw !== 'string' || raw.includes('\0')) return '';
+  if (typeof raw !== 'string' || /[\x00-\x1f\x7f]/.test(raw)) return '';
   const withoutQuery = raw.split(/[?#]/, 1)[0];
   const slashNorm = withoutQuery.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
   if (!slashNorm || /^[a-zA-Z]:/.test(slashNorm) || slashNorm.split('/').includes('..')) return '';
@@ -307,7 +307,7 @@ export async function runPackSelfBdm(root = process.cwd()) {
   }
   resolvedBundleEntries.sort((a, b) => codeUnitCompare(a.zipPath, b.zipPath));
   for (const { item, zipPath } of resolvedBundleEntries) {
-    const zipPathLower = zipPath.toLowerCase();
+    const zipPathLower = zipPath.normalize('NFC').replace(/\/+$/, '').toLowerCase();
     if (seenZipPaths.has(zipPath) || seenZipPathsLower.has(zipPathLower)) {
       console.error(`[pack-self-bdm] Duplicate ZIP entry path collision: ${zipPath}`);
       process.exit(1);
@@ -320,21 +320,26 @@ export async function runPackSelfBdm(root = process.cwd()) {
   }
 
   const blocklyMediaDir = path.join(root, 'public', 'blockly', 'media');
-  if (fs.existsSync(blocklyMediaDir)) {
-    const dirLstat = fs.lstatSync(blocklyMediaDir);
+  let dirLstat = null;
+  try {
+    dirLstat = fs.lstatSync(blocklyMediaDir);
+  } catch {
+    dirLstat = null;
+  }
+  if (dirLstat && !dirLstat.isSymbolicLink() && dirLstat.isDirectory()) {
     const realRoot = fs.realpathSync(root);
     const realMediaDir = fs.realpathSync(blocklyMediaDir);
-    if (!dirLstat.isSymbolicLink() && dirLstat.isDirectory() && realMediaDir.startsWith(realRoot + path.sep)) {
+    if (realMediaDir.startsWith(realRoot + path.sep)) {
       const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare);
       for (const entry of sortedEntries) {
-        if (!entry || entry === '.' || entry === '..' || /[\\/\0]/.test(entry)) continue;
+        if (!entry || entry === '.' || entry === '..' || /[\\/\x00-\x1f\x7f]/.test(entry)) continue;
         const full = path.join(blocklyMediaDir, entry);
         const lstat = fs.lstatSync(full);
         if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
         const realFull = fs.realpathSync(full);
         if (!realFull.startsWith(realMediaDir + path.sep)) continue;
         const zipEntryPath = `blockly/media/${entry}`;
-        const zipEntryPathLower = zipEntryPath.toLowerCase();
+        const zipEntryPathLower = zipEntryPath.normalize('NFC').replace(/\/+$/, '').toLowerCase();
         if (seenZipPaths.has(zipEntryPath) || seenZipPathsLower.has(zipEntryPathLower)) {
           console.error(`[pack-self-bdm] Duplicate ZIP entry path collision: ${zipEntryPath}`);
           process.exit(1);

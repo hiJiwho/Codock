@@ -323,9 +323,22 @@ export const FreeItem: React.FC<{
     let lastCommittedX = startRef.current.x;
     let lastCommittedY = startRef.current.y;
 
+    const resolveScale = () => {
+      const el = canvasCtx?.canvasRef.current;
+      if (el && el.clientWidth > 0) {
+        const rectW = el.getBoundingClientRect().width;
+        if (Number.isFinite(rectW) && rectW > 0) {
+          const s = rectW / el.clientWidth;
+          if (Number.isFinite(s) && s > 0.05) return s;
+        }
+      }
+      return 1;
+    };
+
     const onMove = (ev: MouseEvent) => {
-      const dx = ev.clientX - startRef.current.mx;
-      const dy = ev.clientY - startRef.current.my;
+      const scale = resolveScale();
+      const dx = (ev.clientX - startRef.current.mx) / scale;
+      const dy = (ev.clientY - startRef.current.my) / scale;
       const rawX = Math.max(0, startRef.current.x + dx);
       const rawY = Math.max(0, startRef.current.y + dy);
 
@@ -361,10 +374,26 @@ export const FreeItem: React.FC<{
       }, DRAG_HISTORY_THROTTLE_MS);
     };
 
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        setProp((props: Record<string, unknown>) => {
+          props.x = startRef.current.x;
+          props.y = startRef.current.y;
+        });
+        cleanup();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) cleanup();
+    };
+
     const cleanup = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', cleanup);
       window.removeEventListener('blur', cleanup);
+      window.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (activeDragCleanupRef.current === cleanup) {
         activeDragCleanupRef.current = null;
       }
@@ -376,6 +405,8 @@ export const FreeItem: React.FC<{
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', cleanup);
     window.addEventListener('blur', cleanup);
+    window.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('visibilitychange', onVisibilityChange);
   };
 
   const startResize = (e: React.MouseEvent, dir: 'se' | 'e' | 's') => {
@@ -387,9 +418,22 @@ export const FreeItem: React.FC<{
     let lastCommittedW = startRef.current.w;
     let lastCommittedH = startRef.current.h;
 
+    const resolveScale = () => {
+      const el = canvasCtx?.canvasRef.current;
+      if (el && el.clientWidth > 0) {
+        const rectW = el.getBoundingClientRect().width;
+        if (Number.isFinite(rectW) && rectW > 0) {
+          const s = rectW / el.clientWidth;
+          if (Number.isFinite(s) && s > 0.05) return s;
+        }
+      }
+      return 1;
+    };
+
     const onMove = (ev: MouseEvent) => {
-      const dx = ev.clientX - startRef.current.mx;
-      const dy = ev.clientY - startRef.current.my;
+      const scale = resolveScale();
+      const dx = (ev.clientX - startRef.current.mx) / scale;
+      const dy = (ev.clientY - startRef.current.my) / scale;
       const nextW = dir === 's' ? startRef.current.w : Math.max(48, snapVal(startRef.current.w + dx));
       const nextH = dir === 'e' ? startRef.current.h : Math.max(32, snapVal(startRef.current.h + dy));
       if (nextW === lastCommittedW && nextH === lastCommittedH) return;
@@ -401,10 +445,26 @@ export const FreeItem: React.FC<{
       }, DRAG_HISTORY_THROTTLE_MS);
     };
 
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        setProp((props: Record<string, unknown>) => {
+          if (dir !== 's') props.width = startRef.current.w;
+          if (dir !== 'e') props.height = startRef.current.h;
+        });
+        cleanup();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) cleanup();
+    };
+
     const cleanup = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', cleanup);
       window.removeEventListener('blur', cleanup);
+      window.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (activeDragCleanupRef.current === cleanup) {
         activeDragCleanupRef.current = null;
       }
@@ -414,6 +474,8 @@ export const FreeItem: React.FC<{
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', cleanup);
     window.addEventListener('blur', cleanup);
+    window.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('visibilitychange', onVisibilityChange);
   };
 
   const handleResizeKeyDown = (e: React.KeyboardEvent, dir: 'se' | 'e' | 's') => {

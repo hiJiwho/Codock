@@ -21,8 +21,43 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const DEFAULT_VITE_MAX_OLD_SPACE_MB = 3072;
 
-// CDK-R57-01 / CDK-R59-01 / CDK-R60-01: match both hyphen/underscore aliases with explicit (optionally quoted) numeric value
-const MAX_OLD_SPACE_FLAG_RE = /(?:^|\s)(?:--max[-_]old[-_]space[-_]size(?:=(?:[1-9]\d*|"[1-9]\d*"|'[1-9]\d*')|\s+(?:[1-9]\d*|"[1-9]\d*"|'[1-9]\d*'))|"--max[-_]old[-_]space[-_]size=[1-9]\d*"|'--max[-_]old[-_]space[-_]size=[1-9]\d*')(?=\s|$)/;
+// CDK-R57-01 / CDK-R59-01 / CDK-R60-01 / CDK-R62-01: quote-aware tokenizer + positive integer validation (allows leading-zero positive ints like 03072, rejects 0 and embedded flag text inside other quoted options)
+const POSITIVE_INT_TOKEN_RE = /^(?:0*[1-9]\d*|"0*[1-9]\d*"|'0*[1-9]\d*')$/;
+const MAX_OLD_SPACE_EQ_TOKEN_RE = /^(?:--max[-_]old[-_]space[-_]size=(?:0*[1-9]\d*|"0*[1-9]\d*"|'0*[1-9]\d*')|"--max[-_]old[-_]space[-_]size=0*[1-9]\d*"|'--max[-_]old[-_]space[-_]size=0*[1-9]\d*')$/;
+const MAX_OLD_SPACE_BARE_TOKEN_RE = /^--max[-_]old[-_]space[-_]size$/;
+
+function tokenizeNodeOptions(raw) {
+  const tokens = [];
+  let i = 0;
+  const n = raw.length;
+  while (i < n) {
+    while (i < n && /\s/.test(raw[i])) i += 1;
+    if (i >= n) break;
+    const start = i;
+    let quote = '';
+    while (i < n) {
+      const ch = raw[i];
+      if (quote) {
+        if (ch === quote) quote = '';
+        i += 1;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        i += 1;
+      } else if (/\s/.test(ch)) {
+        break;
+      } else {
+        i += 1;
+      }
+    }
+    if (quote) {
+      // Unclosed quote in token: still push raw slice so strict token regexes reject it
+      tokens.push(raw.slice(start, i));
+      break;
+    }
+    tokens.push(raw.slice(start, i));
+  }
+  return tokens;
+}
 
 export function signalToExitCode(signal) {
   if (typeof signal === 'string' && signal) {
@@ -42,7 +77,15 @@ export function hasMaxOldSpaceFlag(nodeOptions) {
   if (typeof nodeOptions !== 'string' || !nodeOptions.trim()) {
     return false;
   }
-  return MAX_OLD_SPACE_FLAG_RE.test(nodeOptions);
+  const tokens = tokenizeNodeOptions(nodeOptions);
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (MAX_OLD_SPACE_EQ_TOKEN_RE.test(tok)) return true;
+    if (MAX_OLD_SPACE_BARE_TOKEN_RE.test(tok) && i + 1 < tokens.length && POSITIVE_INT_TOKEN_RE.test(tokens[i + 1])) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

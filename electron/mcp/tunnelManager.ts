@@ -13,8 +13,11 @@ export function sanitizeTunnelStderrLine(raw: string): string {
     .replace(/(--?tok[e]n(?:=|\s+))(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
     .replace(/(\bTUNNEL_TOKEN\s*=\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
     .replace(/("token"\s*:\s*)"(?:\\.|[^"\\])*"/gi, '$1"[REDACTED]"')
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
-    .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
+    .replace(/([?&](?:access_token|refresh_token|id_token|api_?key|token|key)=)[^&\s"'#]+/gi, '$1[REDACTED]')
+    .replace(/(\b(?:access_token|refresh_token|id_token|api_?key|client_secret)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"'&,]+)/gi, '$1[REDACTED]')
+    .replace(/\bBearer(?:\s+|%20)[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/(^|[^A-Za-z0-9-])eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_=-])/g, '$1[JWT_REDACTED]')
+    .replace(/(^|[^A-Za-z0-9-])eyJ[A-Za-z0-9_-]{24,}={0,2}(?![A-Za-z0-9_=-])/g, '$1[JWT_REDACTED]')
     .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]')
     .trim()
     .slice(0, 512);
@@ -222,6 +225,16 @@ export class CloudflareTunnelManager {
       let lastStderrLine = '';
       let rollingStdout = '';
       let rollingStderr = '';
+      let stderrOversized = false;
+      const trackStderrLine = (combinedOutput: string, text: string) => {
+        const hasNl = /\r?\n/.test(text);
+        if (hasNl) stderrOversized = false;
+        const lines = combinedOutput.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (lines.length > 0 && (!stderrOversized || hasNl)) {
+          lastStderrLine = sanitizeTunnelStderrLine(lines[lines.length - 1]).slice(0, 512);
+        }
+        if (combinedOutput.length > 2048 && !/\r?\n/.test(combinedOutput.slice(-2048))) stderrOversized = true;
+      };
 
       const handleChunk = (buf: Buffer, isStderr: boolean) => {
         if (seq !== this.startSeq || this.proc !== child) return;
@@ -231,8 +244,7 @@ export class CloudflareTunnelManager {
         rollingOutput = combinedOutput.slice(-2048);
         if (isStderr) {
           rollingStderr = rollingOutput;
-          const lines = combinedOutput.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-          if (lines.length > 0) lastStderrLine = sanitizeTunnelStderrLine(lines[lines.length - 1]).slice(0, 512);
+          trackStderrLine(combinedOutput, text);
         } else {
           rollingStdout = rollingOutput;
         }

@@ -583,7 +583,7 @@ export function safeReadLocalDraft<T extends Record<string, any>>(
           repairedFields: migrated.repairedFields,
           message: primaryRaw
             ? '손상된 초안 대신 마지막 정상 자동저장 백업으로 복구했습니다.'
-            : undefined,
+            : '이전 자동저장 백업을 불러왔습니다.',
         };
       }
     } catch {
@@ -657,7 +657,16 @@ export function safeWriteLocalDraft<T extends Record<string, any>>(
         const prevParsed = JSON.parse(prevRaw);
         if (isPlainObject(prevParsed) && isPlainObject(prevParsed.meta)) {
           storage.setItem(DRAFT_RECOVERY_BACKUP_KEY, prevRaw);
-          if (prevSavedAt) storage.setItem(DRAFT_RECOVERY_SAVED_AT_KEY, prevSavedAt);
+          if (prevSavedAt) {
+            try {
+              storage.setItem(DRAFT_RECOVERY_SAVED_AT_KEY, prevSavedAt);
+            } catch {
+              try { storage.removeItem(DRAFT_RECOVERY_SAVED_AT_KEY); } catch { /* ignore */ }
+              backupFailed = true;
+            }
+          } else {
+            try { storage.removeItem(DRAFT_RECOVERY_SAVED_AT_KEY); } catch { /* ignore */ }
+          }
         }
       }
     }
@@ -679,7 +688,7 @@ export function safeWriteLocalDraft<T extends Record<string, any>>(
         storage.removeItem(DRAFT_RECOVERY_SAVED_AT_KEY);
         storage.setItem(DRAFT_STORAGE_KEY, payload);
         storage.setItem(DRAFT_SAVED_AT_KEY, nowIso);
-        return { ok: true, savedAt: nowIso, retriedAfterCleanup: true };
+        return { ok: true, savedAt: nowIso, retriedAfterCleanup: true, backupFailed: true };
       } catch (retryErr) {
         const retryCode = classifyStorageError(retryErr);
         return {
