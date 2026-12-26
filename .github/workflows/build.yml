@@ -146,10 +146,14 @@ jobs:
               exit 1
             fi
           }
+          tmp="$(mktemp "${RUNNER_TEMP:-/tmp}/cf-bin.XXXXXX")"
+          trap 'rm -f "$tmp"' EXIT
           if [ "${CF_TARGET}" = "win" ]; then
-            download_and_verify "cloudflared-windows-amd64.exe" "vendor/bin/cloudflared.exe"
+            download_and_verify "cloudflared-windows-amd64.exe" "$tmp"
+            mv -f "$tmp" "vendor/bin/cloudflared.exe"
           else
-            download_and_verify "cloudflared-linux-amd64" "vendor/bin/cloudflared"
+            download_and_verify "cloudflared-linux-amd64" "$tmp"
+            mv -f "$tmp" "vendor/bin/cloudflared"
             chmod +x vendor/bin/cloudflared
           fi
           ls -lh vendor/bin/

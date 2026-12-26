@@ -883,12 +883,18 @@ export const App: React.FC = () => {
         setShowExport(false);
         return;
       }
-      // CDK-R56-05 / CDK-R58-05: prevent studio background shortcuts from firing behind blocking/open or child aria-modal dialogs
+      // CDK-R56-05 / CDK-R58-05 / CDK-R60-05: walk ancestors when checking visible aria-modal dialogs
       const hasVisibleDomModal =
         typeof document !== 'undefined' &&
         Array.from(document.querySelectorAll<HTMLElement>('[aria-modal="true"]')).some((el) => {
-          const style = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el) : null;
-          return !style || (style.display !== 'none' && style.visibility !== 'hidden');
+          if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return true;
+          let cur: Element | null = el;
+          while (cur) {
+            const style = window.getComputedStyle(cur);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            cur = cur.parentElement;
+          }
+          return true;
         });
       const hasBlockingModal = Boolean(driveConflict || pendingDraftOverwrite);
       const hasAnyModal = Boolean(
@@ -949,7 +955,7 @@ export const App: React.FC = () => {
         return;
       }
       if (hasAnyModal) return;
-      const mod = e.metaKey || e.ctrlKey;
+      const mod = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
       if (key === ',') {
@@ -1352,7 +1358,7 @@ export const App: React.FC = () => {
     } finally {
       saveInFlightRef.current = false;
     }
-  }, [googleAuth, handleSyncToDrive, notify, project, triggerSaveFeedback]);
+  }, [handleSyncToDrive, notify, triggerSaveFeedback]);
 
   // Run in a NEW POPUP WINDOW (Native Electron BrowserWindow or browser popup)
   const handleRunPopup = async () => {
@@ -1533,12 +1539,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     const isDomModalOpen = () =>
       Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => {
-        const s = window.getComputedStyle(el);
-        return s.display !== 'none' && s.visibility !== 'hidden';
+        let cur: Element | null = el;
+        while (cur) {
+          const s = window.getComputedStyle(cur);
+          if (s.display === 'none' || s.visibility === 'hidden') return false;
+          cur = cur.parentElement;
+        }
+        return true;
       });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (screen === 'studio' && !driveConflict && !pendingDraftOverwrite) {
           if (isDomModalOpen()) return;

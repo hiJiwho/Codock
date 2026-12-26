@@ -191,22 +191,29 @@ export function initAutoUpdaterScaffold(
       ? (updaterModule as { autoUpdater?: Record<string, unknown> }).autoUpdater
       : undefined;
 
-  if (autoUpdater && typeof autoUpdater === 'object') {
-    // Enforce safe defaults: never silently download, install, or downgrade updates.
-    try {
-      autoUpdater.autoDownload = false;
-      autoUpdater.autoInstallOnAppQuit = false;
-      autoUpdater.allowDowngrade = false;
-    } catch (err) {
-      logger.warn(
-        `[Codock Updater] Failed to configure autoUpdater defaults: ${err instanceof Error ? err.message : String(err)}`
-      );
-      return {
-        active: false,
-        status: 'dependency-missing',
-        config,
-      };
-    }
+  if (!autoUpdater || typeof autoUpdater !== 'object') {
+    logger.warn('[Codock Updater] electron-updater module loaded without autoUpdater export; staying disabled.');
+    return {
+      active: false,
+      status: 'dependency-missing',
+      config,
+    };
+  }
+
+  // Enforce safe defaults: never silently download, install, or downgrade updates.
+  try {
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = false;
+    autoUpdater.allowDowngrade = false;
+  } catch (err) {
+    logger.warn(
+      `[Codock Updater] Failed to configure autoUpdater defaults: ${err instanceof Error ? err.message : String(err)}`
+    );
+    return {
+      active: false,
+      status: 'dependency-missing',
+      config,
+    };
   }
 
   // TODO(CDX-11): 업데이트 서버·서명 인증서 확보 후 아래에 사용자 승인 기반

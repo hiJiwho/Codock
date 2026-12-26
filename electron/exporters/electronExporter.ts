@@ -656,7 +656,8 @@ const ROOT = (() => {
   try { return fs.realpathSync(ROOT_RESOLVED); } catch { return ROOT_RESOLVED; }
 })();
 function safePath(p) {
-  const raw = String(p ?? '');
+  if (typeof p !== 'string') throw new Error('path not allowed');
+  const raw = p;
   if (!raw || raw.includes('\\0')) throw new Error('path not allowed');
   if (process.platform === 'win32' && (/^[a-zA-Z]:(?![\\\\/])/.test(raw) || /^[\\\\/]{2}[?.][\\\\/]/.test(raw) || /^[\\\\/]\\?\\?[\\\\/]/.test(raw))) {
     throw new Error('path not allowed');
@@ -890,7 +891,7 @@ async function downloadRuntimeArchiveToFile(
     fsRetryOpts,
   } = options;
 
-  await fs.promises.mkdir(path.dirname(tempZipPath), { recursive: true });
+  await fs.promises.mkdir(path.dirname(tempZipPath), { recursive: true, mode: 0o700 });
 
   let partialBytes = 0;
   let supportsRange = false;
@@ -1075,6 +1076,14 @@ async function downloadRuntimeArchiveToFile(
           if (st.isSymbolicLink() || st.isFile()) fs.unlinkSync(tempZipPath);
         } catch {
           // ignore ENOENT
+        }
+      } else {
+        // CDK-R60-03: verify resume target is a regular non-symlink file before appending
+        const st = fs.lstatSync(tempZipPath);
+        if (st.isSymbolicLink() || !st.isFile()) {
+          throw createDownloadError('임시 런타임 다운로드 파일이 심볼릭 링크이거나 일반 파일이 아닙니다.', {
+            retryable: false,
+          });
         }
       }
       writeStream = fs.createWriteStream(tempZipPath, { flags: isResuming ? 'a' : 'wx', mode: 0o600 });
@@ -1648,7 +1657,7 @@ export async function extractZipFileToDir(
   const maxEntries = options.maxEntries ?? MAX_ZIP_ENTRIES;
   const maxEntryBytes = options.maxEntryBytes ?? MAX_ZIP_ENTRY_BYTES;
   const maxTotalBytes = options.maxTotalBytes ?? MAX_ZIP_TOTAL_BYTES;
-  await fs.promises.mkdir(stagingDir, { recursive: true });
+  await fs.promises.mkdir(stagingDir, { recursive: true, mode: 0o700 });
   const fh = await fs.promises.open(zipFilePath, 'r');
 
   try {
@@ -1663,7 +1672,8 @@ export async function extractZipFileToDir(
     const lfhBuf = Buffer.alloc(30);
     let totalExtractedBytes = 0;
     const createdSymlinks: string[] = [];
-    const seenLowerPaths = new Set<string>();
+    const seenLowerFiles = new Set<string>();
+    const seenLowerDirs = new Set<string>();
 
     for (const entry of entries) {
       checkExportAbort(signal);
@@ -1691,11 +1701,18 @@ export async function extractZipFileToDir(
         throw createDownloadError(`ZIP 경로 탈출이 감지되었습니다(${entry.fileName}).`, { retryable: false });
       }
       const canonicalRel = path.relative(resolvedStaging, dest).replace(/\\/g, '/').toLowerCase();
-      if (canonicalRel && !rawRel.endsWith('/')) {
-        if (seenLowerPaths.has(canonicalRel)) {
-          throw createDownloadError(`ZIP 대소문자 충돌 엔트리가 감지되었습니다(${entry.fileName}).`, { retryable: false });
+      if (canonicalRel) {
+        if (rawRel.endsWith('/')) {
+          if (seenLowerFiles.has(canonicalRel)) {
+            throw createDownloadError(`ZIP 대소문자 충돌 엔트리가 감지되었습니다(${entry.fileName}).`, { retryable: false });
+          }
+          seenLowerDirs.add(canonicalRel);
+        } else {
+          if (seenLowerFiles.has(canonicalRel) || seenLowerDirs.has(canonicalRel)) {
+            throw createDownloadError(`ZIP 대소문자 충돌 엔트리가 감지되었습니다(${entry.fileName}).`, { retryable: false });
+          }
+          seenLowerFiles.add(canonicalRel);
         }
-        seenLowerPaths.add(canonicalRel);
       }
       // Verify no existing ancestor directory inside stagingDir is a symlink
       {

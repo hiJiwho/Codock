@@ -1893,18 +1893,25 @@ const KeyboardShortcutsBridge: React.FC = () => {
       ) {
         return;
       }
+      // CDK-R60-05: walk ancestors so display:none on a parent container does not trigger false modal blocks
       if (
         typeof document !== 'undefined' &&
-        document.querySelector('[aria-modal="true"]') &&
+        Boolean(document.querySelector('[aria-modal="true"]')) &&
         Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => {
-          const style = typeof window !== 'undefined' ? window.getComputedStyle(el) : null;
-          return !style || (style.display !== 'none' && style.visibility !== 'hidden');
+          if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return true;
+          let cur: Element | null = el;
+          while (cur) {
+            const style = window.getComputedStyle(cur);
+            if (!(style.display !== 'none' && style.visibility !== 'hidden')) return false;
+            cur = cur.parentElement;
+          }
+          return true;
         })
       ) {
         return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
         if (!selectedId) return;
         try {
           const nodes = query.getNodes();
@@ -1948,7 +1955,7 @@ const KeyboardShortcutsBridge: React.FC = () => {
         return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
         try {
           if (e.shiftKey) {
             if (query.history.canRedo()) {
@@ -1965,7 +1972,7 @@ const KeyboardShortcutsBridge: React.FC = () => {
         return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'y') {
         try {
           if (query.history.canRedo()) {
             e.preventDefault();
@@ -1977,6 +1984,7 @@ const KeyboardShortcutsBridge: React.FC = () => {
         return;
       }
 
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key !== 'Delete' && e.key !== 'Backspace') return;
       if (!selectedId) return;
       try {

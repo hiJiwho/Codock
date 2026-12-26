@@ -241,17 +241,25 @@ export const FreeItem: React.FC<{
       ) {
         return;
       }
+      // CDK-R60-05: walk ancestors so display:none on a parent container does not trigger false modal blocks
       if (
         typeof document !== 'undefined' &&
-        document.querySelector('[aria-modal="true"]') &&
+        Boolean(document.querySelector('[aria-modal="true"]')) &&
         Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => {
-          const style = typeof window !== 'undefined' ? window.getComputedStyle(el) : null;
-          return !style || (style.display !== 'none' && style.visibility !== 'hidden');
+          if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return true;
+          let cur: Element | null = el;
+          while (cur) {
+            const style = window.getComputedStyle(cur);
+            if (!(style.display !== 'none' && style.visibility !== 'hidden')) return false;
+            cur = cur.parentElement;
+          }
+          return true;
         })
       ) {
         return;
       }
 
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (
         e.key !== 'ArrowLeft' &&
         e.key !== 'ArrowRight' &&
@@ -263,6 +271,18 @@ export const FreeItem: React.FC<{
 
       e.preventDefault();
       const step = e.shiftKey ? 1 : SNAP;
+      const baseX = safeFiniteNumber(x, 0);
+      const baseY = safeFiniteNumber(y, 0);
+      const nextX =
+        e.key === 'ArrowLeft' ? Math.max(0, baseX - step)
+        : e.key === 'ArrowRight' ? Math.max(0, baseX + step)
+        : baseX;
+      const nextY =
+        e.key === 'ArrowUp' ? Math.max(0, baseY - step)
+        : e.key === 'ArrowDown' ? Math.max(0, baseY + step)
+        : baseY;
+      // CDK-R60-05: skip no-op clamped nudges so Undo history is not polluted
+      if (nextX === baseX && nextY === baseY) return;
       setProp((props: Record<string, unknown>) => {
         const curX = safeFiniteNumber(props.x, 0);
         const curY = safeFiniteNumber(props.y, 0);
@@ -275,7 +295,7 @@ export const FreeItem: React.FC<{
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selected, editingText, setProp]);
+  }, [selected, editingText, setProp, x, y]);
 
   const commitInlineText = () => {
     if (skipBlurCommitRef.current) {
@@ -299,6 +319,8 @@ export const FreeItem: React.FC<{
     activeDragCleanupRef.current?.();
     setDragging(true);
     startRef.current = { mx: e.clientX, my: e.clientY, x: safeFiniteNumber(x, 0), y: safeFiniteNumber(y, 0), w: safeFiniteNumber(width, 180), h: safeFiniteNumber(height, 56) };
+    let lastCommittedX = startRef.current.x;
+    let lastCommittedY = startRef.current.y;
 
     const onMove = (ev: MouseEvent) => {
       const dx = ev.clientX - startRef.current.mx;
@@ -329,6 +351,9 @@ export const FreeItem: React.FC<{
       }
 
       canvasCtx?.setGuides({ x: guideX, y: guideY });
+      if (nextX === lastCommittedX && nextY === lastCommittedY) return;
+      lastCommittedX = nextX;
+      lastCommittedY = nextY;
       setProp((props: Record<string, unknown>) => {
         props.x = nextX;
         props.y = nextY;
@@ -358,12 +383,17 @@ export const FreeItem: React.FC<{
     e.preventDefault();
     activeDragCleanupRef.current?.();
     startRef.current = { mx: e.clientX, my: e.clientY, x: safeFiniteNumber(x, 0), y: safeFiniteNumber(y, 0), w: safeFiniteNumber(width, 180), h: safeFiniteNumber(height, 56) };
+    let lastCommittedW = startRef.current.w;
+    let lastCommittedH = startRef.current.h;
 
     const onMove = (ev: MouseEvent) => {
       const dx = ev.clientX - startRef.current.mx;
       const dy = ev.clientY - startRef.current.my;
       const nextW = dir === 's' ? startRef.current.w : Math.max(48, snapVal(startRef.current.w + dx));
       const nextH = dir === 'e' ? startRef.current.h : Math.max(32, snapVal(startRef.current.h + dy));
+      if (nextW === lastCommittedW && nextH === lastCommittedH) return;
+      lastCommittedW = nextW;
+      lastCommittedH = nextH;
       setProp((props: Record<string, unknown>) => {
         if (dir !== 's') props.width = nextW;
         if (dir !== 'e') props.height = nextH;
@@ -387,6 +417,7 @@ export const FreeItem: React.FC<{
 
   const handleResizeKeyDown = (e: React.KeyboardEvent, dir: 'se' | 'e' | 's') => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const isHorizontal = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
     const isVertical = e.key === 'ArrowUp' || e.key === 'ArrowDown';
     if (!isHorizontal && !isVertical) return;
@@ -396,13 +427,20 @@ export const FreeItem: React.FC<{
     e.stopPropagation();
     e.nativeEvent.stopPropagation?.();
     const step = e.shiftKey ? 1 : SNAP;
+    const baseW = safeFiniteNumber(width, 180);
+    const baseH = safeFiniteNumber(height, 56);
+    const nextW =
+      dir !== 's' && e.key === 'ArrowLeft' ? Math.max(48, baseW - step)
+      : dir !== 's' && e.key === 'ArrowRight' ? Math.max(48, baseW + step)
+      : baseW;
+    const nextH =
+      dir !== 'e' && e.key === 'ArrowUp' ? Math.max(32, baseH - step)
+      : dir !== 'e' && e.key === 'ArrowDown' ? Math.max(32, baseH + step)
+      : baseH;
+    if (nextW === baseW && nextH === baseH) return;
     setProp((props: Record<string, unknown>) => {
-      const curW = safeFiniteNumber(props.width, 180);
-      const curH = safeFiniteNumber(props.height, 56);
-      if (dir !== 's' && e.key === 'ArrowLeft') props.width = Math.max(48, curW - step);
-      if (dir !== 's' && e.key === 'ArrowRight') props.width = Math.max(48, curW + step);
-      if (dir !== 'e' && e.key === 'ArrowUp') props.height = Math.max(32, curH - step);
-      if (dir !== 'e' && e.key === 'ArrowDown') props.height = Math.max(32, curH + step);
+      if (dir !== 's') props.width = nextW;
+      if (dir !== 'e') props.height = nextH;
     });
   };
 
@@ -555,7 +593,7 @@ export const FreeItem: React.FC<{
             tabIndex={0}
             onMouseDown={(e) => startResize(e, 'e')}
             onKeyDown={(e) => handleResizeKeyDown(e, 'e')}
-            role="separator" aria-orientation="vertical" aria-valuemin={48} aria-valuenow={safeFiniteNumber(width, 180)} aria-label="너비 조절 핸들" title="드래그 또는 방향키로 너비 조절"
+            role="separator" aria-orientation="vertical" aria-valuemin={48} aria-valuenow={safeWidth} aria-label="너비 조절 핸들" title="드래그 또는 방향키로 너비 조절"
             style={{
               position: 'absolute',
               right: -4,
@@ -574,7 +612,7 @@ export const FreeItem: React.FC<{
             tabIndex={0}
             onMouseDown={(e) => startResize(e, 's')}
             onKeyDown={(e) => handleResizeKeyDown(e, 's')}
-            role="separator" aria-orientation="horizontal" aria-valuemin={32} aria-valuenow={safeFiniteNumber(height, 56)} aria-label="높이 조절 핸들" title="드래그 또는 방향키로 높이 조절"
+            role="separator" aria-orientation="horizontal" aria-valuemin={32} aria-valuenow={safeHeight} aria-label="높이 조절 핸들" title="드래그 또는 방향키로 높이 조절"
             style={{
               position: 'absolute',
               bottom: -4,
@@ -593,7 +631,7 @@ export const FreeItem: React.FC<{
             tabIndex={0}
             onMouseDown={(e) => startResize(e, 'se')}
             onKeyDown={(e) => handleResizeKeyDown(e, 'se')}
-            role="separator" aria-valuemin={48} aria-valuenow={safeFiniteNumber(width, 180)} aria-valuetext={`${safeFiniteNumber(width, 180)}×${safeFiniteNumber(height, 44)}`} aria-label="크기 조절 핸들" title="드래그 또는 방향키로 크기 조절"
+            role="separator" aria-valuemin={48} aria-valuenow={safeWidth} aria-valuetext={`${safeFiniteNumber(width, 180)}×${safeFiniteNumber(height, 44)}`} aria-label="크기 조절 핸들" title="드래그 또는 방향키로 크기 조절"
             style={{
               ...cornerHandleStyle,
               right: -4,

@@ -255,10 +255,10 @@ describe('Codock Round 56 Deep Cross-Audit & Low-RAM Build Stabilization (CDK-R5
     assert.match(report, /1,012/);
 
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /ac263f01/);
-    assert.match(guide, /PR #200/);
-    assert.match(guide, /1,061 tests/);
-    assert.match(guide, /feat\/codock-round59-deep-audit/);
+    assert.match(guide, /964f5382/);
+    assert.match(guide, /PR #201/);
+    assert.match(guide, /1,087 tests/);
+    assert.match(guide, /feat\/codock-round60-deep-audit/);
     assert.match(guide, /scripts\/run-vite-build\.mjs/);
     assert.match(guide, /--max-old-space-size=3072/);
     assert.match(guide, /dom_r51_w51\.mjs/);

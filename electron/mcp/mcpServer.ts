@@ -480,6 +480,7 @@ export function isAllowedHostHeader(
   if (LOOPBACK_HOST_RE.test(raw)) {
     const portMatch = /:(\d+)$/.exec(raw);
     if (portMatch) {
+      if (!/^[1-9]\d{0,4}$/.test(portMatch[1])) return false;
       const portNum = Number(portMatch[1]);
       if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return false;
     }
@@ -515,6 +516,7 @@ export function resolveAllowedCorsOrigin(
   const loopbackMatch = LOOPBACK_ORIGIN_RE.exec(trimmed);
   if (loopbackMatch) {
     if (loopbackMatch[2] !== undefined) {
+      if (!/^[1-9]\d{0,4}$/.test(loopbackMatch[2])) return null;
       const portNum = Number(loopbackMatch[2]);
       if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
     }
@@ -632,10 +634,15 @@ export class CodockMcpServer {
     this.lastError = null;
 
     const srv = http.createServer((req, res) => {
+      // CDK-R60-04: snapshot token at request start & strip C0/C1 controls BEFORE redaction
+      const activeToken = this.token;
       void this.handleHttp(req, res).catch((err) => {
-        const rawMsg = err instanceof Error ? err.message : String(err);
-        const safeMsg = (this.token ? redactNamedTunnelTokenInText(rawMsg, this.token) : rawMsg)
+        const rawMsg = (err instanceof Error ? err.message : String(err))
           .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+        let safeMsg = activeToken ? redactNamedTunnelTokenInText(rawMsg, activeToken) : rawMsg;
+        if (this.token && this.token !== activeToken) {
+          safeMsg = redactNamedTunnelTokenInText(safeMsg, this.token);
+        }
         this.onLog?.(`[MCP] HTTP 처리 오류: ${safeMsg}`);
         if (!res.headersSent && !res.writableEnded) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -881,12 +888,12 @@ export class CodockMcpServer {
       method?: string;
       params?: Record<string, unknown>;
     };
+    const id = typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id)) ? rpc.id : null;
     if (typeof rpc.id === 'string' && rpc.id.length > 128) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }));
       return;
     }
-    const id = typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id)) ? rpc.id : null;
     if (
       rpc.jsonrpc !== '2.0' ||
       typeof rpc.method !== 'string' ||
@@ -932,12 +939,14 @@ export class CodockMcpServer {
           res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
         }
       } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : String(err);
+        // CDK-R60-04: strip C0/C1 controls BEFORE redaction so control-split tokens cannot bypass masking
+        const rawMsg = (err instanceof Error ? err.message : String(err))
+          .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
         let msg = this.token ? redactNamedTunnelTokenInText(rawMsg, this.token) : rawMsg;
         if (authToken && authToken !== this.token) {
           msg = redactNamedTunnelTokenInText(msg, authToken);
         }
-        const safeMethod = String(rpc.method ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64);
+        const safeMethod = String(rpc.method ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 64);
         this.onLog?.(`[MCP] 오류 (${safeMethod}): ${msg}`);
         if (!res.headersSent && !res.writableEnded && !res.destroyed) {
           res.writeHead(200, { 'Content-Type': 'application/json' });

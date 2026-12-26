@@ -504,12 +504,12 @@ export function createCodockSDK(): CodockRuntimeAPI {
     },
   };
   const widgetId =
-    win?.BodockSDK?.widget?.id ??
+    (hasBodock ? win?.BodockSDK?.widget?.id : undefined) ??
     searchParams?.get('widget') ??
     hashQuery?.get('widget') ??
     'default';
   const isWidgetMode =
-    win?.BodockSDK?.widget?.isWidgetMode ??
+    (hasBodock ? win?.BodockSDK?.widget?.isWidgetMode : undefined) ??
     (Boolean((win as unknown as { __BODOCK_WIDGET_MODE__?: unknown })?.__BODOCK_WIDGET_MODE__) ||
       searchParams?.get('mode') === 'widget' ||
       searchParams?.get('bodock_mode') === 'widget' ||
@@ -830,13 +830,17 @@ export function createCodockSDK(): CodockRuntimeAPI {
       onClick(id, handler) {
         if (typeof document === 'undefined') return;
         document.getElementById(id)?.addEventListener('click', () => {
-          void handler();
+          void Promise.resolve().then(() => handler()).catch(() => {
+            // prevent unhandled rejection from async click handlers (CDK-R60-07)
+          });
         });
       },
       onChange(id, handler) {
         const el = (typeof document !== 'undefined' ? document.getElementById(id) : null) as HTMLInputElement | HTMLTextAreaElement | null;
         el?.addEventListener('input', () => {
-          void handler(el.value);
+          void Promise.resolve().then(() => handler(el.value)).catch(() => {
+            // prevent unhandled rejection from async change handlers (CDK-R60-07)
+          });
         });
       },
       async close() {
@@ -957,7 +961,9 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (listeners) {
           for (const fn of Array.from(listeners)) {
             try {
-              void fn(payload);
+              void Promise.resolve(fn(payload)).catch(() => {
+                // ignore async listener errors (CDK-R60-07)
+              });
             } catch {
               // ignore listener errors
             }
