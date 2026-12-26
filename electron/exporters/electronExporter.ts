@@ -658,7 +658,7 @@ const ROOT = (() => {
 function safePath(p) {
   const raw = String(p ?? '');
   if (!raw || raw.includes('\\0')) throw new Error('path not allowed');
-  if (process.platform === 'win32' && (/^[a-zA-Z]:(?![\\\\/])/.test(raw) || /^[\\\\/]{2}[?.][\\\\/]/.test(raw) || /^\\\\\\?\\?\\\\/.test(raw))) {
+  if (process.platform === 'win32' && (/^[a-zA-Z]:(?![\\\\/])/.test(raw) || /^[\\\\/]{2}[?.][\\\\/]/.test(raw) || /^[\\\\/]\\?\\?[\\\\/]/.test(raw))) {
     throw new Error('path not allowed');
   }
   const r = path.resolve(ROOT, raw);
@@ -1069,7 +1069,15 @@ async function downloadRuntimeArchiveToFile(
         resumeValidator = respEtag || respLastMod || null;
       }
 
-      writeStream = fs.createWriteStream(tempZipPath, { flags: isResuming ? 'a' : 'w' });
+      if (!isResuming) {
+        try {
+          const st = fs.lstatSync(tempZipPath);
+          if (st.isSymbolicLink() || st.isFile()) fs.unlinkSync(tempZipPath);
+        } catch {
+          // ignore ENOENT
+        }
+      }
+      writeStream = fs.createWriteStream(tempZipPath, { flags: isResuming ? 'a' : 'wx', mode: 0o600 });
       let writeStreamError: Error | null = null;
       const onWriteStreamError = (err: Error) => {
         writeStreamError = err;

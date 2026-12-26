@@ -221,7 +221,7 @@ function hasUnsafeRelativeEntryPath(entry: string): boolean {
   for (let pass = 0; pass < 5; pass += 1) {
     const trimmed = current.trim();
     if (
-      /[\u0000-\u001f\u007f]/.test(current) ||
+      /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(current) ||
       /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) ||
       trimmed.includes('..') ||
       trimmed.startsWith('/') ||
@@ -248,7 +248,7 @@ function hasUnsafeRelativeEntryPath(entry: string): boolean {
     }
   }
   if (
-    /[\u0000-\u001f\u007f]/.test(current) ||
+    /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/.test(current) ||
     /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(current) ||
     current.includes('..') ||
     current.startsWith('/') ||
@@ -1202,6 +1202,9 @@ export function normalizeCodeForSecurityScan(input: string): string {
             j = k;
             continue;
           }
+          // CDK-R59-02: advance past unclosed/multiline `${` scan to guarantee strict O(N) time
+          j = k;
+          break;
         }
         if (ch === '`') {
           closed = j;

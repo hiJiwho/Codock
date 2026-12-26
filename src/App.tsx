@@ -1287,7 +1287,7 @@ export const App: React.FC = () => {
       setLastAutoSavedAt(Number.isFinite(parsedSavedMs) ? parsedSavedMs : now);
       setAutoSaveError(null);
       setAutoSaveStatus('saved');
-      if (googleAuth?.accessToken) {
+      if (googleAuthRef.current?.accessToken) {
         const synced = await handleSyncToDrive(currentProject);
         if (synced && isMountedRef.current && projectLoadGenRef.current === reqLoadGen) {
           setJustSaved(true);
@@ -1329,7 +1329,7 @@ export const App: React.FC = () => {
         setProject((prev) => ({ ...prev, workspaceDir: res.dir }));
       }
       if (authGenRef.current === reqAuthGen && googleAuthRef.current?.accessToken) {
-        const synced = await handleSyncToDrive({ ...project, workspaceDir: res?.dir || dir });
+        const synced = await handleSyncToDrive({ ...currentProject, workspaceDir: res?.dir || dir });
         if (synced && isMountedRef.current && projectLoadGenRef.current === reqLoadGen) {
           setJustSaved(true);
           if (saveFeedbackTimerRef.current !== null) {
@@ -1531,12 +1531,18 @@ export const App: React.FC = () => {
 
   // Ctrl+S / Cmd+S keyboard shortcut
   useEffect(() => {
+    const isDomModalOpen = () =>
+      Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => {
+        const s = window.getComputedStyle(el);
+        return s.display !== 'none' && s.visibility !== 'hidden';
+      });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (screen === 'studio' && !driveConflict && !pendingDraftOverwrite) {
-          if (document.activeElement instanceof HTMLElement) {
+          if (isDomModalOpen()) return;
+          if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('.monaco-editor')) {
             document.activeElement.blur();
           }
           queueMicrotask(() => {

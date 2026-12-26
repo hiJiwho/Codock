@@ -199,6 +199,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       p2pOpGenRef.current += 1;
       p2pBusyRef.current = false;
       p2pRpcBusyRef.current = false;
+      statusVersionRef.current += 1;
+      busyRef.current = false;
       if (copyFeedbackTimerRef.current) {
         clearTimeout(copyFeedbackTimerRef.current);
         copyFeedbackTimerRef.current = null;
@@ -217,7 +219,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       .status()
       .then((s) => {
         if (!cancelled && statusVersionRef.current === reqVersion) {
-          setStatus(s);
+          setStatus(s.lastError ? { ...s, lastError: redactActiveTokens(s.lastError) } : s);
         }
       })
       .catch((err) => {
@@ -471,7 +473,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       onNotify('P2P MCP JSON-RPC 연결 확인 완료');
     } catch (err) {
       if (!isMountedRef.current || opGen !== p2pOpGenRef.current) return;
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = redactActiveTokens(err instanceof Error ? err.message : String(err));
       setP2pError(`P2P JSON-RPC 오류: ${msg}`);
       appendLogLine(`[P2P] JSON-RPC 오류: ${msg}`);
     } finally {
@@ -506,6 +508,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     }
   };
 
+  const redactStatusError = (s: McpStatus): McpStatus => (s.lastError ? { ...s, lastError: redactActiveTokens(s.lastError) } : s);
+
   const toggleServer = async () => {
     if (busyRef.current) return;
     const api = window.codockElectron?.mcp;
@@ -523,7 +527,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         setShowToken(false);
         setStatus(next);
       } else {
-        const next = await api.start(workspaceDir, withTunnel, project);
+        const next = redactStatusError(await api.start(workspaceDir, withTunnel, project));
         if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
         setStatus(next);
         if (!next.running) {
@@ -538,7 +542,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       }
     } catch (err) {
       if (!isMountedRef.current || statusVersionRef.current !== actionVersion) return;
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = redactActiveTokens(err instanceof Error ? err.message : String(err));
       setStatus((prev) => ({ ...prev, lastError: msg }));
       onNotify(`MCP 서버 오류: ${msg}`);
     } finally {
@@ -1176,7 +1180,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
         </div>
 
         {status.lastError && (
-          <div role="alert" style={{ fontSize: 11.5, color: '#B45309', lineHeight: 1.4 }}>{status.lastError}</div>
+          <div role="alert" style={{ fontSize: 11.5, color: '#B45309', lineHeight: 1.4 }}>{redactActiveTokens(status.lastError)}</div>
         )}
       </div>
 

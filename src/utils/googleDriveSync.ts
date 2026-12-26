@@ -711,6 +711,14 @@ export async function saveDriveProject(
     ? { name: fileName, mimeType: 'application/json' }
     : { name: fileName, parents: ['appDataFolder'], mimeType: 'application/json' };
 
+  let serializedProject: string;
+  try {
+    serializedProject = JSON.stringify(project, null, 2);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`프로젝트 직렬화에 실패했습니다: ${detail}`);
+  }
+
   const body = [
     `--${boundary}`,
     'Content-Type: application/json; charset=UTF-8',
@@ -719,7 +727,7 @@ export async function saveDriveProject(
     `--${boundary}`,
     'Content-Type: application/json; charset=UTF-8',
     '',
-    JSON.stringify(project, null, 2),
+    serializedProject,
     `--${boundary}--`,
     '',
   ].join('\r\n');
@@ -748,7 +756,7 @@ export async function saveDriveProject(
       `--${boundary}`,
       'Content-Type: application/json; charset=UTF-8',
       '',
-      JSON.stringify(project, null, 2),
+      serializedProject,
       `--${boundary}--`,
       '',
     ].join('\r\n');

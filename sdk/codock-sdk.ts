@@ -369,16 +369,16 @@ export function canHostFeature(
   feature: string
 ): boolean {
   if (!sdk) return false;
-  if (typeof sdk.can === 'function') {
-    try {
-      return Boolean(sdk.can(feature));
-    } catch {
-      return false;
-    }
-  }
   const normalizedFeature = typeof feature === 'string' ? feature.trim() : '';
   if (!normalizedFeature || FORBIDDEN_CAPABILITY_KEYS.has(normalizedFeature)) {
     return false;
+  }
+  if (typeof sdk.can === 'function') {
+    try {
+      return Boolean(sdk.can(normalizedFeature));
+    } catch {
+      return false;
+    }
   }
   if (Array.isArray(sdk.capabilities)) {
     return sdk.capabilities.some(
@@ -488,7 +488,14 @@ export function createCodockSDK(): CodockRuntimeAPI {
       const merged = new Set<string>(memStorage.keys());
       try {
         if (typeof localStorage !== 'undefined') {
-          for (const k of Object.keys(localStorage)) merged.add(k);
+          if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+            for (let i = 0; i < localStorage.length; i += 1) {
+              const k = localStorage.key(i);
+              if (k !== null) merged.add(k);
+            }
+          } else {
+            for (const k of Object.keys(localStorage)) merged.add(k);
+          }
         }
       } catch {
         // ignore

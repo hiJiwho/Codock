@@ -155,8 +155,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
       // Restricted storage / Safari Private Mode: avoid infinite reload loop
       return;
     }
-    event.preventDefault();
     if (typeof window.location?.reload === 'function') {
+      event.preventDefault();
       window.location.reload();
     }
   });

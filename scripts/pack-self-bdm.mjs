@@ -25,7 +25,7 @@ function normalizeRelPath(raw) {
   if (typeof raw !== 'string' || raw.includes('\0')) return '';
   const withoutQuery = raw.split(/[?#]/, 1)[0];
   const slashNorm = withoutQuery.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
-  if (!slashNorm || slashNorm.split('/').includes('..')) return '';
+  if (!slashNorm || /^[a-zA-Z]:/.test(slashNorm) || slashNorm.split('/').includes('..')) return '';
   const posixNorm = path.posix.normalize(slashNorm).replace(/^\/+/, '');
   if (!posixNorm || posixNorm === '.' || posixNorm === '..' || posixNorm.startsWith('../')) {
     return '';
@@ -120,7 +120,7 @@ function writeBufferAtomic(filePath, data) {
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
     const code = err && err.code;
-    if (createdTmp || (code && code !== 'EEXIST' && (code === 'ENOSPC' || code === 'EIO'))) {
+    if (createdTmp || (code && code !== 'EEXIST')) {
       try {
         fs.unlinkSync(tmpPath);
       } catch {
@@ -287,6 +287,7 @@ export async function runPackSelfBdm(root = process.cwd()) {
   const FIXED_ZIP_DATE = new Date('1980-01-01T00:00:00.000Z');
   const codeUnitCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const zip = new JSZip();
+  // CDK-R59-01: createFolders: false prevents JSZip from synthesizing directory entries with wall-clock Date()
   zip.file('manifest.json', manifestJson, { date: FIXED_ZIP_DATE });
   zip.file('index.html', htmlBuffer, { date: FIXED_ZIP_DATE });
 
@@ -294,13 +295,19 @@ export async function runPackSelfBdm(root = process.cwd()) {
   // editor.worker-*.js, ts.worker-*.js, json.worker-*.js, css.worker-*.js, html.worker-*.js)
   // at the exact path relative to root `index.html` that `new URL(..., document.baseURI)` resolves.
   const auxiliaryFiles = [];
+  const seenZipPaths = new Set(['index.html', 'manifest.json']);
   const sortedBundleItems = [...bundleItems].sort((a, b) => codeUnitCompare(a.fileName, b.fileName));
   for (const item of sortedBundleItems) {
     if (item === htmlAsset || item === entryChunk || cssAssetSet.has(item)) continue;
     const zipPath = resolveAuxiliaryBundlePath(entryChunk.fileName, item.fileName);
     if (!zipPath || zipPath === 'index.html' || zipPath === 'manifest.json') continue;
+    if (seenZipPaths.has(zipPath)) {
+      console.error(`[pack-self-bdm] Duplicate ZIP entry path collision: ${zipPath}`);
+      process.exit(1);
+    }
+    seenZipPaths.add(zipPath);
     const content = item.type === 'chunk' ? toBuffer(item.code) : toBuffer(item.source);
-    zip.file(zipPath, content, { date: FIXED_ZIP_DATE });
+    zip.file(zipPath, content, { date: FIXED_ZIP_DATE, createFolders: false });
     auxiliaryFiles.push(zipPath);
   }
 
@@ -309,12 +316,13 @@ export async function runPackSelfBdm(root = process.cwd()) {
     const realMediaDir = fs.realpathSync(blocklyMediaDir);
     const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare);
     for (const entry of sortedEntries) {
+      if (!entry || entry === '.' || entry === '..' || /[\\/\0]/.test(entry)) continue;
       const full = path.join(blocklyMediaDir, entry);
       const lstat = fs.lstatSync(full);
       if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
       const realFull = fs.realpathSync(full);
       if (!realFull.startsWith(realMediaDir + path.sep)) continue;
-      zip.file(`blockly/media/${entry}`, fs.readFileSync(realFull), { date: FIXED_ZIP_DATE });
+      zip.file(`blockly/media/${entry}`, fs.readFileSync(realFull), { date: FIXED_ZIP_DATE, createFolders: false });
     }
   }
 

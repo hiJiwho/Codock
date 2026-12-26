@@ -10,7 +10,7 @@ export function sanitizeTunnelStderrLine(raw: string): string {
     .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
     .replace(/((?:https?|wss?|socks5h?):\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]')
     .replace(/((?:https?|wss?|socks5h?):\/\/[^\s#]+)#[^\s]*/gi, '$1#[REDACTED]')
-    .replace(/(--tok[e]n(?:=|\s+))[^\s"']+/gi, '$1[REDACTED]')
+    .replace(/(--tok[e]n(?:=|\s+))(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '$1[REDACTED]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
     .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
     .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]')
@@ -368,7 +368,7 @@ export class CloudflareTunnelManager {
           // ignore
         }
         finish();
-      }, Math.max(100, timeoutMs));
+      }, typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) ? Math.max(100, Math.floor(timeoutMs)) : 2000);
       timer.unref?.();
       procToWait.once('exit', finish);
       procToWait.once('close', finish);

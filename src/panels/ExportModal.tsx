@@ -308,6 +308,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const cancelCurrentExport = () => {
+    runGenerationRef.current += 1;
     busyRef.current = false;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;

@@ -21,8 +21,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const DEFAULT_VITE_MAX_OLD_SPACE_MB = 3072;
 
-// CDK-R57-01: match both hyphen/underscore aliases and optional quoted NODE_OPTIONS tokens
-const MAX_OLD_SPACE_FLAG_RE = /(?:^|\s)["'`]?--max[-_]old[-_]space[-_]size(?:=|\s|["'`]|$)/;
+// CDK-R57-01 / CDK-R59-01: match both hyphen/underscore aliases with an explicit numeric value
+const MAX_OLD_SPACE_FLAG_RE = /(?:^|\s)["'`]?--max[-_]old[-_]space[-_]size(?:=\d+|\s+\d+)(?:["'`]|\s|$)/;
 
 export function signalToExitCode(signal) {
   if (typeof signal === 'string' && signal) {

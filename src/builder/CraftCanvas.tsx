@@ -1893,7 +1893,14 @@ const KeyboardShortcutsBridge: React.FC = () => {
       ) {
         return;
       }
-      if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]')) {
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector('[aria-modal="true"]') &&
+        Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => {
+          const style = typeof window !== 'undefined' ? window.getComputedStyle(el) : null;
+          return !style || (style.display !== 'none' && style.visibility !== 'hidden');
+        })
+      ) {
         return;
       }
 
@@ -1918,8 +1925,8 @@ const KeyboardShortcutsBridge: React.FC = () => {
             const nextProps = {
               ...srcProps,
               compId: nextCompId,
-              x: (Number.isFinite(Number(srcProps.x)) ? Number(srcProps.x) : 24) + 16,
-              y: (Number.isFinite(Number(srcProps.y)) ? Number(srcProps.y) : 24) + 16,
+              x: Math.max(0, (Number.isFinite(Number(srcProps.x)) ? Number(srcProps.x) : 24) + 16),
+              y: Math.max(0, (Number.isFinite(Number(srcProps.y)) ? Number(srcProps.y) : 24) + 16),
             };
             const tree = query.parseReactElement(<FreeItem {...nextProps} />).toNodeTree();
             actions.addNodeTree(tree, parentId);

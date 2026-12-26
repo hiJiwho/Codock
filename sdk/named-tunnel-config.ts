@@ -306,6 +306,36 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
         continue;
       }
       if (
+        nextIdx + 3 < n &&
+        (text.charCodeAt(nextIdx) === 117 || text.charCodeAt(nextIdx) === 85) &&
+        text.charCodeAt(nextIdx + 1) === 123
+      ) {
+        const braceEndLimit = Math.min(n, nextIdx + 9);
+        let closeIdx = -1;
+        for (let k = nextIdx + 2; k < braceEndLimit; k += 1) {
+          if (text.charCodeAt(k) === 125) {
+            closeIdx = k;
+            break;
+          }
+        }
+        if (closeIdx > nextIdx + 2) {
+          const hexBody = text.slice(nextIdx + 2, closeIdx);
+          if (/^[0-9a-fA-F]{1,6}$/.test(hexBody)) {
+            const val = parseInt(hexBody, 16);
+            if (val >= 0 && val <= 0x10ffff) {
+              const norm = val <= 0xffff ? normalizeDecodedCodePoint(val) : String.fromCodePoint(val);
+              if (norm !== null) {
+                for (let u = 0; u < norm.length; u += 1) {
+                  units.push({ ch: norm[u], start: i, end: closeIdx + 1 });
+                }
+              }
+              i = closeIdx + 1;
+              continue;
+            }
+          }
+        }
+      }
+      if (
         nextIdx + 4 < n &&
         (text.charCodeAt(nextIdx) === 117 || text.charCodeAt(nextIdx) === 85) &&
         isHexDigitCode(text.charCodeAt(nextIdx + 1)) &&
@@ -457,6 +487,109 @@ function redactNormalizedTokenSpans(text: string, token: string): string {
         // CDK-R55-01: strip &nbsp; decoded via percent-encoding (e.g. %26nbsp;)
         j += 6;
         changed = true;
+      } else if (units[j].ch === '\\') {
+        // CDK-R59-04: decode \uXXXX / \u{...} / \xXX / \/ exposed after percent-decoding
+        let slashEnd = j + 1;
+        while (slashEnd < units.length && units[slashEnd].ch === '\\') slashEnd += 1;
+        let handled = false;
+        if (slashEnd < units.length && units[slashEnd].ch === '/') {
+          nextUnits.push({ ch: '/', start: units[j].start, end: units[slashEnd].end });
+          j = slashEnd + 1;
+          changed = true;
+          handled = true;
+        } else if (
+          slashEnd + 3 < units.length &&
+          (units[slashEnd].ch === 'u' || units[slashEnd].ch === 'U') &&
+          units[slashEnd + 1].ch === '{'
+        ) {
+          const limit = Math.min(units.length, slashEnd + 9);
+          let closeIdx = -1;
+          for (let k = slashEnd + 2; k < limit; k += 1) {
+            if (units[k].ch === '}') { closeIdx = k; break; }
+          }
+          if (closeIdx > slashEnd + 2) {
+            let hexBody = '';
+            for (let k = slashEnd + 2; k < closeIdx; k += 1) hexBody += units[k].ch;
+            if (/^[0-9a-fA-F]{1,6}$/.test(hexBody)) {
+              const val = parseInt(hexBody, 16);
+              if (val >= 0 && val <= 0x10ffff) {
+                const norm = val <= 0xffff ? normalizeDecodedCodePoint(val) : String.fromCodePoint(val);
+                if (norm !== null) {
+                  for (let u = 0; u < norm.length; u += 1) {
+                    nextUnits.push({ ch: norm[u], start: units[j].start, end: units[closeIdx].end });
+                  }
+                }
+                j = closeIdx + 1;
+                changed = true;
+                handled = true;
+              }
+            }
+          }
+        } else if (
+          slashEnd + 4 < units.length &&
+          (units[slashEnd].ch === 'u' || units[slashEnd].ch === 'U') &&
+          units[slashEnd + 1].ch.length === 1 && isHexDigitCode(units[slashEnd + 1].ch.charCodeAt(0)) &&
+          units[slashEnd + 2].ch.length === 1 && isHexDigitCode(units[slashEnd + 2].ch.charCodeAt(0)) &&
+          units[slashEnd + 3].ch.length === 1 && isHexDigitCode(units[slashEnd + 3].ch.charCodeAt(0)) &&
+          units[slashEnd + 4].ch.length === 1 && isHexDigitCode(units[slashEnd + 4].ch.charCodeAt(0))
+        ) {
+          const val = parseInt(units[slashEnd + 1].ch + units[slashEnd + 2].ch + units[slashEnd + 3].ch + units[slashEnd + 4].ch, 16);
+          const norm = normalizeDecodedCodePoint(val);
+          if (norm !== null) {
+            nextUnits.push({ ch: norm, start: units[j].start, end: units[slashEnd + 4].end });
+          }
+          j = slashEnd + 5;
+          changed = true;
+          handled = true;
+        } else if (
+          slashEnd + 2 < units.length &&
+          (units[slashEnd].ch === 'x' || units[slashEnd].ch === 'X') &&
+          units[slashEnd + 1].ch.length === 1 && isHexDigitCode(units[slashEnd + 1].ch.charCodeAt(0)) &&
+          units[slashEnd + 2].ch.length === 1 && isHexDigitCode(units[slashEnd + 2].ch.charCodeAt(0))
+        ) {
+          const val = parseInt(units[slashEnd + 1].ch + units[slashEnd + 2].ch, 16);
+          const norm = normalizeDecodedCodePoint(val);
+          if (norm !== null) {
+            nextUnits.push({ ch: norm, start: units[j].start, end: units[slashEnd + 2].end });
+          }
+          j = slashEnd + 3;
+          changed = true;
+          handled = true;
+        }
+        if (!handled) {
+          nextUnits.push(units[j]);
+          j += 1;
+        }
+      } else if (j + 3 < units.length && units[j].ch === '&' && units[j + 1].ch === '#') {
+        const searchEnd = Math.min(units.length, j + 11);
+        let semiIdx = -1;
+        for (let k = j + 3; k < searchEnd; k += 1) {
+          if (units[k].ch === ';') { semiIdx = k; break; }
+        }
+        let handled = false;
+        if (semiIdx > j + 2) {
+          let body = '';
+          for (let k = j + 2; k < semiIdx; k += 1) body += units[k].ch;
+          let val = Number.NaN;
+          if ((body[0] === 'x' || body[0] === 'X') && /^[0-9a-fA-F]{1,6}$/.test(body.slice(1))) {
+            val = parseInt(body.slice(1), 16);
+          } else if (/^[0-9]{1,7}$/.test(body)) {
+            val = parseInt(body, 10);
+          }
+          if (Number.isInteger(val) && val >= 0 && val <= 0xffff) {
+            const norm = normalizeDecodedCodePoint(val);
+            if (norm !== null) {
+              nextUnits.push({ ch: norm, start: units[j].start, end: units[semiIdx].end });
+            }
+            j = semiIdx + 1;
+            changed = true;
+            handled = true;
+          }
+        }
+        if (!handled) {
+          nextUnits.push(units[j]);
+          j += 1;
+        }
       } else {
         nextUnits.push(units[j]);
         j += 1;
