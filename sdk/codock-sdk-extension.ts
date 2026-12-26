@@ -1013,6 +1013,13 @@ export async function fetchCodockSdkExtensionFromUrl(
     }
 
     if (!res.ok) {
+      const rateRemaining = res.headers?.get?.('x-ratelimit-remaining');
+      if (res.status === 429 || (res.status === 403 && rateRemaining === '0')) {
+        return {
+          ok: false,
+          error: `GitHub 요청 한도를 초과했습니다 (HTTP ${res.status}). 잠시 후 다시 시도해 주세요.`,
+        };
+      }
       return {
         ok: false,
         error: `codock-sdk.json을 불러오지 못했습니다 (HTTP ${res.status}). 저장소가 공개(Public)이고 파일 경로가 맞는지 확인해 주세요.`,

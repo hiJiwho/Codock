@@ -16,6 +16,8 @@ import { buildBdmManifest, validateForStorePr } from '../../sdk/bdm-manifest';
 import { canExportTarget } from '../../sdk/conversion-rules';
 import { CODOCK_PROJECT_SCHEMA_VERSION, migrateAndSanitizeProject } from '../../sdk/project-resilience';
 import { isValidCraftUiJson } from '../../sdk/ir-core';
+import { redactNamedTunnelTokenInText } from '../../sdk/named-tunnel-config';
+import { scanJsonDuplicateOrTooDeep } from '../../sdk/p2p-mcp-protocol';
 
 export interface McpServerStatus {
   running: boolean;
@@ -835,6 +837,14 @@ export class CodockMcpServer {
       }
       const rawBody = Buffer.concat(chunks, totalBytes).toString('utf8');
 
+    // CDK-R56-04: reject excessively nested or duplicate-key JSON-RPC payloads before JSON.parse
+    const jsonScan = scanJsonDuplicateOrTooDeep(rawBody, 64);
+    if (jsonScan === 'duplicate-key' || jsonScan === 'too-deep') {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }));
+      return;
+    }
+
     let parsedRpc: unknown;
     let foundForbiddenKey = false;
     try {
@@ -868,8 +878,19 @@ export class CodockMcpServer {
       method?: string;
       params?: Record<string, unknown>;
     };
+    if (typeof rpc.id === 'string' && rpc.id.length > 128) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }));
+      return;
+    }
     const id = typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isFinite(rpc.id)) ? rpc.id : null;
-    if (rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string' || rpc.method.trim().length === 0) {
+    if (
+      rpc.jsonrpc !== '2.0' ||
+      typeof rpc.method !== 'string' ||
+      rpc.method.trim().length === 0 ||
+      rpc.method !== rpc.method.trim() ||
+      rpc.method.length > 128
+    ) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid Request' } }));
       return;
@@ -908,9 +929,10 @@ export class CodockMcpServer {
           res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const msg = this.token ? redactNamedTunnelTokenInText(rawMsg, this.token) : rawMsg;
         const safeMethod = String(rpc.method ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64);
-      this.onLog?.(`[MCP] 오류 (${safeMethod}): ${msg}`);
+        this.onLog?.(`[MCP] 오류 (${safeMethod}): ${msg}`);
         if (!res.headersSent && !res.writableEnded && !res.destroyed) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: msg } }));

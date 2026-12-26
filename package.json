@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build:web": "vite build",
+    "build:web": "node scripts/run-vite-build.mjs",
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:web && npm run build:electron",
     "start:electron": "npm run build && electron .",

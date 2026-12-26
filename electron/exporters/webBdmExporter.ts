@@ -26,6 +26,7 @@ import {
   assertWithinBundleSizeLimit,
   checkExportAbort,
   classifyExportFsError,
+  isStrictChildPath,
   resolveCollisionSafePath,
   writeBufferAtomic,
 } from './exportSafety';
@@ -231,7 +232,7 @@ export async function exportWebBdm(
       const resolvedOut = path.resolve(outDir);
       const storePrRoot = path.resolve(resolvedOut, 'store-pr');
       storePrDir = path.resolve(storePrRoot, manifest.id);
-      if (!storePrDir.startsWith(storePrRoot + path.sep)) {
+      if (!isStrictChildPath(storePrRoot, storePrDir) || (process.platform !== 'win32' && !storePrDir.startsWith(storePrRoot + path.sep))) {
         const err = new Error(`안전하지 않은 출력 경로입니다: ${storePrDir}`) as NodeJS.ErrnoException;
         err.code = 'UNSAFE_PATH';
         throw err;
@@ -288,7 +289,7 @@ export async function exportWebBdm(
           checkExportAbort(opts?.signal);
           if (entry.dir) continue;
           const target = path.resolve(stagingDir, name);
-          if (!target.startsWith(stagingDir + path.sep)) {
+          if (!isStrictChildPath(stagingDir, target)) {
             const unsafeErr = new Error(`안전하지 않은 ZIP 항목 경로입니다: ${name}`) as NodeJS.ErrnoException;
             unsafeErr.code = 'UNSAFE_PATH';
             throw unsafeErr;

@@ -1095,7 +1095,7 @@ export function inferPermissionsFromCode(rawCode: string): string[] {
   const DANGEROUS_NODE_FS_MODS =
     '(?:fs|path|child_process|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|perf_hooks|trace_events|readline)';
   if (
-    /\bcodock\s*(?:\??\.\s*node\b|(?:\?\.\s*)?\[\s*['"`]node['"`]\s*\]|(?:\?\.\s*)?\[[^\]]*['"`]no['"`]\s*\+\s*['"`]de['"`][^\]]*\])/.test(scanCode) ||
+    /\bcodock\s*(?:\??\.\s*node\b|(?:\?\.\s*)?\[\s*['"`]node['"`]\s*\]|(?:\?\.\s*)?\[[^\]]{0,128}['"`]no['"`]\s*\+\s*['"`]de['"`][^\]]{0,128}\])/.test(scanCode) ||
     new RegExp(`\\{[^}]{0,256}\\bnode\\b[^}]{0,256}\\}\\s*=\\s*\\(?\\s*${codockTargetRe}\\s*\\)?`).test(scanCode) ||
     /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.\s*)?\[\s*['"`]codock['"`]\s*\]\s*(?:\??\.\s*node\b|(?:\?\.\s*)?\[\s*['"`]node['"`]\s*\])/.test(scanCode) ||
     new RegExp(`\\b(?:Reflect\\s*\\.\\s*get|Object\\s*\\.\\s*getOwnPropertyDescriptor)\\s*\\(\\s*\\(?\\s*${desktopTargetRe}\\s*\\)?\\s*,\\s*['"\`](?:node\\w*|fs)['"\`]`).test(scanCode) ||
@@ -1148,8 +1148,53 @@ export function normalizeCodeForSecurityScan(input: string): string {
       const cp = parseInt(oct, 8);
       return cp <= 255 ? String.fromCharCode(cp) : '';
     });
+  // Linear-time O(N) single-line template literal folder (CDK-R56-02: avoids O(N^2) backtracking on unclosed backticks)
+  const foldSingleLineTemplates = (text: string): string => {
+    if (!text.includes('`') || !text.includes('${')) return text;
+    let res = '';
+    let i = 0;
+    const len = text.length;
+    while (i < len) {
+      const open = text.indexOf('`', i);
+      if (open === -1) {
+        res += text.slice(i);
+        break;
+      }
+      res += text.slice(i, open);
+      let j = open + 1;
+      let closed = -1;
+      while (j < len) {
+        const ch = text[j];
+        if (ch === '\r' || ch === '\n') break;
+        if (ch === '$' && text[j + 1] === '{') {
+          const innerEnd = text.indexOf('}', j + 2);
+          if (innerEnd !== -1) {
+            const inner = text.slice(j + 2, innerEnd);
+            if (!inner.includes('\r') && !inner.includes('\n')) {
+              j = innerEnd + 1;
+              continue;
+            }
+          }
+        }
+        if (ch === '`') {
+          closed = j;
+          break;
+        }
+        j += 1;
+      }
+      if (closed === -1) {
+        res += text.slice(open);
+        break;
+      }
+      const segment = text.slice(open + 1, closed);
+      const foldedSeg = segment.replace(/\$\{\s*(['"`])([^'"`\r\n]*)\1\s*\}/g, '$2');
+      res += '`' + foldedSeg + '`';
+      i = closed + 1;
+    }
+    return res;
+  };
   for (let pass = 0; pass < 64; pass += 1) {
-    let folded = out.replace(/`([^`\r\n]*)\$\{\s*(['"`])([^'"`\r\n]*)\2\s*\}([^`\r\n]*)`/g, '`$1$3$4`');
+    let folded = foldSingleLineTemplates(out);
     folded = folded.replace(/(['"`])([^'"`\r\n]*)\1\s*\+\s*(['"`])([^'"`\r\n]*)\3/g, "'$2$4'");
     if (folded === out) break;
     out = folded;
@@ -1162,7 +1207,7 @@ export function detectPrivilegedApis(rawCode: string): string[] {
   const baseCode = stripCodeComments(rawCode);
   const code = `${baseCode}\n${normalizeCodeForSecurityScan(baseCode)}`;
   const found = new Set<string>();
-  const re = /\bcodock\s*(?:\??\.\s*(node|net|os)\b(?:\s*\??\.\s*[A-Za-z_$][\w$]*|\s*(?:\?\.\s*)?\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])?|(?:\?\.\s*)?\[\s*['"`](node|net|os)['"`]\s*\]|(?:\?\.\s*)?\[[^\]]*['"`]no['"`]\s*\+\s*['"`]de['"`][^\]]*\])/g;
+  const re = /\bcodock\s*(?:\??\.\s*(node|net|os)\b(?:\s*\??\.\s*[A-Za-z_$][\w$]*|\s*(?:\?\.\s*)?\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])?|(?:\?\.\s*)?\[\s*['"`](node|net|os)['"`]\s*\]|(?:\?\.\s*)?\[[^\]]{0,128}['"`]no['"`]\s*\+\s*['"`]de['"`][^\]]{0,128}\])/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(code)) !== null) found.add(m[0]);
   const globalBracketRe = /\b(?:window|globalThis|self|frames|top|parent|global)\s*(?:\?\.\s*)?\[\s*['"`](?:codock|codockDesktop)['"`]\s*\]\s*(?:\??\.\s*(?:node|net|os)\w*|(?:\?\.\s*)?\[\s*['"`](?:node|net|os)\w*['"`]\s*\])/g;
@@ -1173,7 +1218,7 @@ export function detectPrivilegedApis(rawCode: string): string[] {
   while ((m = destructureRe.exec(code)) !== null) found.add(`codock.${m[1]}`);
   const desktopRe = /\bcodockDesktop\s*(?:\??\.\s*[A-Za-z_$][\w$]*|(?:\?\.\s*)?\[\s*['"`][A-Za-z_$][\w$]*['"`]\s*\])/g;
   while ((m = desktopRe.exec(code)) !== null) found.add(m[0]);
-  const nodeGlobalsRe = /\b(?:child_process|process\s*(?:\??\.\s*(?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|versions|kill|chdir|stdin)\b|(?:\?\.\s*)?\[\s*['"`](?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|versions|kill|chdir|stdin)['"`]\s*\])|(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor|Object\s*\.\s*getOwnPropertyDescriptors)\s*\(\s*\(?\s*(?:process|globalThis|window|global|self|frames|top|parent|codock|BodockSDK|codockDesktop)\b|Reflect\s*(?:\??\.\s*apply|(?:\?\.\s*)?\[\s*['"`]apply['"`]\s*\])\s*(?:\?\.\s*)?\(\s*(?:\(\s*(?:[^()]*,\s*)?)?(?:eval|Function)\b|(?:window|globalThis|global|self|frames|top|parent)\s*(?:\??\.\s*(?:process|require|eval|Function|Worker|SharedWorker)\b|(?:\?\.\s*)?\[\s*['"`](?:process|require|eval|Function|Worker|SharedWorker)['"`]\s*\])|module\s*(?:\??\.\s*constructor\b|(?:\?\.\s*)?\[\s*['"`]constructor['"`]\s*\])|import\s*\.\s*meta\b|(?:new\s+(?:(?:window|globalThis|self)\s*\.\s*)?|Reflect\s*\.\s*construct\s*\(\s*)(?:Worker|SharedWorker|Function)\b|navigator\s*\??\.\s*serviceWorker\b|WebAssembly\s*\??\.\s*(?:instantiate|instantiateStreaming|compile|compileStreaming|Module)\b|importScripts\s*(?:\?\.\s*)?\(|createElement\s*(?:\?\.\s*)?\(\s*['"`]script['"`]\s*\)|(?:require|import|getBuiltinModule)\s*(?:\?\.\s*)?\(\s*['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|crypto|perf_hooks|trace_events|readline)(?:\/[a-z0-9._-]+)*(?:[?#][^'"`\s)]*)?['"`]\s*(?:,|\))|import\s+(?:[\w*{},][\w*{}\s,]{0,256}\s+from\s+)?['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|crypto|perf_hooks|trace_events|readline)(?:\/[a-z0-9._-]+)*(?:[?#][^'"`\s)]*)?['"`]|(?:eval|Function)\s*(?:(?:\?\.\s*)?\(|`|\??\.\s*(?:call|apply|bind)\b|(?:\?\.\s*)?\[\s*['"`](?:call|apply|bind)['"`]\s*\])|with\s*\(\s*(?:codock|BodockSDK|globalThis|window|self)\s*\))|\{\s*[^}]{0,256}\b(?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|kill|chdir)\b[^}]{0,256}\}\s*=\s*\(?\s*process\b|\(\s*(?:[^\s()][^()]{0,120}?(?:,|&&|\|\||\?|:|(?<![=!<>])=(?![=>]))\s*)?(?:\(\s*)?(?:eval|Function|import|require)!?(?:\s+as\s+[^\s():,]{1,64}(?:\s+[^\s():,]{1,64}){0,4})?(?:\s*:\s*[^\s():,]{1,64})?(?:\s*\)!?)?\s*\)!?\s*(?:\?\.\s*(?:\(|(?:call|apply|bind)\b|\[\s*['"`](?:call|apply|bind)['"`]\s*\])|\.\s*(?:call|apply|bind)\b|\[\s*['"`](?:call|apply|bind)['"`]\s*\]|\(|`)|\{\s*[^}]{0,256}\b(?:eval|Function)\b[^}]{0,256}\}\s*=\s*\(?\s*(?:window|globalThis|global|self|frames|top|parent)\b|Function\s*(?:\?\.)?\.\s*prototype\s*(?:\?\.)?\.\s*(?:call|apply|bind)\b|new\s*\(\s*(?:(?:window|globalThis|self)\s*\.\s*)?Function\s*\)\s*\(|(?:\?\.)?\.\s*constructor\s*(?:\??\.\s*constructor\b|(?:\?\.\s*)?\[\s*['"`]constructor['"`]\s*\]|(?:\?\.\s*)?\()|(?:\?\.\s*)?\[\s*['"`]constructor['"`]\s*\]/g;
+  const nodeGlobalsRe = /\b(?:child_process|process\s*(?:\??\.\s*(?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|versions|kill|chdir|stdin)\b|(?:\?\.\s*)?\[\s*['"`](?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|versions|kill|chdir|stdin)['"`]\s*\])|(?:Reflect\s*\.\s*get|Object\s*\.\s*getOwnPropertyDescriptor|Object\s*\.\s*getOwnPropertyDescriptors)\s*\(\s*\(?\s*(?:process|globalThis|window|global|self|frames|top|parent|codock|BodockSDK|codockDesktop)\b|Reflect\s*(?:\??\.\s*apply|(?:\?\.\s*)?\[\s*['"`]apply['"`]\s*\])\s*(?:\?\.\s*)?\(\s*(?:\(\s*(?:[^()]*,\s*)?)?(?:eval|Function)\b|(?:window|globalThis|global|self|frames|top|parent)\s*(?:\??\.\s*(?:process|require|eval|Function|Worker|SharedWorker)\b|(?:\?\.\s*)?\[\s*['"`](?:process|require|eval|Function|Worker|SharedWorker)['"`]\s*\])|module\s*(?:\??\.\s*constructor\b|(?:\?\.\s*)?\[\s*['"`]constructor['"`]\s*\])|import\s*\.\s*meta\b|(?:new\s+(?:(?:window|globalThis|self)\s*\.\s*)?|Reflect\s*\.\s*construct\s*\(\s*)(?:Worker|SharedWorker|Function)\b|navigator\s*\??\.\s*serviceWorker\b|WebAssembly\s*\??\.\s*(?:instantiate|instantiateStreaming|compile|compileStreaming|Module)\b|importScripts\s*(?:\?\.\s*)?\(|createElement\s*(?:\?\.\s*)?\(\s*['"`]script['"`]\s*\)|(?:require|import|getBuiltinModule)\s*(?:\?\.\s*)?\(\s*['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|crypto|perf_hooks|trace_events|readline)(?:\/[a-z0-9._-]+)*(?:[?#][^'"`\s)]*)?['"`]\s*(?:,|\))|import\s+(?:[\w*{},][\w*{}\s,]{0,256}\s+from\s+)?['"`](?:node:)?(?:fs|path|os|child_process|net|http|https|http2|dgram|dns|tls|worker_threads|cluster|vm|inspector|module|process|diagnostics_channel|v8|async_hooks|repl|wasi|sqlite|crypto|perf_hooks|trace_events|readline)(?:\/[a-z0-9._-]+)*(?:[?#][^'"`\s)]*)?['"`]|(?:eval|Function)\s*(?:(?:\?\.\s*)?\(|`|\??\.\s*(?:call|apply|bind)\b|(?:\?\.\s*)?\[\s*['"`](?:call|apply|bind)['"`]\s*\])|with\s*\(\s*(?:codock|BodockSDK|globalThis|window|self)\s*\))|\{\s*[^}{]{0,256}\b(?:env|getBuiltinModule|mainModule|binding|_linkedBinding|dlopen|exit|cwd|argv|execPath|kill|chdir)\b[^}{]{0,256}\}\s*=\s*\(?\s*process\b|\(\s*(?:[^\s()][^()]{0,120}?(?:,|&&|\|\||\?|:|(?:^|[^=!<>])=(?![=>]))\s*)?(?:\(\s*)?(?:eval|Function|import|require)!?(?:\s+as\s+[^\s():,]{1,64}(?:\s+[^\s():,]{1,64}){0,4})?(?:\s*:\s*[^\s():,]{1,64})?(?:\s*\)!?)?\s*\)!?\s*(?:\?\.\s*(?:\(|(?:call|apply|bind)\b|\[\s*['"`](?:call|apply|bind)['"`]\s*\])|\.\s*(?:call|apply|bind)\b|\[\s*['"`](?:call|apply|bind)['"`]\s*\]|\(|`)|\{\s*[^}{]{0,256}\b(?:eval|Function)\b[^}{]{0,256}\}\s*=\s*\(?\s*(?:window|globalThis|global|self|frames|top|parent)\b|Function\s*(?:\?\.)?\.\s*prototype\s*(?:\?\.)?\.\s*(?:call|apply|bind)\b|new\s*\(\s*(?:(?:window|globalThis|self)\s*\.\s*)?Function\s*\)\s*\(|(?:\?\.)?\.\s*constructor\s*(?:\??\.\s*constructor\b|(?:\?\.\s*)?\[\s*['"`]constructor['"`]\s*\]|(?:\?\.\s*)?\()|(?:\?\.\s*)?\[\s*['"`]constructor['"`]\s*\]/g;
   while ((m = nodeGlobalsRe.exec(code)) !== null) found.add(m[0]);
   return Array.from(found);
 }

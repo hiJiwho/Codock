@@ -29,6 +29,14 @@ class CodockErrorBoundary extends React.Component<
         // null-prototype object
       }
     }
+    if (error && typeof error === 'object' && typeof (error as { name?: unknown }).name === 'string') {
+      const rawName = (error as { name: string }).name.trim();
+      if (rawName) {
+        const normalized = new Error(msg);
+        normalized.name = rawName;
+        return { error: normalized };
+      }
+    }
     return { error: new Error(msg) };
   }
 
@@ -120,6 +128,26 @@ class CodockErrorBoundary extends React.Component<
     }
     return this.props.children;
   }
+}
+
+// CDK-R56-08: one-shot guarded reload on Vite stale-chunk preload error (safe when sessionStorage throws)
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  const PRELOAD_RELOAD_KEY = 'codock_vite_preload_reloaded';
+  window.addEventListener('vite:preloadError', (event) => {
+    try {
+      if (window.sessionStorage?.getItem(PRELOAD_RELOAD_KEY) === '1') {
+        return;
+      }
+      window.sessionStorage?.setItem(PRELOAD_RELOAD_KEY, '1');
+    } catch {
+      // Restricted storage / Safari Private Mode: avoid infinite reload loop
+      return;
+    }
+    event.preventDefault();
+    if (typeof window.location?.reload === 'function') {
+      window.location.reload();
+    }
+  });
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
