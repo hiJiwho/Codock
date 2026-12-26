@@ -508,12 +508,15 @@ function writeFileAtomic(targetPath, data, allowedRoot) {
   const tmpPath = targetPath + '.tmp-' + process.pid + '-' + Date.now() + '-' + randSuffix;
   let createdTmp = false;
   try {
-    fs.writeFileSync(tmpPath, data, { encoding: 'utf8', flag: 'wx' });
+    fs.writeFileSync(tmpPath, data, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     createdTmp = true;
     fs.renameSync(tmpPath, targetPath);
   } catch (err) {
     const code = err && err.code;
+    // CDK-R58-03: preserve R45-04 check & clean up all other non-EEXIST temp file failures
     if (createdTmp || code === 'ENOSPC' || code === 'EIO') {
+      try { fs.unlinkSync(tmpPath); } catch {}
+    } else if (code && code !== 'EEXIST') {
       try { fs.unlinkSync(tmpPath); } catch {}
     }
     throw err;
@@ -582,7 +585,7 @@ function createWindow() {
   win.webContents.on('will-navigate', (event, url) => {
     if (!isAppFileUrl(url)) {
       event.preventDefault();
-      if (isSafeExternalHttpUrl(url)) void shell.openExternal(String(url));
+      if (isSafeExternalHttpUrl(url)) void shell.openExternal(new URL(String(url)).href).catch(() => {});
     }
   });
   win.webContents.on('will-redirect', (event, url) => {
@@ -643,7 +646,9 @@ ipcMain.handle('codock:kvRemove', (event, k) => {
 });
 ipcMain.handle('codock:toast', (event, msg, level) => {
   requireMainSender(event);
-  console.log('[App:' + level + ']', msg);
+  const safeLevel = String(level ?? 'info').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 32) || 'info';
+  const safeMsg = String(msg ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 512);
+  console.log('[App:' + safeLevel + ']', safeMsg);
 });
 const ROOT_RESOLVED = path.resolve(app.getPath('userData'), 'app-data');
 try { fs.mkdirSync(ROOT_RESOLVED, { recursive: true }); } catch {}
@@ -653,7 +658,7 @@ const ROOT = (() => {
 function safePath(p) {
   const raw = String(p ?? '');
   if (!raw || raw.includes('\\0')) throw new Error('path not allowed');
-  if (process.platform === 'win32' && (/^[a-zA-Z]:(?![\\\\/])/.test(raw) || /^\\\\\\\\[?.]\\\\/.test(raw))) {
+  if (process.platform === 'win32' && (/^[a-zA-Z]:(?![\\\\/])/.test(raw) || /^[\\\\/]{2}[?.][\\\\/]/.test(raw) || /^\\\\\\?\\?\\\\/.test(raw))) {
     throw new Error('path not allowed');
   }
   const r = path.resolve(ROOT, raw);
@@ -2482,7 +2487,15 @@ export async function exportElectronApp(
               });
             }
           } catch (err) {
-            if (movedExistingToBackup && !promotedNew && !fs.existsSync(targetDir)) {
+            const targetPresentNoFollow = (() => {
+              try {
+                fs.lstatSync(targetDir);
+                return true;
+              } catch (lstatErr) {
+                return (lstatErr as NodeJS.ErrnoException)?.code !== 'ENOENT';
+              }
+            })();
+            if (movedExistingToBackup && !promotedNew && !targetPresentNoFollow) {
               await renamePathWithRetry(backupDir, targetDir, {
                 attempts: fsRetryOpts.attempts,
                 delayMs: fsRetryOpts.delayMs,

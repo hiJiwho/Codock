@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import crypto from 'crypto';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
@@ -334,9 +335,12 @@ function claimMainDownloadPath(downloadsDir: string, base: string, ext: string):
   let attempts = 0;
   while ((activeMainDownloadPaths.has(savePath) || pathPresentNoFollow(savePath)) && attempts < 16) {
     attempts += 1;
-    savePath = path.join(downloadsDir, `${base}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}${ext}`);
+    savePath = path.join(downloadsDir, `${base}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`);
   }
-  const existedBefore = pathPresentNoFollow(savePath);
+  if (activeMainDownloadPaths.has(savePath) || pathPresentNoFollow(savePath)) {
+    throw new Error('Could not allocate unique download path after 16 attempts');
+  }
+  const existedBefore = false;
   activeMainDownloadPaths.add(savePath);
   return { savePath, existedBefore };
 }
@@ -365,10 +369,8 @@ function attachMainDownloadHandler(win: BrowserWindow): void {
           console.warn(`[Codock] Download did not complete (${state}): ${savePath}`);
           if (!existedBefore) {
             try {
-              if (fs.existsSync(savePath)) fs.unlinkSync(savePath);
-            } catch {
-              // ignore cleanup failure on cancelled/locked downloads
-            }
+              if (fs.lstatSync(savePath).isFile()) fs.unlinkSync(savePath);
+            } catch {}
           }
         }
       });

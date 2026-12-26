@@ -283,33 +283,38 @@ export async function runPackSelfBdm(root = process.cwd()) {
   const manifestJson = JSON.stringify(manifest, null, 2);
   const htmlBuffer = Buffer.from(html, 'utf8');
 
+  // CDK-R58-01: deterministic ZIP timestamps and sorted entry ordering across OS filesystems
+  const FIXED_ZIP_DATE = new Date('1980-01-01T00:00:00.000Z');
+  const codeUnitCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const zip = new JSZip();
-  zip.file('manifest.json', manifestJson);
-  zip.file('index.html', htmlBuffer);
+  zip.file('manifest.json', manifestJson, { date: FIXED_ZIP_DATE });
+  zip.file('index.html', htmlBuffer, { date: FIXED_ZIP_DATE });
 
   // Package all non-inlined auxiliary Vite outputs (notably Monaco Web Workers:
   // editor.worker-*.js, ts.worker-*.js, json.worker-*.js, css.worker-*.js, html.worker-*.js)
   // at the exact path relative to root `index.html` that `new URL(..., document.baseURI)` resolves.
   const auxiliaryFiles = [];
-  for (const item of bundleItems) {
+  const sortedBundleItems = [...bundleItems].sort((a, b) => codeUnitCompare(a.fileName, b.fileName));
+  for (const item of sortedBundleItems) {
     if (item === htmlAsset || item === entryChunk || cssAssetSet.has(item)) continue;
     const zipPath = resolveAuxiliaryBundlePath(entryChunk.fileName, item.fileName);
     if (!zipPath || zipPath === 'index.html' || zipPath === 'manifest.json') continue;
     const content = item.type === 'chunk' ? toBuffer(item.code) : toBuffer(item.source);
-    zip.file(zipPath, content);
+    zip.file(zipPath, content, { date: FIXED_ZIP_DATE });
     auxiliaryFiles.push(zipPath);
   }
 
   const blocklyMediaDir = path.join(root, 'public', 'blockly', 'media');
   if (fs.existsSync(blocklyMediaDir)) {
     const realMediaDir = fs.realpathSync(blocklyMediaDir);
-    for (const entry of fs.readdirSync(blocklyMediaDir)) {
+    const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare);
+    for (const entry of sortedEntries) {
       const full = path.join(blocklyMediaDir, entry);
       const lstat = fs.lstatSync(full);
       if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
       const realFull = fs.realpathSync(full);
       if (!realFull.startsWith(realMediaDir + path.sep)) continue;
-      zip.file(`blockly/media/${entry}`, fs.readFileSync(realFull));
+      zip.file(`blockly/media/${entry}`, fs.readFileSync(realFull), { date: FIXED_ZIP_DATE });
     }
   }
 

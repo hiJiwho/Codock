@@ -69,7 +69,8 @@ const activeEscalationTimers = new WeakMap<ChildProcess, ReturnType<typeof setTi
 export function terminateProcessTree(child: ChildProcess | null | undefined, graceMs = 2000): void {
   if (!child) return;
   const pid = child.pid;
-  if (!Number.isInteger(pid) || !pid || pid <= 0) {
+  // CDK-R58-03: guard against pid <= 1 (kill(-1) signals all user processes on POSIX) and self PID
+  if (!Number.isInteger(pid) || !pid || pid <= 1 || pid === process.pid) {
     try {
       child.kill('SIGTERM');
     } catch {
@@ -85,7 +86,7 @@ export function terminateProcessTree(child: ChildProcess | null | undefined, gra
       const killer = execFile(
         resolveWindowsSystem32Exe('taskkill.exe'),
         ['/T', '/F', '/PID', String(pid)],
-        { windowsHide: true },
+        { windowsHide: true, timeout: 5000 },
         (err) => {
           if (err && child.exitCode === null && child.signalCode === null) {
             try {
@@ -287,7 +288,8 @@ export function isFileUrlWithinDir(
     return false;
   }
   try {
-    const filePath = fileURLToPath(rawUrl);
+    // CDK-R58-03: honor explicit platform when converting file:// URLs across POSIX/Windows
+    const filePath = fileURLToPath(rawUrl, { windows: platform === 'win32' });
     return isPathWithinAllowedRoots(filePath, [allowedDir], platform);
   } catch {
     return false;

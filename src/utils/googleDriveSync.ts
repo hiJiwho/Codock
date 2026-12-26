@@ -186,7 +186,7 @@ export function loadGoogleAuth(): GoogleAuthSession | null {
           return null;
         }
         return session;
-      }
+      } else { clearGoogleAuth(); return null; }
     }
     const token = (window.localStorage.getItem(GOOGLE_ACCESS_TOKEN_KEY) || '').trim();
     const email = window.localStorage.getItem(GOOGLE_EMAIL_KEY) || '';

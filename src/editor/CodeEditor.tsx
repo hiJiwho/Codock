@@ -256,6 +256,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
       onChangeCss?.(next);
     }
     else {
+      if (normalizeLineEndings(next) === normalizeLineEndings(uiJson)) {
+        setUiJsonDraft(next);
+        setUiJsonError(null);
+        return;
+      }
       setUiJsonDraft(next);
       if (isValidUiJsonObject(next)) {
         setUiJsonError(null);

@@ -93,6 +93,7 @@ export function useModalA11y(
       if (isEscapeKey(e)) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation?.();
         onCloseRef.current();
         return;
       }
@@ -138,21 +139,30 @@ export function useModalA11y(
       if (idx >= 0) activeModalStack.splice(idx, 1);
       pruneDisconnectedModals();
       window.removeEventListener('keydown', handleKeyDown, true);
-      if (wasTopModal && prevFocus && prevFocus.isConnected) {
-        try {
-          prevFocus.focus();
-        } catch {
-          // Ignore focus restoration error
-        }
-      } else if (wasTopModal && activeModalStack.length > 0) {
+      const focusFallbackTop = () => {
         const fallbackTop = activeModalStack[activeModalStack.length - 1]?.current;
         if (fallbackTop && fallbackTop.isConnected) {
           try {
-            fallbackTop.focus();
+            const firstFocusable = getVisibleFocusables(fallbackTop)[0];
+            if (firstFocusable) firstFocusable.focus();
+            else fallbackTop.focus();
           } catch {
             // Ignore fallback focus error
           }
         }
+      };
+      if (wasTopModal && prevFocus && prevFocus.isConnected) {
+        if (prevFocus !== document.body && !prevFocus.closest?.('[inert], [aria-hidden="true"]')) {
+          try {
+            prevFocus.focus();
+          } catch {
+            // Ignore focus restoration error
+          }
+        } else if (activeModalStack.length > 0) {
+          focusFallbackTop();
+        }
+      } else if (wasTopModal && activeModalStack.length > 0) {
+        focusFallbackTop();
       }
     };
   }, [active, dialogRef]);

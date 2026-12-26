@@ -136,9 +136,9 @@ function safeCssDeclValue(raw: unknown, fallback: string): string {
 
 function safeHtmlImageSrc(raw: unknown, fallback = ''): string {
   if (typeof raw !== 'string') return fallback;
-  const trimmed = raw.trim().replace(/[\r\n]/g, '');
+  const trimmed = raw.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return fallback;
-  if (/^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(trimmed)) return fallback;
+  if (/^(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):/i.test(trimmed)) return fallback;
   if (/^data:/i.test(trimmed)) {
     if (/^data:image\/svg\+xml/i.test(trimmed)) {
       if (!isSafeAssetDataUri(trimmed)) return fallback;
@@ -152,9 +152,9 @@ function safeHtmlImageSrc(raw: unknown, fallback = ''): string {
 }
 
 export function formatBgImageCss(raw: unknown): string {
-  const s = typeof raw === 'string' ? raw.replace(/[\r\n]/g, '').trim() : '';
+  const s = typeof raw === 'string' ? raw.trim() : '';
   if (!s || /[\u0000-\u001f\u007f]/.test(s)) return '';
-  if (/^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(s)) return '';
+  if (/^(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):/i.test(s)) return '';
   if (/^data:/i.test(s)) {
     if (/^data:image\/svg\+xml/i.test(s)) {
       if (!isSafeAssetDataUri(s)) return '';
@@ -862,7 +862,7 @@ const codock = (() => {
         const p = String(prop ?? '').trim().toLowerCase();
         const v = String(val ?? '').trim();
         const vu = v.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
-        if (!el || !/^[a-z-]+$/.test(p) || p === 'behavior' || p === '-moz-binding' || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron)\\s*:/i.test(vu)) return;
+        if (!el || !/^[a-z-]+$/.test(p) || p === 'behavior' || p === '-moz-binding' || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\\s*:/i.test(vu)) return;
         el.style.setProperty(p, v);
       },
       addClass: (id, cls) => {
@@ -890,14 +890,14 @@ const codock = (() => {
         const el = document.getElementById(id);
         const v = String(color ?? '').trim();
         const vu = v.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
-        if (!el || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron)\\s*:/i.test(vu)) return;
+        if (!el || !v || /[;{}\\\\\\u0000-\\u001f\\u007f]/.test(v) || /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\\s*\\(?/i.test(vu) || /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\\s*:/i.test(vu)) return;
         el.style.background = v;
       },
       setImage: (id, url) => {
         const el = document.getElementById(id);
         if (!el || String(el.tagName || '').toUpperCase() !== 'IMG') return;
         const s = typeof url === 'string' ? url.trim() : '';
-        if (!s || /[\\u0000-\\u001f\\u007f]/.test(s) || /^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(s)) return;
+        if (!s || /[\\u0000-\\u001f\\u007f]/.test(s) || /^(?:javascript|vbscript|file|blob|filesystem|electron):/i.test(s) || /^(?:ftp|chrome):/i.test(s)) return;
         if (/^data:/i.test(s)) {
           if (/^data:image\\/svg\\+xml/i.test(s)) {
             const ci = s.indexOf(',');
@@ -914,8 +914,8 @@ const codock = (() => {
               let cur = inp;
               for (let p = 0; p < 3; p += 1) {
                 const nxt = cur
-                  .replace(/&#x([0-9a-f]+);?/gi, (_, h) => { const cp = parseInt(h, 16); return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; })
-                  .replace(/&#([0-9]+);?/g, (_, d) => { const cp = parseInt(d, 10); return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; })
+                  .replace(/&#x([0-9a-f]+);?/gi, (_, h) => { const cp = parseInt(h, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : '\\uFFFD'; })
+                  .replace(/&#([0-9]+);?/g, (_, d) => { const cp = parseInt(d, 10); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : '\\uFFFD'; })
                   .replace(/&colon;/gi, ':').replace(/&tab;/gi, '\\t').replace(/&newline;/gi, '\\n')
                   .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&apos;/gi, "'").replace(/&amp;/gi, '&');
                 if (nxt === cur) break;
@@ -923,14 +923,14 @@ const codock = (() => {
               }
               return cur;
             };
-            const decodeCssSinglePass = (str) => str.replace(/\\\\(?:\\r?\\n|([0-9a-fA-F]{1,6})[ \\t\\r\\n\\f]?|([^\\r\\n]))/g, (m, hex, lit) => { if (hex !== undefined) { const cp = parseInt(hex, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; } return lit !== undefined ? lit : ''; });
+            const decodeCssSinglePass = (str) => str.replace(/\\\\(?:\\r?\\n|\\f|([0-9a-fA-F]{1,6})[ \\t\\r\\n\\f]?|([^\\r\\n\\f]))/g, (m, hex, lit) => { if (hex !== undefined) { const cp = parseInt(hex, 16); return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : '\\uFFFD'; } return lit !== undefined ? lit : ''; });
             const hasUnsafeSvgTagHref = (src) => { const tagRe = /<\\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\\s/>]|$)/gi; const len = src.length; let m; while ((m = tagRe.exec(src)) !== null) { const tag = m[1].toLowerCase(); let j = tagRe.lastIndex; let q = 0; while (j < len) { const c = src.charCodeAt(j); if (q) { if (c === q) q = 0; } else if (c === 34 || c === 39) { q = c; } else if (c === 62) { break; } j += 1; } const attrs = src.slice(tagRe.lastIndex, j); tagRe.lastIndex = j < len ? j + 1 : len; const hrefRe = /(?:^|[\\s/])(?:[a-z0-9_.-]+:)?href\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>"']*))/gi; let hm; while ((hm = hrefRe.exec(attrs)) !== null) { const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\\u0000-\\u0020]+/g, ''); if (tag === 'image') { if (!/^(?:#|data:image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) return true; } else if (/^(?:https?:|\\/\\/|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:|data:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) { return true; } } } return false; };
             const cleanedSvg = svgDecoded.replace(/\\u0000+/g, '');
             const entSvg = decodeEnt(cleanedSvg).replace(/\\u0000+/g, '');
-            const cssEscSvg = decodeCssSinglePass(entSvg);
+            const cssEscSvg = decodeCssSinglePass(entSvg).replace(/\\u0000+/g, '');
             const cssSvg = entSvg.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');
-            const cssNoComSvg = decodeCssSinglePass(cssSvg);
-            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))|(?:-[a-z]{1,16}-)?image-set\\s*\\(/i;
+            const cssNoComSvg = decodeCssSinglePass(cssSvg).replace(/\\u0000+/g, '');
+            const svgDangerRe = /<\\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\\b|<!(?:doctype|entity)\\b|<\\?xml-stylesheet\\b|<!\\[cdata\\[|\\bon[a-z]+\\s*=|\\b(?:javascript|vbscript)\\s*:|\\bdata\\s*:(?!image\\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\\b|url\\s*\\(\\s*(?!['"]?#[^)'"]+['"]?\\s*\\))|(?:^|[^a-z0-9-])(?:-[a-z]{1,16}-)?image-set\\s*\\(/i;
             for (const sv of [cleanedSvg, entSvg, cssEscSvg, cssNoComSvg]) {
               if (svgDangerRe.test(sv) || hasUnsafeSvgTagHref(sv)) return;
               const compact = sv.replace(/[\\u0000-\\u0020]+/g, '');
