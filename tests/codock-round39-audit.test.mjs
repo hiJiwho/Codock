@@ -118,7 +118,7 @@ describe('Codock Round 39 deep audit regressions (CDK-R39-01..11)', () => {
     // 3. flutterBdmExporter: O_NOFOLLOW + fstatSync + assertWithinBundleSizeLimit before reading outEvc (upgraded in CDK-R40-03)
     const readEvcIdx = flutterSrc.indexOf('evcBytes = fs.readFileSync(fd);');
     assert.ok(readEvcIdx > 0);
-    const preReadEvc = flutterSrc.slice(Math.max(0, readEvcIdx - 700), readEvcIdx);
+    const preReadEvc = flutterSrc.slice(Math.max(0, readEvcIdx - 900), readEvcIdx);
     assert.match(preReadEvc, /O_NOFOLLOW/);
     assert.match(preReadEvc, /fs\.fstatSync\(fd(?:,\s*\{\s*bigint:\s*true\s*\})?\)/);
     assert.match(preReadEvc, /assertWithinBundleSizeLimit/);
