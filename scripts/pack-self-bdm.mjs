@@ -334,10 +334,11 @@ export async function runPackSelfBdm(root = process.cwd()) {
       const realRoot = fs.realpathSync(root);
       const realMediaDir = fs.realpathSync(blocklyMediaDir);
       if (realMediaDir.startsWith(realRoot + path.sep)) {
-        // CDK-R65-07: sort by NFC-normalized entry name so macOS NFD vs Linux/Windows NFC ordering is deterministic
+        // CDK-R65-07 / CDK-R67-07: single NFC-normalized deterministic sort (removed duplicate pre-sort)
         const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare).sort(
           (a, b) => codeUnitCompare(a.normalize('NFC'), b.normalize('NFC')) || codeUnitCompare(a, b)
         );
+        const openFlags = fs.constants.O_RDONLY | (typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0);
         for (const entry of sortedEntries) {
           if (!entry || entry === '.' || entry === '..' || /[\\/\x00-\x1f\x7f]/.test(entry)) continue;
           const full = path.join(blocklyMediaDir, entry);
@@ -355,6 +356,27 @@ export async function runPackSelfBdm(root = process.cwd()) {
             continue;
           }
           if (!realFull.startsWith(realMediaDir + path.sep)) continue;
+          // CDK-R67-07: per-file O_NOFOLLOW + fstatSync guard so a single unreadable/swapped entry never aborts the loop
+          let fileBytes = null;
+          let fd = -1;
+          try {
+            fd = fs.openSync(realFull, openFlags);
+            const fstat = fs.fstatSync(fd);
+            if (!fstat.isFile() || (lstat.ino !== 0 && (fstat.ino !== lstat.ino || fstat.dev !== lstat.dev))) {
+              continue;
+            }
+            fileBytes = fs.readFileSync(fd);
+          } catch {
+            continue;
+          } finally {
+            if (fd >= 0) {
+              try {
+                fs.closeSync(fd);
+              } catch {
+                // ignore close error
+              }
+            }
+          }
           const zipEntryPath = `blockly/media/${entry}`.normalize('NFC');
           const zipEntryPathLower = zipEntryPath.normalize('NFC').replace(/\/+$/, '').toLowerCase();
           if (seenZipPaths.has(zipEntryPath) || seenZipPathsLower.has(zipEntryPathLower)) {
@@ -363,7 +385,7 @@ export async function runPackSelfBdm(root = process.cwd()) {
           }
           seenZipPaths.add(zipEntryPath);
           seenZipPathsLower.add(zipEntryPathLower);
-          zip.file(zipEntryPath, fs.readFileSync(realFull), { date: FIXED_ZIP_DATE, createFolders: false });
+          zip.file(zipEntryPath, fileBytes, { date: FIXED_ZIP_DATE, createFolders: false });
         }
       }
     } catch {

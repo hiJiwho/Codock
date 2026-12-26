@@ -88,8 +88,12 @@ export function sanitizeDartPackageName(raw: string): string {
  * backslashes, and line breaks can never break YAML parsing.
  */
 export function formatYamlScalar(raw: string): string {
+  // CDK-R67-02: escape Bidi/zero-width/BOM alongside DEL/C1/LS/PS for YAML scalar parity
   return JSON.stringify(String(raw ?? ''))
-    .replace(/[\x7f\u0080-\u009f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    .replace(
+      /[\x7f\u0080-\u009f\u200b-\u200f\u202a-\u202e\u202f\u2066-\u2069\ufeff]/g,
+      (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+    )
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
 }

@@ -503,12 +503,15 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     }
   };
 
+  const pasteInFlightRef = useRef(false);
   const handlePasteRemoteP2pCode = async () => {
     if (p2pBusy || p2pBusyRef.current) return;
+    if (pasteInFlightRef.current) return;
     if (!navigator.clipboard?.readText) {
       setP2pError('이 브라우저에서는 자동 붙여넣기를 지원하지 않습니다. 입력란에서 Ctrl+V / Cmd+V로 붙여넣어 주세요.');
       return;
     }
+    pasteInFlightRef.current = true;
     const opGen = p2pOpGenRef.current;
     try {
       const text = await navigator.clipboard.readText();
@@ -524,6 +527,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       if (isMountedRef.current && opGen === p2pOpGenRef.current && !p2pBusyRef.current) {
         setP2pError('클립보드 읽기 권한이 거부되었습니다. 입력란에서 직접 Ctrl+V / Cmd+V로 붙여넣어 주세요.');
       }
+    } finally {
+      pasteInFlightRef.current = false;
     }
   };
 
@@ -1028,6 +1033,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
               type="button"
               className="btn btn-sm"
               disabled={p2pBusy}
+              aria-busy={p2pBusy}
               onClick={() => void handlePasteRemoteP2pCode()}
               data-testid="p2p-paste-remote-btn"
             >
@@ -1075,6 +1081,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
               type="button"
               className="btn btn-sm btn-cyan"
               disabled={Boolean(remoteApplyDisabledReason)}
+              aria-busy={p2pBusy}
               title={remoteApplyDisabledReason ?? '검증된 시그널링 코드를 적용합니다.'}
               onClick={() => void handleApplyRemoteP2pCode()}
               data-testid="p2p-apply-remote-btn"

@@ -1132,7 +1132,8 @@ function safeDartIdent(name: string): string {
 }
 
 function escapeDartStr(s: string): string {
-  return s
+  // CDK-R67-01: parity with ir-core escapeDart — escape Bidi/zero-width/C0/C1/lone-surrogates
+  return String(s ?? '')
     .replace(/\\/g, '\\\\')
     .replace(/'/g, "\\'")
     .replace(/\$/g, '\\$')
@@ -1141,7 +1142,10 @@ function escapeDartStr(s: string): string {
     .replace(/\t/g, '\\t')
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029')
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    .replace(
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u202f\u2066-\u2069\ufeff\uD800-\uDFFF]/g,
+      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+    );
 }
 
 function safeMethodSuffix(id: string): string {

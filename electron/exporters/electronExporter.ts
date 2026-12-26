@@ -329,7 +329,7 @@ function validateAsarHeader(asarPath: string): ElectronRuntimeValidationResult {
     fd = fs.openSync(asarPath, openFlags);
     // CDK-R66-04: post-open fstatSync identity & size verification on opened fd
     const fstat = fs.fstatSync(fd, { bigint: true });
-    if (!fstat.isFile() || fstat.size < 16n || (stat.ino !== 0n && (fstat.ino !== stat.ino || fstat.dev !== stat.dev))) {
+    if (!fstat.isFile() || fstat.size < 16n || fstat.size !== stat.size || (stat.ino !== 0n && (fstat.ino !== stat.ino || fstat.dev !== stat.dev))) {
       return { valid: false, reason: 'default_app.asar 파일 검증 중 변경되었거나 일반 파일이 아닙니다.' };
     }
     const header = Buffer.alloc(16);
