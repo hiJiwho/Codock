@@ -176,7 +176,7 @@ describe('Codock Round 65 Deep Cross-Audit Regressions (CDK-R65-01..09)', () => 
 
   it('CDK-R65-03c: App.tsx Drive copy ID caps base ID to <=54 chars so total stays within 64 chars', () => {
     const src = readLf('src/App.tsx');
-    assert.match(src, /\.slice\(0,\s*54\)\.replace\(\/-\+\$\/g,\s*''\)\s*\|\|\s*'class-app'\}-copy-/);
+    assert.match(src, /buildDriveCopyProjectId\(/);
   });
 
   it('CDK-R65-04a: electronExporter validates default_app.asar without following symlinks and reuses pathPresentNoFollow', () => {
@@ -353,13 +353,13 @@ describe('Codock Round 65 Deep Cross-Audit Regressions (CDK-R65-01..09)', () => 
     assert.match(report, /1,247/);
   });
 
-  it('CDK-R65-08b: docs/codock_user_review_guide_2026-12-26.md reflects Round 65 baseline, branch, and 1,247 tests', () => {
+  it('CDK-R65-08b: docs/codock_user_review_guide_2026-12-26.md reflects latest Round 66 baseline, branch, and 1,276 tests', () => {
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /7feda980/);
-    assert.match(guide, /PR #206/);
-    assert.match(guide, /1,220 tests/);
-    assert.match(guide, /feat\/codock-round65-deep-audit/);
+    assert.match(guide, /b1cbcf74/);
+    assert.match(guide, /PR #207/);
     assert.match(guide, /1,247 tests/);
+    assert.match(guide, /feat\/codock-round66-deep-audit/);
+    assert.match(guide, /1,276 tests/);
     assert.doesNotMatch(guide, /feat\/codock-round64-deep-audit/);
   });
 

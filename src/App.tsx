@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { createReloadableLazy as lazy, retryDynamicImport } from './utils/lazyWithRetry';
 const CraftCanvas = lazy(() => retryDynamicImport(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas })), { cacheKey: 'CraftCanvas' }));
+import { buildDriveCopyProjectId } from '../sdk/bdm-manifest';
 import { STARTER_UI_JSON } from './builder/starterUiJson';
 const BlocklyWorkspace = lazy(() => retryDynamicImport(() => import('./logic/BlocklyWorkspace').then((m) => ({ default: m.BlocklyWorkspace })), { cacheKey: 'BlocklyWorkspace' }));
 import {
@@ -546,7 +547,8 @@ export const App: React.FC = () => {
             ...(projToSave ?? project),
             meta: {
               ...(projToSave ?? project).meta,
-              id: `${String((projToSave ?? project).meta.id || 'class-app').slice(0, 54).replace(/-+$/g, '') || 'class-app'}-copy-${Date.now().toString(36).slice(-4)}`,
+              // CDK-R66-02: normalize Drive copy ID via shared normalizeProjectId + 64-char cap
+              id: buildDriveCopyProjectId((projToSave ?? project).meta.id),
             },
           }
         : (projToSave ?? project);
@@ -1418,12 +1420,13 @@ export const App: React.FC = () => {
         notify('팝업 미리보기를 렌더링하지 못했습니다. 팝업 창을 닫고 다시 실행해주세요.');
       }
     } catch (err) {
+      // CDK-R66-06: verify popup generation before closing reused codock_live_popup window
+      if (!isMountedRef.current || popupRunGenRef.current !== reqPopupGen) return;
       try {
         if (!popup.closed) popup.close();
       } catch {
         // ignore popup close errors
       }
-      if (!isMountedRef.current || popupRunGenRef.current !== reqPopupGen) return;
       const msg = err instanceof Error ? err.message : String(err);
       notify(`팝업 미리보기 생성 실패: ${msg}`);
     }

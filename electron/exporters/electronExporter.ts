@@ -321,12 +321,17 @@ function getRequiredRuntimePaths(platform: ElectronTargetPlatform): {
 function validateAsarHeader(asarPath: string): ElectronRuntimeValidationResult {
   let fd: number | undefined;
   try {
-    const stat = fs.lstatSync(asarPath);
-    if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 16) {
+    const stat = fs.lstatSync(asarPath, { bigint: true });
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 16n) {
       return { valid: false, reason: 'default_app.asar 파일이 심볼릭 링크이거나 너무 작습니다.' };
     }
     const openFlags = fs.constants.O_RDONLY | (typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0);
     fd = fs.openSync(asarPath, openFlags);
+    // CDK-R66-04: post-open fstatSync identity & size verification on opened fd
+    const fstat = fs.fstatSync(fd, { bigint: true });
+    if (!fstat.isFile() || fstat.size < 16n || (stat.ino !== 0n && (fstat.ino !== stat.ino || fstat.dev !== stat.dev))) {
+      return { valid: false, reason: 'default_app.asar 파일 검증 중 변경되었거나 일반 파일이 아닙니다.' };
+    }
     const header = Buffer.alloc(16);
     const bytesRead = fs.readSync(fd, header, 0, 16, 0);
     if (bytesRead < 16) {
@@ -337,8 +342,9 @@ function validateAsarHeader(asarPath: string): ElectronRuntimeValidationResult {
     if (sizePicklePayload !== 4) {
       return { valid: false, reason: `default_app.asar 헤더 매직 값이 올바르지 않습니다(${sizePicklePayload}).` };
     }
-    if (headerSize < 8 || 8 + headerSize > stat.size) {
-      return { valid: false, reason: `default_app.asar 헤더 크기가 손상되었습니다(${headerSize} / ${stat.size} bytes).` };
+    const actualSize = Number(fstat.size);
+    if (headerSize < 8 || 8 + headerSize > actualSize) {
+      return { valid: false, reason: `default_app.asar 헤더 크기가 손상되었습니다(${headerSize} / ${actualSize} bytes).` };
     }
     return { valid: true };
   } catch (err) {
@@ -389,9 +395,10 @@ export function validateElectronRuntimeDir(
   const required = getRequiredRuntimePaths(platform);
   const exePath = path.join(runtimeDir, required.executable);
   try {
-    const exeStat = fs.statSync(exePath);
-    if (!exeStat.isFile() || exeStat.size <= 0) {
-      return { valid: false, reason: `필수 실행 파일이 비어 있습니다(${required.executable}).` };
+    // CDK-R66-04: use lstatSync so symlinked executable in runtime cache is rejected
+    const exeStat = fs.lstatSync(exePath);
+    if (exeStat.isSymbolicLink() || !exeStat.isFile() || exeStat.size <= 0) {
+      return { valid: false, reason: `필수 실행 파일이 비어 있거나 심볼릭 링크입니다(${required.executable}).` };
     }
   } catch {
     return { valid: false, reason: `필수 실행 파일이 없습니다(${required.executable}).` };

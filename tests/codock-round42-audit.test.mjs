@@ -284,7 +284,7 @@ describe('Codock Round 42 deep audit regressions (CDK-R42-01..11)', () => {
 
     // sandboxedPopupPreview injects defense-in-depth CSP meta
     assert.match(popupSrc, /http-equiv="Content-Security-Policy"/);
-    assert.match(popupSrc, /default-src \\'none\\'; style-src \\'unsafe-inline\\';/);
+    assert.match(popupSrc, /default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none';/);
   });
 
   it('CDK-R42-09: CraftCanvas clamps NumInput & Ctrl+D FreeItem coords; ExportModal uses isRunCurrent; uiTreeUtils caps uiJson size/entries/typeName', () => {

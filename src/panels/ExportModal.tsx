@@ -274,6 +274,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const sanitizeExportErrorText = (err: unknown): string =>
     redactErrorText(err instanceof Error ? err.message : String(err));
 
+  // CDK-R66-05: ensure resolved IPC/bundle messages and warnings pass through redactErrorText
+  const redactExportResult = (res: ExportResult): ExportResult => ({
+    ...res,
+    message: typeof res.message === 'string' ? redactErrorText(res.message) : res.message,
+    warnings: Array.isArray(res.warnings) ? res.warnings.map((w) => redactErrorText(String(w))) : res.warnings,
+  });
+
   const cancelActiveElectronRequest = () => {
     const pendingId = activeRequestIdRef.current;
     activeRequestIdRef.current = null;
@@ -489,7 +496,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const cmd = buildStorePrCommand(project.meta, { isFlutterTarget });
       return cmd;
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Bo-dock Store PR 명령어를 생성할 수 없습니다.');
+      onNotify(err instanceof Error ? sanitizeExportErrorText(err) : 'Bo-dock Store PR 명령어를 생성할 수 없습니다.');
       return null;
     }
   };
@@ -603,15 +610,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           requestId ?? undefined
         );
         if (!isRunCurrent(requestId, signal, gen)) return;
-        setResults([res]);
-        onNotify(res.message);
+        const safeRes = redactExportResult(res);
+        setResults([safeRes]);
+        onNotify(safeRes.message);
       } else {
         const bundle = await buildBrowserStorePrBundle(project, { signal, enforceDualRuntime });
         if (!isMountedRef.current || signal.aborted) return;
       if (!isRunCurrent(requestId, signal, gen)) return;
         if (!bundle.ok) {
-          setResults([{ ok: false, target: 'web-bdm', canceled: bundle.canceled, errorCode: bundle.errorCode, message: bundle.message }]);
-          onNotify(bundle.message);
+          const safeMsg = redactErrorText(bundle.message);
+          setResults([{ ok: false, target: 'web-bdm', canceled: bundle.canceled, errorCode: bundle.errorCode, message: safeMsg }]);
+          onNotify(safeMsg);
           return;
         }
         const blob = await bundle.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
@@ -619,7 +628,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const dl = await downloadBlob(blob, bundle.filename, () => isRunCurrent(requestId, signal, gen));
         if (!isRunCurrent(requestId, signal, gen)) return;
         const msg = `${bundle.filename} 다운로드 완료 (${(blob.size / 1024).toFixed(1)} KB · ${bundle.bundleDir}/)`;
-        setResults([{ ok: true, target: 'web-bdm', outputPath: dl.outputPath, message: msg, warnings: bundle.warnings }]);
+        setResults([redactExportResult({ ok: true, target: 'web-bdm', outputPath: dl.outputPath, message: msg, warnings: bundle.warnings })]);
         onNotify(msg);
       }
     } catch (e) {
@@ -672,15 +681,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           requestId ?? undefined
         );
         if (!isRunCurrent(requestId, signal, gen)) return;
-        setResults([res]);
-        onNotify(res.message);
+        const safeRes = redactExportResult(res);
+        setResults([safeRes]);
+        onNotify(safeRes.message);
       } else {
         const pkg = await buildBrowserWebBdmPackage(project, { signal, enforceDualRuntime });
         if (!isMountedRef.current || signal.aborted) return;
       if (!isRunCurrent(requestId, signal, gen)) return;
         if (!pkg.ok) {
-          setResults([{ ok: false, target: 'web-bdm', canceled: pkg.canceled, errorCode: pkg.errorCode, message: pkg.message }]);
-          onNotify(pkg.message);
+          const safeMsg = redactErrorText(pkg.message);
+          setResults([{ ok: false, target: 'web-bdm', canceled: pkg.canceled, errorCode: pkg.errorCode, message: safeMsg }]);
+          onNotify(safeMsg);
           return;
         }
         const blob = await pkg.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
@@ -688,7 +699,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const dl = await downloadBlob(blob, `${pkg.manifest.id}.web.BDM`, () => isRunCurrent(requestId, signal, gen));
         if (!isRunCurrent(requestId, signal, gen)) return;
         const msg = `${pkg.manifest.id}.web.BDM 다운로드 완료 (${(blob.size / 1024).toFixed(1)} KB)`;
-        setResults([{ ok: true, target: 'web-bdm', outputPath: dl.outputPath, message: msg, warnings: pkg.warnings }]);
+        setResults([redactExportResult({ ok: true, target: 'web-bdm', outputPath: dl.outputPath, message: msg, warnings: pkg.warnings })]);
         onNotify(msg);
       }
     } catch (e) {
@@ -748,8 +759,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           { enforceDualRuntime }
         );
         if (!isRunCurrent(requestId, signal, gen)) return;
-        setResults([res]);
-        onNotify(res.message);
+        const safeRes = redactExportResult(res);
+        setResults([safeRes]);
+        onNotify(safeRes.message);
       } else {
         const missing = getMissingRequiredBdmMeta(project.meta);
         if (missing.length > 0) {
@@ -1030,7 +1042,7 @@ jobs:
         const resList: ExportResult[] = Array.isArray(rawResList)
           ? rawResList.filter((r): r is ExportResult => Boolean(r && typeof r === 'object'))
           : [{ ok: false, target: 'electron', message: '잘못된 Electron 내보내기 응답 형식입니다.' }];
-        setResults(resList);
+        setResults(resList.map(redactExportResult));
         const failedCount = resList.filter((r) => !r.ok).length;
         onNotify(
           failedCount > 0

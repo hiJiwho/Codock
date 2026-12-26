@@ -182,7 +182,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
   };
 
   const appendLogLine = (line: string) => {
-    // CDK-R51-05 / CDK-R54-02: redact active Named Tunnel & session Bearer tokens BEFORE slicing
+    // CDK-R51-05/R54-02/R66-05
     const MAX_MCP_LOG_LINE_CHARS = 8_192;
     const activeNamedToken = namedTokenRef.current.trim();
     const activeSessionToken = sessionTokenRef.current.trim();
@@ -193,6 +193,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
     if (activeSessionToken.length >= 8) {
       preRedacted = redactNamedTunnelTokenInText(preRedacted, activeSessionToken);
     }
+    preRedacted = scrubGenericSecrets(preRedacted);
     const truncated =
       preRedacted.length > MAX_MCP_LOG_LINE_CHARS
         ? `${preRedacted.slice(0, MAX_MCP_LOG_LINE_CHARS)}...[생략됨]`
@@ -1067,7 +1068,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
                   ? remoteApplyDisabledReason
                     ? remoteApplyDisabledReason
                     : `검증 통과: ${remotePreview.role.toUpperCase()} (${remotePreview.payload.sessionId})`
-                  : `코드 오류: ${remotePreview.error}`
+                  : `코드 오류: ${redactActiveTokens(remotePreview.error)}`
                 : '검증을 통과한 P2P 시그널링 코드만 입력할 수 있습니다.'}
             </span>
             <button

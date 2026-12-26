@@ -94,9 +94,9 @@ export function extractReferencedRelativeAssets(html, options = {}) {
  * Returns any relative asset paths referenced in `html` that are missing from `zipEntries`.
  */
 export function findMissingReferencedAssets(html, zipEntries, options = {}) {
-  const entrySet = new Set(zipEntries.map((e) => normalizeRelPath(String(e))));
+  const entrySet = new Set(zipEntries.map((e) => normalizeRelPath(String(e)).normalize('NFC')));
   const refs = extractReferencedRelativeAssets(html, options);
-  return refs.filter((ref) => !entrySet.has(ref));
+  return refs.filter((ref) => !entrySet.has(ref.normalize('NFC')));
 }
 
 function toText(source) {
@@ -329,40 +329,45 @@ export async function runPackSelfBdm(root = process.cwd()) {
     dirLstat = null;
   }
   if (dirLstat && !dirLstat.isSymbolicLink() && dirLstat.isDirectory()) {
-    const realRoot = fs.realpathSync(root);
-    const realMediaDir = fs.realpathSync(blocklyMediaDir);
-    if (realMediaDir.startsWith(realRoot + path.sep)) {
-      // CDK-R65-07: sort by NFC-normalized entry name so macOS NFD vs Linux/Windows NFC ordering is deterministic
-      const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare).sort(
-        (a, b) => codeUnitCompare(a.normalize('NFC'), b.normalize('NFC')) || codeUnitCompare(a, b)
-      );
-      for (const entry of sortedEntries) {
-        if (!entry || entry === '.' || entry === '..' || /[\\/\x00-\x1f\x7f]/.test(entry)) continue;
-        const full = path.join(blocklyMediaDir, entry);
-        let lstat = null;
-        try {
-          lstat = fs.lstatSync(full);
-        } catch {
-          continue;
+    try {
+      // CDK-R66-07: guard realpathSync/readdirSync against concurrent removal/TOCTOU
+      const realRoot = fs.realpathSync(root);
+      const realMediaDir = fs.realpathSync(blocklyMediaDir);
+      if (realMediaDir.startsWith(realRoot + path.sep)) {
+        // CDK-R65-07: sort by NFC-normalized entry name so macOS NFD vs Linux/Windows NFC ordering is deterministic
+        const sortedEntries = fs.readdirSync(blocklyMediaDir).sort(codeUnitCompare).sort(
+          (a, b) => codeUnitCompare(a.normalize('NFC'), b.normalize('NFC')) || codeUnitCompare(a, b)
+        );
+        for (const entry of sortedEntries) {
+          if (!entry || entry === '.' || entry === '..' || /[\\/\x00-\x1f\x7f]/.test(entry)) continue;
+          const full = path.join(blocklyMediaDir, entry);
+          let lstat = null;
+          try {
+            lstat = fs.lstatSync(full);
+          } catch {
+            continue;
+          }
+          if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
+          let realFull = '';
+          try {
+            realFull = fs.realpathSync(full);
+          } catch {
+            continue;
+          }
+          if (!realFull.startsWith(realMediaDir + path.sep)) continue;
+          const zipEntryPath = `blockly/media/${entry}`.normalize('NFC');
+          const zipEntryPathLower = zipEntryPath.normalize('NFC').replace(/\/+$/, '').toLowerCase();
+          if (seenZipPaths.has(zipEntryPath) || seenZipPathsLower.has(zipEntryPathLower)) {
+            console.error(`[pack-self-bdm] Duplicate ZIP entry path collision: ${zipEntryPath}`);
+            process.exit(1);
+          }
+          seenZipPaths.add(zipEntryPath);
+          seenZipPathsLower.add(zipEntryPathLower);
+          zip.file(zipEntryPath, fs.readFileSync(realFull), { date: FIXED_ZIP_DATE, createFolders: false });
         }
-        if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
-        let realFull = '';
-        try {
-          realFull = fs.realpathSync(full);
-        } catch {
-          continue;
-        }
-        if (!realFull.startsWith(realMediaDir + path.sep)) continue;
-        const zipEntryPath = `blockly/media/${entry}`.normalize('NFC');
-        const zipEntryPathLower = zipEntryPath.normalize('NFC').replace(/\/+$/, '').toLowerCase();
-        if (seenZipPaths.has(zipEntryPath) || seenZipPathsLower.has(zipEntryPathLower)) {
-          console.error(`[pack-self-bdm] Duplicate ZIP entry path collision: ${zipEntryPath}`);
-          process.exit(1);
-        }
-        seenZipPaths.add(zipEntryPath);
-        seenZipPathsLower.add(zipEntryPathLower);
-        zip.file(zipEntryPath, fs.readFileSync(realFull), { date: FIXED_ZIP_DATE, createFolders: false });
       }
+    } catch {
+      // ignore concurrent removal/TOCTOU on optional public/blockly/media directory
     }
   }
 

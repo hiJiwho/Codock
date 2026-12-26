@@ -28,6 +28,12 @@ export const BODOCK_PUBLIC_API_PERMISSIONS: readonly BodockPublicApiPermission[]
 ];
 
 export const BODOCK_RESERVED_ID_PREFIXES: readonly string[] = ['sys-', 'mod-'];
+// CDK-R66-03: unified reserved ID rule covering both exact 'sys'/'mod' and 'sys-'/'mod-' prefixes
+export const BODOCK_RESERVED_ID_REGEX = /^(?:sys|mod)(?:-|$)/;
+
+export function isReservedProjectId(id: string): boolean {
+  return typeof id === 'string' && BODOCK_RESERVED_ID_REGEX.test(id);
+}
 export const BODOCK_VALID_MODES: readonly string[] = ['classroom', 'teacher', 'student', 'class'];
 export const BODOCK_VALID_CATEGORIES: readonly string[] = [
   'education',
@@ -76,7 +82,7 @@ export function validateProjectId(rawId: string): ProjectIdValidationResult {
   if (!BDM_ID_REGEX.test(trimmed)) {
     return { valid: false, reason: 'format' };
   }
-  if (BODOCK_RESERVED_ID_PREFIXES.some((p) => trimmed.startsWith(p))) {
+  if (isReservedProjectId(trimmed)) {
     return { valid: false, reason: 'reserved_prefix' };
   }
   if (isCodockSelfModule({ id: trimmed })) {
@@ -106,7 +112,7 @@ export function normalizeProjectId(
   const rawFallback = typeof options.fallback === 'string' ? options.fallback.trim().toLowerCase() : 'class-app';
   const safeFallback =
     BDM_ID_REGEX.test(rawFallback) &&
-    (!avoidReserved || !/^(?:sys|mod)(?:-|$)/.test(rawFallback)) &&
+    (!avoidReserved || !isReservedProjectId(rawFallback)) &&
     (!avoidCodock || !isCodockSelfModule({ id: rawFallback }))
       ? rawFallback
       : 'class-app';
@@ -131,7 +137,7 @@ export function normalizeProjectId(
       : replaced;
   }
 
-  if (avoidReserved && /^(?:sys|mod)(?:-|$)/.test(id)) {
+  if (avoidReserved && isReservedProjectId(id)) {
     id = `app-${id}`;
   }
 
@@ -145,13 +151,35 @@ export function normalizeProjectId(
 
   if (
     !BDM_ID_REGEX.test(id) ||
-    (avoidReserved && /^(?:sys|mod)(?:-|$)/.test(id)) ||
+    (avoidReserved && isReservedProjectId(id)) ||
     (avoidCodock && isCodockSelfModule({ id }))
   ) {
     return safeFallback;
   }
 
   return id;
+}
+
+/**
+ * Builds a canonical, validated Drive copy project ID (CDK-R66-02):
+ * normalizes legacy/non-canonical/reserved/self-module base IDs via `normalizeProjectId`,
+ * appends `-copy-<suffix>`, and guarantees length <= 64 and `validateProjectId(result).valid === true`.
+ */
+export function buildDriveCopyProjectId(
+  rawId: string,
+  rawSuffix: string = Date.now().toString(36).slice(-4)
+): string {
+  const cleanSuffix =
+    String(rawSuffix ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '')
+      .slice(-8) || '0000';
+  const copyTag = `-copy-${cleanSuffix}`;
+  const maxBaseLen = Math.max(2, 64 - copyTag.length);
+  const normalizedBase = normalizeProjectId(String(rawId ?? ''), { fallback: 'class-app' });
+  const boundedBase = normalizedBase.slice(0, maxBaseLen).replace(/-+$/g, '') || 'class-app';
+  return normalizeProjectId(`${boundedBase}${copyTag}`, { fallback: 'class-app' });
 }
 const BDM_SEMVER_REGEX =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -443,7 +471,7 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
   }
   if (typeof manifest.id !== 'string' || !BDM_ID_REGEX.test(manifest.id)) {
     errors.push('id는 영문 소문자/숫자/하이픈(kebab-case) 2~64자여야 합니다.');
-  } else if (BODOCK_RESERVED_ID_PREFIXES.some((p) => manifest.id!.startsWith(p))) {
+  } else if (isReservedProjectId(manifest.id)) {
     errors.push(`id("${manifest.id}")에는 예약 접두사(${BODOCK_RESERVED_ID_PREFIXES.join(', ')})를 사용할 수 없습니다.`);
   }
   if (typeof manifest.name !== 'string' || !manifest.name.trim() || MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(manifest.name)) {
@@ -739,7 +767,7 @@ export function validateBdmManifest(manifest: Partial<BodockModuleManifest>): st
         }
         const entry = ext as { id?: unknown; name?: unknown; version?: unknown; sourceUrl?: unknown };
         const extId = typeof entry.id === 'string' ? entry.id : '';
-        if (!extId || !BDM_ID_REGEX.test(extId) || BODOCK_RESERVED_ID_PREFIXES.some((p) => extId.startsWith(p))) {
+        if (!extId || !BDM_ID_REGEX.test(extId) || isReservedProjectId(extId)) {
           errors.push(`sdkExtensions[${i}].id가 유효하지 않습니다.`);
         } else if (seenExtIds.has(extId)) {
           errors.push(`sdkExtensions[${i}].id("${extId}")가 중복되었습니다.`);
@@ -1249,7 +1277,10 @@ export function normalizeCodeForSecurityScan(input: string): string {
       const cp = parseInt(hex, 16);
       return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : '';
     })
-    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp < 0xd800 || cp > 0xdfff ? String.fromCharCode(cp) : '';
+    })
     .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/\\([0-7]{1,3})/g, (_, oct) => {
       const cp = parseInt(oct, 8);
@@ -1613,7 +1644,7 @@ export function buildBdmManifest(
       const extSourceUrl = typeof ext.sourceUrl === 'string' ? ext.sourceUrl.trim() : '';
       if (
         !BDM_ID_REGEX.test(extId) ||
-        BODOCK_RESERVED_ID_PREFIXES.some((p) => extId.startsWith(p)) ||
+        isReservedProjectId(extId) ||
         seenExtIds.has(extId) ||
         !BDM_SEMVER_REGEX.test(extVersion) ||
         !isStrictGitHubSdkManifestUrl(extSourceUrl)

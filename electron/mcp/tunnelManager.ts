@@ -6,17 +6,18 @@ import { buildWindowsCmdCommandLine, resolveWindowsSystem32Exe, terminateProcess
 export function sanitizeTunnelStderrLine(raw: string): string {
   if (typeof raw !== 'string' || !raw) return '';
   return raw
-    .replace(/[\u00ad\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/[\u00ad\u0300-\u036f\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\u3164\ufeff\uffa0]/g, '')
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
     .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/]+@/gi, '$1[REDACTED]@')
     .replace(/((?:https?|wss?|socks5h?):\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]')
     .replace(/((?:https?|wss?|socks5h?):\/\/[^\s#]+)#[^\s]*/gi, '$1#[REDACTED]')
-    .replace(/(--?(?:tunnel-)?tok[e]n(?:=|\s+))(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
+    .replace(/(--?(?:tunnel-)?tok[e]n(?:\s*=\s*|\s+))(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
     .replace(/(\b(?:TUNNEL_TOKEN|CLOUDFLARE_API_TOKEN|CF_API_TOKEN)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"']+)/gi, '$1[REDACTED]')
     .replace(/(["'](?:token|tunnel[_-]?token|cloudflare_api_token|cf_api_token|api[_-]?token|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|client[_-]?secret|accessToken|refreshToken|clientSecret|apiKey)["']\s*:\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$))/gi, '$1"[REDACTED]"')
     .replace(/([?&](?:access_token|refresh_token|id_token|api_?key|token|key)=)[^&\s"'#]+/gi, '$1[REDACTED]')
-    .replace(/(\b(?:access_token|refresh_token|id_token|api[_-]?key|client_secret|tunnel[_-]?token|cloudflare_api_token|cf_api_token|api[_-]?token|auth[_-]?token|accessToken|refreshToken|clientSecret|apiKey)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"'&,]+)/gi, '$1[REDACTED]')
-    .replace(/\bBearer(?:\s+|(?:%20)+|\+)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|(?:[A-Za-z0-9._~+/-]|%[0-9A-Fa-f]{2})+=*)/gi, 'Bearer [REDACTED]')
+    .replace(/(\b(?:token|access_token|refresh_token|id_token|api[_-]?key|client_secret|tunnel[_-]?token|cloudflare_api_token|cf_api_token|api[_-]?token|auth[_-]?token|accessToken|refreshToken|clientSecret|apiKey)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s"'&,]+)/gi, '$1[REDACTED]')
+    .replace(/\b(Bearer|Basic)(?:\s+|(?:%20)+|\+)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|(?:[A-Za-z0-9._~+/-]|%[0-9A-Fa-f]{2})+=*)/gi, '$1 [REDACTED]')
     .replace(/(^|[^A-Za-z0-9])eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_=-])/g, '$1[JWT_REDACTED]')
     .replace(/(^|[^A-Za-z0-9])eyJ[A-Za-z0-9_-]{24,}={0,2}(?![A-Za-z0-9_=-])/g, '$1[JWT_REDACTED]')
     .replace(/(^|[^A-Za-z0-9])cdk_[A-Za-z0-9_-]{8,}/g, '$1cdk_[REDACTED]')
