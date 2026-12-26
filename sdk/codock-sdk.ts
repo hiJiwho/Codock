@@ -376,15 +376,19 @@ export function canHostFeature(
       return false;
     }
   }
+  const normalizedFeature = typeof feature === 'string' ? feature.trim() : '';
+  if (!normalizedFeature || FORBIDDEN_CAPABILITY_KEYS.has(normalizedFeature)) {
+    return false;
+  }
   if (Array.isArray(sdk.capabilities)) {
     return sdk.capabilities.some(
-      (c) => typeof c === 'string' && c.trim() === feature && !FORBIDDEN_CAPABILITY_KEYS.has(c.trim())
+      (c) => typeof c === 'string' && c.trim() === normalizedFeature && !FORBIDDEN_CAPABILITY_KEYS.has(c.trim())
     );
   }
   if (sdk.capabilities && typeof sdk.capabilities === 'object') {
     return (
-      Object.prototype.hasOwnProperty.call(sdk.capabilities, feature) &&
-      Boolean(sdk.capabilities[feature])
+      Object.prototype.hasOwnProperty.call(sdk.capabilities, normalizedFeature) &&
+      Boolean(sdk.capabilities[normalizedFeature])
     );
   }
   // Legacy kernel without capabilities/can assumes full host capabilities only when hostMode === 'full'
@@ -449,8 +453,11 @@ export function createCodockSDK(): CodockRuntimeAPI {
   const memStorage = new Map<string, string>();
   const safeStorage = {
     getItem(key: string): string | null {
+      if (memStorage.has(key)) {
+        return memStorage.get(key) ?? null;
+      }
       try {
-        return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : (memStorage.get(key) ?? null);
+        return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
       } catch {
         return memStorage.get(key) ?? null;
       }
@@ -459,10 +466,11 @@ export function createCodockSDK(): CodockRuntimeAPI {
       try {
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem(key, value);
+          memStorage.delete(key);
           return;
         }
       } catch {
-        // opaque origin / sandboxed iframe fallback
+        // opaque origin / sandboxed iframe / quota fallback
       }
       memStorage.set(key, value);
     },
@@ -477,14 +485,15 @@ export function createCodockSDK(): CodockRuntimeAPI {
       memStorage.delete(key);
     },
     keys(): string[] {
+      const merged = new Set<string>(memStorage.keys());
       try {
         if (typeof localStorage !== 'undefined') {
-          return Object.keys(localStorage);
+          for (const k of Object.keys(localStorage)) merged.add(k);
         }
       } catch {
         // ignore
       }
-      return Array.from(memStorage.keys());
+      return Array.from(merged);
     },
   };
   const widgetId =

@@ -775,6 +775,7 @@ export class CodockMcpServer {
     }
     const authSeq = this.startSeq;
     const authWorkspace = this.workspaceDir;
+    const authToken = this.token;
 
     if (req.method !== 'POST') {
       res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST, OPTIONS' });
@@ -883,7 +884,7 @@ export class CodockMcpServer {
       res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }));
       return;
     }
-    const id = typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isFinite(rpc.id)) ? rpc.id : null;
+    const id = typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id)) ? rpc.id : null;
     if (
       rpc.jsonrpc !== '2.0' ||
       typeof rpc.method !== 'string' ||
@@ -930,7 +931,10 @@ export class CodockMcpServer {
         }
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : String(err);
-        const msg = this.token ? redactNamedTunnelTokenInText(rawMsg, this.token) : rawMsg;
+        let msg = this.token ? redactNamedTunnelTokenInText(rawMsg, this.token) : rawMsg;
+        if (authToken && authToken !== this.token) {
+          msg = redactNamedTunnelTokenInText(msg, authToken);
+        }
         const safeMethod = String(rpc.method ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64);
         this.onLog?.(`[MCP] 오류 (${safeMethod}): ${msg}`);
         if (!res.headersSent && !res.writableEnded && !res.destroyed) {
@@ -1188,7 +1192,8 @@ export class CodockMcpServer {
       case 'export_bdm': {
         const rawKind = args.kind === undefined ? 'web' : args.kind;
         if (rawKind !== 'web' && rawKind !== 'flutter') {
-          throw new Error(`Unsupported BDM kind: ${String(rawKind)} (expected web or flutter)`);
+          const safeKind = String(rawKind).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64);
+          throw new Error(`Unsupported BDM kind: ${safeKind} (expected web or flutter)`);
         }
         if (this.queuedExports >= this.maxQueuedExports) {
           throw new Error(`동시 대기 가능한 내보내기 한도(${this.maxQueuedExports}개)를 초과했습니다.`);
@@ -1243,9 +1248,11 @@ export class CodockMcpServer {
         } else {
           const invalid = args.platforms.filter((item) => !isAllowedElectronPlatform(item));
           if (invalid.length > 0) {
-            throw new Error(
-              `Unsupported Electron platform(s): ${invalid.map((v) => String(v)).join(', ')}`
-            );
+            const safeInvalid = invalid
+              .slice(0, 8)
+              .map((v) => String(v).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 32))
+              .join(', ');
+            throw new Error(`Unsupported Electron platform(s): ${safeInvalid}`);
           }
           platforms = Array.from(new Set(args.platforms as ElectronTargetPlatform[]));
         }

@@ -125,7 +125,7 @@ jobs:
             local asset="$1"
             local file="$2"
             local meta_json
-            meta_json=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest)
+            meta_json=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 60 -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest)
             local url expected
             url=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.browser_download_url) || '');" "$asset")
             expected=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
@@ -137,7 +137,7 @@ jobs:
               echo "Missing SHA-256 digest in GitHub release metadata for $asset (fail-closed)" >&2
               exit 1
             fi
-            curl -fsSL "$url" -o "$file"
+            curl -fsSL --retry 3 --retry-delay 2 --max-time 180 "$url" -o "$file"
             local actual
             actual=$(node -e "const c = require('crypto'), fs = require('fs'); console.log(c.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex'));" "$file")
             echo "cloudflared ($asset) SHA-256: $actual"
@@ -221,7 +221,7 @@ jobs:
             local asset="$1"
             local file="$2"
             local meta_json
-            meta_json=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest)
+            meta_json=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 60 -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/cloudflare/cloudflared/releases/latest)
             local url expected
             url=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.browser_download_url) || '');" "$asset")
             expected=$(printf '%s' "$meta_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0,'utf8')); const a = (r.assets||[]).find(x => x.name === process.argv[1]); console.log((a && a.digest || '').replace(/^sha256:/, ''));" "$asset")
@@ -233,7 +233,7 @@ jobs:
               echo "Missing SHA-256 digest in GitHub release metadata for $asset (fail-closed)" >&2
               exit 1
             fi
-            curl -fsSL "$url" -o "$file"
+            curl -fsSL --retry 3 --retry-delay 2 --max-time 180 "$url" -o "$file"
             local actual
             actual=$(node -e "const c = require('crypto'), fs = require('fs'); console.log(c.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex'));" "$file")
             echo "cloudflared ($asset) SHA-256: $actual"
@@ -273,6 +273,7 @@ jobs:
         with:
           name: codock-${{ matrix.os_label }}
           path: ${{ matrix.artifact_glob }}
+          if-no-files-found: error
 
   release:
     name: Publish GitHub Release

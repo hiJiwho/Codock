@@ -1166,14 +1166,41 @@ export function normalizeCodeForSecurityScan(input: string): string {
       while (j < len) {
         const ch = text[j];
         if (ch === '\r' || ch === '\n') break;
+        // CDK-R58-02: skip backslash-escaped characters (e.g. \`) so escaped backticks do not end the template early
+        if (ch === '\\' && j + 1 < len) {
+          if (text[j + 1] === '\r' || text[j + 1] === '\n') break;
+          j += 2;
+          continue;
+        }
         if (ch === '$' && text[j + 1] === '{') {
-          const innerEnd = text.indexOf('}', j + 2);
-          if (innerEnd !== -1) {
-            const inner = text.slice(j + 2, innerEnd);
-            if (!inner.includes('\r') && !inner.includes('\n')) {
-              j = innerEnd + 1;
-              continue;
+          let depth = 1;
+          let k = j + 2;
+          let q = '';
+          let exprBroken = false;
+          while (k < len && depth > 0) {
+            const c = text[k];
+            if (c === '\r' || c === '\n') {
+              exprBroken = true;
+              break;
             }
+            if (q) {
+              if (c === '\\' && k + 1 < len) {
+                k += 2;
+                continue;
+              }
+              if (c === q) q = '';
+            } else if (c === '"' || c === "'" || c === '`') {
+              q = c;
+            } else if (c === '{') {
+              depth += 1;
+            } else if (c === '}') {
+              depth -= 1;
+            }
+            k += 1;
+          }
+          if (!exprBroken && depth === 0) {
+            j = k;
+            continue;
           }
         }
         if (ch === '`') {

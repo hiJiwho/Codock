@@ -136,8 +136,13 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   const PRELOAD_RELOAD_COOLDOWN_MS = 60_000;
   window.addEventListener('vite:preloadError', (event) => {
     try {
+      // CDK-R58-06: abort reload when sessionStorage is undefined/null so cooldown cannot be bypassed
+      const storage = window.sessionStorage;
+      if (!storage) {
+        return;
+      }
       const now = Date.now();
-      const raw = window.sessionStorage?.getItem(PRELOAD_RELOAD_KEY);
+      const raw = storage.getItem(PRELOAD_RELOAD_KEY);
       if (raw === '1') {
         return;
       }
@@ -145,7 +150,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
       if (Number.isFinite(prevTs) && now - prevTs >= 0 && now - prevTs < PRELOAD_RELOAD_COOLDOWN_MS) {
         return;
       }
-      window.sessionStorage?.setItem(PRELOAD_RELOAD_KEY, String(now));
+      storage.setItem(PRELOAD_RELOAD_KEY, String(now));
     } catch {
       // Restricted storage / Safari Private Mode: avoid infinite reload loop
       return;

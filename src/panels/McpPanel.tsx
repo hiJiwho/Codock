@@ -404,7 +404,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       }
     } catch (err) {
       if (isMountedRef.current && opGen === p2pOpGenRef.current) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = redactActiveTokens(err instanceof Error ? err.message : String(err));
         setP2pError(`P2P 시그널링 처리 오류: ${msg}`);
       }
     } finally {
@@ -542,9 +542,11 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       setStatus((prev) => ({ ...prev, lastError: msg }));
       onNotify(`MCP 서버 오류: ${msg}`);
     } finally {
-      busyRef.current = false;
-      if (isMountedRef.current) {
-        setBusy(false);
+      if (statusVersionRef.current === actionVersion) {
+        busyRef.current = false;
+        if (isMountedRef.current) {
+          setBusy(false);
+        }
       }
     }
   };

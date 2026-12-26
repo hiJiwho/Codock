@@ -808,6 +808,13 @@ export class P2pMcpTransport {
   }
 
   private attachDataChannel(channel: P2pDataChannelLike): void {
+    // CDK-R58-04: clear stale handlers on previous closed channel before replacing
+    if (this.dc && this.dc !== channel) {
+      this.dc.onopen = null;
+      this.dc.onclose = null;
+      this.dc.onerror = null;
+      this.dc.onmessage = null;
+    }
     this.dc = channel;
     channel.onopen = () => {
       if (this.dc !== channel) return;
@@ -1335,6 +1342,8 @@ export class P2pMcpTransport {
     let inboundTimer: ReturnType<typeof setTimeout> | null = null;
     try {
       const handlerPromise = Promise.resolve(this.requestHandler(request.method, request.params ?? {}));
+      // CDK-R58-04: prevent unhandled rejection if a timed-out inbound handler rejects later
+      handlerPromise.catch(() => {});
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
         inboundTimer = setTimeout(() => {
           reject(new P2pGuestMcpError('Inbound request timed out', -32000));

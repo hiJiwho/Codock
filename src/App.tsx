@@ -883,10 +883,16 @@ export const App: React.FC = () => {
         setShowExport(false);
         return;
       }
-      // CDK-R56-05: prevent studio background shortcuts from firing behind blocking/open modals
+      // CDK-R56-05 / CDK-R58-05: prevent studio background shortcuts from firing behind blocking/open or child aria-modal dialogs
+      const hasVisibleDomModal =
+        typeof document !== 'undefined' &&
+        Array.from(document.querySelectorAll<HTMLElement>('[aria-modal="true"]')).some((el) => {
+          const style = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el) : null;
+          return !style || (style.display !== 'none' && style.visibility !== 'hidden');
+        });
       const hasBlockingModal = Boolean(driveConflict || pendingDraftOverwrite);
       const hasAnyModal = Boolean(
-        hasBlockingModal || showExport || showSettings || showShortcutHelp || showPalette || showOnboarding
+        hasBlockingModal || showExport || showSettings || showShortcutHelp || showPalette || showOnboarding || hasVisibleDomModal
       );
       if (hasBlockingModal) return;
       // Split-view docked preview shortcuts: F5 = restart, Shift+F5 = stop
@@ -1243,6 +1249,8 @@ export const App: React.FC = () => {
     }
   };
   const handleSave = useCallback(async () => {
+    // CDK-R58-05: read latestProjectRef.current so Ctrl+S after blur() never saves a stale render closure
+    const currentProject = latestProjectRef.current;
     const reqLoadGen = projectLoadGenRef.current;
     const reqAuthGen = authGenRef.current;
     const ws = window.codockElectron?.workspace;
@@ -1254,7 +1262,7 @@ export const App: React.FC = () => {
         notify('브라우저 저장소에 접근할 수 없습니다. 프로젝트 백업을 내보내 주세요.');
         return;
       }
-      const writeRes = safeWriteLocalDraft(storage, project);
+      const writeRes = safeWriteLocalDraft(storage, currentProject);
       if (!writeRes.ok) {
         setAutoSaveStatus('error');
         setAutoSaveError(writeRes.message || '브라우저 저장에 실패했습니다.');
@@ -1262,9 +1270,9 @@ export const App: React.FC = () => {
         return;
       }
       lastWrittenDraftHashRef.current = computeProjectHash(
-        project.schemaVersion === CODOCK_PROJECT_SCHEMA_VERSION
-          ? project
-          : { ...project, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION }
+        currentProject.schemaVersion === CODOCK_PROJECT_SCHEMA_VERSION
+          ? currentProject
+          : { ...currentProject, schemaVersion: CODOCK_PROJECT_SCHEMA_VERSION }
       );
       const now = Date.now();
       const savedAtIso = writeRes.savedAt ?? new Date(now).toISOString();
@@ -1280,7 +1288,7 @@ export const App: React.FC = () => {
       setAutoSaveError(null);
       setAutoSaveStatus('saved');
       if (googleAuth?.accessToken) {
-        const synced = await handleSyncToDrive(project);
+        const synced = await handleSyncToDrive(currentProject);
         if (synced && isMountedRef.current && projectLoadGenRef.current === reqLoadGen) {
           setJustSaved(true);
           if (saveFeedbackTimerRef.current !== null) {
@@ -1299,9 +1307,9 @@ export const App: React.FC = () => {
     if (saveInFlightRef.current) return;
     saveInFlightRef.current = true;
     try {
-      const dir = project.workspaceDir || (await ws.getDefaultDir());
+      const dir = currentProject.workspaceDir || (await ws.getDefaultDir());
       if (!isMountedRef.current || projectLoadGenRef.current !== reqLoadGen) return;
-      const res = (await ws.saveProject(dir, { ...project, workspaceDir: dir })) as {
+      const res = (await ws.saveProject(dir, { ...currentProject, workspaceDir: dir })) as {
         ok?: boolean;
         path?: string;
         dir?: string;
@@ -1527,7 +1535,7 @@ export const App: React.FC = () => {
       if (e.isComposing || e.keyCode === 229) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (screen === 'studio') {
+        if (screen === 'studio' && !driveConflict && !pendingDraftOverwrite) {
           if (document.activeElement instanceof HTMLElement) {
             document.activeElement.blur();
           }
@@ -1539,7 +1547,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSave, screen]);
+  }, [driveConflict, handleSave, pendingDraftOverwrite, screen]);
 
   const isElectron = Boolean(window.codockElectron?.isElectron);
   const electronPlatform = window.codockElectron?.platform ?? '';
@@ -1884,6 +1892,7 @@ export const App: React.FC = () => {
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="draft-overwrite-title"
+        aria-describedby="draft-overwrite-desc"
         className="modal-card"
         style={{ maxWidth: 440, gap: 14 }}
         onClick={(e) => e.stopPropagation()}
@@ -1894,7 +1903,7 @@ export const App: React.FC = () => {
             기존 로컬 드래프트를 덮어쓸까요?
           </h2>
         </div>
-        <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55, margin: 0 }}>
+        <p id="draft-overwrite-desc" style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55, margin: 0 }}>
           이 브라우저에 저장된 <strong>&apos;{project.meta.name || '새 프로젝트'}&apos;</strong> 로컬 드래프트가
           있습니다. <strong>{pendingDraftOverwrite.label}</strong>을(를) 진행하면 기존 초안을 덮어씁니다.
         </p>
@@ -2454,6 +2463,7 @@ export const App: React.FC = () => {
             onClick={() => setAiDockOpen((v) => !v)}
             title="MCP + Cloudflare 터널 / 임베드 Antigravity CLI"
             aria-label="AI · MCP 패널 토글"
+            aria-expanded={aiDockOpen}
           >
             {aiDockOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
             <span>AI · MCP</span>
@@ -2530,6 +2540,7 @@ export const App: React.FC = () => {
               onClick={() => setAiDockOpen((v) => !v)}
               title={`AI · MCP 패널 토글 (${formatModShortcut('B', isMac)})`}
               aria-label="AI · MCP 패널 토글 (⌘B)"
+              aria-expanded={aiDockOpen}
             >
               <Terminal size={18} />
             </button>

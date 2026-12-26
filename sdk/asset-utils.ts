@@ -190,13 +190,14 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
       const hrefRe = /(?:^|[\s/])(?:[a-z0-9_.-]+:)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi;
       let hm: RegExpExecArray | null;
       while ((hm = hrefRe.exec(attrs)) !== null) {
-        const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').trim();
+        // CDK-R58-02: strip internal ASCII control/whitespace (WHATWG URL spec) & block non-raster data: URIs
+        const rawVal = (hm[1] ?? hm[2] ?? hm[3] ?? '').replace(/[\u0000-\u0020]+/g, '');
         if (tagName === 'image') {
           if (!/^(?:#|data:image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(rawVal)) {
             return true;
           }
         } else {
-          if (/^(?:https?:|\/\/|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:)/i.test(rawVal)) {
+          if (/^(?:https?:|\/\/|ftp:|file:|blob:|filesystem:|electron:|chrome:|javascript:|vbscript:|data:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,))/i.test(rawVal)) {
             return true;
           }
         }

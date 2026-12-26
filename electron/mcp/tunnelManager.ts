@@ -7,9 +7,12 @@ export function sanitizeTunnelStderrLine(raw: string): string {
   if (typeof raw !== 'string' || !raw) return '';
   return raw
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
-    .replace(/(https?:\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]')
+    .replace(/((?:https?|wss?|socks5h?):\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
+    .replace(/((?:https?|wss?|socks5h?):\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]')
+    .replace(/((?:https?|wss?|socks5h?):\/\/[^\s#]+)#[^\s]*/gi, '$1#[REDACTED]')
+    .replace(/(--tok[e]n(?:=|\s+))[^\s"']+/gi, '$1[REDACTED]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[JWT_REDACTED]')
     .replace(/\bcdk_[A-Za-z0-9_-]{8,}/g, 'cdk_[REDACTED]')
     .trim()
     .slice(0, 512);
@@ -207,7 +210,7 @@ export class CloudflareTunnelManager {
           });
         }
       } catch (err) {
-        this.error = `cloudflared 실행 실패: ${err instanceof Error ? err.message : String(err)}`;
+        this.error = `cloudflared 실행 실패: ${sanitizeTunnelStderrLine(err instanceof Error ? err.message : String(err))}`;
         onLog?.(`[Tunnel] ${this.error}`);
         finish();
         return;
@@ -263,7 +266,7 @@ export class CloudflareTunnelManager {
           this.error =
             'cloudflared 바이너리를 찾을 수 없습니다. (Release 앱에 내장되어 있거나 Homebrew/PATH에 설치되어 있어야 합니다.)';
         } else {
-          this.error = `cloudflared 오류: ${err.message}`;
+          this.error = `cloudflared 오류: ${sanitizeTunnelStderrLine(err.message || '')}`;
         }
         if (this.proc === child) {
           this.proc = null;
@@ -352,7 +355,7 @@ export class CloudflareTunnelManager {
         try {
           if (process.platform === 'win32') {
             terminateProcessTree(procToWait, 0);
-          } else if (typeof procToWait.pid === 'number' && procToWait.pid > 0) {
+          } else if (typeof procToWait.pid === 'number' && procToWait.pid > 1 && procToWait.pid !== process.pid) {
             try {
               process.kill(-procToWait.pid, 'SIGKILL');
             } catch {

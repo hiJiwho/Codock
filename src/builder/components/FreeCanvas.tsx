@@ -236,7 +236,8 @@ export const FreeItem: React.FC<{
           target.tagName === 'SELECT' ||
           target.isContentEditable ||
           target.getAttribute?.('role') === 'separator' ||
-          Boolean(target.closest?.('.monaco-editor, .blocklyWorkspace, [role="dialog"], [role="alertdialog"]')))
+          Boolean(target.closest?.('.monaco-editor, .blocklyWorkspace, [role="dialog"], [role="alertdialog"]')) ||
+          Boolean(target.closest?.('.codock-blockly-shell')))
       ) {
         return;
       }

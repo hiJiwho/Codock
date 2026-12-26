@@ -43,10 +43,21 @@ const FORBIDDEN_EXACT_HOSTS = new Set([
   'trycloudflare.com',
 ]);
 
+// CDK-R58-04: full prototype-pollution forbidden-key parity with P2P_FORBIDDEN_KEYS
 const FORBIDDEN_CONFIG_KEYS = new Set([
   '__proto__',
   'constructor',
   'prototype',
+  'toString',
+  'valueOf',
+  'toLocaleString',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
 ]);
 
 export interface NamedTunnelConfigInput {
@@ -543,7 +554,7 @@ export function validateNamedTunnelConfig(input: unknown): NamedTunnelValidation
     return { ok: false, error: 'Named Tunnel config must be a plain object' };
   }
   const rec = input as Record<string, unknown>;
-  for (const key of Object.keys(rec)) {
+  for (const key of Object.getOwnPropertyNames(rec)) {
     if (FORBIDDEN_CONFIG_KEYS.has(key)) {
       return { ok: false, error: 'Named Tunnel config contains forbidden prototype key' };
     }

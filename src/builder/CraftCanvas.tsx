@@ -1888,6 +1888,7 @@ const KeyboardShortcutsBridge: React.FC = () => {
           target.tagName === 'SELECT' ||
           target.isContentEditable ||
           Boolean(target.closest?.('.monaco-editor, .blocklyWorkspace, [role="dialog"]')) ||
+          Boolean(target.closest?.('.codock-blockly-shell')) ||
           Boolean(target.closest?.('[role="alertdialog"]')))
       ) {
         return;

@@ -12,9 +12,11 @@
  */
 
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 function printHelp() {
   console.log(`Codock Minimal Local Flutter Build Helper
@@ -105,7 +107,7 @@ function detectWindowsVsCpp() {
     const res = spawnSync(
       vswhere,
       ['-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'],
-      { stdio: 'pipe', encoding: 'utf8' },
+      { stdio: 'pipe', encoding: 'utf8', timeout: 10000 },
     );
     if (res.status === 0 && (res.stdout || '').trim().length > 0) {
       return true;
@@ -218,6 +220,14 @@ function runStep(cmd, args, cwd) {
     stdio: 'inherit',
     shell: process.platform === 'win32',
   });
+  if (res.error) {
+    console.error(`[Codock] 명령 실행 실패 (${cmd}):`, res.error.message || res.error);
+    process.exit(1);
+  }
+  if (res.signal) {
+    const sigNum = os.constants.signals[res.signal];
+    process.exit(typeof sigNum === 'number' ? 128 + sigNum : 1);
+  }
   if (res.status !== 0) {
     process.exit(res.status ?? 1);
   }
@@ -274,4 +284,10 @@ function main() {
   console.log(`\n[Codock] Flutter 로컬 빌드 완료! 출력 경로: ${path.join(opts.projectDir, 'build')}`);
 }
 
-main();
+const isDirectExecution =
+  typeof process.argv[1] === 'string' &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+
+if (isDirectExecution) {
+  main();
+}
