@@ -468,7 +468,10 @@ describe('Codock Round 69 — v0.9.8, Flutter iOS target, CLI reverse tunnel, sh
     assert.throws(() => new TunnelEditorServer({ workspaceDir: os.tmpdir(), port: 70000 }), /포트/);
     assert.throws(() => new TunnelEditorServer({ workspaceDir: os.tmpdir(), port: 1.5 }), /포트/);
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-r69-opts-'));
-    const server = new TunnelEditorServer({ workspaceDir: tmpDir, port: 0 });
+    // CDK-R70-01: always pass an explicit EMPTY serveDir so serveReady is deterministic even after `npm run build`.
+    const emptyServeDir = path.join(tmpDir, 'empty-dist');
+    fs.mkdirSync(emptyServeDir);
+    const server = new TunnelEditorServer({ workspaceDir: tmpDir, serveDir: emptyServeDir, port: 0 });
     try {
       assert.match(server.getToken(), /^cdk_[0-9a-f]{36}$/);
       const status = await server.start();
