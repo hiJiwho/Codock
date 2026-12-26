@@ -151,8 +151,16 @@ export function useModalA11y(
           }
         }
       };
+      const isFocusTargetUsable = (el: HTMLElement): boolean => {
+        if (el.hasAttribute?.('disabled')) return false;
+        if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') return false;
+        }
+        return true;
+      };
       if (wasTopModal && prevFocus && prevFocus.isConnected) {
-        if (prevFocus !== document.body && !prevFocus.closest?.('[inert], [aria-hidden="true"]')) {
+        if (prevFocus !== document.body && !prevFocus.closest?.('[inert], [aria-hidden="true"]') && isFocusTargetUsable(prevFocus)) {
           try {
             prevFocus.focus();
           } catch {

@@ -89,7 +89,9 @@ export function resolveUpdaterConfig(
   isPackaged = false
 ): UpdaterConfig {
   const flagEnabled = isTruthy(env[AUTO_UPDATE_FLAG_ENV]);
-  const feedUrl = sanitizeUpdaterFeedUrl(env[AUTO_UPDATE_URL_ENV]);
+  const rawFeedUrl = env[AUTO_UPDATE_URL_ENV];
+  const hasExplicitFeedUrl = typeof rawFeedUrl === 'string' && rawFeedUrl.trim().length > 0;
+  const feedUrl = sanitizeUpdaterFeedUrl(rawFeedUrl);
   const channel = sanitizeUpdaterChannel(env[AUTO_UPDATE_CHANNEL_ENV]);
   const decisionRequired =
     '업데이트 서버·서명 인증서 확보 후 활성화 필요 (docs/SIGNING_AND_UPDATES.md 참고)';
@@ -114,6 +116,18 @@ export function resolveUpdaterConfig(
       feedUrl,
       channel,
       reason: '개발(미패키징) 환경에서는 자동 업데이트를 실행하지 않습니다.',
+      decisionRequired,
+    };
+  }
+
+  if (hasExplicitFeedUrl && feedUrl === null) {
+    return {
+      enabled: false,
+      allowAutoDownload: false,
+      allowAutoInstallOnQuit: false,
+      feedUrl: null,
+      channel,
+      reason: `${AUTO_UPDATE_URL_ENV} 값이 유효한 HTTPS URL이 아니므로 자동 업데이트를 비활성화했습니다.`,
       decisionRequired,
     };
   }

@@ -80,6 +80,9 @@ function parseArgs(argv) {
     } else if (arg.startsWith('-')) {
       console.error(`[오류] 알 수 없는 옵션입니다: ${arg}`);
       process.exit(1);
+    } else {
+      console.error(`[오류] 예상치 못한 위치 인자입니다: ${arg} (--project 또는 --target 옵션을 사용하세요)`);
+      process.exit(1);
     }
   }
   if (!opts.target) {
@@ -213,15 +216,26 @@ function detectEnvironment(target) {
   return { platform, checks, missingInstallHints };
 }
 
+function resolveStepTimeoutMs() {
+  const raw = Number(process.env.CODOCK_FLUTTER_STEP_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw >= 10000 ? Math.floor(raw) : 15 * 60 * 1000;
+}
+
 function runStep(cmd, args, cwd) {
   console.log(`\n[Codock] 실행: ${cmd} ${args.join(' ')}`);
+  const timeoutMs = resolveStepTimeoutMs();
   const res = spawnSync(cmd, args, {
     cwd,
     stdio: 'inherit',
     shell: process.platform === 'win32',
+    timeout: timeoutMs,
   });
   if (res.error) {
-    console.error(`[Codock] 명령 실행 실패 (${cmd}):`, res.error.message || res.error);
+    if (res.error.code === 'ETIMEDOUT') {
+      console.error(`[Codock] 명령 실행 시간 초과 (${cmd}, ${timeoutMs}ms)`);
+    } else {
+      console.error(`[Codock] 명령 실행 실패 (${cmd}):`, res.error.message || res.error);
+    }
     process.exit(1);
   }
   if (res.signal) {

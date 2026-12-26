@@ -31,6 +31,7 @@ import { extractAllowedArchiveExt, injectCspMetaSafe, isFileUrlWithinDir, isPath
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
 let activePreviewDir: string | null = null;
+const pendingPreviewDirs = new Set<string>();
 let isQuitting = false;
 
 function assertNotQuitting(channel: string): void {
@@ -428,9 +429,9 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
     project.assets
   );
 
-  fs.writeFileSync(path.join(previewDir, 'index.html'), finalHtml, 'utf8');
-  fs.writeFileSync(path.join(previewDir, 'styles.css'), finalCss, 'utf8');
-  fs.writeFileSync(path.join(previewDir, 'app.js'), js, 'utf8');
+  fs.writeFileSync(path.join(previewDir, 'index.html'), finalHtml, { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(path.join(previewDir, 'styles.css'), finalCss, { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(path.join(previewDir, 'app.js'), js, { encoding: 'utf8', mode: 0o600 });
 
   if (!previewWindow || previewWindow.isDestroyed()) {
     const isMac = process.platform === 'darwin';
@@ -520,6 +521,9 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
     }
     return { ok: false, error: '미리보기 창이 이미 닫혔습니다.' };
   }
+  if (prevPreviewDir && prevPreviewDir !== previewDir) {
+    pendingPreviewDirs.add(prevPreviewDir);
+  }
   void targetWindow
     .loadFile(path.join(previewDir, 'index.html'))
     .catch((err) => {
@@ -529,6 +533,7 @@ function openPreviewPopup(project: StoredCodockProject): { ok: boolean; error?: 
       if (prevPreviewDir && prevPreviewDir !== previewDir && prevPreviewDir !== activePreviewDir) {
         cleanupPreviewDir(prevPreviewDir);
       }
+      if (prevPreviewDir) pendingPreviewDirs.delete(prevPreviewDir);
     });
   return { ok: true };
   } catch (err) {
@@ -917,6 +922,9 @@ function registerIpcHandlers(): void {
     if (typeof input !== 'string' || input.length > 65536) {
       throw new Error('CLI 입력값이 허용 범위(64KB)를 벗어났습니다.');
     }
+    if (Buffer.byteLength(input, 'utf8') > 65536) {
+      throw new Error('CLI 입력값이 허용 범위(64KB)를 벗어났습니다.');
+    }
     cliBridge.sendInput(sessionId, input);
   });
 
@@ -953,6 +961,10 @@ app.on('before-quit', (event) => {
   }
   cleanupPreviewDir(activePreviewDir);
   activePreviewDir = null;
+  for (const dir of pendingPreviewDirs) {
+    cleanupPreviewDir(dir);
+  }
+  pendingPreviewDirs.clear();
   if (isQuitting) return;
   isQuitting = true;
   event.preventDefault();

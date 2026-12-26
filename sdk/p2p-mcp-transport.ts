@@ -791,7 +791,8 @@ export class P2pMcpTransport {
         } catch {
           // Ignore
         }
-        this.log(`허용되지 않은 DataChannel(${ev.channel.label}) 차단`);
+        const safeLabel = String(ev.channel.label ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 64);
+        this.log(`허용되지 않은 DataChannel(${safeLabel}) 차단`);
         return;
       }
       if (this.dc && this.dc !== ev.channel && this.dc.readyState !== 'closed') {
@@ -1242,7 +1243,20 @@ export class P2pMcpTransport {
       this.log('전송 버퍼 상한 초과로 응답 프레임 생략');
       return;
     }
-    const serialized = JSON.stringify(response);
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(response);
+    } catch {
+      const safeId =
+        typeof response.id === 'string' && response.id.length > P2P_MAX_RPC_ID_LENGTH
+          ? null
+          : response.id;
+      serialized = JSON.stringify({
+        jsonrpc: '2.0',
+        id: safeId,
+        error: { code: -32603, message: 'Internal error: response serialization failed' },
+      });
+    }
     if (exceedsUtf8ByteCap(serialized, P2P_MAX_RPC_MESSAGE_BYTES)) {
       const safeId =
         typeof response.id === 'string' && response.id.length > P2P_MAX_RPC_ID_LENGTH

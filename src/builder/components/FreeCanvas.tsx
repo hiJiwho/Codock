@@ -241,7 +241,14 @@ export const FreeItem: React.FC<{
       ) {
         return;
       }
-      if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]')) {
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector('[aria-modal="true"]') &&
+        Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => {
+          const style = typeof window !== 'undefined' ? window.getComputedStyle(el) : null;
+          return !style || (style.display !== 'none' && style.visibility !== 'hidden');
+        })
+      ) {
         return;
       }
 
@@ -276,6 +283,7 @@ export const FreeItem: React.FC<{
       return;
     }
     setEditingText(false);
+    if (draftText === text) return;
     setProp((props: Record<string, unknown>) => {
       props.text = draftText;
     });
@@ -486,9 +494,11 @@ export const FreeItem: React.FC<{
             if (e.key === 'Enter') {
               skipBlurCommitRef.current = true;
               setEditingText(false);
-              setProp((props: Record<string, unknown>) => {
-                props.text = draftText;
-              });
+              if (draftText !== text) {
+                setProp((props: Record<string, unknown>) => {
+                  props.text = draftText;
+                });
+              }
             } else if (e.key === 'Escape') {
               skipBlurCommitRef.current = true;
               setDraftText(text);
@@ -583,7 +593,7 @@ export const FreeItem: React.FC<{
             tabIndex={0}
             onMouseDown={(e) => startResize(e, 'se')}
             onKeyDown={(e) => handleResizeKeyDown(e, 'se')}
-            role="separator" aria-valuemin={48} aria-valuenow={safeFiniteNumber(width, 180)} aria-label="크기 조절 핸들" title="드래그 또는 방향키로 크기 조절"
+            role="separator" aria-valuemin={48} aria-valuenow={safeFiniteNumber(width, 180)} aria-valuetext={`${safeFiniteNumber(width, 180)}×${safeFiniteNumber(height, 44)}`} aria-label="크기 조절 핸들" title="드래그 또는 방향키로 크기 조절"
             style={{
               ...cornerHandleStyle,
               right: -4,

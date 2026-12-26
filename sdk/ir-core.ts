@@ -123,11 +123,11 @@ function safeCssDeclValue(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
-  if (/[;{}\\\u0000-\u001f\u007f]/.test(trimmed)) return fallback;
+  if (/[;{}\\\u0000-\u001f\u007f-\u009f\uD800-\uDFFF]/.test(trimmed)) return fallback;
   const uncommented = trimmed.replace(/\/\*[\s\S]*?\*\//g, '');
   if (
     /(?:url|image-set|-webkit-image-set|src|cross-fade|element|paint|expression|@import)\s*\(?/i.test(uncommented) ||
-    /(?:javascript|vbscript|data|blob|filesystem|electron)\s*:/i.test(uncommented)
+    /(?:javascript|vbscript|data|blob|filesystem|electron|ftp|chrome)\s*:/i.test(uncommented)
   ) {
     return fallback;
   }

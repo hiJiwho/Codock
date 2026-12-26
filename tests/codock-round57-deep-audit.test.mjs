@@ -278,11 +278,11 @@ describe('Codock Round 57 Deep Cross-Audit Regressions (CDK-R57-01..09)', () => 
     assert.match(report, /1,036/);
 
     const guide = readLf('docs/codock_user_review_guide_2026-12-26.md');
-    assert.match(guide, /f8221df6/);
-    assert.match(guide, /PR #199/);
-    assert.match(guide, /1,036 tests/);
-    assert.match(guide, /feat\/codock-round58-deep-audit/);
+    assert.match(guide, /ac263f01/);
+    assert.match(guide, /PR #200/);
     assert.match(guide, /1,061 tests/);
+    assert.match(guide, /feat\/codock-round59-deep-audit/);
+    assert.match(guide, /1,087 tests/);
     assert.doesNotMatch(guide, /04c6427b/);
   });
 

@@ -161,7 +161,7 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     return false;
   }
   const UNSAFE_SVG_MARKUP_RE =
-    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<!(?:doctype|entity)\b|<\?xml-stylesheet\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\b|(?:^|[^a-z0-9-])(?:-[a-z]{1,16}-)?image-set\s*\(|url\s*\(\s*(?!['"]?#[^)'"]+['"]?\s*\))/i;
+    /<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|meta|link|base|animate|animatetransform|animatemotion|set|use|feimage|handler|listener)\b|<!(?:doctype|entity)\b|<\?xml-stylesheet\b|<!\[cdata\[|\bon[a-z]+\s*=|\b(?:javascript|vbscript)\s*:|\bdata\s*:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)|@import\b|(?:^|[^a-z0-9-])(?:-[a-z]{1,16}-)?image-set\s*\(|url\s*\(\s*(?!(?:#[^)'"\s]+|'#[^)'"]+'|"#[^)"]+")\s*\))/i;
   // Linear-time O(N) tag scanner for <image> and <a>/<mpath>/<textpath> href attributes (prevents quadratic ReDoS)
   const hasUnsafeSvgTagHref = (input: string): boolean => {
     const tagRe = /<\s*(?:[a-z0-9_.-]+:)?(image|a|mpath|textpath)(?=[\s/>])/gi;
@@ -272,7 +272,7 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
     // while keeping word boundaries before `data:` so text like `<text>Metadata: 2026</text>` is not falsely rejected.
     for (const src of [cssEscapesOnly, cssNoComments]) {
       const compact = src.replace(/[\u0000-\u0020]+/g, '');
-      if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\/(?:png|jpe?g|webp|gif))/i.test(compact)) {
+      if (/(?:^|[^a-z0-9_])(?:javascript|vbscript):|(?:^|[^a-z0-9_])data:(?!image\/(?:png|jpe?g|webp|gif)(?:;base64)?,)/i.test(compact)) {
         return true;
       }
     }
@@ -282,7 +282,7 @@ export function isSafeAssetDataUri(uri: string | undefined): boolean {
   if (header.endsWith(';base64')) {
     // RFC 2397 / RFC 4648 §4 standard Base64 only (+, /, =); base64url (-, _) is rejected
     const cleanB64 = payload.replace(/\s+/g, '');
-    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(cleanB64)) {
+    if (cleanB64.length === 0 || cleanB64.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanB64)) {
       return false;
     }
     if (isSvg) {
@@ -385,16 +385,16 @@ export function resolveAssetSrc(src: string | undefined, assets: CodockAsset[] =
   const entityDecodedScheme = trimmed
     .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
       const cp = parseInt(hex, 16);
-      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : '';
     })
     .replace(/&#([0-9]+);?/g, (_, dec) => {
       const cp = parseInt(dec, 10);
-      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : '';
     })
     .replace(/&colon;/gi, ':')
     .replace(/&tab;/gi, '\t')
     .replace(/&newline;/gi, '\n');
-  const compactScheme = entityDecodedScheme.replace(/[\u0000-\u0020\u007f]+/g, '');
+  const compactScheme = entityDecodedScheme.replace(/[\u0000-\u0020\u007f-\u009f\uD800-\uDFFF]+/g, '');
   if (/^data:/i.test(compactScheme)) return isSafeAssetDataUri(trimmed) ? trimmed : '';
   if (/^(?:javascript|vbscript|file|blob|filesystem|electron|ftp|chrome):/i.test(compactScheme)) return '';
   if (trimmed.startsWith('asset:')) {
