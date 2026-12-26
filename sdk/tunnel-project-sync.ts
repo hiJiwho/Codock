@@ -19,6 +19,16 @@
  * - `scanTunnelProjectJsonText` / `findForbiddenTunnelProjectKey` — depth, duplicate-key and
  *   `__proto__`/`constructor`/`prototype` defence for `PUT /api/project` (CDK-R72-05).
  * - `classifyTunnelHashChange` — re-validate the tunnel token when `#token=` changes (CDK-R72-06).
+ *
+ * CDK-R73 additions (deep audit R73-CAND-01..06):
+ * - `classifyTunnelAutoSave` — debounced auto-save plan for tunnel mode: PUT the PC file after the
+ *   editor settles, paused while a conflict banner is open (CDK-R73-01).
+ * - `classifyTunnelReloadGuard` — also protects in-memory edits inside the 400ms autosave window
+ *   (not yet in localStorage) from being replaced by a tunnel reload (CDK-R73-02).
+ * - `sha256Hex` / SHA-256 `makeTunnelProjectEtag` + `computeTunnelProjectContentHash` — replaces the
+ *   32-bit FNV-1a hashes (CDK-R73-04).
+ * - `tunnelStorageBlockedNotice` / `parseTunnelProjectErrorBody` / `tunnelServerErrorDetail` —
+ *   calmer tunnel-mode storage copy and clear Korean guidance for server save errors (CDK-R73-05).
  */
 import { isValidTunnelSessionToken, isTunnelEditorEmbedLocation, readTunnelSessionTokenFromHash } from './tunnel-shell';
 import { P2P_FORBIDDEN_KEYS, scanJsonDuplicateOrTooDeep } from './p2p-mcp-protocol';
@@ -117,23 +127,132 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function fnv1a32Hex(raw: string): string {
-  let hash = 0x811c9dc5;
+// ── CDK-R73-04: pure synchronous SHA-256 (no DOM/Node imports — shared by server and browser) ──
+
+const SHA256_ROUND_CONSTANTS = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+/** UTF-8 encodes a JS string without TextEncoder (Node, Electron and every browser). */
+function utf8Encode(raw: string): Uint8Array {
+  const out: number[] = [];
   for (let i = 0; i < raw.length; i += 1) {
-    hash ^= raw.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
+    let codePoint = raw.charCodeAt(i);
+    if (codePoint >= 0xd800 && codePoint <= 0xdbff && i + 1 < raw.length) {
+      const next = raw.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        codePoint = 0x10000 + ((codePoint - 0xd800) << 10) + (next - 0xdc00);
+        i += 1;
+      }
+    }
+    if (codePoint < 0x80) {
+      out.push(codePoint);
+    } else if (codePoint < 0x800) {
+      out.push(0xc0 | (codePoint >> 6), 0x80 | (codePoint & 0x3f));
+    } else if (codePoint < 0x10000) {
+      out.push(0xe0 | (codePoint >> 12), 0x80 | ((codePoint >> 6) & 0x3f), 0x80 | (codePoint & 0x3f));
+    } else {
+      out.push(
+        0xf0 | (codePoint >> 18),
+        0x80 | ((codePoint >> 12) & 0x3f),
+        0x80 | ((codePoint >> 6) & 0x3f),
+        0x80 | (codePoint & 0x3f),
+      );
+    }
   }
-  return (hash >>> 0).toString(16).padStart(8, '0');
+  return Uint8Array.from(out);
+}
+
+function rotr32(value: number, shift: number): number {
+  return (value >>> shift) | (value << (32 - shift));
 }
 
 /**
- * CDK-R72-04: strong ETag for the raw `codock.project.json` text (`"<fnv1a32>-<len>"`).
- * Both the CLI server and the web editor use this pure helper, so the editor can send the
- * exact value back as `If-Match` and the server can recompute it from the bytes on disk.
+ * CDK-R73-04: SHA-256 hex digest (64 lowercase hex chars) of the UTF-8 bytes of `raw`.
+ * Synchronous and dependency-free so the CLI server and the browser editor compute the exact
+ * same ETag / content hash (upgraded from the 32-bit FNV-1a hashes of R72).
+ */
+export function sha256Hex(raw: string): string {
+  const bytes = utf8Encode(typeof raw === 'string' ? raw : String(raw ?? ''));
+  const bitLength = bytes.length * 8;
+  const totalLength = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(totalLength);
+  padded.set(bytes, 0);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(totalLength - 8, Math.floor(bitLength / 0x100000000) >>> 0, false);
+  view.setUint32(totalLength - 4, bitLength >>> 0, false);
+
+  const h = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < totalLength; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h[0];
+    let b = h[1];
+    let c = h[2];
+    let d = h[3];
+    let e = h[4];
+    let f = h[5];
+    let g = h[6];
+    let hh = h[7];
+    for (let i = 0; i < 64; i += 1) {
+      const upper1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (hh + upper1 + ch + SHA256_ROUND_CONSTANTS[i] + w[i]) >>> 0;
+      const upper0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (upper0 + maj) >>> 0;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    h[0] = (h[0] + a) >>> 0;
+    h[1] = (h[1] + b) >>> 0;
+    h[2] = (h[2] + c) >>> 0;
+    h[3] = (h[3] + d) >>> 0;
+    h[4] = (h[4] + e) >>> 0;
+    h[5] = (h[5] + f) >>> 0;
+    h[6] = (h[6] + g) >>> 0;
+    h[7] = (h[7] + hh) >>> 0;
+  }
+  let hex = '';
+  for (let i = 0; i < 8; i += 1) {
+    hex += h[i].toString(16).padStart(8, '0');
+  }
+  return hex;
+}
+
+/**
+ * CDK-R72-04 / CDK-R73-04: strong content ETag for the raw `codock.project.json` text
+ * (`"tp-s256-<64 hex sha256>-<len hex>"`). Upgraded from the 32-bit FNV-1a form
+ * (`"tp-<fnv8>-<len>"`) so a hash collision can no longer make two different files look like
+ * the same save baseline. Both the CLI server and the web editor use this pure helper, so the
+ * editor can send the exact value back as `If-Match` and the server recomputes it from disk.
  */
 export function makeTunnelProjectEtag(rawText: string): string {
   const text = typeof rawText === 'string' ? rawText : '';
-  return `"tp-${fnv1a32Hex(text)}-${text.length.toString(16)}"`;
+  return `"tp-s256-${sha256Hex(text)}-${text.length.toString(16)}"`;
 }
 
 // ── CDK-R72-01: draft ↔ PC comparison (canonical content hash) ──
@@ -163,7 +282,8 @@ export function computeTunnelProjectContentHash(project: unknown): string {
   } catch {
     raw = String(project ?? '');
   }
-  return fnv1a32Hex(raw);
+  // CDK-R73-04: 64-hex SHA-256 (was the 8-hex 32-bit FNV-1a hash).
+  return sha256Hex(raw);
 }
 
 export type TunnelDraftConflictKind = 'none' | 'same' | 'different';
@@ -200,12 +320,30 @@ export interface TunnelDraftConflictCopy {
   keepDraftTitle: string;
 }
 
-/** CDK-R72-01: Korean recovery/selection banner copy for a differing browser draft vs PC file. */
-export function tunnelDraftConflictCopy(draftSavedAt?: string | null): TunnelDraftConflictCopy {
+/**
+ * CDK-R72-01 / CDK-R73-02/06: Korean recovery/selection banner copy for a differing browser
+ * draft (`source: 'draft'`) or in-memory edits not yet written to localStorage (`'memory'`).
+ */
+export function tunnelDraftConflictCopy(
+  draftSavedAt?: string | null,
+  source: 'draft' | 'memory' = 'draft',
+): TunnelDraftConflictCopy {
   const savedText =
     typeof draftSavedAt === 'string' && draftSavedAt.trim()
       ? ` (드래프트 저장 시각: ${draftSavedAt.trim()})`
       : '';
+  if (source === 'memory') {
+    return {
+      title: '아직 저장되지 않은 편집 내용이 PC 파일과 다릅니다',
+      message:
+        '로컬 드래프트에 기록되기 전(방금 편집한) 메모리 내용이 내 PC 작업 폴더의 codock.project.json 내용과 다릅니다. ' +
+        '어느 쪽을 이어서 편집할지 선택해 주세요. PC 파일로 열면 지금 편집 내용은 PC 파일 내용으로 대체됩니다.',
+      openPcLabel: 'PC 파일로 열기',
+      openPcTitle: '내 PC의 codock.project.json 내용으로 편집기를 엽니다 (방금 편집한 내용은 PC 파일 내용으로 대체).',
+      keepDraftLabel: '로컬 드래프트 이어서 편집',
+      keepDraftTitle: '방금 편집한 내용을 그대로 이어서 편집합니다. 잠시 후 PC 파일에 자동 저장됩니다(Ctrl+S로 즉시 저장).',
+    };
+  }
   return {
     title: '저장하지 않은 로컬 드래프트가 PC 파일과 다릅니다',
     message:
@@ -214,7 +352,8 @@ export function tunnelDraftConflictCopy(draftSavedAt?: string | null): TunnelDra
     openPcLabel: 'PC 파일로 열기',
     openPcTitle: '내 PC의 codock.project.json 내용으로 편집기를 엽니다 (현재 로컬 드래프트는 PC 파일 내용으로 대체).',
     keepDraftLabel: '로컬 드래프트 이어서 편집',
-    keepDraftTitle: '이 브라우저에 남아 있는 드래프트를 그대로 이어서 편집합니다. 저장(Ctrl+S)하면 PC 파일에 반영됩니다.',
+    keepDraftTitle:
+      '이 브라우저에 남아 있는 드래프트를 그대로 이어서 편집합니다. 잠시 후 PC 파일에 자동 저장됩니다(Ctrl+S로 즉시 저장).',
   };
 }
 
@@ -233,7 +372,8 @@ export function tunnelSaveConflictCopy(): TunnelSaveConflictCopy {
     title: 'PC 파일이 다른 곳에서 바뀌었습니다 — 덮어쓰지 않았습니다',
     message:
       '마지막으로 불러온 뒤 내 PC 작업 폴더의 codock.project.json이 다른 곳(MCP·CLI·다른 편집기)에서 바뀌었습니다. ' +
-      '편집한 내용은 이 브라우저의 로컬 드래프트에 그대로 남아 있습니다. PC 파일을 다시 불러오거나 내 내용으로 덮어쓸지 선택해 주세요.',
+      '편집한 내용은 이 브라우저의 로컬 드래프트에 그대로 남아 있습니다. 충돌을 정리할 때까지 PC 자동 저장은 잠시 멈춥니다. ' +
+      'PC 파일을 다시 불러오거나 내 내용으로 덮어쓸지 선택해 주세요.',
     reloadPcLabel: 'PC 파일 다시 불러오기',
     reloadPcTitle: 'PC 작업 폴더의 최신 codock.project.json을 편집기로 다시 불러옵니다.',
     overwriteLabel: '내 내용으로 덮어쓰기',
@@ -264,6 +404,198 @@ export function planTunnelWebSave(params: { tunnelEmbed: boolean; hasStorage: bo
     return { writeLocalDraft: hasStorage, putPc: true, reportStorageError: false };
   }
   return { writeLocalDraft: hasStorage, putPc: false, reportStorageError: !hasStorage };
+}
+
+// ── CDK-R73-01: debounced tunnel auto-save to the PC workspace file ──
+
+/** CDK-R73-01: idle time (ms) after the last edit before tunnel mode PUTs the PC file. */
+export const TUNNEL_AUTO_SAVE_DEBOUNCE_MS = 1500;
+
+export type TunnelAutoSaveSkipReason =
+  | 'not-tunnel'
+  | 'not-studio'
+  | 'not-hydrated'
+  | 'electron-workspace'
+  | 'no-token'
+  | 'conflict-open'
+  | 'tab-conflict'
+  | 'queue-busy'
+  | 'status-blocked'
+  | 'project-switched'
+  | 'unchanged';
+
+export type TunnelAutoSaveDecision =
+  | { action: 'schedule'; delayMs: number }
+  | { action: 'skip'; reason: TunnelAutoSaveSkipReason };
+
+export interface TunnelAutoSaveInput {
+  tunnelEmbed: boolean;
+  screen: 'home' | 'studio';
+  /** Draft hydration finished (the editor state is real, not the placeholder). */
+  hydrated: boolean;
+  /** Electron desktop workspace has its own recovery snapshot / Ctrl+S path. */
+  electronWorkspace: boolean;
+  hasToken: boolean;
+  /** Draft↔PC selection banner (CDK-R72-01/73-02) is open. */
+  draftConflictOpen: boolean;
+  /** 409 stale-save banner (CDK-R72-04) is open. */
+  saveConflictOpen: boolean;
+  /** Another browser tab changed the local draft. */
+  tabConflict: boolean;
+  status: TunnelProjectSyncStatus;
+  queuePending: number;
+  /**
+   * False when the editor switched to a different project (new project / another copy) than the
+   * one the PC file baseline belongs to — auto-save must not silently overwrite a different project;
+   * an explicit Ctrl+S still saves it. True when there is no PC baseline yet (404 → new file).
+   */
+  sameProjectAsPc: boolean;
+  /** True when the current editor content hash differs from the PC-synced baseline. */
+  contentChanged: boolean;
+}
+
+/**
+ * CDK-R73-01: decides whether tunnel mode should schedule a debounced auto-save `PUT /api/project`.
+ * Auto-save never runs while a conflict banner asks the user to choose a side, before the initial
+ * PC load resolves, with an expired session token, or while an earlier save is still queued.
+ */
+export function classifyTunnelAutoSave(input: TunnelAutoSaveInput): TunnelAutoSaveDecision {
+  if (!input.tunnelEmbed) return { action: 'skip', reason: 'not-tunnel' };
+  if (input.screen !== 'studio') return { action: 'skip', reason: 'not-studio' };
+  if (!input.hydrated) return { action: 'skip', reason: 'not-hydrated' };
+  if (input.electronWorkspace) return { action: 'skip', reason: 'electron-workspace' };
+  if (!input.hasToken) return { action: 'skip', reason: 'no-token' };
+  if (input.draftConflictOpen || input.saveConflictOpen) return { action: 'skip', reason: 'conflict-open' };
+  if (input.tabConflict) return { action: 'skip', reason: 'tab-conflict' };
+  if (input.queuePending > 0 || input.status === 'saving') return { action: 'skip', reason: 'queue-busy' };
+  if (
+    input.status === 'idle' ||
+    input.status === 'loading' ||
+    input.status === 'unauthorized' ||
+    input.status === 'conflict' ||
+    input.status === 'too-large' ||
+    input.status === 'offline'
+  ) {
+    // Offline/expired/too-large are explicit badge states: Ctrl+S stays available for a manual retry.
+    return { action: 'skip', reason: 'status-blocked' };
+  }
+  // CDK-R73-01: never auto-overwrite a PC project with a different project loaded into the editor.
+  if (!input.sameProjectAsPc) return { action: 'skip', reason: 'project-switched' };
+  if (!input.contentChanged) return { action: 'skip', reason: 'unchanged' };
+  return { action: 'schedule', delayMs: TUNNEL_AUTO_SAVE_DEBOUNCE_MS };
+}
+
+// ── CDK-R73-02: tunnel reload guard that also protects in-memory edits ──
+
+export type TunnelReloadGuardKind = 'apply-pc' | 'draft-differs' | 'memory-differs';
+
+export interface TunnelReloadGuardResult {
+  kind: TunnelReloadGuardKind;
+  /** Which side the reload guard keeps in the editor ('draft' | 'memory'), null when apply-pc. */
+  preserve: 'draft' | 'memory' | null;
+  draftConflict: TunnelDraftConflictResult;
+  memoryHash: string | null;
+  pcHash: string | null;
+}
+
+/**
+ * CDK-R73-02: before a tunnel reload applies `GET /api/project` 200, compare BOTH the saved
+ * browser draft and the current in-memory project (`latestProjectRef.current`) with the PC file.
+ * Edits made inside the 400ms autosave debounce window exist only in memory; when they differ
+ * from the PC file (and are not simply the untouched `initialProject` placeholder) the reload
+ * must show the selection banner instead of replacing them with `setProject(loaded)`.
+ */
+export function classifyTunnelReloadGuard(params: {
+  draftProject: unknown | null | undefined;
+  inMemoryProject: unknown | null | undefined;
+  pcProject: unknown | null | undefined;
+  initialProject: unknown;
+}): TunnelReloadGuardResult {
+  const draftConflict = classifyTunnelDraftConflict(params.draftProject, params.pcProject);
+  const pcHash = draftConflict.pcHash;
+  const memoryHash = isPlainObject(params.inMemoryProject)
+    ? computeTunnelProjectContentHash(params.inMemoryProject)
+    : null;
+  if (draftConflict.kind === 'different') {
+    return { kind: 'draft-differs', preserve: 'draft', draftConflict, memoryHash, pcHash };
+  }
+  if (memoryHash !== null) {
+    const initialHash = computeTunnelProjectContentHash(params.initialProject);
+    if (memoryHash !== initialHash && memoryHash !== pcHash) {
+      return { kind: 'memory-differs', preserve: 'memory', draftConflict, memoryHash, pcHash };
+    }
+  }
+  return { kind: 'apply-pc', preserve: null, draftConflict, memoryHash, pcHash };
+}
+
+// ── CDK-R73-05: tunnel-mode storage copy + server save-error guidance ──
+
+/**
+ * CDK-R73-05: copy for a blocked browser storage. In tunnel embed mode the PC workspace file is
+ * the source of truth, so the alarming generic error is replaced with a calm notice that explains
+ * the local backup is skipped but the PC file still saves (automatically, plus Ctrl+S).
+ */
+export function tunnelStorageBlockedNotice(tunnelEmbed: boolean): string {
+  if (tunnelEmbed) {
+    return '브라우저 저장소를 쓸 수 없어 로컬 백업은 생략되지만, 편집 내용은 잠시 후 PC 파일에 자동 저장됩니다(Ctrl+S로 즉시 저장).';
+  }
+  return '브라우저 저장소에 접근할 수 없습니다.';
+}
+
+export interface TunnelServerErrorInfo {
+  error: string | null;
+  code: string | null;
+}
+
+/** CDK-R73-05: parses a non-2xx `PUT /api/project` JSON error body (`{ error, code? }`). */
+export function parseTunnelProjectErrorBody(bodyText: string): TunnelServerErrorInfo {
+  if (typeof bodyText !== 'string' || !bodyText.trim()) return { error: null, code: null };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    return { error: null, code: null };
+  }
+  if (!isPlainObject(parsed)) return { error: null, code: null };
+  const error = typeof parsed.error === 'string' && parsed.error.trim() ? parsed.error.trim() : null;
+  const code = typeof parsed.code === 'string' && parsed.code.trim() ? parsed.code.trim() : null;
+  return { error, code };
+}
+
+/** Removes anything that looks like a tunnel session token from text shown to the user. */
+export function redactTunnelTokenText(text: string): string {
+  return String(text ?? '').replace(/cdk_[0-9a-f]{8,}/gi, 'cdk_***');
+}
+
+/**
+ * CDK-R73-05: clear Korean guidance for a failed `PUT /api/project` (server error body + HTTP
+ * status). Known server errors are mapped to actionable copy; Korean validation messages from
+ * `validateTunnelProjectPayload` pass through; unknown errors get a concrete next step.
+ */
+export function tunnelServerErrorDetail(status: number | null | undefined, bodyText?: string | null): string {
+  if (status === 401 || status === 403) return tunnelProjectSyncBadge('unauthorized').title;
+  if (status === 413) return tunnelProjectSyncBadge('too-large').title;
+  const info = parseTunnelProjectErrorBody(typeof bodyText === 'string' ? bodyText : '');
+  const raw = info.error ? redactTunnelTokenText(info.error) : '';
+  if (raw) {
+    if (/too large/i.test(raw)) return tunnelProjectSyncBadge('too-large').title;
+    if (/content-type must be application\/json/i.test(raw)) {
+      return 'PC 저장 요청 형식(Content-Type)이 올바르지 않아 저장하지 못했습니다. 편집기 새로고침 후 다시 시도해 주세요.';
+    }
+    if (/not a regular file/i.test(raw)) {
+      return 'PC 작업 폴더의 codock.project.json이 일반 파일이 아니어서 저장하지 못했습니다(심볼릭 링크·폴더 등). 일반 파일로 바꾼 뒤 다시 시도해 주세요.';
+    }
+    if (/not valid JSON|not valid json/i.test(raw)) {
+      return 'PC 작업 폴더의 codock.project.json이 올바른 JSON이 아니어서 불러오지 못했습니다. 백업으로 복구한 뒤 다시 저장해 주세요.';
+    }
+    if (/[가-힣]/.test(raw)) {
+      return `PC에 저장하지 못했습니다: ${raw}`;
+    }
+  }
+  return (
+    tunnelProjectSyncBadge('error').title +
+    ' PC의 디스크 공간·작업 폴더 권한을 확인한 뒤 다시 시도(Ctrl+S)해 주세요.'
+  );
 }
 
 // ── CDK-R72-03: FIFO task queue for serializing tunnel writes ──
@@ -639,7 +971,8 @@ export function tunnelProjectSyncBadge(status: TunnelProjectSyncStatus): TunnelP
     case 'new-project':
       return {
         label: 'PC에 프로젝트 없음 — 새로 시작',
-        title: '이 PC 폴더에는 아직 codock.project.json이 없습니다. 저장(Ctrl+S)하면 PC 폴더에 만들어집니다.',
+        title:
+          '이 PC 폴더에는 아직 codock.project.json이 없습니다. 편집을 시작하면 잠시 후 PC 폴더에 자동 저장(생성)됩니다(Ctrl+S로 즉시 저장).',
         tone: 'info',
       };
     case 'saving':
@@ -651,7 +984,8 @@ export function tunnelProjectSyncBadge(status: TunnelProjectSyncStatus): TunnelP
     case 'saved':
       return {
         label: 'PC에 저장됨',
-        title: '내 PC 작업 폴더의 codock.project.json에 저장했습니다.',
+        title:
+          '내 PC 작업 폴더의 codock.project.json에 저장했습니다. 터널 모드에서는 편집을 멈추면 잠시 후 자동으로도 저장됩니다.',
         tone: 'success',
       };
     case 'conflict':
@@ -702,7 +1036,7 @@ export function tunnelProjectSyncBannerText(status: TunnelProjectSyncStatus): st
     case 'loading':
       return 'PC의 작업 폴더에서 프로젝트를 불러오는 중…';
     case 'new-project':
-      return '이 PC 폴더에는 아직 codock.project.json이 없습니다. 새 프로젝트를 만들고 저장(Ctrl+S)하면 PC 폴더에 저장됩니다.';
+      return '이 PC 폴더에는 아직 codock.project.json이 없습니다. 새 프로젝트를 만들고 편집하면 잠시 후 PC 폴더에 자동 저장됩니다(Ctrl+S로 즉시 저장).';
     case 'conflict':
       return 'PC 파일이 다른 곳에서 바뀌었습니다. PC 파일을 다시 불러오거나 내 내용으로 덮어쓰기를 선택해 주세요.';
     case 'unauthorized':

@@ -605,10 +605,11 @@ describe('Codock Round 71 — reverse tunnel PUT/GET workspace sync & deep audit
     assert.match(src, /!\/\^application\\\/json\\b\/i\.test\(contentType\)/);
     assert.match(src, /declared > MAX_TUNNEL_EDITOR_PROJECT_BYTES/);
     assert.match(src, /total > MAX_TUNNEL_EDITOR_PROJECT_BYTES/);
-    assert.match(src, /private writeProjectAtomic\(project: Record<string, unknown>\)/);
+    // CDK-R73-03: project file I/O moved to async fs.promises (FileHandle) inside the same queue.
+    assert.match(src, /private async writeProjectAtomic\(project: Record<string, unknown>\)/);
     assert.match(src, /fs\.constants\.O_WRONLY \| fs\.constants\.O_CREAT \| fs\.constants\.O_EXCL \| noFollow/);
-    assert.match(src, /fs\.fsyncSync\(fd\)/);
-    assert.match(src, /fs\.renameSync\(tmpPath, projectPath\)/);
+    assert.match(src, /await fh\.sync\(\)/);
+    assert.match(src, /await fs\.promises\.rename\(tmpPath, projectPath\)/);
     assert.match(src, /existing\.isSymbolicLink\(\) \|\| !existing\.isFile\(\)/);
     assert.match(src, /this\.writeJson\(res, 409, \{ error: 'Project path is not a regular file' \}\);/);
     assert.match(src, /this\.writeJson\(res, 413, \{ error: 'Project file too large \(max 4MB\)' \}\);/);

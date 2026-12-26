@@ -362,7 +362,8 @@ export class TunnelEditorServer {
       if (pathname === '/api/project') {
         // CDK-R71-01: GET reads the PC workspace project; PUT saves it back atomically.
         if (method === 'GET') {
-          this.handleProjectRead(res);
+          // CDK-R73-03: async fs.promises read — never blocks the event loop on a 4MB project file.
+          void this.handleProjectRead(res);
           return;
         }
         if (method === 'PUT') {
@@ -381,14 +382,15 @@ export class TunnelEditorServer {
     this.handleStatic(req, res, pathname, method);
   }
 
-  private handleProjectRead(res: ServerResponse): void {
+  private async handleProjectRead(res: ServerResponse): Promise<void> {
     const projectPath = path.join(this.workspaceDir, 'codock.project.json');
-    // CDK-R70-08: open with O_NOFOLLOW once and validate the opened descriptor with fstatSync
+    // CDK-R70-08: open with O_NOFOLLOW once and validate the opened descriptor with fstat
     // (no lstat→read TOCTOU window; a symlink swapped in afterwards yields ELOOP/403).
+    // CDK-R73-03: fs.promises FileHandle read so a large project never blocks the event loop.
     const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
-    let fd: number;
+    let fh: Awaited<ReturnType<typeof fs.promises.open>>;
     try {
-      fd = fs.openSync(projectPath, fs.constants.O_RDONLY | noFollow);
+      fh = await fs.promises.open(projectPath, fs.constants.O_RDONLY | noFollow);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code === 'ENOENT') {
@@ -403,7 +405,7 @@ export class TunnelEditorServer {
       return;
     }
     try {
-      const st = fs.fstatSync(fd);
+      const st = await fh.stat();
       if (!st.isFile()) {
         this.writeJson(res, 404, { error: 'Project not found' });
         return;
@@ -412,7 +414,7 @@ export class TunnelEditorServer {
         this.writeJson(res, 413, { error: 'Project file too large' });
         return;
       }
-      const raw = fs.readFileSync(fd, 'utf8');
+      const raw = await fh.readFile('utf8');
       let project: unknown;
       try {
         project = JSON.parse(raw) as unknown;
@@ -422,16 +424,19 @@ export class TunnelEditorServer {
       }
       // CDK-R72-04: expose the file mtime, size and a content ETag so the editor can send
       // `If-Match` on save and detect external (MCP/CLI/other editor) changes with 409.
+      // CDK-R73-04: the ETag is now a SHA-256 content hash (`"tp-s256-<64hex>-<len>"`).
       const etag = makeTunnelProjectEtag(raw);
       res.setHeader('ETag', etag);
       this.writeJson(res, 200, { ok: true, project, mtimeMs: st.mtimeMs, size: st.size, etag });
     } catch {
-      this.writeJson(res, 500, { error: 'Failed to read project' });
+      if (!res.headersSent && !res.writableEnded) {
+        this.writeJson(res, 500, { error: 'Failed to read project' });
+      }
     } finally {
       try {
-        fs.closeSync(fd);
+        await fh.close();
       } catch {
-        // ignore close error (fd already closed)
+        // ignore close error (handle already closed)
       }
     }
   }
@@ -530,10 +535,10 @@ export class TunnelEditorServer {
           this.writeJson(res, 400, { error: 'baseMtimeMs는 숫자 또는 null이어야 합니다.' });
           return;
         }
-        // CDK-R72-03: serialize conflict check + atomic write through the FIFO queue.
-        void this.projectWriteQueue.enqueue(() => {
-          this.commitProjectWrite(res, check.project, ifMatch, baseMtimeMs);
-        });
+        // CDK-R72-03 / CDK-R73-03: serialize the conflict check + async atomic write through the FIFO queue.
+        void this.projectWriteQueue
+          .enqueue(() => this.commitProjectWrite(res, check.project, ifMatch, baseMtimeMs))
+          .catch((err) => this.writeJsonOnProjectWriteError(res, err));
       } catch (err) {
         this.writeJsonOnProjectWriteError(res, err);
       }
@@ -555,18 +560,19 @@ export class TunnelEditorServer {
   }
 
   /**
-   * CDK-R72-03/04: runs inside the serialized write queue — re-checks the on-disk ETag/mtime
-   * (409 Conflict with the latest project when stale) and only then writes atomically.
+   * CDK-R72-03/04 / CDK-R73-03: runs inside the serialized write queue — re-checks the on-disk
+   * ETag/mtime (409 Conflict with the latest project when stale) and only then writes atomically.
+   * All file I/O is async (`fs.promises`) so the event loop stays responsive during a 4MB write.
    */
-  private commitProjectWrite(
+  private async commitProjectWrite(
     res: ServerResponse,
     project: Record<string, unknown>,
     ifMatch: string,
     baseMtimeMs: number | null | undefined,
-  ): void {
+  ): Promise<void> {
     if (res.writableEnded || res.destroyed) return;
     try {
-      const conflict = this.detectProjectWriteConflict(ifMatch, baseMtimeMs);
+      const conflict = await this.detectProjectWriteConflict(ifMatch, baseMtimeMs);
       if (conflict) {
         this.writeJson(res, 409, {
           error: 'Project file changed on disk',
@@ -575,7 +581,7 @@ export class TunnelEditorServer {
         });
         return;
       }
-      const saved = this.writeProjectAtomic(project);
+      const saved = await this.writeProjectAtomic(project);
       this.writeJson(res, 200, {
         ok: true,
         savedAt: saved.savedAt,
@@ -590,20 +596,20 @@ export class TunnelEditorServer {
   }
 
   /**
-   * CDK-R72-04: reads the current `codock.project.json` (O_NOFOLLOW, fstat-validated) for the
-   * optimistic concurrency check. Throws ELOOP for a symlink / non-regular entry.
+   * CDK-R72-04 / CDK-R73-03: reads the current `codock.project.json` (O_NOFOLLOW, fstat-validated)
+   * for the optimistic concurrency check via `fs.promises`. Throws ELOOP for a symlink / non-regular entry.
    */
-  private readProjectFileSnapshot(): {
+  private async readProjectFileSnapshot(): Promise<{
     exists: boolean;
     etag: string | null;
     mtimeMs: number | null;
     project: Record<string, unknown> | null;
-  } {
+  }> {
     const projectPath = path.join(this.workspaceDir, TUNNEL_PROJECT_FILE_NAME);
     const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
-    let fd: number;
+    let fh: Awaited<ReturnType<typeof fs.promises.open>>;
     try {
-      fd = fs.openSync(projectPath, fs.constants.O_RDONLY | noFollow);
+      fh = await fs.promises.open(projectPath, fs.constants.O_RDONLY | noFollow);
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
         return { exists: false, etag: null, mtimeMs: null, project: null };
@@ -611,7 +617,7 @@ export class TunnelEditorServer {
       throw err;
     }
     try {
-      const st = fs.fstatSync(fd);
+      const st = await fh.stat();
       if (!st.isFile()) {
         const err = new Error('Project path is not a regular file') as NodeJS.ErrnoException;
         err.code = 'ELOOP';
@@ -620,7 +626,7 @@ export class TunnelEditorServer {
       if (st.size > MAX_TUNNEL_EDITOR_PROJECT_BYTES) {
         return { exists: true, etag: null, mtimeMs: st.mtimeMs, project: null };
       }
-      const raw = fs.readFileSync(fd, 'utf8');
+      const raw = await fh.readFile('utf8');
       let project: Record<string, unknown> | null = null;
       try {
         const parsed = JSON.parse(raw) as unknown;
@@ -633,22 +639,22 @@ export class TunnelEditorServer {
       return { exists: true, etag: makeTunnelProjectEtag(raw), mtimeMs: st.mtimeMs, project };
     } finally {
       try {
-        fs.closeSync(fd);
+        await fh.close();
       } catch {
-        // ignore close error (fd already closed)
+        // ignore close error (handle already closed)
       }
     }
   }
 
   /** Returns a conflict payload when `If-Match` / `baseMtimeMs` no longer match the file on disk. */
-  private detectProjectWriteConflict(
+  private async detectProjectWriteConflict(
     ifMatch: string,
     baseMtimeMs: number | null | undefined,
-  ): Record<string, unknown> | null {
+  ): Promise<Record<string, unknown> | null> {
     const hasIfMatch = ifMatch.length > 0 && ifMatch !== '*';
     const hasBase = baseMtimeMs !== undefined;
     if (!hasIfMatch && !hasBase) return null;
-    const current = this.readProjectFileSnapshot();
+    const current = await this.readProjectFileSnapshot();
     let stale = false;
     let reason = '';
     if (hasIfMatch) {
@@ -678,12 +684,12 @@ export class TunnelEditorServer {
     };
   }
 
-  private writeProjectAtomic(project: Record<string, unknown>): { savedAt: string; bytes: number; etag: string; mtimeMs: number | null } {
+  private async writeProjectAtomic(project: Record<string, unknown>): Promise<{ savedAt: string; bytes: number; etag: string; mtimeMs: number | null }> {
     const projectPath = path.join(this.workspaceDir, TUNNEL_PROJECT_FILE_NAME);
     // Refuse to overwrite a symlink or a non-regular entry (defence in depth; the rename below
     // would replace the entry itself, but never follow it).
     try {
-      const existing = fs.lstatSync(projectPath);
+      const existing = await fs.promises.lstat(projectPath);
       if (existing.isSymbolicLink() || !existing.isFile()) {
         const err = new Error('Project path is not a regular file') as NodeJS.ErrnoException;
         err.code = 'ELOOP';
@@ -702,36 +708,37 @@ export class TunnelEditorServer {
     const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
     const tmpName = `.${TUNNEL_PROJECT_FILE_NAME}.${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     const tmpPath = path.join(this.workspaceDir, tmpName);
-    let fd: number | null = null;
+    let fh: Awaited<ReturnType<typeof fs.promises.open>> | null = null;
     let tmpCreated = false;
     try {
-      fd = fs.openSync(
+      // CDK-R73-03: async FileHandle — open O_CREAT|O_EXCL|O_NOFOLLOW → write → fsync → close → rename.
+      fh = await fs.promises.open(
         tmpPath,
         fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow,
         0o600,
       );
       tmpCreated = true;
-      fs.writeFileSync(fd, buf);
+      await fh.writeFile(buf);
       try {
-        fs.fsyncSync(fd);
+        await fh.sync();
       } catch {
         // fsync is best-effort (some network filesystems reject it)
       }
-      fs.closeSync(fd);
-      fd = null;
-      fs.renameSync(tmpPath, projectPath);
+      await fh.close();
+      fh = null;
+      await fs.promises.rename(tmpPath, projectPath);
       tmpCreated = false;
     } finally {
-      if (fd !== null) {
+      if (fh !== null) {
         try {
-          fs.closeSync(fd);
+          await fh.close();
         } catch {
-          // ignore close error (fd already closed)
+          // ignore close error (handle already closed)
         }
       }
       if (tmpCreated) {
         try {
-          fs.unlinkSync(tmpPath);
+          await fs.promises.unlink(tmpPath);
         } catch {
           // ignore cleanup error
         }
@@ -740,7 +747,7 @@ export class TunnelEditorServer {
     const savedAt = new Date().toISOString();
     let mtimeMs: number | null = null;
     try {
-      mtimeMs = fs.statSync(projectPath).mtimeMs;
+      mtimeMs = (await fs.promises.stat(projectPath)).mtimeMs;
     } catch {
       mtimeMs = null;
     }
