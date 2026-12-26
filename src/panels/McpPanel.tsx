@@ -457,9 +457,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       setP2pError('이 브라우저에서는 자동 붙여넣기를 지원하지 않습니다. 입력란에서 Ctrl+V / Cmd+V로 붙여넣어 주세요.');
       return;
     }
+    const opGen = p2pOpGenRef.current;
     try {
       const text = await navigator.clipboard.readText();
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || opGen !== p2pOpGenRef.current || p2pBusyRef.current) return;
       if (!text.trim()) {
         onNotify('클립보드가 비어 있습니다.');
         return;
@@ -468,7 +469,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({ project, workspaceDir, onNot
       setP2pError(null);
       onNotify('클립보드에서 시그널링 코드를 불러왔습니다.');
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && opGen === p2pOpGenRef.current && !p2pBusyRef.current) {
         setP2pError('클립보드 읽기 권한이 거부되었습니다. 입력란에서 직접 Ctrl+V / Cmd+V로 붙여넣어 주세요.');
       }
     }

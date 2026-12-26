@@ -273,8 +273,12 @@ export class PanelErrorBoundary extends React.Component<
     this.retryInFlight = false;
     if (prevProps.resetKey !== this.props.resetKey) {
       if (this.state.error) {
-        if (isChunkLoadError(this.state.error)) {
-          resetFailedLazyModules();
+        try {
+          if (isChunkLoadError(this.state.error)) {
+            resetFailedLazyModules();
+          }
+        } catch {
+          // Do not block resetKey recovery if cache reset throws
         }
         this.setState((prev) => ({
           error: null,
@@ -296,17 +300,22 @@ export class PanelErrorBoundary extends React.Component<
       if (this.state.error && isChunkLoadError(this.state.error)) {
         resetFailedLazyModules();
       }
-      this.setState((prev) => {
-        if (prev.retryCount >= MAX_PANEL_MANUAL_RETRIES) {
+      this.setState(
+        (prev) => {
+          if (prev.retryCount >= MAX_PANEL_MANUAL_RETRIES) {
+            this.retryInFlight = false;
+            return prev;
+          }
+          return {
+            error: null,
+            retryNonce: prev.retryNonce + 1,
+            retryCount: prev.retryCount + 1,
+          };
+        },
+        () => {
           this.retryInFlight = false;
-          return prev;
-        }
-        return {
-          error: null,
-          retryNonce: prev.retryNonce + 1,
-          retryCount: prev.retryCount + 1,
-        };
-      });
+        },
+      );
     } catch (err) {
       this.retryInFlight = false;
       throw err;
@@ -320,8 +329,13 @@ export class PanelErrorBoundary extends React.Component<
   };
 
   private handleFallbackAction = (): void => {
+    this.retryInFlight = false;
     if (this.state.error && isChunkLoadError(this.state.error)) {
-      resetFailedLazyModules();
+      try {
+        resetFailedLazyModules();
+      } catch {
+        // Do not block fallback action if cache reset throws
+      }
     }
     this.setState((prev) => ({
       error: null,
