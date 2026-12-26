@@ -622,7 +622,8 @@ describe('Codock Round 72 — tunnel lossless reload, conflict detection, serial
     assert.match(saveSlice, /headers: buildTunnelProjectSaveHeaders\(authToken, etag\),/);
     assert.match(saveSlice, /if \(res\.status === 409\) \{/);
     assert.match(saveSlice, /const conflict = parseTunnelProjectConflictBody\(bodyText\);/);
-    assert.match(saveSlice, /setTunnelSaveConflict\(\{ pcProject: latestPc, exists: Boolean\(conflict\?\.exists\) \}\);/);
+    // CDK-R74-04: the conflict state now also carries `unreadable` (over 4MB / corrupt JSON PC file).
+    assert.match(saveSlice, /setTunnelSaveConflict\(\{\s*pcProject: latestPc,\s*exists: Boolean\(conflict\?\.exists\),\s*unreadable: conflict\?\.unreadable \?\? null,\s*\}\);/);
     assert.match(saveSlice, /setTunnelSyncStatus\(tunnelProjectSyncFromSave\('conflict'\)\);/);
     assert.match(saveSlice, /tunnelEtagRef\.current = responseEtag;/);
     // Conflict banner + buttons + handlers.

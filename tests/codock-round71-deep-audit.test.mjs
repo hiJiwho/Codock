@@ -641,7 +641,8 @@ describe('Codock Round 71 — reverse tunnel PUT/GET workspace sync & deep audit
     // CDK-R72-04: the PUT now carries `If-Match` through buildTunnelProjectSaveHeaders(token, etag).
     assert.match(app, /method: 'PUT',\s*headers: buildTunnelProjectSaveHeaders\(\w+, \w+\),\s*body: buildTunnelProjectSaveBody\(currentProject\),/);
     assert.match(app, /const saveOutcome = classifyTunnelProjectSaveStatus\(res\.status\);/);
-    assert.match(app, /setTunnelSyncStatus\('offline'\);\s*notify\('PC에 연결할 수 없어 로컬 백업에만 저장했습니다\.'\);/);
+    // CDK-R74-03: offline auto-save retries back off, so the toast is deduped for auto retries.
+    assert.match(app, /setTunnelSyncStatus\('offline'\);\s*\/\/ CDK-R74-03:[^\n]*\n\s*if \(!auto \|\| prevStatus !== 'offline'\) notify\('PC에 연결할 수 없어 로컬 백업에만 저장했습니다\.'\);/);
     // Studio topbar badge + home banner are wired; the old autosave testid stays.
     assert.match(app, /data-testid="codock-tunnel-project-status"/);
     assert.match(app, /data-testid="codock-autosave-status"/);

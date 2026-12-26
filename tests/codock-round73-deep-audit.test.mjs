@@ -179,9 +179,12 @@ describe('Codock Round 73 — tunnel auto-save, in-memory reload guard, SHA-256 
     skip({ queuePending: 1 }, 'queue-busy');
     skip({ queuePending: 3, status: 'saved' }, 'queue-busy');
     skip({ status: 'saving' }, 'queue-busy');
-    for (const status of ['idle', 'loading', 'unauthorized', 'conflict', 'too-large', 'offline']) {
+    // CDK-R74-03 changed the contract: `offline` is no longer a permanent status-blocked state
+    // (it now retries with a 5s → 15s → 60s backoff while the browser reports online).
+    for (const status of ['idle', 'loading', 'unauthorized', 'conflict', 'too-large']) {
       skip({ status }, 'status-blocked');
     }
+    skip({ status: 'offline', online: false }, 'status-blocked');
     skip({ sameProjectAsPc: false }, 'project-switched');
     skip({ contentChanged: false }, 'unchanged');
 
@@ -205,15 +208,18 @@ describe('Codock Round 73 — tunnel auto-save, in-memory reload guard, SHA-256 
     const app = readLf('src/App.tsx');
     const effectIdx = app.indexOf('// CDK-R73-01: tunnel embed mode — debounced auto-save of the PC workspace file');
     assert.ok(effectIdx > -1, 'auto-save effect block must exist');
-    const slice = app.slice(effectIdx, effectIdx + 3600);
+    // CDK-R74-03/02: slice grew (offline retry fields, timer ref) → 4600 chars.
+    const slice = app.slice(effectIdx, effectIdx + 4600);
     assert.match(slice, /useEffect\(\(\) => \{/);
     assert.match(slice, /const scheduleProbe = classifyTunnelAutoSave\(\{/);
     assert.match(slice, /const timer = window\.setTimeout\(\(\) => \{/);
     assert.match(slice, /const currentHash = computeTunnelProjectContentHash\(latestProjectRef\.current\);/);
     assert.match(slice, /contentChanged: currentHash !== tunnelLastSyncedHashRef\.current,/);
-    assert.match(slice, /\}, TUNNEL_AUTO_SAVE_DEBOUNCE_MS\);/);
+    // CDK-R74-03: the timer now uses the decision delay (1500ms debounce or offline backoff).
+    assert.match(slice, /\}, scheduleProbe\.delayMs\);/);
     assert.match(slice, /void saveTunnelProjectToPc\(latestProjectRef\.current, projectLoadGenRef\.current, \{ auto: true \}\);/);
-    assert.match(slice, /\}, \[project, screen, tunnelEmbed, tunnelSyncStatus, tunnelDraftConflict, tunnelSaveConflict, tabConflictRaw\]\);/);
+    // CDK-R74-03 added tunnelOnlineNonce / isOffline to the effect deps.
+    assert.match(slice, /\}, \[project, screen, tunnelEmbed, tunnelSyncStatus, tunnelDraftConflict, tunnelSaveConflict, tabConflictRaw, tunnelOnlineNonce, isOffline\]\);/);
     // The hash is never computed on every keystroke — only inside the debounce timer.
     const hashCalls = slice.match(/computeTunnelProjectContentHash\(/g) ?? [];
     assert.equal(hashCalls.length, 1, 'hash is computed once, inside the debounce timer');
@@ -543,7 +549,8 @@ describe('Codock Round 73 — tunnel auto-save, in-memory reload guard, SHA-256 
     assert.match(src, /await fs\.promises\.unlink\(tmpPath\);/);
     // The old sync descriptors are gone from the project I/O paths (static file serving keeps its own).
     const projectIoStart = src.indexOf('private async handleProjectRead');
-    const projectIoEnd = src.indexOf('private handleStatic(');
+    // CDK-R74-05: handleStatic became async (fs.promises pre-lookups) → slice delimiter updated.
+    const projectIoEnd = src.indexOf('private async handleStatic(');
     assert.ok(projectIoStart > -1 && projectIoEnd > projectIoStart, 'project I/O section must be locatable');
     const projectIo = src.slice(projectIoStart, projectIoEnd);
     for (const forbidden of [
@@ -694,7 +701,8 @@ describe('Codock Round 73 — tunnel auto-save, in-memory reload guard, SHA-256 
 
   it('CDK-R73-05d: duplicate tunnel notices are suppressed for repeated auto-save failures/conflicts; conflict copy mentions paused auto-save', () => {
     const app = readLf('src/App.tsx');
-    assert.match(app, /if \(!auto \|\| prevStatus !== 'conflict'\) notify\(tunnelSaveConflictCopy\(\)\.title\);/);
+    // CDK-R74-04: the 409 toast now uses the conflict summary copy (unreadable PC file case).
+    assert.match(app, /if \(!auto \|\| prevStatus !== 'conflict'\) \{\s*notify\(\s*tunnelSaveConflictCopy\(\{/);
     assert.match(app, /if \(!auto \|\| prevStatus !== nextStatus\) notify\(detail\);/);
     // Manual saves still always give feedback; auto-save success never pulses the save button.
     assert.match(app, /triggerSaveFeedback\('PC에 저장됨 \(codock\.project\.json\) · 로컬 백업 유지'\);/);
