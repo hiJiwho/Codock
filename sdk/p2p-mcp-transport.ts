@@ -932,6 +932,10 @@ export class P2pMcpTransport {
     let pc: P2pPeerConnectionLike | null = null;
     try {
       this.transition('creating-offer', 'Offer 및 ICE 후보 수집 중...');
+      // CDK-R62-04: guard against re-entrant close()/reset() inside onStateChange listener
+      if (this.opGen !== gen) {
+        return { ok: false, error: 'Offer 생성이 취소되었습니다.' };
+      }
       pc = this.setupPeerConnection();
       // setupPeerConnection calls teardownPeerOnly which bumps opGen; re-capture active generation
       activeGen = this.opGen;
@@ -1030,6 +1034,10 @@ export class P2pMcpTransport {
     let pc: P2pPeerConnectionLike | null = null;
     try {
       this.transition('creating-answer', 'Offer 수락 및 Answer 생성 중...');
+      // CDK-R62-04: guard against re-entrant close()/reset() inside onStateChange listener
+      if (this.opGen !== gen) {
+        return { ok: false, error: 'Answer 생성이 취소되었습니다.' };
+      }
       pc = this.setupPeerConnection();
       activeGen = this.opGen;
       await pc.setRemoteDescription({ type: 'offer', sdp: decoded.payload.sdp });

@@ -494,7 +494,9 @@ function sanitizeDriveErrorDetail(detail: string): string {
   return detail
     .replace(/Bearer\s+[A-Za-z0-9._\-~+/]+=*/gi, 'Bearer [REDACTED]')
     .replace(/\bya29\.[A-Za-z0-9._-]+/g, '[REDACTED_TOKEN]')
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/("(?:access_token|refresh_token|id_token)"\s*:\s*)"(?:\\.|[^"\\])*"/gi, '$1"[REDACTED]"')
+    .replace(/(\b(?:access_token|refresh_token|id_token)\s*=\s*)[^&\s"'#]+/gi, '$1[REDACTED]')
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim()
     .slice(0, 240);
@@ -721,7 +723,7 @@ export async function saveDriveProject(
   try {
     serializedProject = JSON.stringify(project, null, 2);
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
+    const detail = sanitizeDriveErrorDetail(err instanceof Error ? err.message : String(err));
     throw new Error(`프로젝트 직렬화에 실패했습니다: ${detail}`);
   }
   const serializedMeta = JSON.stringify(metadata);

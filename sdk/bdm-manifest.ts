@@ -1522,7 +1522,7 @@ export function buildBdmManifest(
       }
       seenExtIds.add(extId);
       const safeName =
-        typeof ext.name === 'string' && ext.name.trim() && !/[\u0000-\u001f\u007f]/.test(ext.name)
+        typeof ext.name === 'string' && ext.name.trim() && !MANIFEST_UNSAFE_CTRL_OR_BIDI_RE.test(ext.name)
           ? ext.name.trim().slice(0, 48)
           : '';
       filteredExts.push({

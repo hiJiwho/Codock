@@ -2110,15 +2110,18 @@ async function ensureCachedRuntimeInner(
   const uniqueToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   const stagingName = `${platform}.staging-${uniqueToken}`;
   const tempZipName = `${platform}.download-${uniqueToken}.zip`;
+  const backupName = `${platform}.backup-${uniqueToken}`;
   const stagingDir = path.join(cacheParentDir, stagingName);
   const tempZipPath = path.join(cacheParentDir, tempZipName);
   const releaseStaging = registerActiveStagingEntry(stagingName);
   const releaseTempZip = registerActiveStagingEntry(tempZipName);
+  // CDK-R62-03: register cacheBackupDir in activeStagingEntries so concurrent stale cleanup cannot delete an in-flight rollback backup
+  const releaseBackup = registerActiveStagingEntry(backupName);
 
   await cleanupStaleStagingEntries(
     cacheParentDir,
     platform,
-    new Set([stagingName, tempZipName]),
+    new Set([stagingName, tempZipName, backupName]),
     fsRetryOpts
   );
 
@@ -2206,7 +2209,7 @@ async function ensureCachedRuntimeInner(
       );
     }
 
-    const cacheBackupDir = `${cachePlatformDir}.backup-${uniqueToken}`;
+    const cacheBackupDir = path.join(cacheParentDir, backupName);
     let movedCacheToBackup = false;
     let promotedCache = false;
     await fs.promises.mkdir(path.dirname(cachePlatformDir), { recursive: true });
@@ -2257,6 +2260,7 @@ async function ensureCachedRuntimeInner(
     });
     releaseStaging();
     releaseTempZip();
+    releaseBackup();
   }
 
   return cachePlatformDir;

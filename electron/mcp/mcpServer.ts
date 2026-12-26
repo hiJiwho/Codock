@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { AddressInfo } from 'net';
-import { CloudflareTunnelManager } from './tunnelManager';
+import { CloudflareTunnelManager, sanitizeTunnelStderrLine } from './tunnelManager';
 import { exportWebBdm, type ExporterProjectInput } from '../exporters/webBdmExporter';
 import { exportFlutterBdm } from '../exporters/flutterBdmExporter';
 import {
@@ -644,6 +644,7 @@ export class CodockMcpServer {
         if (this.token && this.token !== activeToken) {
           safeMsg = redactNamedTunnelTokenInText(safeMsg, this.token);
         }
+        safeMsg = sanitizeTunnelStderrLine(safeMsg);
         this.onLog?.(`[MCP] HTTP 처리 오류: ${safeMsg}`);
         if (!res.headersSent && !res.writableEnded) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -947,6 +948,7 @@ export class CodockMcpServer {
         if (authToken && authToken !== this.token) {
           msg = redactNamedTunnelTokenInText(msg, authToken);
         }
+        msg = sanitizeTunnelStderrLine(msg);
         const safeMethod = String(rpc.method ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 64);
         this.onLog?.(`[MCP] 오류 (${safeMethod}): ${msg}`);
         if (!res.headersSent && !res.writableEnded && !res.destroyed) {
