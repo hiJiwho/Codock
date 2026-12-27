@@ -1232,7 +1232,7 @@ const DART_RESERVED = new Set([
   '_bodockKvSet', '_bodockKvGet', '_bodockKvRemove', '_bodockNeisCall',
   '_bodockSysApiDirectCall', '_bodockSysApiCall', '_codockShowUnsupportedPopup',
   '_codockDual', '_codockNow', '_math',
-  '_slice', '_toFixed', '_codockRegExp', '_regexTest', '_cmpStr', '_sortList',
+  '_slice', '_toFixed', '_codockRegExp', '_regexTest', '_cmpStr', '_sortList', '_splice', '_shift', '_unshift',
   // Core Dart type names referenced in generated State class fields/signatures
   'String', 'int', 'double', 'num', 'bool', 'List', 'Map', 'Set', 'Future', 'Duration', 'Timer', 'Object', 'Iterable',
 ]);
@@ -1516,6 +1516,11 @@ interface EmitFlags {
   usesToFixed: boolean;
   usesRegex: boolean;
   usesRegexTest: boolean;
+  // Round 94 (CDK-R94-02): JS Array mutation built-ins Blockly emits for list REMOVE / GET_REMOVE /
+  // INSERT (`splice`, `shift`, `unshift`) have no Dart counterpart on List.
+  usesSplice: boolean;
+  usesShift: boolean;
+  usesUnshift: boolean;
 }
 
 class DartEmitter {
@@ -1551,6 +1556,9 @@ class DartEmitter {
     usesToFixed: false,
     usesRegex: false,
     usesRegexTest: false,
+    usesSplice: false,
+    usesShift: false,
+    usesUnshift: false,
   };
 
   /**
@@ -2284,6 +2292,28 @@ class DartEmitter {
         return wrapOpt((t) => `_regexTest(${t}, ${emittedArgs[0] ?? "''"})`);
       }
       if (prop === 'pop') return wrapOpt((t) => `${t}.removeLast()`);
+      // Round 94 (CDK-R94-02): Blockly compiles list REMOVE / GET_REMOVE / INSERT to JS
+      // `splice` / `shift` / `unshift`, which Dart List does not have (`NoSuchMethodError` on a
+      // dynamic receiver at runtime, while the Web export works). Route them through JS-compatible
+      // helpers so both exports answer identically.
+      if (prop === 'splice') {
+        this.flags.usesSplice = true;
+        this.flags.usesToNum = true;
+        const from = emittedArgs[0] ?? '0';
+        const del = emittedArgs[1] ?? 'null';
+        const extras = emittedArgs.slice(2);
+        const items = extras.length > 0 ? `<dynamic>[${extras.join(', ')}]` : 'const <dynamic>[]';
+        return wrapOpt((t) => `_splice(${t}, ${from}, ${del}, ${items})`);
+      }
+      if (prop === 'shift') {
+        this.flags.usesShift = true;
+        return wrapOpt((t) => `_shift(${t})`);
+      }
+      if (prop === 'unshift') {
+        this.flags.usesUnshift = true;
+        const items = emittedArgs.length > 0 ? `<dynamic>[${emittedArgs.join(', ')}]` : 'const <dynamic>[]';
+        return wrapOpt((t) => `_unshift(${t}, ${items})`);
+      }
       if (prop === 'includes') return wrapOpt((t) => `${t}.contains(${emittedArgs[0] ?? 'null'})`);
       if (prop === 'join') return wrapOpt((t) => `${t}.join(${emittedArgs[0] ?? "','"})`);
       return wrapOpt((t) => `${t}.${safeProp}(${emittedArgs.join(', ')})`);
@@ -2391,11 +2421,34 @@ export function compileTsToFlutterDart(tsCode: string, uiSeed?: FlutterLogicUiSe
   const changeHandlers: ChangeHandlerEntry[] = [];
   const startBlocks: StartBlockEntry[] = [];
   const intervals: IntervalEntry[] = [];
+  let wrapperIsAsync = false;
 
   if (trimmed.length > 0) {
     const tokens = tokenize(trimmed);
     const parser = new Parser(tokens);
-    const program = parser.parseProgram();
+    let program = parser.parseProgram();
+
+    // Round 94 (CDK-R94-03): a program with a top-level `await` (e.g. the `codock_bodock_kv_set`
+    // block emits `await codock.kv.set(…)` inside a click handler) is wrapped by the Studio as
+    // `(async (): Promise<void> => { … })();`. That IIFE *is* the top level, but treating it as a
+    // single start block hid every nested `codock.ui.onClick/onChange` registration from the
+    // handler scanner, so the exported Flutter app rendered yet no button or input reacted.
+    // Unwrap a lone top-level async IIFE back into its body before scanning.
+    if (program.length === 1 && program[0].type === 'ExprStmt') {
+      const onlyExpr = program[0].expr;
+      if (
+        onlyExpr.type === 'CallExpr' &&
+        onlyExpr.callee.type === 'ArrowFunc' &&
+        onlyExpr.args.length === 0 &&
+        onlyExpr.callee.params.length === 0 &&
+        Array.isArray(onlyExpr.callee.body)
+      ) {
+        // Keep the wrapper's async-ness so the merged `_onStart` stays `Future<void> … async` for
+        // programs that relied on it (R88 CDK-R88-03c expects exactly that shape).
+        wrapperIsAsync = onlyExpr.callee.isAsync || containsAwaitInStmts(onlyExpr.callee.body);
+        program = onlyExpr.callee.body;
+      }
+    }
 
     for (const stmt of program) {
       if (stmt.type === 'VarDecl') {
@@ -2498,7 +2551,7 @@ export function compileTsToFlutterDart(tsCode: string, uiSeed?: FlutterLogicUiSe
       // Any other top-level executable statement runs on start
       startBlocks.push({
         body: [stmt],
-        isAsync: containsAwaitInStmts([stmt]),
+        isAsync: wrapperIsAsync || containsAwaitInStmts([stmt]),
       });
     }
   }
@@ -2900,6 +2953,58 @@ export function compileTsToFlutterDart(tsCode: string, uiSeed?: FlutterLogicUiSe
         `  }`
     );
   }
+  if (emitter.flags.usesSplice) {
+    // Round 94 (CDK-R94-02): JS Array.prototype.splice(start, deleteCount, ...items) with JS
+    // index normalization (negative start counts from the end, out-of-range clamps) returning the
+    // removed items as a fresh list. Blockly emits `list.splice(x, 1)[0]` (GET_REMOVE),
+    // `list.splice(i, 1)` (REMOVE) and `list.splice(at, 0, x)` (INSERT) — all three now survive.
+    helpers.push(
+      `  dynamic _splice(dynamic target, dynamic rawStart, [dynamic deleteCount, List<dynamic> items = const <dynamic>[]]) {\n` +
+        `    if (target is! List) return <dynamic>[];\n` +
+        `    final len = target.length;\n` +
+        `    int normStart(dynamic v) {\n` +
+        `      final n = _toNum(v);\n` +
+        `      if (!n.isFinite) return 0;\n` +
+        `      var i = n.isNegative ? -((-n).floor()) : n.truncate();\n` +
+        `      if (i < 0) i = len + i < 0 ? 0 : len + i;\n` +
+        `      return i > len ? len : i;\n` +
+        `    }\n` +
+        `    int normCount(dynamic v, int fallback) {\n` +
+        `      if (v == null) return fallback;\n` +
+        `      final n = _toNum(v);\n` +
+        `      if (!n.isFinite) return fallback;\n` +
+        `      final i = n.isNegative ? 0 : n.truncate();\n` +
+        `      return i;\n` +
+        `    }\n` +
+        `    final s = normStart(rawStart);\n` +
+        `    var del = normCount(deleteCount, len - s);\n` +
+        `    if (s + del > len) del = len - s;\n` +
+        `    final removed = target.sublist(s, s + del);\n` +
+        `    target.removeRange(s, s + del);\n` +
+        `    if (items.isNotEmpty) target.insertAll(s, items);\n` +
+        `    return removed;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesShift) {
+    // JS Array.prototype.shift(): removes and returns the first item (undefined on an empty list).
+    helpers.push(
+      `  dynamic _shift(dynamic target) {\n` +
+        `    if (target is! List || target.isEmpty) return null;\n` +
+        `    return target.removeAt(0);\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesUnshift) {
+    // JS Array.prototype.unshift(...items): prepends and returns the new length.
+    helpers.push(
+      `  dynamic _unshift(dynamic target, List<dynamic> items) {\n` +
+        `    if (target is! List) return 0;\n` +
+        `    if (items.isNotEmpty) target.insertAll(0, items);\n` +
+        `    return target.length;\n` +
+        `  }`
+    );
+  }
   if (emitter.flags.usesToFixed) {
     // R89 (CDK-R89-01): JS Number.toFixed(digits) → Dart num.toStringAsFixed(digits).
     helpers.push(
@@ -3070,7 +3175,7 @@ export function compileTsToFlutterDart(tsCode: string, uiSeed?: FlutterLogicUiSe
         `    Map<String, dynamic> params = const <String, dynamic>{},\n` +
         `    String? feature,\n` +
         `  ]) async {\n` +
-        `    final raw = await bodockCall(\n` +
+        `    final dynamic raw = await bodockCall(\n` +
         `      'ipc.call',\n` +
         `      jsonEncode(<String, dynamic>{'channel': channel, 'payload': params}),\n` +
         `    );\n` +
