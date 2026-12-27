@@ -25,8 +25,11 @@ test('Codock Round 41 deep audit regressions (CDK-R41-01..10)', async (t) => {
       'injectPreviewCspMeta must not skip CSP injection when customHtml contains an untrusted meta CSP'
     );
     assert.match(mainSrc, /parsedTarget\.origin === 'null'/, 'isAppUrl must reject opaque null origin');
-    assert.match(mainSrc, /setPermissionRequestHandler\(\(_wc, _permission, callback\) => callback\(false\)\)/, 'mainWindow must deny permission requests');
-    assert.match(mainSrc, /setPermissionCheckHandler\(\(\) => false\)/, 'mainWindow must deny permission checks');
+    // Track 64 (CDK-R94-01): mainWindow uses the hardware whitelist installer (devicePermissions.ts);
+    // the preview partition keeps deny-all permission handlers.
+    assert.match(mainSrc, /previewSession\.setPermissionRequestHandler\(\(_wc, _permission, callback\) => callback\(false\)\)/, 'preview window must deny permission requests');
+    assert.match(mainSrc, /previewSession\.setPermissionCheckHandler\(\(\) => false\)/, 'preview window must deny permission checks');
+    assert.match(mainSrc, /installMainWindowHardwarePermissions\(mainWindow, \{/, 'mainWindow must use the Track 64 hardware permission whitelist');
     assert.match(mainSrc, /webContents\.on\('will-attach-webview'/, 'windows must prevent webview attachment');
     assert.match(mainSrc, /key\.toLowerCase\(\) === 'content-security-policy'/, 'CSP header injection must strip existing case-insensitive CSP headers');
 

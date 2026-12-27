@@ -27,6 +27,7 @@ import { buildWebBundleFiles, inlineAssetDataUris } from './exporters/irTranspil
 import { injectWebTitlebar } from '../sdk/titlebar-spec';
 import { initAutoUpdaterScaffold } from './updater';
 import { extractAllowedArchiveExt, injectCspMetaSafe, isFileUrlWithinDir, isPathWithinAllowedRoots, isSafeExternalHttpUrl, validateCliArgs } from './securityGuards';
+import { installMainWindowHardwarePermissions } from './devicePermissions';
 
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
@@ -274,8 +275,23 @@ function createMainWindow(): void {
     responseHeaders['Content-Security-Policy'] = [CSP];
     cb({ responseHeaders });
   });
-  mainWindow.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-  mainWindow.webContents.session.setPermissionCheckHandler(() => false);
+  // Track 64 (CDK-R94-01): whitelist serial / usb / bluetooth / hid for the mainWindow's own
+  // trusted app origin (file:// dist · trusted loopback dev origin · registered app:// origin).
+  // Everything else (other permissions, external origins, sub-frames, other webContents) stays
+  // denied, and device selection is fail-closed (never auto-selects the first device).
+  // The preview window keeps its isolated partition with deny-all handlers below.
+  installMainWindowHardwarePermissions(mainWindow, {
+    policy: {
+      devServerUrl: getTrustedDevServerUrl(),
+      prodDistDir: PROD_DIST_DIR,
+      appOrigins: [],
+    },
+    onDecision: (decision) => {
+      if (!decision.allowed) {
+        console.warn(`[Codock] hardware permission denied (${decision.stage}/${decision.permission}): ${decision.reason}`);
+      }
+    },
+  });
   mainWindow.webContents.on('will-attach-webview', (event) => {
     event.preventDefault();
   });
