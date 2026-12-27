@@ -1089,26 +1089,30 @@ export function validateCodockSdkManifest(raw: unknown): CodockSdkValidationResu
       // legacy manifests without `platform` stay valid).
       if (platform) {
         const hasDartEquivalent = Boolean(irHint?.dartEquivalent && irHint.dartEquivalent.trim());
+        // CDK-R85-03 (Track 22 P3-9): treat whitespace-only templates as empty so this validator
+        // always agrees with `validateBlockPlatformConsistency` (`nonEmptyTemplate`) in studio-mode.ts.
+        const hasWebTemplate = Boolean(codeTemplate && codeTemplate.trim());
+        const hasDartTemplate = Boolean(dartCodeTemplate && dartCodeTemplate.trim());
         if (platform === 'web') {
           // CDK-R80-04: mirror `validateBlockPlatformConsistency` (`WEB_BLOCK_MISSING_WEB_TEMPLATE`).
-          if (codeTemplate === undefined || codeTemplate.trim().length === 0) {
+          if (!hasWebTemplate) {
             errors.push(`${bp}는 Web 전용 블록이므로 codeTemplate이 필요합니다.`);
           }
-          if (dartCodeTemplate !== undefined || hasDartEquivalent) {
+          if (hasDartTemplate || hasDartEquivalent) {
             errors.push(`${bp}는 Web 전용 블록이므로 dartCodeTemplate/irHint.dartEquivalent를 지정할 수 없습니다.`);
           }
         } else if (platform === 'flutter') {
-          if (codeTemplate !== undefined) {
+          if (hasWebTemplate) {
             errors.push(`${bp}는 Flutter 전용 블록이므로 codeTemplate을 지정할 수 없습니다.`);
           }
-          if (dartCodeTemplate === undefined && !hasDartEquivalent) {
+          if (!hasDartTemplate && !hasDartEquivalent) {
             errors.push(`${bp}는 Flutter 전용 블록이므로 dartCodeTemplate 또는 irHint.dartEquivalent가 필요합니다.`);
           }
         } else {
-          if (codeTemplate === undefined) {
+          if (!hasWebTemplate) {
             errors.push(`${bp}는 공통 블록이므로 codeTemplate이 필요합니다.`);
           }
-          if (dartCodeTemplate === undefined && !hasDartEquivalent) {
+          if (!hasDartTemplate && !hasDartEquivalent) {
             errors.push(`${bp}는 공통 블록이므로 자동 변환용 dartCodeTemplate 또는 irHint.dartEquivalent가 필요합니다.`);
           }
         }

@@ -99,6 +99,86 @@ export function buildSafeCompilerEnv(
   return out;
 }
 
+export interface EvcTempSpaceInfo {
+  dir: string;
+  freeBytes: number | null;
+  minFreeBytes: number;
+  ok: boolean;
+}
+
+export interface EvcTempSpaceDeps {
+  statfs?: (targetPath: string) => { bsize?: number | bigint; bavail?: number | bigint } | null | undefined;
+  minFreeBytes?: number;
+}
+
+const DEFAULT_EVC_MIN_FREE_BYTES = 64 * 1024 * 1024;
+const EVC_LOW_SPACE_ERROR_RE =
+  /no space left on device|enospc|the target device is full|disk(?: is)? full|not enough (?:disk )?space/i;
+
+/**
+ * R85 (CDK-R85-02 / Track 27 F4): temp root used for the EVC compile work folder.
+ * Honours `CODOCK_EVC_TMPDIR` when it points to an existing directory; otherwise `os.tmpdir()`.
+ */
+export function resolveEvcTempBaseDir(env: NodeJS.ProcessEnv = process.env): string {
+  const override = (env.CODOCK_EVC_TMPDIR ?? '').trim();
+  if (override) {
+    let isDir = false;
+    try {
+      isDir = fs.existsSync(override) && fs.statSync(override).isDirectory();
+    } catch (statErr) {
+      isDir = false;
+    }
+    if (isDir) return override;
+  }
+  return os.tmpdir();
+}
+
+/** Reads `CODOCK_EVC_MIN_FREE_MB` (positive number) or falls back to 64 MB. */
+export function readMinEvcFreeBytes(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = (env.CODOCK_EVC_MIN_FREE_MB ?? '').trim();
+  if (!raw) return DEFAULT_EVC_MIN_FREE_BYTES;
+  const mb = Number(raw);
+  if (!Number.isFinite(mb) || mb <= 0) return DEFAULT_EVC_MIN_FREE_BYTES;
+  return Math.round(mb * 1024 * 1024);
+}
+
+/**
+ * Free-space preflight for the EVC temp directory. When the platform cannot report free space
+ * (statfs unavailable / throws), `freeBytes` is null and the export is not blocked.
+ */
+export function inspectEvcTempDir(dir: string, deps: EvcTempSpaceDeps = {}): EvcTempSpaceInfo {
+  const minFreeBytes = deps.minFreeBytes ?? readMinEvcFreeBytes();
+  let freeBytes: number | null = null;
+  const statfsFn =
+    deps.statfs ??
+    (typeof fs.statfsSync === 'function' ? (p: string) => fs.statfsSync(p) : undefined);
+  if (statfsFn) {
+    try {
+      const stats = statfsFn(dir);
+      const bsize = Number(stats?.bsize ?? 0);
+      const bavail = Number(stats?.bavail ?? 0);
+      if (Number.isFinite(bsize) && Number.isFinite(bavail) && bsize > 0 && bavail >= 0) {
+        freeBytes = Math.round(bsize * bavail);
+      }
+    } catch (statfsErr) {
+      freeBytes = null;
+    }
+  }
+  const ok = freeBytes === null ? true : freeBytes >= minFreeBytes;
+  return { dir, freeBytes, minFreeBytes, ok };
+}
+
+/** True when compiler output looks like a disk/temp-space exhaustion failure. */
+export function isEvcLowSpaceFailure(detail: string): boolean {
+  return EVC_LOW_SPACE_ERROR_RE.test(detail ?? '');
+}
+
+export function formatEvcTempSpaceMessage(space: EvcTempSpaceInfo): string {
+  const toMb = (n: number): string => `${Math.max(0, Math.round(n / (1024 * 1024)))} MB`;
+  const free = space.freeBytes === null ? '알 수 없음' : toMb(space.freeBytes);
+  return `내장 EVC 컴파일러의 임시 폴더(${space.dir}) 여유 공간이 부족합니다. 남은 공간 ${free}, 최소 ${toMb(space.minFreeBytes)} 필요. TMPDIR 또는 CODOCK_EVC_TMPDIR 환경변수를 여유 공간이 있는 폴더로 지정한 뒤 다시 시도해 주세요.`;
+}
+
 function appendCapped(chunks: Buffer[], totalBytes: number, chunk: Buffer): number {
   if (totalBytes >= MAX_CAPTURED_OUTPUT_BYTES) return totalBytes;
   const remaining = MAX_CAPTURED_OUTPUT_BYTES - totalBytes;
@@ -616,8 +696,22 @@ export async function exportFlutterBdm(
 
     checkExportAbort(opts?.signal);
 
+    // R85 (CDK-R85-02 / Track 27 F4): pick a spacious temp root (CODOCK_EVC_TMPDIR override) and
+    // pre-check free space so a tiny /tmp (e.g. 128 MB tmpfs) fails with a clear, actionable message
+    // instead of an opaque EVC_COMPILE_FAILED.
+    const tempBaseDir = resolveEvcTempBaseDir();
+    const tempSpace = inspectEvcTempDir(tempBaseDir);
+    if (!tempSpace.ok) {
+      return {
+        ok: false,
+        target: 'flutter-bdm',
+        errorCode: 'EVC_TMP_SPACE_LOW',
+        message: formatEvcTempSpaceMessage(tempSpace),
+      };
+    }
+
     let evcBytes: Buffer;
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codock-evc-'));
+    const tmpDir = fs.mkdtempSync(path.join(tempBaseDir, 'codock-evc-'));
     try {
       const srcFile = path.join(tmpDir, 'main.dart');
       const outEvc = path.join(tmpDir, 'module.evc');
@@ -634,6 +728,9 @@ export async function exportFlutterBdm(
             CODOCK_EVC_SRC: srcFile,
             CODOCK_EVC_OUT: outEvc,
             CODOCK_EVC_PKG: buildEvcPkgName(manifest.id),
+            TMPDIR: tmpDir,
+            TEMP: tmpDir,
+            TMP: tmpDir,
           },
           true
         );
@@ -648,7 +745,7 @@ export async function exportFlutterBdm(
           maxErrorChars: 1200,
         });
       } else {
-        const extEnv = buildSafeCompilerEnv(undefined, false);
+        const extEnv = buildSafeCompilerEnv({ TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir }, false);
         await runCompilerProcessAsync({
           bin: compilerBin,
           args: [srcFile, outEvc],
@@ -709,11 +806,16 @@ export async function exportFlutterBdm(
       if (errCode === 'EXPORT_ABORTED' || errCode === 'BUNDLE_TOO_LARGE') {
         throw err;
       }
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const lowSpaceHint =
+        errCode === 'ENOSPC' || isEvcLowSpaceFailure(rawMessage)
+          ? `\n임시 폴더(${tempBaseDir})의 여유 공간이 부족해 EVC 컴파일이 실패했을 가능성이 큽니다. TMPDIR 또는 CODOCK_EVC_TMPDIR 환경변수를 여유 공간이 있는 폴더로 지정한 뒤 다시 시도해 주세요.`
+          : '';
       return {
         ok: false,
         target: 'flutter-bdm',
         errorCode: 'EVC_COMPILE_FAILED',
-        message: `BDM 컴파일 실패 (module.evc): ${err instanceof Error ? err.message : String(err)}`,
+        message: `BDM 컴파일 실패 (module.evc): ${rawMessage}${lowSpaceHint}`,
       };
     } finally {
       try {
