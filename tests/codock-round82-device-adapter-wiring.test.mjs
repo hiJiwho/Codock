@@ -25,6 +25,12 @@ function sha256File(relPath) {
   return crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, relPath))).digest('hex');
 }
 
+// Text sources are LF in git but checked out with CRLF on Windows (core.autocrlf=true),
+// so hash the LF-normalized UTF-8 bytes to keep the pin identical on every OS.
+function sha256TextLf(relPath) {
+  return crypto.createHash('sha256').update(readLf(relPath), 'utf8').digest('hex');
+}
+
 const wiring = await import(pathToFileURL(path.join(ROOT, WIRING_REL)).href);
 const bridgeModule = await import(pathToFileURL(path.join(ROOT, BRIDGE_REL)).href);
 const adapterModule = await import(pathToFileURL(path.join(ROOT, ADAPTER_REL)).href);
@@ -78,8 +84,8 @@ beforeEach(() => {
 
 describe('Round 82 — Track 25 device adapter wiring (opt-in) · module contract', () => {
   it('CDK-WIRE-01a: bridge/adapter are exact zero-dep copies of track 20 deliverables and wiring exports the opt-in surface', () => {
-    assert.equal(sha256File(ADAPTER_REL), ADAPTER_SHA256);
-    assert.equal(sha256File(BRIDGE_REL), BRIDGE_SHA256);
+    assert.equal(sha256TextLf(ADAPTER_REL), ADAPTER_SHA256);
+    assert.equal(sha256TextLf(BRIDGE_REL), BRIDGE_SHA256);
     assert.equal(adapterModule.ADAPTER_VERSION, '1.0.1');
     assert.equal(adapterModule.ADAPTER_PROTOCOL, 'codock-device-v1');
     assert.equal(bridgeModule.BRIDGE_PROTOCOL, 'codock-device-v1');
