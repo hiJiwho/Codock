@@ -124,6 +124,17 @@ function getLocalStorageSafe(): Storage | null {
     return null;
   }
 }
+
+function loadStudioPreferencesSafe(): StudioPreferences {
+  const storage = getLocalStorageSafe();
+  if (!storage) return parseStudioPreferences(null);
+  try {
+    return parseStudioPreferences(storage.getItem(STUDIO_PREFERENCES_STORAGE_KEY));
+  } catch {
+    // Blocked storage access — fall back to the default studio preferences.
+    return parseStudioPreferences(null);
+  }
+}
 import {
   SAVE_BUTTON_FEEDBACK_MS,
   formatLocalSaveToastMessage,
@@ -160,6 +171,17 @@ import {
   type GoogleAuthSession,
 } from './utils/googleDriveSync';
 import { TITLEBAR_HEIGHT, TITLEBAR_ICON_SIZE, TITLEBAR_TOOLTIPS, injectWebTitlebar } from '../sdk/titlebar-spec';
+import { StudioModeBar } from './panels/StudioModeBar';
+import { LibraryBlockifyPanel } from './panels/LibraryBlockifyPanel';
+import {
+  STUDIO_PREFERENCES_STORAGE_KEY,
+  parseStudioPreferences,
+  serializeStudioPreferences,
+  getStudioModeDescriptor,
+  toggleEditorLayout,
+  toggleStudioMode,
+  type StudioPreferences,
+} from '../sdk/studio-mode';
 import type { CodockProject, CodockProjectMeta, EditorMode } from './types/project';
 
 const STARTER_TS_CODE = `// Codock TypeScript — 일반 앱 / Bo-dock 공용 로직 (안전 권한: storage, toast)
@@ -272,6 +294,21 @@ export const App: React.FC = () => {
   } | null>(null);
   const [mode, setMode] = useState<EditorMode>('visual');
   const [splitLogicPane, setSplitLogicPane] = useState<'blocks' | 'code'>('blocks');
+  // Round 79 — studio mode (Web / Flutter) + editor layout (classic / figma) preferences.
+  const [studioPrefs, setStudioPrefs] = useState<StudioPreferences>(() => loadStudioPreferencesSafe());
+  const studioMode = studioPrefs.studioMode;
+  const editorLayout = studioPrefs.editorLayout;
+  const prototypePreview = studioPrefs.prototypePreview;
+  const [libraryBlockifyOpen, setLibraryBlockifyOpen] = useState(false);
+  useEffect(() => {
+    const storage = getLocalStorageSafe();
+    if (!storage) return;
+    try {
+      storage.setItem(STUDIO_PREFERENCES_STORAGE_KEY, serializeStudioPreferences(studioPrefs));
+    } catch {
+      // Storage quota / private mode — the studio preference simply stays in memory.
+    }
+  }, [studioPrefs]);
   const [aiDockOpen, setAiDockOpen] = useState(false);
   const [aiTab, setAiTab] = useState<'mcp' | 'antigravity'>('mcp');
   const [assetDrawerOpen, setAssetDrawerOpen] = useState(false);
@@ -3292,7 +3329,7 @@ export const App: React.FC = () => {
   return (
     <div className="app-frame">
       {isElectron && customTitleBar}
-      <div className="studio-shell">
+      <div className={`studio-shell studio-shell--layout-${editorLayout}`} data-studio-mode={studioMode} data-editor-layout={editorLayout}>
       <header className="studio-topbar">
         <div className="brand-group">
           <button
@@ -3588,6 +3625,15 @@ export const App: React.FC = () => {
             {aiDockOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
             <span>AI · MCP</span>
           </button>
+          <StudioModeBar
+            studioMode={studioMode}
+            onStudioModeChange={(next) => setStudioPrefs((prev) => ({ ...prev, studioMode: next }))}
+            editorLayout={editorLayout}
+            onEditorLayoutChange={(next) => setStudioPrefs((prev) => ({ ...prev, editorLayout: next }))}
+            prototypePreview={prototypePreview}
+            onPrototypePreviewChange={(next) => setStudioPrefs((prev) => ({ ...prev, prototypePreview: next }))}
+            onOpenLibraryBlockify={() => setLibraryBlockifyOpen(true)}
+          />
         </div>
       </header>
 
@@ -3722,7 +3768,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <div className="studio-body">
+      <div className="studio-body" data-studio-mode={studioMode} data-editor-layout={editorLayout} data-prototype-preview={prototypePreview ? 'on' : 'off'}>
         <aside className="ide-activity-bar" aria-label="IDE 작업 표시줄">
           <div className="ide-activity-group">
             <button
@@ -3873,6 +3919,7 @@ export const App: React.FC = () => {
                     tsDivergedFromBlocks={tsDivergedFromBlocks}
                     onSyncFromBlocks={handleSyncFromBlocks}
                     sdkExtensions={project.sdkExtensions ?? []}
+                    studioMode={studioMode}
                     onAddSdkExtension={handleAddSdkExtension}
                     onRemoveSdkExtension={handleRemoveSdkExtension}
                   />
@@ -4026,6 +4073,7 @@ export const App: React.FC = () => {
                           tsDivergedFromBlocks={tsDivergedFromBlocks}
                           onSyncFromBlocks={handleSyncFromBlocks}
                           sdkExtensions={project.sdkExtensions ?? []}
+                          studioMode={studioMode}
                           onAddSdkExtension={handleAddSdkExtension}
                           onRemoveSdkExtension={handleRemoveSdkExtension}
                         />
@@ -4198,6 +4246,14 @@ export const App: React.FC = () => {
         )}
       </div>
 
+      {libraryBlockifyOpen && (
+        <LibraryBlockifyPanel
+          open={libraryBlockifyOpen}
+          studioMode={studioMode}
+          onClose={() => setLibraryBlockifyOpen(false)}
+        />
+      )}
+
       {showSettings && (
         <PanelErrorBoundary
           panelName="프로젝트 설정"
@@ -4246,6 +4302,9 @@ export const App: React.FC = () => {
           { label: '에셋 스튜디오 열기 (이미지/효과음/프리셋)', shortcut: '', run: () => openAssetStudio() },
           { label: '도킹 프리뷰 다시 시작', shortcut: 'F5', run: () => { setMode('split'); setPreviewRestartSignal((n) => n + 1); } },
           { label: '도킹 프리뷰 정지', shortcut: isMac ? '⇧F5' : 'Shift+F5', run: () => { setMode('split'); setPreviewStopSignal((n) => n + 1); } },
+          { label: `스튜디오 모드 전환 (Web ↔ Flutter) — 현재: ${getStudioModeDescriptor(studioMode).shortLabel}`, shortcut: '', run: () => setStudioPrefs((prev) => ({ ...prev, studioMode: toggleStudioMode(prev.studioMode) })) },
+          { label: `에디터 레이아웃 전환 (클래식 ↔ Figma) — 현재: ${editorLayout === 'figma' ? 'Figma' : '클래식'}`, shortcut: '', run: () => setStudioPrefs((prev) => ({ ...prev, editorLayout: toggleEditorLayout(prev.editorLayout) })) },
+          { label: '라이브러리 → 블록 (즉석 블록화)', shortcut: '', run: () => setLibraryBlockifyOpen(true) },
           { label: '프로젝트 저장', shortcut: formatModShortcut('S', isMac), run: () => void handleSave() },
           { label: 'Google Drive에 동기화', shortcut: '', run: () => void handleSyncToDrive() },
           { label: '앱 실행 (라이브 팝업)', shortcut: formatModShortcut('R', isMac), run: () => void handleRunPopup() },

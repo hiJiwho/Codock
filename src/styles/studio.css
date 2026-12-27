@@ -2935,3 +2935,223 @@ textarea:focus-visible,
   display: block;
   shape-rendering: crispEdges;
 }
+
+/* ── CDK-R79: Studio mode (Web / Flutter) + editor layout (classic / figma) ── */
+.studio-mode-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: 6px;
+}
+
+.studio-mode-segment,
+.studio-layout-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: #f8fafc;
+}
+
+.studio-mode-chip,
+.studio-layout-chip,
+.studio-prototype-toggle,
+.studio-library-blockify-btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  min-height: 26px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  background: transparent;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.studio-mode-chip.active {
+  background: #7c3aed;
+  color: #ffffff;
+}
+
+.studio-layout-chip.active {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.studio-prototype-toggle {
+  border: 1px solid #c4b5fd;
+  background: #f5f3ff;
+  color: #5b21b6;
+}
+
+.studio-prototype-toggle.active {
+  background: #7c3aed;
+  border-color: #7c3aed;
+  color: #ffffff;
+}
+
+.studio-library-blockify-btn {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.studio-mode-chip:focus-visible,
+.studio-layout-chip:focus-visible,
+.studio-prototype-toggle:focus-visible,
+.studio-library-blockify-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+/* Figma layout: prototype preview toggle dims the design surface into preview mode. */
+.studio-shell--layout-figma .studio-body[data-prototype-preview='on'] .workspace-pane {
+  box-shadow: inset 0 0 0 2px #7c3aed;
+  border-radius: 10px;
+}
+
+.studio-shell--layout-figma .studio-body[data-editor-layout='figma'] .ide-activity-bar {
+  background: #0f172a;
+}
+
+/* Library → block instant blockify panel */
+.library-blockify-panel {
+  width: min(920px, 94vw);
+  max-height: 86vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.library-blockify-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.library-blockify-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.library-blockify-chip-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #64748b;
+  margin-right: 2px;
+}
+
+.library-blockify-chip {
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 9px;
+  min-height: 26px;
+  cursor: pointer;
+}
+
+.library-blockify-chip:hover {
+  border-color: #7c3aed;
+  color: #5b21b6;
+}
+
+.library-blockify-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.library-blockify-error {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.library-blockify-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.library-blockify-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #475569;
+}
+
+.library-blockify-block-type {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  background: #f1f5f9;
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+
+.library-blockify-note {
+  flex: 1 1 240px;
+  color: #64748b;
+}
+
+.library-blockify-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.library-blockify-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.library-blockify-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.library-blockify-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 220px;
+  white-space: pre;
+}
+
+@media (max-width: 960px) {
+  .studio-mode-bar {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .library-blockify-panel {
+    width: 96vw;
+    padding: 14px;
+  }
+}

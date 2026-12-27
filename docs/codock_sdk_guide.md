@@ -136,3 +136,17 @@ const urls = resolveBodockSdkAssetUrls();
 urls.live.bundle;     // https://raw.githubusercontent.com/hiJiwho/Bodock/main/sdk/bodock-sdk/bodock-sdk.js
 urls.planned.bundle;  // https://raw.githubusercontent.com/hiJiwho/bodock-sdk/main/bodock-sdk.js
 ```
+
+---
+
+## 6. Round 79 — 공식 SDK 규격(`CODOCK_SDK_SPEC`)과 플랫폼 블록
+
+2026-12-27 Round 79부터 전체 SDK 규격은 [`docs/CODOCK_SDK_SPEC.md`](./CODOCK_SDK_SPEC.md)로 확정되었습니다.
+
+- **플랫폼 선언**: 블록마다 `platform: "common" | "web" | "flutter"`을 지정합니다.
+  - `common` — Web(`codeTemplate`, TS/JS)과 Flutter(`dartCodeTemplate`, Dart)에서 모두 보이며, 스튜디오 모드에 따라 코드가 자동 변환됩니다.
+  - `web` — Web 스튜디오 전용 (Flutter에서 자동 숨김). `dartCodeTemplate` 지정 금지.
+  - `flutter` — Flutter 스튜디오 전용 (Web에서 자동 숨김). `codeTemplate` 지정 금지, `dartCodeTemplate`(또는 `irHint.dartEquivalent`) 필수.
+- **최소 샘플**: `samples/codock-sdk-sample/` (공통 블록 1개 + Web 전용 블록 1개 + 매니페스트 + 레지스트리 엔트리 + README)
+- **스토어 PR 제출**: `sdks.codock.753210.xyz/registry.json` — 공식 엔트리 `bodock-sdk`, `microbit`, `spike-prime`, `arduino`(로드맵)
+- **모델 API**: `sdk/studio-mode.ts`(스튜디오 모드·레이아웃·플랫폼 필터·TS↔Dart 렌더), `sdk/library-blockify.ts`(라이브러리 즉석 블록화), `sdk/sdk-registry.ts`(레지스트리 검증)
