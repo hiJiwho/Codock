@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, MoveVertical, Palette, SlidersHorizontal } from 'lucide-react';
 import {
   ROOT_CONTAINER_LAYOUT_MAX,
@@ -99,17 +99,56 @@ export interface FigmaAutoLayoutPanelProps {
   onChangeUiJson: (next: string) => void;
 }
 
+export type FigmaAutoLayoutDraft = { gap?: number; padding?: number };
+
+/**
+ * CDK-R87-P3-10 — value shown for an Auto Layout range slider: the local draft while the user is
+ * dragging, otherwise the committed layout value. Out-of-range or non-finite drafts fall back to
+ * the committed value, and drafts are clamped to the helper range so the label never shows e.g. "500px".
+ */
+export function resolveFigmaAutoLayoutValue(draftValue: number | undefined, committedValue: number): number {
+  if (draftValue === undefined || !Number.isFinite(draftValue)) return committedValue;
+  return Math.min(ROOT_CONTAINER_LAYOUT_MAX, Math.max(ROOT_CONTAINER_LAYOUT_MIN, Math.round(draftValue)));
+}
+
 /**
  * CDK-R80-02 — Figma layout right pane: Auto Layout controls for the root PageContainer
  * (vertical stack · gap · padding · background). Every edit is a normal Craft.js JSON
  * update through `onChangeUiJson`, so undo/dirty/autosave flows stay untouched.
  */
 export const FigmaAutoLayoutPanel: React.FC<FigmaAutoLayoutPanelProps> = ({ uiJson, onChangeUiJson }) => {
-  const layout = readRootContainerLayout(uiJson);
+  // CDK-R87-P3-10: parse the (up to 2 MB) uiJson once per change instead of on every render.
+  const layout = useMemo(() => readRootContainerLayout(uiJson), [uiJson]);
+  // CDK-R87-P3-10: while a range slider is dragged, preview the value locally and commit ONE
+  // updateRootContainerLayout(parse + stringify) when the gesture ends (pointer up / key up / blur).
+  // Before, every range onChange re-serialized the whole document and re-rendered the whole studio.
+  const [draft, setDraft] = useState<FigmaAutoLayoutDraft>({});
+  const draftRef = useRef<FigmaAutoLayoutDraft>({});
+  useEffect(() => {
+    if (draftRef.current.gap === undefined && draftRef.current.padding === undefined) return;
+    draftRef.current = {};
+    setDraft({});
+  }, [uiJson]);
 
-  const apply = (patch: { padding?: number; gap?: number; background?: string }) => {
-    const next = updateRootContainerLayout(uiJson, patch);
-    if (next) onChangeUiJson(next);
+  const apply = useCallback(
+    (patch: { padding?: number; gap?: number; background?: string }) => {
+      const next = updateRootContainerLayout(uiJson, patch);
+      if (next) onChangeUiJson(next);
+    },
+    [uiJson, onChangeUiJson],
+  );
+
+  const stageDraft = (patch: FigmaAutoLayoutDraft) => {
+    draftRef.current = { ...draftRef.current, ...patch };
+    setDraft(draftRef.current);
+  };
+
+  const commitDraft = () => {
+    const pending = draftRef.current;
+    if (pending.gap === undefined && pending.padding === undefined) return;
+    draftRef.current = {};
+    setDraft({});
+    apply(pending);
   };
 
   if (!layout) {
@@ -150,13 +189,16 @@ export const FigmaAutoLayoutPanel: React.FC<FigmaAutoLayoutPanelProps> = ({ uiJs
             min={ROOT_CONTAINER_LAYOUT_MIN}
             max={ROOT_CONTAINER_LAYOUT_MAX}
             step={1}
-            value={layout.gap}
+            value={resolveFigmaAutoLayoutValue(draft.gap, layout.gap)}
             aria-label="Auto Layout 세로 간격 (gap)"
-            aria-valuetext={`${layout.gap}px`}
-            onChange={(e) => apply({ gap: Number(e.target.value) })}
+            aria-valuetext={`${resolveFigmaAutoLayoutValue(draft.gap, layout.gap)}px`}
+            onChange={(e) => stageDraft({ gap: Number(e.target.value) })}
+            onPointerUp={commitDraft}
+            onKeyUp={commitDraft}
+            onBlur={commitDraft}
           />
           <span className="figma-autolayout-value" data-testid="codock-figma-gap-value">
-            {layout.gap}px
+            {resolveFigmaAutoLayoutValue(draft.gap, layout.gap)}px
           </span>
         </div>
         <div className="figma-autolayout-presets" role="group" aria-label="세로 간격 프리셋">
@@ -186,13 +228,16 @@ export const FigmaAutoLayoutPanel: React.FC<FigmaAutoLayoutPanelProps> = ({ uiJs
             min={ROOT_CONTAINER_LAYOUT_MIN}
             max={ROOT_CONTAINER_LAYOUT_MAX}
             step={1}
-            value={layout.padding}
+            value={resolveFigmaAutoLayoutValue(draft.padding, layout.padding)}
             aria-label="Auto Layout 안쪽 여백 (padding)"
-            aria-valuetext={`${layout.padding}px`}
-            onChange={(e) => apply({ padding: Number(e.target.value) })}
+            aria-valuetext={`${resolveFigmaAutoLayoutValue(draft.padding, layout.padding)}px`}
+            onChange={(e) => stageDraft({ padding: Number(e.target.value) })}
+            onPointerUp={commitDraft}
+            onKeyUp={commitDraft}
+            onBlur={commitDraft}
           />
           <span className="figma-autolayout-value" data-testid="codock-figma-padding-value">
-            {layout.padding}px
+            {resolveFigmaAutoLayoutValue(draft.padding, layout.padding)}px
           </span>
         </div>
         <div className="figma-autolayout-presets" role="group" aria-label="안쪽 여백 프리셋">
