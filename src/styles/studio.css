@@ -2865,6 +2865,500 @@ textarea:focus-visible,
   }
 }
 
+/* ==========================================================================
+   Track 70 (CDK-R96-02): GitHub one-click upload modal
+   ========================================================================== */
+.github-upload-backdrop {
+  padding: 16px;
+}
+
+.github-upload-modal {
+  width: 580px;
+  max-width: min(580px, calc(100vw - 24px));
+  gap: 12px;
+}
+
+.github-upload-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.github-upload-icon {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #F1F5F9;
+  color: #24292F;
+  border: 1px solid #CBD5E1;
+}
+
+.github-upload-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.github-upload-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.github-upload-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.github-upload-close {
+  flex-shrink: 0;
+  padding: 5px 6px;
+}
+
+.github-upload-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.github-upload-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-weight: 700;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.github-upload-badge--authenticated,
+.github-upload-badge--done {
+  background: #ECFDF5;
+  border-color: #A7F3D0;
+  color: #047857;
+}
+
+.github-upload-badge--awaiting_code,
+.github-upload-badge--polling,
+.github-upload-badge--uploading {
+  background: #EFF6FF;
+  border-color: #BFDBFE;
+  color: #1D4ED8;
+}
+
+.github-upload-badge--error {
+  background: #FEF2F2;
+  border-color: #FECACA;
+  color: #B91C1C;
+}
+
+.github-upload-account {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.github-upload-storage {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.github-upload-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.github-upload-flow-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.github-upload-code-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.github-upload-code {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #0F172A;
+  color: #F8FAFC;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.github-upload-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.github-upload-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  word-break: keep-all;
+}
+
+.github-upload-steps code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+}
+
+.github-upload-flow-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.github-upload-countdown {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.github-upload-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.github-upload-source {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.github-upload-source-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.github-upload-source-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.github-upload-source-detail {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.github-upload-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.github-upload-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.github-upload-input {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+
+.github-upload-input[aria-invalid="true"] {
+  border-color: #DC2626;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.15);
+}
+
+.github-upload-help {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.github-upload-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.github-upload-check input {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.github-upload-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.github-upload-login-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #047857;
+}
+
+.github-upload-login-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex: 1 1 200px;
+}
+
+.github-upload-login {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.github-upload-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #B91C1C;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.github-upload-error svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.github-upload-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.github-upload-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.github-upload-progress-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.github-upload-progress-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.github-upload-progress-bar {
+  height: 100%;
+  background: #2563EB;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.github-upload-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  color: #065F46;
+}
+
+.github-upload-result-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.github-upload-result-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #065F46;
+  word-break: break-all;
+}
+
+.github-upload-result-note {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #047857;
+}
+
+.github-upload-result-links {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.github-upload-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.github-upload-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.github-upload-footer-note {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.github-upload-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.github-upload-spin {
+  animation: github-upload-spin 0.9s linear infinite;
+}
+
+@keyframes github-upload-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 640px) {
+  .github-upload-backdrop {
+    padding: 10px;
+    align-items: flex-end;
+  }
+
+  .github-upload-modal {
+    width: 100%;
+    max-width: 100%;
+    border-radius: 18px;
+    padding: 16px;
+    gap: 10px;
+  }
+
+  .github-upload-header {
+    gap: 10px;
+  }
+
+  .github-upload-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
+
+  .github-upload-title {
+    font-size: 15px;
+  }
+
+  .github-upload-storage {
+    margin-left: 0;
+  }
+
+  .github-upload-code {
+    font-size: 19px;
+  }
+
+  .github-upload-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .github-upload-actions {
+    margin-left: 0;
+  }
+
+  .github-upload-actions .btn {
+    flex: 1;
+  }
+}
+
 /* ── Accessibility: Reduced Motion ─────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   *,

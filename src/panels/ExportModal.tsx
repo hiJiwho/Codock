@@ -7,7 +7,7 @@ import {
   buildLiveFlutterDartPreview,
   buildLiveFlutterStandaloneDartPreview,
 } from '../utils/liveTranspiler';
-import { Copy, Download, FolderOpen, GitPullRequest, Globe, Layers, Monitor, X } from 'lucide-react';
+import { Copy, Download, FolderOpen, GitPullRequest, Github, Globe, Layers, Monitor, X } from 'lucide-react';
 import {
   buildBdmManifest,
   checkEmptyProject,
@@ -39,6 +39,7 @@ import {
   buildDualBranchTemplateSnippet,
 } from '../../sdk/dual-runtime-guard';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
+import { GitHubUploadModal } from '../components/GitHubUploadModal';
 import { createExportRequestId, getElectronRuntimeFallbackAction } from './exportResultHelpers';
 import {
   getStudioModeDescriptor,
@@ -245,6 +246,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [enforceDualRuntime, setEnforceDualRuntime] = useState(true);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<ExportResult[]>([]);
+  // Track 70: GitHub one-click upload modal (fed by the latest .web.BDM export path).
+  const [githubModal, setGithubModal] = useState<{ open: boolean; sourcePath: string }>({ open: false, sourcePath: '' });
+  const [githubSourcePath, setGithubSourcePath] = useState('');
+  const githubModalPendingRef = useRef(false);
   const isElectronEnv = typeof window !== 'undefined' && Boolean(window.codockElectron);
   const [evcCompilerConfigured, setEvcCompilerConfigured] = useState<boolean>(false);
   const [evcCompilerReason, setEvcCompilerReason] = useState<string | undefined>(undefined);
@@ -467,6 +472,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       : dualRuntimeBlockedReason;
   const isWebBdmDisabled =
     busy || !webBdmCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason);
+  const hasGitHubBridge = isElectronEnv && Boolean(window.codockElectron?.github);
+  const githubUploadBlockedReason = !hasGitHubBridge
+    ? 'GitHub 업로드는 Codock 데스크톱 앱에서 사용할 수 있습니다.'
+    : webBdmBlockedReason;
   const isWebDeployDisabled =
     busy || !webDeployCheck.allowed || !webCompat.compatible || Boolean(dualRuntimeBlockedReason);
   const electronDesktopOnlyReason = !isElectronEnv
@@ -559,6 +568,34 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     } else {
       onNotify(`클립보드 복사에 실패했습니다. 아래 명령어를 직접 복사하세요: ${cmd}`);
     }
+  };
+
+  /** Track 70: opens the upload modal with a freshly exported .web.BDM when one was pending. */
+  const openPendingGitHubModal = (sourcePath: string) => {
+    if (!githubModalPendingRef.current) return;
+    githubModalPendingRef.current = false;
+    setGithubModal({ open: true, sourcePath });
+  };
+
+  /** Track 70: open the GitHub upload modal — exports a fresh .web.BDM first when needed. */
+  const openGitHubUpload = async () => {
+    if (busyRef.current) return;
+    if (!hasGitHubBridge) {
+      onNotify('GitHub 업로드는 Codock 데스크톱 앱에서 사용할 수 있습니다.');
+      return;
+    }
+    if (webBdmBlockedReason) {
+      onNotify(webBdmBlockedReason);
+      return;
+    }
+    if (githubSourcePath && /\.web\.bdm$/i.test(githubSourcePath)) {
+      setGithubModal({ open: true, sourcePath: githubSourcePath });
+      return;
+    }
+    // No .web.BDM yet in this modal session — run the regular web BDM export, then open the
+    // upload modal when the result arrives (see runWebBdm → openPendingGitHubModal).
+    githubModalPendingRef.current = true;
+    await runWebBdm();
   };
 
   const togglePlatform = (p: ElectronPlatform) => {
@@ -661,6 +698,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const safeRes = redactExportResult(res);
         setResults([safeRes]);
         onNotify(safeRes.message);
+        if (safeRes.ok && safeRes.outputPath) setGithubSourcePath(safeRes.outputPath);
       } else {
         const bundle = await buildBrowserStorePrBundle(project, { signal, enforceDualRuntime });
         if (!isMountedRef.current || signal.aborted) return;
@@ -732,12 +770,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const safeRes = redactExportResult(res);
         setResults([safeRes]);
         onNotify(safeRes.message);
+        if (safeRes.ok && safeRes.outputPath) {
+          setGithubSourcePath(safeRes.outputPath);
+          openPendingGitHubModal(safeRes.outputPath);
+        } else {
+          githubModalPendingRef.current = false;
+        }
       } else {
         const pkg = await buildBrowserWebBdmPackage(project, { signal, enforceDualRuntime });
         if (!isMountedRef.current || signal.aborted) return;
       if (!isRunCurrent(requestId, signal, gen)) return;
         if (!pkg.ok) {
           const safeMsg = redactErrorText(pkg.message);
+          githubModalPendingRef.current = false;
           setResults([{ ok: false, target: 'web-bdm', canceled: pkg.canceled, errorCode: pkg.errorCode, message: safeMsg }]);
           onNotify(safeMsg);
           return;
@@ -753,6 +798,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     } catch (e) {
       if (!isMountedRef.current || signal.aborted) return;
       if (!isRunCurrent(requestId, signal, gen)) return;
+      githubModalPendingRef.current = false;
       const msg = `.web.BDM 내보내기 실패: ${sanitizeExportErrorText(e)}`;
       setResults([{ ok: false, target: 'web-bdm', message: msg }]);
       onNotify(msg);
@@ -1202,6 +1248,7 @@ jobs:
   const backdropProps = useBackdropDismiss(onClose);
 
   return (
+    <>
     <div
       className="modal-backdrop"
       data-testid="codock-export-modal-backdrop"
@@ -1474,6 +1521,46 @@ jobs:
               style={{ fontSize: 11, color: '#DC2626', marginTop: 6 }}
             >
               ✕ {webBdmBlockedReason}
+            </div>
+          )}
+        </div>
+
+        <div
+          className="export-option-card"
+          data-testid="codock-export-github-card"
+          style={!hasGitHubBridge || Boolean(webBdmBlockedReason) ? { opacity: 0.72 } : undefined}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' }}>
+              <Github size={16} color="#24292F" style={{ flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <strong>GitHub로 바로 올리기</strong>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  .web.BDM을 내 GitHub 저장소에 올리고 GitHub Pages로 공개 · 브라우저에서 코드 승인만 하면 됩니다
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              data-testid="codock-export-github-btn"
+              disabled={busy || !hasGitHubBridge || Boolean(webBdmBlockedReason)}
+              aria-busy={busy}
+              aria-describedby={githubUploadBlockedReason ? 'codock-export-github-blocked-msg' : undefined}
+              title={githubUploadBlockedReason || '내보낸 웹 앱을 GitHub 저장소에 올리기'}
+              aria-label="GitHub로 바로 올리기"
+              onClick={() => void openGitHubUpload()}
+            >
+              <Github size={13} /> GitHub로 올리기
+            </button>
+          </div>
+          {Boolean(githubUploadBlockedReason) && (
+            <div
+              id="codock-export-github-blocked-msg"
+              data-testid="codock-export-github-blocked"
+              style={{ fontSize: 11, color: isElectronEnv ? '#DC2626' : '#475569', marginTop: 6 }}
+            >
+              {isElectronEnv ? '✕' : 'ℹ'} {githubUploadBlockedReason}
             </div>
           )}
         </div>
@@ -1930,5 +2017,18 @@ jobs:
         )}
       </div>
     </div>
+    <GitHubUploadModal
+      open={githubModal.open}
+      sourcePath={githubModal.sourcePath}
+      sourceKind="bdm"
+      appName={project.meta.name}
+      appId={project.meta.id}
+      onClose={() => {
+        githubModalPendingRef.current = false;
+        setGithubModal((prev) => ({ ...prev, open: false }));
+      }}
+      onNotify={onNotify}
+    />
+    </>
   );
 };

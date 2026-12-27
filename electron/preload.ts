@@ -41,6 +41,24 @@ contextBridge.exposeInMainWorld('codockElectron', {
         ipcRenderer.invoke('device:pickerCancel', typeof requestId === 'string' ? requestId : ''),
     },
   },
+  // Track 70 (CDK-R96-01): GitHub one-click upload bridge (Device Flow + safeStorage).
+  // The renderer only receives sanitized state snapshots — the access token never crosses IPC.
+  github: {
+    onState: (cb: (snapshot: unknown) => void) => {
+      if (typeof cb !== 'function') return () => {};
+      const listener = (_: unknown, snapshot: unknown) => cb(snapshot);
+      ipcRenderer.on('github:state', listener);
+      return () => {
+        ipcRenderer.removeListener('github:state', listener);
+      };
+    },
+    getState: () => ipcRenderer.invoke('github:getState'),
+    startDeviceFlow: () => ipcRenderer.invoke('github:startDeviceFlow'),
+    cancelDeviceFlow: () => ipcRenderer.invoke('github:cancelDeviceFlow'),
+    openVerification: () => ipcRenderer.invoke('github:openVerification'),
+    upload: (request: unknown) => ipcRenderer.invoke('github:upload', request ?? null),
+    logout: () => ipcRenderer.invoke('github:logout'),
+  },
   workspace: {
     getDefaultDir: () => ipcRenderer.invoke('workspace:getDefaultDir'),
     pickFolder: () => ipcRenderer.invoke('workspace:pickFolder'),
