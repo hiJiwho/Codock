@@ -1260,18 +1260,13 @@ describe('Round 102 — CDK-R102-05: .flutter.BDM export (1,408-block app) + Dar
       assert.ok(!bodockTypes.includes('codock_net_fetch'));
       assert.ok(!bodockTypes.includes('codock_node_write_file'));
     }
-    // known UX gap (U1 from R90): lists_sort / lists_setIndex are registered and generate both TS and Dart,
-    // but the Codock toolbox "텍스트 · 리스트" category still does not list them — unchanged this round.
+    // R103 (Track 96, U1 resolved): the 7 blocks this app already uses and that were missing from
+    // the Codock palette are now exposed with flyout shadow defaults in every project kind / mode.
     const webTypes = flatTypes(codockBlocks.getCodockToolbox('bodock-web', [], 'web'));
-    assert.equal(webTypes.includes('lists_sort'), false);
-    assert.equal(webTypes.includes('lists_setIndex'), false);
-    assert.ok(Blockly.Blocks['lists_sort']);
-    assert.ok(Blockly.Blocks['lists_setIndex']);
-    assert.ok(!webOnly.includes('lists_sort'));
-    // the Codock palette also omits math_modulo · text_indexOf · lists_sort · lists_setIndex used by this app
-    for (const t of ['math_modulo', 'text_indexOf', 'lists_sort', 'lists_setIndex']) {
-      assert.equal(webTypes.includes(t), false, `${t} is not in the Codock toolbox palette (UX gap U1)`);
+    for (const t of ['lists_sort', 'lists_setIndex', 'math_modulo', 'text_indexOf', 'text_getSubstring', 'text_trim', 'math_round']) {
+      assert.equal(webTypes.includes(t), true, `${t} is in the Codock toolbox palette (U1 resolved in R103)`);
       assert.ok(Blockly.Blocks[t], `${t} is still a registered Blockly block`);
+      assert.ok(!webOnly.includes(t));
     }
   });
 
