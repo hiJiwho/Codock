@@ -2237,15 +2237,17 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   const clickMethodBlocks: string[] = [];
   const clickCases: string[] = [];
   const usedClickMethods = new Set<string>();
-  let clickIdx = 0;
   for (const [compId, entries] of clickGroups.entries()) {
-    let methodName = `_onClick_${safeMethodSuffix(compId)}${clickIdx > 0 ? `_${clickIdx}` : ''}`;
-    let dedup = 1;
+    // R86 (Track 27 F8): name the handler after its compId only. The old global ordinal suffix
+    // (`_onClick_btn_add_5`) renumbered every later handler whenever an unrelated handler was
+    // added; a numeric suffix is now reserved for real sanitized-name collisions (`btn-add` vs `btn_add`).
+    const baseName = `_onClick_${safeMethodSuffix(compId)}`;
+    let methodName = baseName;
+    let dedup = 2;
     while (usedClickMethods.has(methodName)) {
-      methodName = `_onClick_${safeMethodSuffix(compId)}_${clickIdx}_${dedup++}`;
+      methodName = `${baseName}_${dedup++}`;
     }
     usedClickMethods.add(methodName);
-    clickIdx++;
     const anyAsync = entries.some((e) => e.isAsync);
     const mergedBody = entries
       .map((e) => emitter.emitStmts(e.body, 4))
@@ -2268,15 +2270,15 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   const changeMethodBlocks: string[] = [];
   const changeCases: string[] = [];
   const usedChangeMethods = new Set<string>();
-  let changeIdx = 0;
   for (const [compId, entries] of changeGroups.entries()) {
-    let methodName = `_onChange_${safeMethodSuffix(compId)}${changeIdx > 0 ? `_${changeIdx}` : ''}`;
-    let dedup = 1;
+    // R86 (Track 27 F8): same compId-only naming as click handlers — ordinal suffix only on collision.
+    const baseName = `_onChange_${safeMethodSuffix(compId)}`;
+    let methodName = baseName;
+    let dedup = 2;
     while (usedChangeMethods.has(methodName)) {
-      methodName = `_onChange_${safeMethodSuffix(compId)}_${changeIdx}_${dedup++}`;
+      methodName = `${baseName}_${dedup++}`;
     }
     usedChangeMethods.add(methodName);
-    changeIdx++;
     const anyAsync = entries.some((e) => e.isAsync);
     const paramName = entries.find((e) => e.paramName)?.paramName;
     const dartParam = paramName ? safeDartIdent(paramName) : '_value';
