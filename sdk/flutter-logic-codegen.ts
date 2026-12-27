@@ -1094,6 +1094,7 @@ const DART_RESERVED = new Set([
   // Flutter State member names and generated Codock State internals to avoid shadowing
   'context', 'widget', 'mounted', 'setState', 'build', 'initState', 'dispose',
   '_stateText', '_inputValues', '_switchValues', '_visibleMap', '_progressValues',
+  '_textControllers', '_textControllerFor',
   '_imageValues', '_bgValues', '_localKv', '_timers', '_eventListeners', '_onStart',
   '_handleAction', '_handleChange', '_isVisible', '_toText', '_toNum', '_toBool',
   '_safeMathRound', '_codockIsHost', '_codockEmit', '_codockOn', '_codockOff',
@@ -2406,15 +2407,19 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `  }`;
 
   // 7) Assemble state fields
+  // CDK-R88b-02/03 (Track 48): _progressValues is read by the CodockProgress widget rendered from
+  // the UI JSON (even when the TS never calls setProgress), and _textControllers keeps a
+  // TextEditingController per CodockInput so typed text survives widget unmount (tab switch) and
+  // codock.ui.setValue() is reflected in the field. Both are declared unconditionally so the
+  // generated Dart compiles for every project.
   const stateFieldLines: string[] = [
     '  final Map<String, String> _stateText = {};',
     '  final Map<String, String> _inputValues = {};',
     '  final Map<String, bool> _switchValues = {};',
     '  final Map<String, bool> _visibleMap = {};',
+    '  final Map<String, double> _progressValues = {};',
+    '  final Map<String, TextEditingController> _textControllers = {};',
   ];
-  if (emitter.flags.usesSetProgress) {
-    stateFieldLines.push('  final Map<String, double> _progressValues = {};');
-  }
   if (emitter.flags.usesKv) {
     stateFieldLines.push('  final Map<String, String> _localKv = {};');
   }
@@ -2448,6 +2453,15 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   // 9) Assemble helper methods (only emit what is referenced so `flutter analyze` stays clean)
   const helpers: string[] = [];
   helpers.push('  bool _isVisible(String id) => _visibleMap[id] ?? true;');
+  helpers.push(
+    `  TextEditingController _textControllerFor(String id) {\n` +
+      `    final existing = _textControllers[id];\n` +
+      `    if (existing != null) return existing;\n` +
+      `    final created = TextEditingController(text: _inputValues[id] ?? '');\n` +
+      `    _textControllers[id] = created;\n` +
+      `    return created;\n` +
+      `  }`
+  );
 
   if (emitter.flags.usesAsyncTimer) {
     emitter.flags.usesToNum = true;
@@ -2566,6 +2580,11 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `        if (text == 'true' || text == 'false') {\n` +
         `          _switchValues[id] = text == 'true';\n` +
         `        }\n` +
+        `      }\n` +
+        `      final tc = _textControllers[id];\n` +
+        `      if (tc != null) {\n` +
+        `        final nextText = _inputValues[id] ?? '';\n` +
+        `        if (tc.text != nextText) tc.text = nextText;\n` +
         `      }\n` +
         `    });\n` +
         `  }`
