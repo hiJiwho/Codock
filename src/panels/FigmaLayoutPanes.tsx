@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Layers, MoveVertical, Palette, SlidersHorizontal } from 'lucide-react';
 import {
   ROOT_CONTAINER_LAYOUT_MAX,
@@ -19,11 +19,33 @@ export interface FigmaLayerListProps {
 }
 
 /**
+ * CDK-R86-P3-3 — pure helper for the layer tree's roving tabindex (WAI-ARIA tree pattern).
+ * Returns the next row index for ArrowUp / ArrowDown (wrapping) and Home / End, or null for
+ * any other key. An out-of-range current index falls back to the first row.
+ */
+export function getNextFigmaLayerIndex(key: string, currentIndex: number, count: number): number | null {
+  if (count <= 0) return null;
+  const current = currentIndex >= 0 && currentIndex < count ? currentIndex : 0;
+  if (key === 'ArrowDown') return (current + 1) % count;
+  if (key === 'ArrowUp') return (current - 1 + count) % count;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return null;
+}
+
+/**
  * CDK-R80-02 — Figma layout left pane fallback layer list.
  * Shown while the Craft canvas is not mounted (blocks / code / split / prototype preview);
  * when the canvas is mounted its real `PaletteAndLayers` (레이어 트리) is portaled into the pane.
  */
 export const FigmaLayerList: React.FC<FigmaLayerListProps> = ({ entries, activeCompId, onPick }) => {
+  // R86 (Track 22 P3-3): the roving tab stop lives in state. Mutating button.tabIndex directly was
+  // reset to the first row on the next re-render (React re-applied tabIndex props while focus
+  // stayed on the old row).
+  const [rovingIndex, setRovingIndex] = useState(0);
+  useEffect(() => {
+    setRovingIndex((prev) => (prev >= 0 && prev < entries.length ? prev : 0));
+  }, [entries.length]);
   if (!entries.length) {
     return (
       <div className="figma-layer-empty" data-testid="codock-figma-layers-empty">
@@ -33,6 +55,7 @@ export const FigmaLayerList: React.FC<FigmaLayerListProps> = ({ entries, activeC
       </div>
     );
   }
+  const activeRoving = rovingIndex >= 0 && rovingIndex < entries.length ? rovingIndex : 0;
   return (
     <ul className="figma-layer-list" role="tree" aria-label="레이어 트리 목록" data-testid="codock-figma-layer-list">
       {entries.map((entry, idx) => {
@@ -48,23 +71,15 @@ export const FigmaLayerList: React.FC<FigmaLayerListProps> = ({ entries, activeC
               aria-posinset={idx + 1}
               className={`figma-layer-row${active ? ' figma-layer-row--active' : ''}`}
               data-testid={`codock-figma-layer-${entry.compId}`}
-              tabIndex={idx === 0 ? 0 : -1}
+              tabIndex={idx === activeRoving ? 0 : -1}
               onClick={() => onPick?.(entry.compId)}
               onKeyDown={(e) => {
-                if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+                const next = getNextFigmaLayerIndex(e.key, activeRoving, entries.length);
+                if (next === null) return;
                 e.preventDefault();
+                setRovingIndex(next);
                 const list = e.currentTarget.closest('.figma-layer-list');
                 const buttons = list ? Array.from(list.querySelectorAll<HTMLButtonElement>('.figma-layer-row')) : [];
-                if (!buttons.length) return;
-                const current = buttons.indexOf(e.currentTarget);
-                let next = current;
-                if (e.key === 'ArrowDown') next = (current + 1) % buttons.length;
-                else if (e.key === 'ArrowUp') next = (current - 1 + buttons.length) % buttons.length;
-                else if (e.key === 'Home') next = 0;
-                else next = buttons.length - 1;
-                buttons.forEach((btn, i) => {
-                  btn.tabIndex = i === next ? 0 : -1;
-                });
                 buttons[next]?.focus();
               }}
             >

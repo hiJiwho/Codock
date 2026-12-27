@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "app": {
+    "id": "class-timer-scoreboard",
+    "name": "학급 타이머 & 점수판",
+    "version": "1.0.0",
+    "author": "Codock Studio (Track 27 E2E)",
+    "description": "교실에서 바로 쓰는 타이머(60초 카운트다운)와 모둠 점수판(+1/-1/보너스 +5) 미니 앱입니다.",
+    "category": "education",
+    "projectKind": "bodock-web",
+    "widgetEnabled": false,
+    "defaultSpanX": 2,
+    "defaultSpanY": 2,
+    "useNodeJs": false,
+    "permissions": [
+      "toast"
+    ]
+  },
+  "screens": [
+    {
+      "id": "screen_timer",
+      "title": "⏱ 타이머 화면",
+      "rootCompId": "card_timer",
+      "visibleAtStart": true,
+      "components": [
+        "stat_time",
+        "txt_timer_state",
+        "btn_timer_start",
+        "btn_timer_pause",
+        "btn_timer_reset"
+      ],
+      "description": "60초 카운트다운. 시작/일시정지/초기화 버튼과 남은 시간 표시."
+    },
+    {
+      "id": "screen_score",
+      "title": "🏆 모둠 점수판 화면",
+      "rootCompId": "card_score",
+      "visibleAtStart": false,
+      "components": [
+        "stat_score",
+        "stat_target",
+        "input_team",
+        "txt_team",
+        "btn_add",
+        "btn_sub",
+        "btn_bonus",
+        "btn_reset",
+        "txt_status"
+      ],
+      "description": "모둠 이름 입력, +1/-1점, 반복(5회) 보너스, 목표(10점) 달성 조건 알림, 점수 초기화."
+    }
+  ],
+  "state": [
+    {
+      "name": "score",
+      "type": "number",
+      "initial": 0,
+      "description": "현재 모둠 점수"
+    },
+    {
+      "name": "secondsLeft",
+      "type": "number",
+      "initial": 60,
+      "description": "타이머 남은 초"
+    },
+    {
+      "name": "timerRunning",
+      "type": "boolean",
+      "initial": false,
+      "description": "타이머 실행 여부"
+    }
+  ],
+  "interactions": [
+    {
+      "id": "I1",
+      "trigger": "on_start",
+      "ui": "page_root",
+      "description": "상태 초기화(score=0, secondsLeft=60, timerRunning=false), 점수/시간/상태 텍스트 초기화, 타이머 화면 표시·점수판 화면 숨김"
+    },
+    {
+      "id": "I2",
+      "trigger": "on_click",
+      "ui": "btn_tab_timer",
+      "description": "타이머 화면 표시, 점수판 화면 숨김"
+    },
+    {
+      "id": "I3",
+      "trigger": "on_click",
+      "ui": "btn_tab_score",
+      "description": "타이머 화면 숨김, 점수판 화면 표시"
+    },
+    {
+      "id": "I4",
+      "trigger": "on_click",
+      "ui": "btn_timer_start",
+      "description": "timerRunning=true, 상태 텍스트 \"카운트다운 중…\", 토스트 알림"
+    },
+    {
+      "id": "I5",
+      "trigger": "on_click",
+      "ui": "btn_timer_pause",
+      "description": "timerRunning=false, 상태 텍스트 \"일시정지됨\", 토스트 알림"
+    },
+    {
+      "id": "I6",
+      "trigger": "on_click",
+      "ui": "btn_timer_reset",
+      "description": "timerRunning=false, secondsLeft=60, 시간/상태 텍스트 초기화, 토스트 알림"
+    },
+    {
+      "id": "I7",
+      "trigger": "interval(1000ms)",
+      "ui": "stat_time",
+      "description": "timerRunning && secondsLeft > 0 이면 secondsLeft -= 1 후 표시. 0이 되면 timerRunning=false, \"⏰ 시간 종료!\" + 경고 토스트(조건+중첩 조건)"
+    },
+    {
+      "id": "I8",
+      "trigger": "on_click",
+      "ui": "btn_add",
+      "description": "score += 1 후 표시. score >= 10 이면 토스트(\"🎉 목표 달성!\") + 상태 문구, 아니면 현재 점수 문구(조건 분기 if/else, text_join)"
+    },
+    {
+      "id": "I9",
+      "trigger": "on_click",
+      "ui": "btn_sub",
+      "description": "score > 0 이면 score -= 1 후 표시, 아니면 \"0점 아래로는 내릴 수 없어요.\"(조건 분기 if/else)"
+    },
+    {
+      "id": "I10",
+      "trigger": "on_click",
+      "ui": "btn_bonus",
+      "description": "controls_repeat_ext로 5회 반복하며 score += 1 후 표시, 토스트 알림(반복 로직)"
+    },
+    {
+      "id": "I11",
+      "trigger": "on_click",
+      "ui": "btn_reset",
+      "description": "score = 0 후 표시, 상태 문구, 토스트 알림"
+    },
+    {
+      "id": "I12",
+      "trigger": "on_change",
+      "ui": "input_team",
+      "description": "입력값을 읽어 \"모둠: {값}\" 텍스트 갱신 (getValue + text_join)"
+    }
+  ],
+  "blockTypes": [
+    "codock_on_start",
+    "codock_on_click",
+    "codock_on_change",
+    "codock_interval",
+    "codock_set_text",
+    "codock_get_value",
+    "codock_set_visible",
+    "codock_toast",
+    "variables_set",
+    "variables_get",
+    "controls_if",
+    "controls_repeat_ext",
+    "logic_operation",
+    "logic_compare",
+    "logic_boolean",
+    "math_number",
+    "math_arithmetic",
+    "text",
+    "text_join"
+  ],
+  "blocksXml": "<xml xmlns=\"https://developers.google.com/blockly/xml\"><variables><variable id=\"var_score\">score</variable><variable id=\"var_seconds_left\">secondsLeft</variable><variable id=\"var_timer_running\">timerRunning</variable></variables><block id=\"blk_001\" x=\"40\" y=\"40\" type=\"codock_on_start\"><statement name=\"DO\"><block id=\"blk_002\" type=\"variables_set\"><field name=\"VAR\" id=\"var_score\">score</field><value name=\"VALUE\"><block id=\"blk_003\" type=\"math_number\"><field name=\"NUM\">0</field></block></value><next><block id=\"blk_004\" type=\"variables_set\"><field name=\"VAR\" id=\"var_seconds_left\">secondsLeft</field><value name=\"VALUE\"><block id=\"blk_005\" type=\"math_number\"><field name=\"NUM\">60</field></block></value><next><block id=\"blk_006\" type=\"variables_set\"><field name=\"VAR\" id=\"var_timer_running\">timerRunning</field><value name=\"VALUE\"><block id=\"blk_007\" type=\"logic_boolean\"><field name=\"BOOL\">FALSE</field></block></value><next><block id=\"blk_008\" type=\"codock_set_text\"><field name=\"COMP_ID\">stat_score</field><value name=\"VALUE\"><block id=\"blk_009\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><next><block id=\"blk_010\" type=\"codock_set_text\"><field name=\"COMP_ID\">stat_time</field><value name=\"VALUE\"><block id=\"blk_011\" type=\"variables_get\"><field name=\"VAR\" id=\"var_seconds_left\">secondsLeft</field></block></value><next><block id=\"blk_012\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_team</field><value name=\"VALUE\"><block id=\"blk_013\" type=\"text\"><field name=\"TEXT\">모둠: 1모둠</field></block></value><next><block id=\"blk_014\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_status</field><value name=\"VALUE\"><block id=\"blk_015\" type=\"text\"><field name=\"TEXT\">앱을 시작했습니다. 타이머나 점수판을 눌러 보세요.</field></block></value><next><block id=\"blk_016\" type=\"codock_set_visible\"><field name=\"COMP_ID\">card_timer</field><field name=\"VISIBLE\">true</field><next><block id=\"blk_017\" type=\"codock_set_visible\"><field name=\"COMP_ID\">card_score</field><field name=\"VISIBLE\">false</field></block></next></block></next></block></next></block></next></block></next></block></next></block></next></block></next></block></statement></block><block id=\"blk_018\" x=\"500\" y=\"40\" type=\"codock_on_click\"><field name=\"COMP_ID\">btn_tab_timer</field><statement name=\"DO\"><block id=\"blk_019\" type=\"codock_set_visible\"><field name=\"COMP_ID\">card_timer</field><field name=\"VISIBLE\">true</field><next><block id=\"blk_020\" type=\"codock_set_visible\"><field name=\"COMP_ID\">card_score</field><field name=\"VISIBLE\">false</field><next><block id=\"blk_021\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_status</field><value name=\"VALUE\"><block id=\"blk_022\" type=\"text\"><field name=\"TEXT\">⏱ 타이머 화면입니다.</field></block></value></block></next></block></next></block></statement></block><block id=\"blk_023\" x=\"960\" y=\"40\" type=\"codock_on_click\"><field name=\"COMP_ID\">btn_tab_score</field><statement name=\"DO\"><block id=\"blk_024\" type=\"codock_set_visible\"><field name=\"COMP_ID\">card_timer</field><field name=\"VISIBLE\">false</field><next><block id=\"blk_025\" type=\"codock_set_visible\"><field name=\"COMP_ID\">card_score</field><field name=\"VISIBLE\">true</field><next><block id=\"blk_026\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_status</field><value name=\"VALUE\"><block id=\"blk_027\" type=\"text\"><field name=\"TEXT\">🏆 모둠 점수판 화면입니다.</field></block></value></block></next></block></next></block></statement></block><block id=\"blk_028\" x=\"40\" y=\"400\" type=\"codock_on_click\"><field name=\"COMP_ID\">btn_timer_start</field><statement name=\"DO\"><block id=\"blk_029\" type=\"variables_set\"><field name=\"VAR\" id=\"var_timer_running\">timerRunning</field><value name=\"VALUE\"><block id=\"blk_030\" type=\"logic_boolean\"><field name=\"BOOL\">TRUE</field></block></value><next><block id=\"blk_031\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_timer_state</field><value name=\"VALUE\"><block id=\"blk_032\" type=\"text\"><field name=\"TEXT\">카운트다운 중…</field></block></value><next><block id=\"blk_033\" type=\"codock_toast\"><field name=\"LEVEL\">info</field><value name=\"MSG\"><block id=\"blk_034\" type=\"text\"><field name=\"TEXT\">타이머를 시작합니다!</field></block></value></block></next></block></next></block></statement></block><block id=\"blk_035\" x=\"500\" y=\"400\" type=\"codock_on_click\"><field name=\"COMP_ID\">btn_timer_pause</field><statement name=\"DO\"><block id=\"blk_036\" type=\"variables_set\"><field name=\"VAR\" id=\"var_timer_running\">timerRunning</field><value name=\"VALUE\"><block id=\"blk_037\" type=\"logic_boolean\"><field name=\"BOOL\">FALSE</field></block></value><next><block id=\"blk_038\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_timer_state</field><value name=\"VALUE\"><block id=\"blk_039\" type=\"text\"><field name=\"TEXT\">일시정지됨</field></block></value><next><block id=\"blk_040\" type=\"codock_toast\"><field name=\"LEVEL\">info</field><value name=\"MSG\"><block id=\"blk_041\" type=\"text\"><field name=\"TEXT\">타이머를 일시정지했습니다.</field></block></value></block></next></block></next></block></statement></block><block id=\"blk_042\" x=\"960\" y=\"400\" type=\"codock_on_click\"><field name=\"COMP_ID\">btn_timer_reset</field><statement name=\"DO\"><block id=\"blk_043\" type=\"variables_set\"><field name=\"VAR\" id=\"var_timer_running\">timerRunning</field><value name=\"VALUE\"><block id=\"blk_044\" type=\"logic_boolean\"><field name=\"BOOL\">FALSE</field></block></value><next><block id=\"blk_045\" type=\"variables_set\"><field name=\"VAR\" id=\"var_seconds_left\">secondsLeft</field><value name=\"VALUE\"><block id=\"blk_046\" type=\"math_number\"><field name=\"NUM\">60</field></block></value><next><block id=\"blk_047\" type=\"codock_set_text\"><field name=\"COMP_ID\">stat_time</field><value name=\"VALUE\"><block id=\"blk_048\" type=\"variables_get\"><field name=\"VAR\" id=\"var_seconds_left\">secondsLeft</field></block></value><next><block id=\"blk_049\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_timer_state</field><value name=\"VALUE\"><block id=\"blk_050\" type=\"text\"><field name=\"TEXT\">준비됨</field></block></value><next><block id=\"blk_051\" type=\"codock_toast\"><field name=\"LEVEL\">info</field><value name=\"MSG\"><block id=\"blk_052\" type=\"text\"><field name=\"TEXT\">타이머를 60초로 초기화했습니다.</field></block></value></block></next></block></next></block></next></block></next></block></statement></block><block id=\"blk_053\" x=\"40\" y=\"760\" type=\"codock_interval\"><field name=\"MS\">1000</field><statement name=\"DO\"><block id=\"blk_054\" type=\"controls_if\"><value name=\"IF0\"><block id=\"blk_055\" type=\"logic_operation\"><field name=\"OP\">AND</field><value name=\"A\"><block id=\"blk_056\" type=\"variables_get\"><field name=\"VAR\" id=\"var_timer_running\">timerRunning</field></block></value><value name=\"B\"><block id=\"blk_057\" type=\"logic_compare\"><field name=\"OP\">GT</field><value name=\"A\"><block id=\"blk_058\" type=\"variables_get\"><field name=\"VAR\" id=\"var_seconds_left\">secondsLeft</field></block></value><value name=\"B\"><block id=\"blk_059\" type=\"math_number\"><field name=\"NUM\">0</field></block></value></block></value></block></value><statement name=\"DO0\"><block id=\"blk_060\" type=\"variables_set\"><field name=\"VAR\" id=\"var_seconds_left\">secondsLeft</field><value name=\"VALUE\"><block id=\"blk_061\" type=\"math_arithmetic\"><field name=\"OP\">MINUS</field><value name=\"A\"><block id=\"blk_062\" type=\"variables_get\"><field name=\"VAR\" id=\"var_seconds_left\">secondsLeft</field></block></value><value name=\"B\"><block id=\"blk_063\" type=\"math_number\"><field name=\"NUM\">1</field></block></value></block></value><next><block id=\"blk_064\" type=\"codock_set_text\"><field name=\"COMP_ID\">stat_time</field><value name=\"VALUE\"><block id=\"blk_065\" type=\"variables_get\"><field name=\"VAR\" id=\"var_seconds_left\">secondsLeft</field></block></value><next><block id=\"blk_066\" type=\"controls_if\"><value name=\"IF0\"><block id=\"blk_067\" type=\"logic_compare\"><field name=\"OP\">EQ</field><value name=\"A\"><block id=\"blk_068\" type=\"variables_get\"><field name=\"VAR\" id=\"var_seconds_left\">secondsLeft</field></block></value><value name=\"B\"><block id=\"blk_069\" type=\"math_number\"><field name=\"NUM\">0</field></block></value></block></value><statement name=\"DO0\"><block id=\"blk_070\" type=\"variables_set\"><field name=\"VAR\" id=\"var_timer_running\">timerRunning</field><value name=\"VALUE\"><block id=\"blk_071\" type=\"logic_boolean\"><field name=\"BOOL\">FALSE</field></block></value><next><block id=\"blk_072\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_timer_state</field><value name=\"VALUE\"><block id=\"blk_073\" type=\"text\"><field name=\"TEXT\">⏰ 시간 종료!</field></block></value><next><block id=\"blk_074\" type=\"codock_toast\"><field name=\"LEVEL\">warn</field><value name=\"MSG\"><block id=\"blk_075\" type=\"text\"><field name=\"TEXT\">시간 종료! 다음 활동을 시작하세요.</field></block></value></block></next></block></next></block></statement></block></next></block></next></block></statement></block></statement></block><block id=\"blk_076\" x=\"500\" y=\"760\" type=\"codock_on_click\"><field name=\"COMP_ID\">btn_add</field><statement name=\"DO\"><block id=\"blk_077\" type=\"variables_set\"><field name=\"VAR\" id=\"var_score\">score</field><value name=\"VALUE\"><block id=\"blk_078\" type=\"math_arithmetic\"><field name=\"OP\">ADD</field><value name=\"A\"><block id=\"blk_079\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><value name=\"B\"><block id=\"blk_080\" type=\"math_number\"><field name=\"NUM\">1</field></block></value></block></value><next><block id=\"blk_081\" type=\"codock_set_text\"><field name=\"COMP_ID\">stat_score</field><value name=\"VALUE\"><block id=\"blk_082\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><next><block id=\"blk_083\" type=\"controls_if\"><mutation else=\"1\"></mutation><value name=\"IF0\"><block id=\"blk_084\" type=\"logic_compare\"><field name=\"OP\">GTE</field><value name=\"A\"><block id=\"blk_085\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><value name=\"B\"><block id=\"blk_086\" type=\"math_number\"><field name=\"NUM\">10</field></block></value></block></value><statement name=\"DO0\"><block id=\"blk_087\" type=\"codock_toast\"><field name=\"LEVEL\">success</field><value name=\"MSG\"><block id=\"blk_088\" type=\"text\"><field name=\"TEXT\">🎉 목표 달성! 10점 돌파!</field></block></value><next><block id=\"blk_089\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_status</field><value name=\"VALUE\"><block id=\"blk_090\" type=\"text\"><field name=\"TEXT\">목표 달성! 정말 잘했어요 👏</field></block></value></block></next></block></statement><statement name=\"ELSE\"><block id=\"blk_091\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_status</field><value name=\"VALUE\"><block id=\"blk_092\" type=\"text_join\"><mutation items=\"3\"></mutation><value name=\"ADD0\"><block id=\"blk_093\" type=\"text\"><field name=\"TEXT\">현재 점수: </field></block></value><value name=\"ADD1\"><block id=\"blk_094\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><value name=\"ADD2\"><block id=\"blk_095\" type=\"text\"><field name=\"TEXT\">점</field></block></value></block></value></block></statement></block></next></block></next></block></statement></block><block id=\"blk_096\" x=\"960\" y=\"760\" type=\"codock_on_click\"><field name=\"COMP_ID\">btn_sub</field><statement name=\"DO\"><block id=\"blk_097\" type=\"controls_if\"><mutation else=\"1\"></mutation><value name=\"IF0\"><block id=\"blk_098\" type=\"logic_compare\"><field name=\"OP\">GT</field><value name=\"A\"><block id=\"blk_099\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><value name=\"B\"><block id=\"blk_100\" type=\"math_number\"><field name=\"NUM\">0</field></block></value></block></value><statement name=\"DO0\"><block id=\"blk_101\" type=\"variables_set\"><field name=\"VAR\" id=\"var_score\">score</field><value name=\"VALUE\"><block id=\"blk_102\" type=\"math_arithmetic\"><field name=\"OP\">MINUS</field><value name=\"A\"><block id=\"blk_103\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><value name=\"B\"><block id=\"blk_104\" type=\"math_number\"><field name=\"NUM\">1</field></block></value></block></value><next><block id=\"blk_105\" type=\"codock_set_text\"><field name=\"COMP_ID\">stat_score</field><value name=\"VALUE\"><block id=\"blk_106\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><next><block id=\"blk_107\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_status</field><value name=\"VALUE\"><block id=\"blk_108\" type=\"text_join\"><mutation items=\"3\"></mutation><value name=\"ADD0\"><block id=\"blk_109\" type=\"text\"><field name=\"TEXT\">-1점! 현재 점수: </field></block></value><value name=\"ADD1\"><block id=\"blk_110\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><value name=\"ADD2\"><block id=\"blk_111\" type=\"text\"><field name=\"TEXT\">점</field></block></value></block></value></block></next></block></next></block></statement><statement name=\"ELSE\"><block id=\"blk_112\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_status</field><value name=\"VALUE\"><block id=\"blk_113\" type=\"text\"><field name=\"TEXT\">0점 아래로는 내릴 수 없어요.</field></block></value></block></statement></block></statement></block><block id=\"blk_114\" x=\"40\" y=\"1120\" type=\"codock_on_click\"><field name=\"COMP_ID\">btn_bonus</field><statement name=\"DO\"><block id=\"blk_115\" type=\"controls_repeat_ext\"><value name=\"TIMES\"><block id=\"blk_116\" type=\"math_number\"><field name=\"NUM\">5</field></block></value><statement name=\"DO\"><block id=\"blk_117\" type=\"variables_set\"><field name=\"VAR\" id=\"var_score\">score</field><value name=\"VALUE\"><block id=\"blk_118\" type=\"math_arithmetic\"><field name=\"OP\">ADD</field><value name=\"A\"><block id=\"blk_119\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><value name=\"B\"><block id=\"blk_120\" type=\"math_number\"><field name=\"NUM\">1</field></block></value></block></value></block></statement><next><block id=\"blk_121\" type=\"codock_set_text\"><field name=\"COMP_ID\">stat_score</field><value name=\"VALUE\"><block id=\"blk_122\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><next><block id=\"blk_123\" type=\"codock_toast\"><field name=\"LEVEL\">success</field><value name=\"MSG\"><block id=\"blk_124\" type=\"text\"><field name=\"TEXT\">보너스! 5점을 추가했습니다.</field></block></value><next><block id=\"blk_125\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_status</field><value name=\"VALUE\"><block id=\"blk_126\" type=\"text_join\"><mutation items=\"3\"></mutation><value name=\"ADD0\"><block id=\"blk_127\" type=\"text\"><field name=\"TEXT\">보너스 5점 추가! 현재 점수: </field></block></value><value name=\"ADD1\"><block id=\"blk_128\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><value name=\"ADD2\"><block id=\"blk_129\" type=\"text\"><field name=\"TEXT\">점</field></block></value></block></value></block></next></block></next></block></next></block></statement></block><block id=\"blk_130\" x=\"500\" y=\"1120\" type=\"codock_on_click\"><field name=\"COMP_ID\">btn_reset</field><statement name=\"DO\"><block id=\"blk_131\" type=\"variables_set\"><field name=\"VAR\" id=\"var_score\">score</field><value name=\"VALUE\"><block id=\"blk_132\" type=\"math_number\"><field name=\"NUM\">0</field></block></value><next><block id=\"blk_133\" type=\"codock_set_text\"><field name=\"COMP_ID\">stat_score</field><value name=\"VALUE\"><block id=\"blk_134\" type=\"variables_get\"><field name=\"VAR\" id=\"var_score\">score</field></block></value><next><block id=\"blk_135\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_status</field><value name=\"VALUE\"><block id=\"blk_136\" type=\"text\"><field name=\"TEXT\">점수를 0으로 초기화했습니다.</field></block></value><next><block id=\"blk_137\" type=\"codock_toast\"><field name=\"LEVEL\">info</field><value name=\"MSG\"><block id=\"blk_138\" type=\"text\"><field name=\"TEXT\">점수 초기화 완료</field></block></value></block></next></block></next></block></next></block></statement></block><block id=\"blk_139\" x=\"960\" y=\"1120\" type=\"codock_on_change\"><field name=\"COMP_ID\">input_team</field><statement name=\"DO\"><block id=\"blk_140\" type=\"codock_set_text\"><field name=\"COMP_ID\">txt_team</field><value name=\"VALUE\"><block id=\"blk_141\" type=\"text_join\"><mutation items=\"2\"></mutation><value name=\"ADD0\"><block id=\"blk_142\" type=\"text\"><field name=\"TEXT\">모둠: </field></block></value><value name=\"ADD1\"><block id=\"blk_143\" type=\"codock_get_value\"><field name=\"COMP_ID\">input_team</field></block></value></block></value></block></statement></block></xml>",
+  "uiJson": "{\"ROOT\":{\"type\":{\"resolvedName\":\"PageContainer\"},\"isCanvas\":true,\"props\":{\"compId\":\"page_root\",\"background\":\"#0A0D14\",\"padding\":24,\"gap\":14},\"displayName\":\"페이지 (Root)\",\"custom\":{},\"hidden\":false,\"nodes\":[\"node_header\",\"node_tabs\",\"node_timer\",\"node_score\"],\"linkedNodes\":{}},\"node_header\":{\"type\":{\"resolvedName\":\"RowBox\"},\"isCanvas\":true,\"props\":{\"compId\":\"row_header\",\"gap\":10,\"align\":\"center\",\"justify\":\"flex-start\"},\"displayName\":\"가로 행\",\"custom\":{},\"parent\":\"ROOT\",\"hidden\":false,\"nodes\":[\"node_badge\",\"node_title\"],\"linkedNodes\":{}},\"node_badge\":{\"type\":{\"resolvedName\":\"CodockBadge\"},\"isCanvas\":false,\"props\":{\"compId\":\"badge_app\",\"text\":\"학급 도구\",\"color\":\"#22D3EE\"},\"displayName\":\"배지\",\"custom\":{},\"parent\":\"node_header\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_title\":{\"type\":{\"resolvedName\":\"CodockText\"},\"isCanvas\":false,\"props\":{\"compId\":\"txt_title\",\"text\":\"학급 타이머 & 점수판\",\"fontSize\":22,\"bold\":true,\"color\":\"#F8FAFC\",\"align\":\"left\"},\"displayName\":\"텍스트\",\"custom\":{},\"parent\":\"node_header\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_tabs\":{\"type\":{\"resolvedName\":\"RowBox\"},\"isCanvas\":true,\"props\":{\"compId\":\"row_tabs\",\"gap\":10,\"align\":\"center\",\"justify\":\"flex-start\"},\"displayName\":\"가로 행\",\"custom\":{},\"parent\":\"ROOT\",\"hidden\":false,\"nodes\":[\"node_tab_timer\",\"node_tab_score\"],\"linkedNodes\":{}},\"node_tab_timer\":{\"type\":{\"resolvedName\":\"CodockButton\"},\"isCanvas\":false,\"props\":{\"compId\":\"btn_tab_timer\",\"label\":\"⏱ 타이머\",\"variant\":\"primary\",\"fullWidth\":false},\"displayName\":\"버튼\",\"custom\":{},\"parent\":\"node_tabs\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_tab_score\":{\"type\":{\"resolvedName\":\"CodockButton\"},\"isCanvas\":false,\"props\":{\"compId\":\"btn_tab_score\",\"label\":\"🏆 점수판\",\"variant\":\"secondary\",\"fullWidth\":false},\"displayName\":\"버튼\",\"custom\":{},\"parent\":\"node_tabs\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_timer\":{\"type\":{\"resolvedName\":\"CardBox\"},\"isCanvas\":true,\"props\":{\"compId\":\"card_timer\",\"title\":\"⏱ 타이머\",\"padding\":18,\"background\":\"#111827\",\"radius\":14},\"displayName\":\"카드\",\"custom\":{},\"parent\":\"ROOT\",\"hidden\":false,\"nodes\":[\"node_timer_row\",\"node_timer_btns\"],\"linkedNodes\":{}},\"node_timer_row\":{\"type\":{\"resolvedName\":\"RowBox\"},\"isCanvas\":true,\"props\":{\"compId\":\"row_timer_stats\",\"gap\":12,\"align\":\"center\",\"justify\":\"flex-start\"},\"displayName\":\"가로 행\",\"custom\":{},\"parent\":\"node_timer\",\"hidden\":false,\"nodes\":[\"node_stat_time\",\"node_timer_state\"],\"linkedNodes\":{}},\"node_stat_time\":{\"type\":{\"resolvedName\":\"CodockStat\"},\"isCanvas\":false,\"props\":{\"compId\":\"stat_time\",\"label\":\"남은 시간(초)\",\"value\":\"60\",\"color\":\"#22D3EE\"},\"displayName\":\"KPI 수치\",\"custom\":{},\"parent\":\"node_timer_row\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_timer_state\":{\"type\":{\"resolvedName\":\"CodockText\"},\"isCanvas\":false,\"props\":{\"compId\":\"txt_timer_state\",\"text\":\"준비됨\",\"fontSize\":14,\"bold\":false,\"color\":\"#CBD5E1\",\"align\":\"left\"},\"displayName\":\"텍스트\",\"custom\":{},\"parent\":\"node_timer_row\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_timer_btns\":{\"type\":{\"resolvedName\":\"RowBox\"},\"isCanvas\":true,\"props\":{\"compId\":\"row_timer_btns\",\"gap\":10,\"align\":\"center\",\"justify\":\"flex-start\"},\"displayName\":\"가로 행\",\"custom\":{},\"parent\":\"node_timer\",\"hidden\":false,\"nodes\":[\"node_btn_timer_start\",\"node_btn_timer_pause\",\"node_btn_timer_reset\"],\"linkedNodes\":{}},\"node_btn_timer_start\":{\"type\":{\"resolvedName\":\"CodockButton\"},\"isCanvas\":false,\"props\":{\"compId\":\"btn_timer_start\",\"label\":\"타이머 시작\",\"variant\":\"success\",\"fullWidth\":false},\"displayName\":\"버튼\",\"custom\":{},\"parent\":\"node_timer_btns\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_btn_timer_pause\":{\"type\":{\"resolvedName\":\"CodockButton\"},\"isCanvas\":false,\"props\":{\"compId\":\"btn_timer_pause\",\"label\":\"일시정지\",\"variant\":\"secondary\",\"fullWidth\":false},\"displayName\":\"버튼\",\"custom\":{},\"parent\":\"node_timer_btns\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_btn_timer_reset\":{\"type\":{\"resolvedName\":\"CodockButton\"},\"isCanvas\":false,\"props\":{\"compId\":\"btn_timer_reset\",\"label\":\"타이머 초기화\",\"variant\":\"secondary\",\"fullWidth\":false},\"displayName\":\"버튼\",\"custom\":{},\"parent\":\"node_timer_btns\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_score\":{\"type\":{\"resolvedName\":\"CardBox\"},\"isCanvas\":true,\"props\":{\"compId\":\"card_score\",\"title\":\"🏆 모둠 점수판\",\"padding\":18,\"background\":\"#111827\",\"radius\":14},\"displayName\":\"카드\",\"custom\":{},\"parent\":\"ROOT\",\"hidden\":false,\"nodes\":[\"node_score_row\",\"node_team_input\",\"node_team_text\",\"node_score_btns\",\"node_status\"],\"linkedNodes\":{}},\"node_score_row\":{\"type\":{\"resolvedName\":\"RowBox\"},\"isCanvas\":true,\"props\":{\"compId\":\"row_score_stats\",\"gap\":12,\"align\":\"stretch\",\"justify\":\"flex-start\"},\"displayName\":\"가로 행\",\"custom\":{},\"parent\":\"node_score\",\"hidden\":false,\"nodes\":[\"node_stat_score\",\"node_stat_target\"],\"linkedNodes\":{}},\"node_stat_score\":{\"type\":{\"resolvedName\":\"CodockStat\"},\"isCanvas\":false,\"props\":{\"compId\":\"stat_score\",\"label\":\"현재 점수\",\"value\":\"0\",\"color\":\"#10B981\"},\"displayName\":\"KPI 수치\",\"custom\":{},\"parent\":\"node_score_row\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_stat_target\":{\"type\":{\"resolvedName\":\"CodockStat\"},\"isCanvas\":false,\"props\":{\"compId\":\"stat_target\",\"label\":\"목표 점수\",\"value\":\"10\",\"color\":\"#F59E0B\"},\"displayName\":\"KPI 수치\",\"custom\":{},\"parent\":\"node_score_row\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_team_input\":{\"type\":{\"resolvedName\":\"CodockInput\"},\"isCanvas\":false,\"props\":{\"compId\":\"input_team\",\"placeholder\":\"모둠 이름을 입력하세요 (예: 1모둠)\",\"inputType\":\"text\",\"defaultValue\":\"1모둠\"},\"displayName\":\"입력창\",\"custom\":{},\"parent\":\"node_score\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_team_text\":{\"type\":{\"resolvedName\":\"CodockText\"},\"isCanvas\":false,\"props\":{\"compId\":\"txt_team\",\"text\":\"모둠: 1모둠\",\"fontSize\":14,\"bold\":true,\"color\":\"#E2E8F0\",\"align\":\"left\"},\"displayName\":\"텍스트\",\"custom\":{},\"parent\":\"node_score\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_score_btns\":{\"type\":{\"resolvedName\":\"RowBox\"},\"isCanvas\":true,\"props\":{\"compId\":\"row_score_btns\",\"gap\":10,\"align\":\"center\",\"justify\":\"flex-start\"},\"displayName\":\"가로 행\",\"custom\":{},\"parent\":\"node_score\",\"hidden\":false,\"nodes\":[\"node_btn_add\",\"node_btn_sub\",\"node_btn_bonus\",\"node_btn_reset\"],\"linkedNodes\":{}},\"node_btn_add\":{\"type\":{\"resolvedName\":\"CodockButton\"},\"isCanvas\":false,\"props\":{\"compId\":\"btn_add\",\"label\":\"+1점\",\"variant\":\"primary\",\"fullWidth\":false},\"displayName\":\"버튼\",\"custom\":{},\"parent\":\"node_score_btns\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_btn_sub\":{\"type\":{\"resolvedName\":\"CodockButton\"},\"isCanvas\":false,\"props\":{\"compId\":\"btn_sub\",\"label\":\"-1점\",\"variant\":\"secondary\",\"fullWidth\":false},\"displayName\":\"버튼\",\"custom\":{},\"parent\":\"node_score_btns\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_btn_bonus\":{\"type\":{\"resolvedName\":\"CodockButton\"},\"isCanvas\":false,\"props\":{\"compId\":\"btn_bonus\",\"label\":\"보너스 +5점\",\"variant\":\"success\",\"fullWidth\":false},\"displayName\":\"버튼\",\"custom\":{},\"parent\":\"node_score_btns\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_btn_reset\":{\"type\":{\"resolvedName\":\"CodockButton\"},\"isCanvas\":false,\"props\":{\"compId\":\"btn_reset\",\"label\":\"점수 초기화\",\"variant\":\"danger\",\"fullWidth\":false},\"displayName\":\"버튼\",\"custom\":{},\"parent\":\"node_score_btns\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}},\"node_status\":{\"type\":{\"resolvedName\":\"CodockText\"},\"isCanvas\":false,\"props\":{\"compId\":\"txt_status\",\"text\":\"시작할 준비가 되었습니다.\",\"fontSize\":14,\"bold\":false,\"color\":\"#94A3B8\",\"align\":\"left\"},\"displayName\":\"텍스트\",\"custom\":{},\"parent\":\"node_score\",\"hidden\":false,\"nodes\":[],\"linkedNodes\":{}}}"
+}

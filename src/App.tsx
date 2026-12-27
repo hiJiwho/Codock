@@ -337,6 +337,12 @@ export const App: React.FC = () => {
     return collectStudioDevicePermissionBadges(project.sdkExtensions ?? []);
   }, [project.sdkExtensions, deviceWiringRevision, studioMode]);
   const [studioSwitchNotice, setStudioSwitchNotice] = useState<StudioSwitchImpact | null>(null);
+  // R86 (Track 22 P3-7): a studio-switch notice belongs to the project it was raised for — clear it
+  // whenever a different project session is loaded (new / open / duplicate / import) so the
+  // previous project's banner can never linger over the next project.
+  useEffect(() => {
+    setStudioSwitchNotice(null);
+  }, [projectSessionId]);
   const [figmaSelectedCompId, setFigmaSelectedCompId] = useState<string | null>(null);
   // Portal hosts for the Craft layer panel / property inspector inside the Figma panes.
   const [figmaLeftPortalTarget, setFigmaLeftPortalTarget] = useState<HTMLDivElement | null>(null);
