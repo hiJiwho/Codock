@@ -14,6 +14,13 @@ let registered = false;
 // Capture the stock generators at module load (before registerCodockBlocks overrides them) so a
 // void procedure containing `await` is promoted to `async function`.
 const STOCK_PROCEDURES_DEFNORETURN = javascriptGenerator.forBlock['procedures_defnoreturn'];
+// CDK-R100-01 (Track 83): value-returning procedures (procedures_defreturn) had the same gap — an
+// `await` in STACK or in the RETURN expression was emitted inside a plain `function` — and a call
+// to such a procedure (procedures_callreturn) must then be awaited at the call site. Captured at
+// module load, before registerCodockBlocks overrides them.
+const STOCK_PROCEDURES_DEFRETURN = javascriptGenerator.forBlock['procedures_defreturn'];
+const STOCK_PROCEDURES_CALLRETURN = javascriptGenerator.forBlock['procedures_callreturn'];
+const STOCK_PROCEDURES_CALLNORETURN = javascriptGenerator.forBlock['procedures_callnoreturn'];
 
 /**
  * Tooltip label and block types that emit privileged APIs triggering
@@ -994,21 +1001,98 @@ export function registerCodockBlocks(): void {
   // existing `Future<dynamic>` auto-async). Procedures without await stay byte-identical.
   // Blockly's stock generator writes the function source into `gen.definitions_['%<name>']` and
   // returns null, so the promotion edits that definition entry in place.
+  //
+  // CDK-R100-01 (Track 83): value-returning procedures (procedures_defreturn) get the very same
+  // promotion, so an `await` in STACK or in the RETURN expression (`codock_bodock_kv_get`, …) no
+  // longer breaks the .web.BDM with a SyntaxError. Because an async function returns a Promise
+  // instead of its value, a call site (procedures_callreturn) whose target procedure was promoted
+  // is emitted as `(await name(args))` — otherwise callers read a Promise (`[object Promise]` on
+  // Web / `Instance of 'Future<dynamic>'` on Flutter). Procedures and calls without `await` stay
+  // byte-identical to the stock generator output.
+  type CodockProcGen = typeof javascriptGenerator & {
+    definitions_?: Record<string, string>;
+    nameDB_?: unknown;
+    getProcedureName?: (name: string) => string;
+  };
+  const rawProcedureName = (block: Blockly.Block): string => {
+    const callable = block as unknown as { getProcedureCall?: () => string };
+    if (typeof callable.getProcedureCall === 'function') return String(callable.getProcedureCall() ?? '');
+    return String(block.getFieldValue('NAME') ?? '');
+  };
+  const emittedProcedureName = (raw: string, gen: typeof javascriptGenerator): string => {
+    const g = gen as CodockProcGen;
+    if (g.nameDB_ && typeof g.getProcedureName === 'function') return String(g.getProcedureName(raw) ?? '');
+    // Toolbox/audit harnesses call generators outside workspaceToCode (no nameDB_ yet): the raw
+    // procedure name is the definitions_ key there, and the generator never throws.
+    return raw;
+  };
+  const promoteAsyncDefinition = (block: Blockly.Block, gen: typeof javascriptGenerator): void => {
+    const g = gen as CodockProcGen;
+    const procName = emittedProcedureName(rawProcedureName(block), gen);
+    const key = procName ? `%${procName}` : '';
+    const defs = g.definitions_;
+    const fn = defs && key ? defs[key] : undefined;
+    if (defs && key && typeof fn === 'string' && /\bawait\b/.test(fn) && !/^async\s+function\b/.test(fn.trimStart())) {
+      defs[key] = fn.replace(/^function\b/, 'async function');
+    }
+  };
+  // Shared recursion guard while a value-returning procedure body is previewed from inside a
+  // procedures_callreturn generator (call-before-definition order).
+  let procAwaitSeen: Set<string> | null = null;
+  const procedureDefNeedsAsync = (defBlock: Blockly.Block, gen: typeof javascriptGenerator, seen: Set<string>): boolean => {
+    const procName = emittedProcedureName(rawProcedureName(defBlock), gen);
+    if (!procName || seen.has(procName)) return false;
+    const g = gen as CodockProcGen;
+    const emitted = g.definitions_ ? g.definitions_[`%${procName}`] : undefined;
+    if (typeof emitted === 'string') return /^async\s+function\b/.test(emitted.trimStart());
+    const prevSeen = procAwaitSeen;
+    procAwaitSeen = seen;
+    seen.add(procName);
+    try {
+      const stack = defBlock.getInput('STACK') ? gen.statementToCode(defBlock, 'STACK') : '';
+      const ret = defBlock.getInput('RETURN') ? gen.valueToCode(defBlock, 'RETURN', Order.NONE) : '';
+      return /\bawait\b/.test(`${stack}\n${ret}`);
+    } finally {
+      seen.delete(procName);
+      procAwaitSeen = prevSeen;
+    }
+  };
   if (typeof STOCK_PROCEDURES_DEFNORETURN === 'function') {
     javascriptGenerator.forBlock['procedures_defnoreturn'] = (block, gen) => {
       const result = STOCK_PROCEDURES_DEFNORETURN(block, gen);
-      const g = gen as unknown as {
-        definitions_?: Record<string, string>;
-        getProcedureName?: (name: string) => string;
-      };
-      const procName = typeof g.getProcedureName === 'function' ? g.getProcedureName(block.getFieldValue('NAME')) : '';
-      const key = procName ? `%${procName}` : '';
-      const defs = g.definitions_;
-      const fn = defs && key ? defs[key] : undefined;
-      if (defs && key && typeof fn === 'string' && /\bawait\b/.test(fn) && !/^async\s+function\b/.test(fn.trimStart())) {
-        defs[key] = fn.replace(/^function\b/, 'async function');
-      }
+      promoteAsyncDefinition(block, gen);
       return result;
+    };
+  }
+  if (typeof STOCK_PROCEDURES_DEFRETURN === 'function') {
+    javascriptGenerator.forBlock['procedures_defreturn'] = (block, gen) => {
+      const result = STOCK_PROCEDURES_DEFRETURN(block, gen);
+      promoteAsyncDefinition(block, gen);
+      return result;
+    };
+  }
+  if (typeof STOCK_PROCEDURES_CALLRETURN === 'function' && typeof STOCK_PROCEDURES_CALLNORETURN === 'function') {
+    // Stock procedures_callnoreturn delegates to `forBlock.procedures_callreturn(...)[0] + ";\n"`,
+    // which would make every fire-and-forget void-procedure call `(await …)` and cascade async
+    // through the whole app (changing every existing app's TS). Void-procedure calls keep the
+    // stock fire-and-forget form byte-for-byte; only value-returning call sites are awaited.
+    javascriptGenerator.forBlock['procedures_callnoreturn'] = (block, gen) => {
+      const result = STOCK_PROCEDURES_CALLRETURN(block, gen);
+      if (Array.isArray(result)) return `${String(result[0] ?? '')};\n`;
+      return typeof result === 'string' ? `${result};\n` : '';
+    };
+    javascriptGenerator.forBlock['procedures_callreturn'] = (block, gen) => {
+      const result = STOCK_PROCEDURES_CALLRETURN(block, gen);
+      if (!Array.isArray(result)) return result;
+      const callCode = String(result[0] ?? '');
+      if (!callCode || /\bawait\b/.test(callCode)) return result;
+      const rawName = rawProcedureName(block);
+      const workspace = block.workspace;
+      const defBlock = rawName && workspace ? Blockly.Procedures.getDefinition(rawName, workspace) : null;
+      if (!defBlock) return result;
+      const seen = procAwaitSeen ?? new Set<string>();
+      if (!procedureDefNeedsAsync(defBlock, gen, seen)) return result;
+      return [`(await ${callCode})`, Order.AWAIT];
     };
   }
 
