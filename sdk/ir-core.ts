@@ -141,7 +141,7 @@ export function formatProgressPercent(rawPercent: unknown): string {
  * Only leaf widgets are collected; containers aggregate child text on the Web (textContent).
  */
 function collectFlutterUiSeed(tree: CraftSerializedTree): FlutterLogicUiSeed {
-  const seed: FlutterLogicUiSeed = { switchInitial: {}, textInitial: {}, statInitial: {} };
+  const seed: FlutterLogicUiSeed = { switchInitial: {}, textInitial: {}, statInitial: {}, formInitial: {} };
   const visited = new Set<string>();
   let count = 0;
   const walk = (nodeId: string, depth: number): void => {
@@ -172,6 +172,18 @@ function collectFlutterUiSeed(tree: CraftSerializedTree): FlutterLogicUiSeed {
           label: String(p.label ?? '지표'),
           value: String(p.value ?? '0'),
         };
+      } else if (type === 'CodockInput' || type === 'CodockTextarea') {
+        // CDK-R93-01: Web getValue reads el.value (the prefilled defaultValue); Flutter's
+        // _inputValues started empty so the field rendered empty and getValue returned ''.
+        const defaultValue = String(p.defaultValue ?? '');
+        if (defaultValue !== '') seed.formInitial![compId] = defaultValue;
+      } else if (type === 'CodockSelect') {
+        // CDK-R93-01: an untouched <select> reports its first option on the Web; seed the same.
+        const firstOption = String(p.options ?? '옵션 1,옵션 2,옵션 3')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)[0];
+        if (firstOption) seed.formInitial![compId] = firstOption;
       }
       const childIds = Array.isArray(node.nodes) ? node.nodes : [];
       for (const cid of childIds) walk(String(cid), depth + 1);
@@ -187,6 +199,7 @@ function mergeFlutterUiSeed(target: FlutterLogicUiSeed, extra: FlutterLogicUiSee
   Object.assign(target.switchInitial!, extra.switchInitial);
   Object.assign(target.textInitial!, extra.textInitial);
   Object.assign(target.statInitial!, extra.statInitial);
+  Object.assign(target.formInitial!, extra.formInitial);
 }
 
 function safeCssDeclValue(raw: unknown, fallback: string): string {

@@ -28,6 +28,14 @@ export interface FlutterLogicUiSeed {
   textInitial?: Record<string, string>;
   /** CodockStat compId → Web textContent is label + value while Flutter renders the value only. */
   statInitial?: Record<string, { label: string; value: string }>;
+  /**
+   * CDK-R93-01: initial `getValue` value for form fields — CodockInput / CodockTextarea
+   * `defaultValue` and the first option of a CodockSelect (the Web runtime reads `el.value`, which
+   * is the prefilled DOM value). Seeded into `_inputValues` so the TextField shows the default
+   * text and `_getValue` answers it before any interaction. Only non-empty entries are emitted;
+   * an empty map keeps `final Map<String, String> _inputValues = {};` byte-identical.
+   */
+  formInitial?: Record<string, string>;
 }
 
 /* ============================================================================
@@ -2668,9 +2676,21 @@ export function compileTsToFlutterDart(tsCode: string, uiSeed?: FlutterLogicUiSe
   // TextEditingController per CodockInput so typed text survives widget unmount (tab switch) and
   // codock.ui.setValue() is reflected in the field. Both are declared unconditionally so the
   // generated Dart compiles for every project.
+  // CDK-R93-01: seed _inputValues with form initial values (input/textarea defaultValue, select
+  // first option) so the first build's TextField/select widgets and _getValue match the Web
+  // runtime's DOM values. Apps without any non-empty form initial keep the exact `= {};` line.
+  const formInitial = uiSeed?.formInitial ?? {};
+  const formInitialKeys = Object.keys(formInitial)
+    .filter((k) => typeof formInitial[k] === 'string' && formInitial[k] !== '')
+    .sort();
+  const inputValuesField = formInitialKeys.length > 0
+    ? `  final Map<String, String> _inputValues = <String, String>{${formInitialKeys
+        .map((k) => `'${escapeDartStr(k)}': '${escapeDartStr(formInitial[k])}'`)
+        .join(', ')}};`
+    : '  final Map<String, String> _inputValues = {};';
   const stateFieldLines: string[] = [
     '  final Map<String, String> _stateText = {};',
-    '  final Map<String, String> _inputValues = {};',
+    inputValuesField,
     '  final Map<String, bool> _switchValues = {};',
     '  final Map<String, bool> _visibleMap = {};',
     '  final Map<String, double> _progressValues = {};',
