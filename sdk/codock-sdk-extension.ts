@@ -204,6 +204,21 @@ const DANGEROUS_TEMPLATE_PATTERNS: Array<{ re: RegExp; label: string }> = [
 ];
 const QUOTED_PLACEHOLDER_RE = /['"`]\{\{[A-Z][A-Z0-9_]{0,31}\}\}['"`]/;
 
+// Round 79 — Dart template (dartCodeTemplate) safety rules.
+const DART_FORBIDDEN_TEMPLATE_PATTERNS: Array<{ re: RegExp; label: string }> = [
+  { re: /^\s*import\s+/m, label: 'Dart import 문' },
+  { re: /\b(?:dart|package)\s*:\s*[A-Za-z0-9_./-]+/, label: 'Dart import URI' },
+  { re: /\beval\s*\(/, label: 'eval()' },
+  { re: /\bFunction\s*\(/, label: 'Function()' },
+  { re: /\b(?:dart\s*:\s*)?(?:io|ffi|mirrors|isolate|html|js|cli)\b\s*\./, label: 'Dart platform library access' },
+  { re: /\b(?:window|document|globalThis|self|top|parent|frames|global)\s*(?:\?\.|\.|\[)/, label: 'window/document access' },
+  { re: /\bprocess\s*(?:\?\.|\.|\[)/, label: 'process access' },
+  { re: /<\s*\/?script/i, label: 'script markup' },
+  { re: /\b(?:javascript|vbscript)\s*:/i, label: 'unsafe URI scheme' },
+  { re: /__proto__|\bconstructor\b|\bprototype\b/, label: 'prototype chain token' },
+  { re: /`/, label: 'backtick' },
+];
+
 export type CodockSdkArgType =
   | 'string'
   | 'number'
@@ -214,6 +229,15 @@ export type CodockSdkArgType =
   | 'statement';
 
 export type CodockSdkBlockShape = 'hat' | 'statement' | 'value';
+
+/**
+ * Round 79 — block platform declaration.
+ *  - 'common'  → visible in both studios; code is auto-converted (codeTemplate + dartCodeTemplate)
+ *  - 'web'     → Web studio only (hidden in Flutter studio)
+ *  - 'flutter' → Flutter studio only (hidden in Web studio)
+ * Omitted → legacy common block.
+ */
+export type CodockSdkBlockPlatform = 'common' | 'web' | 'flutter';
 
 export interface CodockSdkBlockArg {
   name: string;
@@ -242,7 +266,11 @@ export interface CodockSdkBlockDef {
   shape: CodockSdkBlockShape;
   output?: 'String' | 'Number' | 'Boolean' | null;
   args: CodockSdkBlockArg[];
+  /** Round 79 — 'common' | 'web' | 'flutter' (omitted = legacy common). */
+  platform?: CodockSdkBlockPlatform;
   codeTemplate?: string;
+  /** Round 79 — Dart template used by the Flutter studio (auto-conversion for common blocks). */
+  dartCodeTemplate?: string;
   irHint?: CodockSdkBlockIrHint;
 }
 
@@ -579,6 +607,37 @@ function validateCodeTemplate(
     const nonNodePriv = priv.filter((api) => !api.startsWith('codock.node'));
     if (nonNodePriv.length > 0) {
       errors.push(`${blockPath}.codeTemplate에 Electron에서도 금지된 특권 API(${nonNodePriv.join(', ')})가 포함되어 있습니다.`);
+    }
+  }
+}
+
+function validateDartCodeTemplate(
+  codeTemplate: string,
+  argNames: Set<string>,
+  blockPath: string,
+  errors: string[],
+): void {
+  if (codeTemplate.length > 512) {
+    errors.push(`${blockPath}.dartCodeTemplate은 512자 이하여야 합니다.`);
+    return;
+  }
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(codeTemplate)) {
+    errors.push(`${blockPath}.dartCodeTemplate에 허용되지 않는 제어 문자가 포함되어 있습니다.`);
+    return;
+  }
+  TEMPLATE_PLACEHOLDER_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TEMPLATE_PLACEHOLDER_RE.exec(codeTemplate)) !== null) {
+    if (!argNames.has(match[1])) {
+      errors.push(`${blockPath}.dartCodeTemplate이 선언되지 않은 인자 {{${match[1]}}}를 참조합니다.`);
+    }
+  }
+  if (QUOTED_PLACEHOLDER_RE.test(codeTemplate)) {
+    errors.push(`${blockPath}.dartCodeTemplate에서 플레이스홀더({{ARG}})를 따옴표로 직접 감쌀 수 없습니다.`);
+  }
+  for (const { re, label } of DART_FORBIDDEN_TEMPLATE_PATTERNS) {
+    if (re.test(codeTemplate)) {
+      errors.push(`${blockPath}.dartCodeTemplate에 보안상 금지된 패턴(${label})이 포함되어 있습니다.`);
     }
   }
 }
@@ -961,6 +1020,25 @@ export function validateCodockSdkManifest(raw: unknown): CodockSdkValidationResu
         }
       }
 
+      let platform: CodockSdkBlockPlatform | undefined;
+      if (b.platform !== undefined) {
+        if (b.platform === 'common' || b.platform === 'web' || b.platform === 'flutter') {
+          platform = b.platform;
+        } else {
+          errors.push(`${bp}.platform은 "common" | "web" | "flutter" 중 하나여야 합니다.`);
+        }
+      }
+
+      let dartCodeTemplate: string | undefined;
+      if (b.dartCodeTemplate !== undefined) {
+        if (typeof b.dartCodeTemplate !== 'string') {
+          errors.push(`${bp}.dartCodeTemplate은 문자열이어야 합니다.`);
+        } else {
+          validateDartCodeTemplate(b.dartCodeTemplate, argNames, bp, errors);
+          dartCodeTemplate = b.dartCodeTemplate;
+        }
+      }
+
       let irHint: CodockSdkBlockIrHint | undefined;
       if (b.irHint !== undefined) {
         if (!isPlainRecord(b.irHint)) {
@@ -989,6 +1067,31 @@ export function validateCodockSdkManifest(raw: unknown): CodockSdkValidationResu
         }
       }
 
+      // Round 79 — platform ↔ template consistency (only when platform is explicitly declared;
+      // legacy manifests without `platform` stay valid).
+      if (platform) {
+        const hasDartEquivalent = Boolean(irHint?.dartEquivalent && irHint.dartEquivalent.trim());
+        if (platform === 'web') {
+          if (dartCodeTemplate !== undefined || hasDartEquivalent) {
+            errors.push(`${bp}는 Web 전용 블록이므로 dartCodeTemplate/irHint.dartEquivalent를 지정할 수 없습니다.`);
+          }
+        } else if (platform === 'flutter') {
+          if (codeTemplate !== undefined) {
+            errors.push(`${bp}는 Flutter 전용 블록이므로 codeTemplate을 지정할 수 없습니다.`);
+          }
+          if (dartCodeTemplate === undefined && !hasDartEquivalent) {
+            errors.push(`${bp}는 Flutter 전용 블록이므로 dartCodeTemplate 또는 irHint.dartEquivalent가 필요합니다.`);
+          }
+        } else {
+          if (codeTemplate === undefined) {
+            errors.push(`${bp}는 공통 블록이므로 codeTemplate이 필요합니다.`);
+          }
+          if (dartCodeTemplate === undefined && !hasDartEquivalent) {
+            errors.push(`${bp}는 공통 블록이므로 자동 변환용 dartCodeTemplate 또는 irHint.dartEquivalent가 필요합니다.`);
+          }
+        }
+      }
+
       sanitizedBlocks.push({
         type: bType,
         label: (b.label as string).trim(),
@@ -998,7 +1101,9 @@ export function validateCodockSdkManifest(raw: unknown): CodockSdkValidationResu
         shape: b.shape as CodockSdkBlockShape,
         ...(output !== undefined ? { output } : {}),
         args: sanitizedArgs,
+        ...(platform ? { platform } : {}),
         ...(codeTemplate !== undefined ? { codeTemplate } : {}),
+        ...(dartCodeTemplate !== undefined ? { dartCodeTemplate } : {}),
         ...(irHint ? { irHint } : {}),
       });
     }

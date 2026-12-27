@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as Blockly from 'blockly';
 import { javascriptGenerator } from 'blockly/javascript';
 import {
@@ -23,6 +23,7 @@ import {
   createClickAutoConnectController,
   type BlocklyEventLike,
 } from './blocklyAutoConnect';
+import { filterExtensionsForStudio, type StudioMode } from '../../sdk/studio-mode';
 import type { InstalledCodockSdkExtension, ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
 import '../styles/blockly-entry.css';
@@ -36,6 +37,8 @@ interface BlocklyWorkspaceProps {
   onSyncFromBlocks: (xml: string, generatedTs: string) => void;
   tsDivergedFromBlocks?: boolean;
   sdkExtensions?: InstalledCodockSdkExtension[];
+  /** Round 79 — active studio mode. Exclusive blocks of the other studio are filtered out. */
+  studioMode?: StudioMode;
   onAddSdkExtension?: (ext: InstalledCodockSdkExtension) => void;
   onRemoveSdkExtension?: (extId: string) => void;
 }
@@ -52,10 +55,18 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   activeSessionIdRef,
   onSyncFromBlocks,
   tsDivergedFromBlocks = false,
-  sdkExtensions = [],
+  sdkExtensions: installedSdkExtensions = [],
+  studioMode,
   onAddSdkExtension,
   onRemoveSdkExtension,
 }) => {
+  // Round 79 — studio mode filtering: Web-only blocks are hidden in Flutter studio (and vice versa).
+  // The filtered list keeps the local name `sdkExtensions` so the toolbox/sync effects below stay shared
+  // with the R70/R71 narrow-signature gating; management UI uses `installedSdkExtensions` (unfiltered).
+  const sdkExtensions = useMemo(
+    () => filterExtensionsForStudio<InstalledCodockSdkExtension>(installedSdkExtensions, studioMode),
+    [installedSdkExtensions, studioMode],
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const autoConnectRef = useRef<ReturnType<typeof createClickAutoConnectController> | null>(null);
@@ -99,7 +110,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   const handleImportSdkExtension = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!onAddSdkExtension || extLoading) return;
-    if (sdkExtensions.length >= MAX_EXTENSIONS_PER_PROJECT) {
+    if (installedSdkExtensions.length >= MAX_EXTENSIONS_PER_PROJECT) {
       setExtError(`프로젝트당 최대 ${MAX_EXTENSIONS_PER_PROJECT}개의 확장(SDK)만 추가할 수 있습니다.`);
       return;
     }
@@ -112,7 +123,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         setExtError(res.error);
         return;
       }
-      const existingUrl = sdkExtensions.some(
+      const existingUrl = installedSdkExtensions.some(
         (item) =>
           item.manifest.id !== res.extension.manifest.id &&
           item.sourceUrl.toLowerCase() === res.extension.sourceUrl.toLowerCase(),
@@ -121,7 +132,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
         setExtError('이미 동일한 GitHub URL의 확장(SDK)이 추가되어 있습니다.');
         return;
       }
-      const currentBlocks = sdkExtensions
+      const currentBlocks = installedSdkExtensions
         .filter((item) => item.manifest.id !== res.extension.manifest.id)
         .reduce((sum, item) => sum + item.manifest.blocks.length, 0);
       if (currentBlocks + res.extension.manifest.blocks.length > MAX_TOTAL_DYNAMIC_BLOCKS) {
@@ -145,8 +156,8 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   const toolboxProjectKeyRef = useRef<string>('');
   const toolboxCompIdKeyRef = useRef<string>('');
   const buildToolboxProjectKey = () =>
-    `${projectKind}::${sdkExtensions
-      .map((ext) => `${ext?.manifest?.id ?? ''}@${ext?.sourceUrl ?? ''}`)
+    `${projectKind}::${studioMode ?? 'all'}::${sdkExtensions
+      .map((ext) => `${ext?.manifest?.id ?? ''}@${ext?.sourceUrl ?? ''}#${ext?.manifest?.blocks?.length ?? 0}`)
       .join('|')}`;
 
   useEffect(() => {
@@ -821,7 +832,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
             }}
             title="GitHub URL에서 선언적 codock-sdk.json 확장 불러오기"
           >
-            + 확장(SDK) 추가{sdkExtensions.length > 0 ? ` (${sdkExtensions.length})` : ''}
+            + 확장(SDK) 추가{installedSdkExtensions.length > 0 ? ` (${installedSdkExtensions.length})` : ''}
           </button>
         )}
       </div>
@@ -914,12 +925,12 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
               </div>
             </form>
 
-            {sdkExtensions.length > 0 && (
+            {installedSdkExtensions.length > 0 && (
               <div className="codock-sdk-installed-list">
                 <div className="codock-sdk-installed-title">
-                  추가된 확장 ({sdkExtensions.length}/{MAX_EXTENSIONS_PER_PROJECT})
+                  추가된 확장 ({installedSdkExtensions.length}/{MAX_EXTENSIONS_PER_PROJECT})
                 </div>
-                {sdkExtensions.map((ext) => (
+                {installedSdkExtensions.map((ext) => (
                   <div key={ext.manifest.id} className="codock-sdk-installed-item">
                     <div>
                       <strong>{ext.manifest.name}</strong>{' '}

@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "codock-sdk-sample",
+  "name": "코독 SDK 샘플",
+  "version": "1.0.0",
+  "description": "코독 호환 SDK의 최소 동작 샘플 — 공통 블록 1개(Web/Flutter 자동 변환) + Web 전용 블록 1개",
+  "author": "hiJiwho",
+  "color": "#7C3AED",
+  "blocks": [
+    {
+      "type": "ext_codock_sdk_sample_show_toast",
+      "label": "[샘플 SDK] 알림 표시 %1",
+      "category": "코독 SDK 샘플",
+      "color": "#7C3AED",
+      "tooltip": "공통 블록: Web 스튜디오에서는 TS, Flutter 스튜디오에서는 Dart 코드로 자동 변환되는 알림 블록입니다.",
+      "shape": "statement",
+      "platform": "common",
+      "args": [
+        {
+          "name": "MESSAGE",
+          "type": "string",
+          "label": "메시지",
+          "default": "안녕하세요, 코독 SDK!"
+        }
+      ],
+      "codeTemplate": "codock.toast({{MESSAGE}}, \"info\");\n",
+      "dartCodeTemplate": "codock.toast({{MESSAGE}}, 'info');\n",
+      "irHint": {
+        "targetApi": "codock.toast",
+        "dartEquivalent": "codock.toast({{MESSAGE}}, 'info')",
+        "summary": "알림(토스트) 메시지를 표시합니다.",
+        "requiresPermission": ["toast"]
+      }
+    },
+    {
+      "type": "ext_codock_sdk_sample_web_copy_text",
+      "label": "[샘플 SDK · Web 전용] 클립보드에 복사 %1",
+      "category": "코독 SDK 샘플",
+      "color": "#2563EB",
+      "tooltip": "Web 전용 블록: 브라우저 Clipboard API를 사용하므로 Flutter 스튜디오에서는 자동으로 숨겨집니다.",
+      "shape": "statement",
+      "platform": "web",
+      "args": [
+        {
+          "name": "TEXT",
+          "type": "string",
+          "label": "복사할 텍스트",
+          "default": "Hello Codock!"
+        }
+      ],
+      "codeTemplate": "navigator.clipboard.writeText({{TEXT}});\n",
+      "irHint": {
+        "targetApi": "navigator.clipboard.writeText",
+        "summary": "브라우저 클립보드에 텍스트를 복사합니다. (Web 전용)",
+        "requiresPermission": []
+      }
+    }
+  ],
+  "exportTarget": {
+    "targets": ["web-bdm", "flutter-bdm"],
+    "bdmTier": "third",
+    "requiredPermissions": ["toast"],
+    "minCodockVersion": "0.9.8",
+    "minKernelVersion": "0.8.0.0",
+    "bridgeProtocol": "bodock-ipc-v2"
+  }
+}

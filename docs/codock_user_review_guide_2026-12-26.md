@@ -282,3 +282,21 @@
   - [ ] **1,625+ 테스트 돌파 (`CDK-R78-08`)**: 신규 `tests/codock-round78-deep-audit.test.mjs` 34개가 추가되어 전체 테스트가 1,625개를 넘었습니다(`1,636 tests · 174 suites`). (`검증됨(테스트/코드 근거)`)
 - **불변 계약**: `googleDriveSync.ts` 134·402행 `console.warn` (`CDK-R37-03`), 픽스처 2종 SHA-256, `.github/workflows/*`·금지 파일 무수정, 크로스플랫폼 3 OS 유지.
 - **상세**: `audit/codock_deep_audit_round78_2026-12-27.md`
+
+---
+
+## ⑰ Round 79 (2026-12-27) — 공식 SDK 규격(`CODOCK_SDK_SPEC`) · Web/Flutter 스튜디오 분리 · 라이브러리 즉석 블록화
+
+- **기준**: `main@09258d32219503d191a227e570a4f0d33396be96` (PR #222, Round 78, `1,636/1,636 PASS · 174 suites`), 브랜치 `feat/codock-round79-sdk-studio` (PR #223), **`1,660+ tests` PASS** (`1,676 tests · 182 suites`)
+- **단계별 확인 시나리오**:
+  - [ ] **공식 SDK 규격 문서 (`CDK-R79-05`)**: `docs/CODOCK_SDK_SPEC.md`에 블록 정의·템플릿 문법, **공통 블록(언어 자동 변환) vs 전용 블록(Web-only / Flutter-only)** 규칙, 출력물/익스포터 추가 규칙, 디바이스/프로토콜 확장(`bridgeProtocol`, 공식 하드웨어 로드맵), `sdks.codock.753210.xyz/registry.json` PR 제출 스키마(공식 `bodock-sdk` · `microbit` · `spike-prime` · `arduino`), 「코독 호환 SDK 만드는 방법」 가이드가 모두 담겨 있습니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **작동하는 최소 SDK 샘플 (`CDK-R79-05`)**: `samples/codock-sdk-sample/`의 `codock-sdk.json`은 공통 블록 1개(`ext_codock_sdk_sample_show_toast`)와 Web 전용 블록 1개(`ext_codock_sdk_sample_web_copy_text`)로 구성되고 `validateCodockSdkManifest`를 통과합니다. 같은 폴더의 `registry-entry.json`은 스토어 제출 스키마를 그대로 따릅니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **스튜디오 모드 분리 (`CDK-R79-01`·`02`)**: 상단 바의 **Web / Flutter** 토글을 바꾸면 Web 전용 블록은 Flutter 스튜디오에서, Flutter 전용 블록은 Web 스튜디오에서 블록함에서 자동으로 숨겨지고, 공통 블록은 양쪽 모두에 남습니다. 선택은 `codock.studio.preferences.v1`로 저장돼 새로고침 후에도 유지됩니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **공통 블록 자동 변환 (`CDK-R79-03`)**: 같은 공통 블록이 Web 모드에서는 `codeTemplate`(TS/JS), Flutter 모드에서는 `dartCodeTemplate`(Dart, 없으면 `irHint.dartEquivalent`)로 렌더링되고 문자열·숫자·불리언 인자가 안전하게 이스케이프됩니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **블록 플랫폼 검증 (`CDK-R79-04`)**: `platform: "web"`에 Dart 템플릿을 넣거나, `platform: "flutter"`에 `codeTemplate`을 넣거나 Dart 템플릿을 빼면 매니페스트 검증이 즉시 거부합니다. Dart 템플릿의 `import`·`dart:io`·`eval`·따옴표 플레이스홀더도 차단됩니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **에디터 레이아웃 선택 (`CDK-R79-01`)**: **클래식(3분할) ↔ Figma(자유 캔버스·레이어 트리·우측 인스펙터)** 토글이 추가되고, Figma 레이아웃에서만 **프로토타입 ON/OFF** 토글이 나타납니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **라이브러리 즉석 블록화 (`CDK-R79-07`)**: 「라이브러리 → 블록」 패널에서 `npm:axios` · `pub.dev:http` · `common:format-date` · `axios` 같은 검색어를 입력하거나 카탈로그 칩을 누르면, 블록 정의 JSON·매니페스트 JSON·코드 스니펫(TS/Dart)이 즉시 생성되고 복사할 수 있습니다. 공통 쌍은 하나의 공통 블록으로 합쳐집니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **스토어 레지스트리 스키마 (`CDK-R79-06`)**: `sdks.codock.753210.xyz/registry.json`의 인덱스·엔트리 검증기와 공식 시드(`bodock-sdk` available, `microbit`·`spike-prime`·`arduino` roadmap)가 준비되어 슬롯 3의 스토어 PR 검증과 같은 규칙을 씁니다. (`검증됨(테스트/코드 근거)` / `실기 확인 필요`)
+  - [ ] **1,660+ 테스트 돌파 (`CDK-R79-08`)**: 신규 `tests/codock-round79-sdk-studio.test.mjs` 40개가 추가되어 전체 테스트가 1,660개를 넘었습니다(`1,676 tests · 182 suites`). (`검증됨(테스트/코드 근거)`)
+- **불변 계약**: `googleDriveSync.ts` 134·402행 `console.warn` (`CDK-R37-03`), 픽스처 2종 SHA-256, `.github/workflows/*`·금지 파일 무수정, 크로스플랫폼 3 OS 유지.
+- **상세**: `audit/codock_deep_audit_round79_2026-12-27.md`

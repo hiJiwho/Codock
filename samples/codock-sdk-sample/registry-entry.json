@@ -1,0 +1,19 @@
+{
+  "id": "codock-sdk-sample",
+  "name": "코독 SDK 샘플",
+  "version": "1.0.0",
+  "description": "코독 호환 SDK의 최소 동작 샘플 — 공통 블록 1개(Web/Flutter 자동 변환) + Web 전용 블록 1개",
+  "repoUrl": "https://github.com/hiJiwho/codock-sdk-sample",
+  "ref": "HEAD",
+  "manifestUrl": "https://raw.githubusercontent.com/hiJiwho/codock-sdk-sample/HEAD/codock-sdk.json",
+  "author": "hiJiwho",
+  "category": "community",
+  "status": "available",
+  "official": false,
+  "platforms": ["web", "flutter"],
+  "exportTargets": ["web-bdm", "flutter-bdm"],
+  "blockCount": 2,
+  "tags": ["sample", "sdk", "web", "flutter"],
+  "submittedBy": "hiJiwho",
+  "submittedAt": "2026-12-27T00:20:00.000Z"
+}
