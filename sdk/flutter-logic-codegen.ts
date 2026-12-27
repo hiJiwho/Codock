@@ -23,6 +23,7 @@ type TokenKind =
   | 'number'
   | 'string'
   | 'template'
+  | 'regex'
   | 'op'
   | 'punc'
   | 'eof';
@@ -36,6 +37,8 @@ interface Token {
   kind: TokenKind;
   value: string;
   parts?: TemplatePart[];
+  /** R89 (CDK-R89-02): regex flags for `kind === 'regex'` tokens (e.g. `gi`). */
+  flags?: string;
 }
 
 const MULTI_OPS = new Set([
@@ -64,6 +67,76 @@ const MULTI_OPS = new Set([
 
 const SINGLE_OPS = new Set(['+', '-', '*', '/', '%', '=', '<', '>', '!', '?', ':']);
 const PUNCS = new Set(['(', ')', '{', '}', '[', ']', ',', '.', ';']);
+
+// R89 (CDK-R89-02): keywords after which a `/` starts a regex literal instead of division.
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return', 'typeof', 'instanceof', 'in', 'of', 'case', 'delete', 'void', 'throw',
+  'new', 'else', 'do', 'yield', 'await',
+]);
+
+/**
+ * R89 (CDK-R89-02): JS lexing rule for `/` — a regex literal may start a new expression, while
+ * after a value-producing token (`x`, `1`, `)` , `]`, a string/template/regex, `++`/`--`) the same
+ * character stays the division operator.
+ */
+function canStartRegexLiteral(prev: Token | undefined): boolean {
+  if (!prev) return true;
+  if (prev.kind === 'number' || prev.kind === 'string' || prev.kind === 'template' || prev.kind === 'regex') {
+    return false;
+  }
+  if (prev.kind === 'ident') return REGEX_PRECEDING_KEYWORDS.has(prev.value);
+  if (prev.kind === 'punc') return prev.value !== ')' && prev.value !== ']';
+  if (prev.kind === 'op') return prev.value !== '++' && prev.value !== '--';
+  return true;
+}
+
+/**
+ * R89 (CDK-R89-03): decodes one JavaScript escape sequence whose backslash is at `src[i]`.
+ * Shared by the string and template literal scanners so `\xNN`, `\u{...}`, `\b`/`\f`/`\v`/`\0`
+ * and line continuations decode to the same characters the JS engine would produce.
+ */
+function readStringEscape(src: string, i: number): { text: string; end: number } {
+  const next = src[i + 1];
+  if (next === undefined) return { text: '', end: i + 1 };
+  // Line continuation: backslash + line terminator produces no character.
+  if (next === '\n') return { text: '', end: i + 2 };
+  if (next === '\r') return { text: '', end: src[i + 2] === '\n' ? i + 3 : i + 2 };
+  if (next === '\u2028' || next === '\u2029') return { text: '', end: i + 2 };
+  // \xNN
+  if (next === 'x') {
+    const hex = src.slice(i + 2, i + 4);
+    if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+      return { text: String.fromCharCode(parseInt(hex, 16)), end: i + 4 };
+    }
+    return { text: 'x', end: i + 2 };
+  }
+  // \uHHHH and \u{H...}
+  if (next === 'u') {
+    if (src[i + 2] === '{') {
+      const close = src.indexOf('}', i + 3);
+      const hex = close === -1 ? '' : src.slice(i + 3, close);
+      if (/^[0-9a-fA-F]{1,6}$/.test(hex)) {
+        const cp = parseInt(hex, 16);
+        if (cp <= 0x10ffff) return { text: String.fromCodePoint(cp), end: close + 1 };
+      }
+      return { text: 'u', end: i + 2 };
+    }
+    const hex = src.slice(i + 2, i + 6);
+    if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+      return { text: String.fromCharCode(parseInt(hex, 16)), end: i + 6 };
+    }
+    return { text: 'u', end: i + 2 };
+  }
+  if (next === 'n') return { text: '\n', end: i + 2 };
+  if (next === 'r') return { text: '\r', end: i + 2 };
+  if (next === 't') return { text: '\t', end: i + 2 };
+  if (next === 'b') return { text: '\b', end: i + 2 };
+  if (next === 'f') return { text: '\f', end: i + 2 };
+  if (next === 'v') return { text: '\v', end: i + 2 };
+  if (next === '0' && !/[0-9]/.test(src[i + 2] || '')) return { text: '\u0000', end: i + 2 };
+  // Identity escape (\' \" \\ \$ \` and any other character): the character itself.
+  return { text: next, end: i + 2 };
+}
 
 function tokenize(src: string): Token[] {
   const tokens: Token[] = [];
@@ -94,6 +167,43 @@ function tokenize(src: string): Token[] {
       continue;
     }
 
+    // R89 (CDK-R89-02): regex literal (/pattern/flags). Falls through to the `/` operator when the
+    // previous token cannot end a value or when the literal is not terminated on this line.
+    if (ch === '/' && canStartRegexLiteral(tokens[tokens.length - 1])) {
+      let j = i + 1;
+      let pat = '';
+      let inClass = false;
+      let closed = false;
+      while (j < n) {
+        const c = src[j];
+        if (c === '\\' && j + 1 < n) {
+          pat += c + src[j + 1];
+          j += 2;
+          continue;
+        }
+        if (c === '\n' || c === '\r') break;
+        if (c === '[') inClass = true;
+        else if (c === ']') inClass = false;
+        else if (c === '/' && !inClass) {
+          closed = true;
+          break;
+        }
+        pat += c;
+        j++;
+      }
+      if (closed) {
+        j++; // closing slash
+        let flags = '';
+        while (j < n && /[a-z]/i.test(src[j])) {
+          flags += src[j];
+          j++;
+        }
+        tokens.push({ kind: 'regex', value: pat, flags });
+        i = j;
+        continue;
+      }
+    }
+
     // String literal ('...' or "...")
     if (ch === "'" || ch === '"') {
       const quote = ch;
@@ -101,22 +211,9 @@ function tokenize(src: string): Token[] {
       let out = '';
       while (i < n && src[i] !== quote) {
         if (src[i] === '\\' && i + 1 < n) {
-          const next = src[i + 1];
-          if (next === 'n') out += '\n';
-          else if (next === 'r') out += '\r';
-          else if (next === 't') out += '\t';
-          else if (next === 'u' && i + 5 < n) {
-            const hex = src.slice(i + 2, i + 6);
-            if (/^[0-9a-fA-F]{4}$/.test(hex)) {
-              out += String.fromCharCode(parseInt(hex, 16));
-              i += 6;
-              continue;
-            }
-            out += 'u';
-          } else {
-            out += next;
-          }
-          i += 2;
+          const esc = readStringEscape(src, i);
+          out += esc.text;
+          i = esc.end;
         } else {
           out += src[i++];
         }
@@ -133,12 +230,9 @@ function tokenize(src: string): Token[] {
       let textBuf = '';
       while (i < n && src[i] !== '`') {
         if (src[i] === '\\' && i + 1 < n) {
-          const next = src[i + 1];
-          if (next === 'n') textBuf += '\n';
-          else if (next === 'r') textBuf += '\r';
-          else if (next === 't') textBuf += '\t';
-          else textBuf += next;
-          i += 2;
+          const esc = readStringEscape(src, i);
+          textBuf += esc.text;
+          i = esc.end;
         } else if (src[i] === '$' && src[i + 1] === '{') {
           if (textBuf.length > 0) {
             parts.push({ type: 'text', value: textBuf });
@@ -287,6 +381,7 @@ type Stmt =
 type Expr =
   | { type: 'Literal'; value: string | number | boolean | null }
   | { type: 'Template'; parts: Array<{ type: 'text'; value: string } | { type: 'expr'; expr: Expr }> }
+  | { type: 'RegexLiteral'; pattern: string; flags: string }
   | { type: 'Identifier'; name: string }
   | { type: 'ArrayExpr'; elements: Expr[] }
   | { type: 'ObjectExpr'; properties: Array<{ key: string; value: Expr }> }
@@ -917,7 +1012,10 @@ class Parser {
         if (this.is('punc', '(')) {
           args = this.parseCallArgs();
         }
-        return { type: 'NewExpr', callee, args };
+        // R89 (CDK-R89-02): a `new` expression can be followed by member access / calls
+        // (`new RegExp("a").test(s)`), so continue through the postfix chain instead of
+        // returning the bare construction and leaving `.test(s)` as stray statements.
+        return this.parsePostfix({ type: 'NewExpr', callee, args });
       }
       return this.parsePostfix();
     } finally {
@@ -925,8 +1023,8 @@ class Parser {
     }
   }
 
-  private parsePostfix(): Expr {
-    let expr = this.parsePrimary();
+  private parsePostfix(initial?: Expr): Expr {
+    let expr = initial ?? this.parsePrimary();
     let chain = 0;
     while (true) {
       const isOptional = this.match('op', '?.');
@@ -998,6 +1096,10 @@ class Parser {
         return { type: 'expr' as const, expr: subParser.parseExpression() };
       });
       return { type: 'Template', parts };
+    }
+    if (t.kind === 'regex') {
+      this.next();
+      return { type: 'RegexLiteral', pattern: t.value, flags: t.flags || '' };
     }
     if (t.kind === 'ident') {
       if (t.value === 'true') {
@@ -1106,6 +1208,7 @@ const DART_RESERVED = new Set([
   '_bodockKvSet', '_bodockKvGet', '_bodockKvRemove', '_bodockNeisCall',
   '_bodockSysApiDirectCall', '_bodockSysApiCall', '_codockShowUnsupportedPopup',
   '_codockDual', '_codockNow', '_math',
+  '_slice', '_toFixed', '_codockRegExp', '_regexTest',
   // Core Dart type names referenced in generated State class fields/signatures
   'String', 'int', 'double', 'num', 'bool', 'List', 'Map', 'Set', 'Future', 'Duration', 'Timer', 'Object', 'Iterable',
 ]);
@@ -1343,6 +1446,11 @@ interface EmitFlags {
   usesNow: boolean;
   usesBodockSyncDirect: boolean;
   usesUnsupportedCodockApi: boolean;
+  // R89: JS built-ins that need a Dart helper (`.slice()`, `.toFixed()`, RegExp literals/`.test()`)
+  usesSlice: boolean;
+  usesToFixed: boolean;
+  usesRegex: boolean;
+  usesRegexTest: boolean;
 }
 
 class DartEmitter {
@@ -1372,6 +1480,10 @@ class DartEmitter {
     usesNow: false,
     usesBodockSyncDirect: false,
     usesUnsupportedCodockApi: false,
+    usesSlice: false,
+    usesToFixed: false,
+    usesRegex: false,
+    usesRegexTest: false,
   };
 
   /**
@@ -1553,6 +1665,12 @@ class DartEmitter {
         });
         return `'${segments.join('')}'`;
       }
+      case 'RegexLiteral': {
+        // R89 (CDK-R89-02): `/pattern/flags` → a Dart RegExp built by the `_codockRegExp` helper.
+        this.flags.usesRegex = true;
+        this.flags.usesToText = true;
+        return `_codockRegExp('${escapeDartStr(expr.pattern)}', '${escapeDartStr(expr.flags)}')`;
+      }
       case 'Identifier':
         if (isCodockNamespaceRoot(expr.name)) {
           return this.emitUnsupportedCodockExpr(expr.name);
@@ -1689,6 +1807,15 @@ class DartEmitter {
         return `${objectDart}.${safeProp}`;
       }
       case 'NewExpr': {
+        const newChain = getMemberChain(expr.callee);
+        if (newChain && newChain.length === 1 && newChain[0] === 'RegExp') {
+          // R89 (CDK-R89-02): `new RegExp(pattern, flags)` → `_codockRegExp(pattern, flags)`.
+          this.flags.usesRegex = true;
+          this.flags.usesToText = true;
+          const pat = expr.args[0] ? this.emitExpr(expr.args[0]) : "''";
+          const fl = expr.args[1] ? this.emitExpr(expr.args[1]) : "''";
+          return `_codockRegExp(${pat}, ${fl})`;
+        }
         const args = expr.args.map((a) => this.emitExpr(a)).join(', ');
         return `${this.emitExpr(expr.callee)}(${args})`;
       }
@@ -1716,6 +1843,14 @@ class DartEmitter {
       if (joined === 'Boolean') {
         this.flags.usesIsTruthy = true;
         return `_isTruthy(${args[0] ? this.emitExpr(args[0]) : 'false'})`;
+      }
+      if (joined === 'RegExp') {
+        // R89 (CDK-R89-02): `RegExp(pattern, flags)` (without `new`).
+        this.flags.usesRegex = true;
+        this.flags.usesToText = true;
+        const pat = args[0] ? this.emitExpr(args[0]) : "''";
+        const fl = args[1] ? this.emitExpr(args[1]) : "''";
+        return `_codockRegExp(${pat}, ${fl})`;
       }
       if (joined === 'parseInt') {
         this.flags.usesToText = true;
@@ -2025,6 +2160,29 @@ class DartEmitter {
       if (prop === 'push') {
         if (emittedArgs.length === 1) return wrapOpt((t) => `${t}.add(${emittedArgs[0]})`);
         return wrapOpt((t) => `${t}.addAll(<dynamic>[${emittedArgs.join(', ')}])`);
+      }
+      // R89 (CDK-R89-01): JS `String/Array.prototype.slice` and `Number.prototype.toFixed` have no
+      // Dart counterpart, so the verbatim call failed `flutter analyze` on statically typed
+      // receivers (e.g. `String v` → "The method 'slice' isn't defined for the type 'String'") and
+      // threw NoSuchMethodError on `dynamic` receivers. Route both through JS-compatible helpers.
+      if (prop === 'slice') {
+        this.flags.usesSlice = true;
+        this.flags.usesToNum = true;
+        this.flags.usesToSafeInt = true;
+        return wrapOpt((t) => `_slice(${t}${emittedArgs.length > 0 ? `, ${emittedArgs.join(', ')}` : ''})`);
+      }
+      if (prop === 'toFixed') {
+        this.flags.usesToFixed = true;
+        this.flags.usesToNum = true;
+        this.flags.usesToSafeInt = true;
+        return wrapOpt((t) => `_toFixed(${t}${emittedArgs.length > 0 ? `, ${emittedArgs[0]}` : ''})`);
+      }
+      // R89 (CDK-R89-02): JS `RegExp.prototype.test` → Dart `hasMatch` (via `_regexTest`).
+      if (prop === 'test') {
+        this.flags.usesRegexTest = true;
+        this.flags.usesToText = true;
+        this.flags.usesIsTruthy = true;
+        return wrapOpt((t) => `_regexTest(${t}, ${emittedArgs[0] ?? "''"})`);
       }
       if (prop === 'pop') return wrapOpt((t) => `${t}.removeLast()`);
       if (prop === 'includes') return wrapOpt((t) => `${t}.contains(${emittedArgs[0] ?? 'null'})`);
@@ -2544,6 +2702,54 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
       `  dynamic _add(dynamic a, dynamic b) {\n` +
         `    if (a is num && b is num) return a + b;\n` +
         `    return '\${_toText(a)}\${_toText(b)}';\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesSlice) {
+    // R89 (CDK-R89-01): JS slice() semantics for String and List (negative indices count from the end).
+    helpers.push(
+      `  dynamic _slice(dynamic target, [dynamic start = 0, dynamic end]) {\n` +
+        `    final len = target is String ? target.length : (target is List ? target.length : 0);\n` +
+        `    int norm(dynamic v, int fallback) {\n` +
+        `      final raw = _toSafeInt(v, fallback);\n` +
+        `      final idx = raw < 0 ? len + raw : raw;\n` +
+        `      return idx < 0 ? 0 : (idx > len ? len : idx);\n` +
+        `    }\n` +
+        `    if (target is! String && target is! List) return target;\n` +
+        `    final s = norm(start, 0);\n` +
+        `    final e = end == null ? len : norm(end, len);\n` +
+        `    if (e <= s) return target is String ? '' : <dynamic>[];\n` +
+        `    if (target is String) return target.substring(s, e);\n` +
+        `    return (target as List).sublist(s, e);\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesToFixed) {
+    // R89 (CDK-R89-01): JS Number.toFixed(digits) → Dart num.toStringAsFixed(digits).
+    helpers.push(
+      `  String _toFixed(dynamic value, [dynamic digits = 0]) {\n` +
+        `    final n = _toNum(value);\n` +
+        `    final d = _toSafeInt(digits, 0, 0, 20);\n` +
+        `    if (!n.isFinite) return n.toString();\n` +
+        `    return n.toStringAsFixed(d);\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesRegex) {
+    // R89 (CDK-R89-02): JS RegExp(pattern, flags) → Dart RegExp with the i/m/s/u flags mapped.
+    helpers.push(
+      `  RegExp _codockRegExp(dynamic pattern, [dynamic flags = '']) {\n` +
+        `    final f = _toText(flags);\n` +
+        `    return RegExp(_toText(pattern), caseSensitive: !f.contains('i'), multiLine: f.contains('m'), dotAll: f.contains('s'), unicode: f.contains('u'));\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesRegexTest) {
+    // R89 (CDK-R89-02): JS RegExp.test(input) → Dart hasMatch; non-RegExp receivers keep their own test().
+    helpers.push(
+      `  bool _regexTest(dynamic re, [dynamic input = '']) {\n` +
+        `    if (re is RegExp) return re.hasMatch(_toText(input));\n` +
+        `    return _isTruthy(re.test(input));\n` +
         `  }`
     );
   }
