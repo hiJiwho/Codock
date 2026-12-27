@@ -1382,6 +1382,31 @@ class DartEmitter {
     return `_codockUnsupported('${escapeDartStr(api || 'codock')}')`;
   }
 
+  /**
+   * R85 (CDK-R85-01): true when the emitted Dart expression is nothing but an
+   * unsupported-`codock.*` stub (`_codockUnsupported('...')`, optionally wrapped in
+   * parentheses / `await`). Member access on that stub (`(...).mode`, `.sizeClass`) would
+   * dereference `null` at runtime because the stub returns `null` (e.g. the Bo-dock SDK
+   * `codock.theme.get().mode` / `codock.widget.getSize().sizeClass` block templates).
+   * Callers then emit a null-safe accessor instead.
+   */
+  isUnsupportedCodockStub(emitted: string): boolean {
+    let s = emitted.trim();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      if (s.startsWith('(') && s.endsWith(')')) {
+        s = s.slice(1, -1).trim();
+        changed = true;
+      }
+      if (s.startsWith('await ')) {
+        s = s.slice(6).trim();
+        changed = true;
+      }
+    }
+    return /^_codockUnsupported\('(?:[^'\\]|\\.)*'\)$/.test(s);
+  }
+
   emitBoolCondition(expr: Expr): string {
     if (isBooleanExpr(expr)) {
       return this.emitExpr(expr);
@@ -1650,16 +1675,17 @@ class DartEmitter {
         if (expr.computed && expr.indexExpr) {
           const obj = this.emitExpr(expr.object);
           const idx = this.emitExpr(expr.indexExpr);
-          if (expr.optional) {
+          if (expr.optional || this.isUnsupportedCodockStub(obj)) {
             return `((dynamic _o) => _o == null ? null : _o[${idx}])(${obj})`;
           }
           return `${obj}[${idx}]`;
         }
         const safeProp = DART_HARD_KEYWORDS.has(expr.property) ? `_v_${expr.property}` : expr.property;
-        if (expr.optional) {
-          return `((dynamic _o) => _o == null ? null : _o.${safeProp})(${this.emitExpr(expr.object)})`;
+        const objectDart = this.emitExpr(expr.object);
+        if (expr.optional || this.isUnsupportedCodockStub(objectDart)) {
+          return `((dynamic _o) => _o == null ? null : _o.${safeProp})(${objectDart})`;
         }
-        return `${this.emitExpr(expr.object)}.${safeProp}`;
+        return `${objectDart}.${safeProp}`;
       }
       case 'NewExpr': {
         const args = expr.args.map((a) => this.emitExpr(a)).join(', ');

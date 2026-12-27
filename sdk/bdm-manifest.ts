@@ -1527,6 +1527,13 @@ function resolveFlutterBlockHintForApi(api: string): string | null {
     if (has('clipboardget')) return 'codock_clipboard_get';
     if (has('openurl')) return 'codock_open_url';
   }
+  // R85 (CDK-R85-01): Bo-dock-only bridge APIs that the Flutter runtime cannot serve.
+  if (has('event') && has('on')) return 'codock_on_event';
+  if (has('widget')) {
+    if (has('getsize')) return 'codock_bodock_widget_size';
+    if (has('openapp')) return 'codock_bodock_widget_open_app';
+    if (has('requestrefresh')) return 'codock_bodock_widget_refresh';
+  }
   return null;
 }
 
@@ -1572,6 +1579,27 @@ export function getFlutterExportCompatibility(tsCode: string): FlutterExportComp
   if (/^[ \t]*\/\/[ \t]*@codock-npm:[ \t]*\S+/m.test(code)) {
     pushUnique(unsupportedApis, '@codock-npm');
     pushUnique(unsupportedBlocks, 'codock_npm_import');
+  }
+  // R85 (CDK-R85-01): Bo-dock-only bridge calls without a Flutter (dart_eval) counterpart.
+  // `codock.event.on` has no host subscribe channel (the handler body would be dropped) and
+  // `codock.widget.*` is web-widget-only (the dart_eval host bridge has no widget channel), so
+  // these silently became `_codockUnsupported(...)` stubs. Block the export with a clear reason.
+  const flutterOnlyGuardCode = stripCodeComments(code).replace(
+    /\[\s*['"`]([A-Za-z_$][\w$]*)['"`]\s*\]/g,
+    '.$1'
+  );
+  const flutterEventOnRe = /\bcodock\s*(?:\?\.|\.)\s*event\s*(?:\?\.|\.)\s*on\b/g;
+  if (flutterEventOnRe.test(flutterOnlyGuardCode)) {
+    pushUnique(unsupportedApis, 'codock.event.on');
+    pushUnique(unsupportedBlocks, 'codock_on_event');
+  }
+  const flutterWidgetRe = /\bcodock\s*(?:\?\.|\.)\s*widget\s*(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)/g;
+  let fwm: RegExpExecArray | null;
+  while ((fwm = flutterWidgetRe.exec(flutterOnlyGuardCode)) !== null) {
+    const api = `codock.widget.${fwm[1]}`;
+    pushUnique(unsupportedApis, api);
+    const blockHint = resolveFlutterBlockHintForApi(api);
+    if (blockHint) pushUnique(unsupportedBlocks, blockHint);
   }
   const reasons: string[] = [];
   if (unsupportedApis.length > 0 || unsupportedBlocks.length > 0) {
