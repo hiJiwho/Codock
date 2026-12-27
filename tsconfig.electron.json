@@ -19,6 +19,7 @@
     "src/panels/previewState.ts",
     "src/panels/exportResultHelpers.ts",
     "src/components/devicePickerModel.ts",
+    "src/components/githubUploadModel.ts",
     "src/utils/autosaveHelper.ts",
     "src/utils/commandPaletteScroll.ts"
   ]

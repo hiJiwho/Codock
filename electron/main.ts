@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from 'electron';
 import crypto from 'crypto';
 import path from 'path';
 import os from 'os';
@@ -33,6 +33,13 @@ import {
   describeDeviceCandidate,
   registerDevicePickerIpc,
 } from './devicePicker';
+import {
+  createGitHubUploadService,
+  DEFAULT_GITHUB_CLIENT_ID,
+  GITHUB_TOKEN_FILE_NAME,
+  registerGitHubUploadIpc,
+  type GitHubUploadService,
+} from './githubUpload';
 
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
@@ -78,6 +85,12 @@ const devicePicker = createDevicePickerService({
 });
 
 const allowedWorkspaceRoots = new Set<string>([path.resolve(os.homedir())]);
+
+// Track 70 (CDK-R96-01): GitHub one-click upload service. Created once inside registerIpcHandlers()
+// (after app ready, so app.getPath('userData') is valid). The token vault uses Electron
+// safeStorage and silently falls back to memory-only when encryption is unavailable — the access
+// token never reaches the renderer and is never written to disk as plaintext.
+let githubUpload: GitHubUploadService | null = null;
 
 function getDefaultWorkspaceDir(): string {
   const dir = path.join(os.homedir(), 'CodockProjects', 'default-workspace');
@@ -366,6 +379,7 @@ function createMainWindow(): void {
 
   mainWindow.on('closed', () => {
     devicePicker.cancelAll();
+    githubUpload?.cancelDeviceFlow();
     mainWindow = null;
     if (previewWindow && !previewWindow.isDestroyed()) {
       previewWindow.close();
@@ -632,6 +646,44 @@ function registerIpcHandlers(): void {
     if (canSendToWindow(mainWindow)) {
       mainWindow.webContents.send('cli:output', ev);
     }
+  });
+
+  // GitHub one-click upload (Track 70, CDK-R96-01): 6 renderer → main invokes, each authorizing
+  // the sender FIRST via requireMainSender. `github:state` is main → renderer only (no handler).
+  githubUpload = createGitHubUploadService({
+    clientId: (process.env.CODOCK_GITHUB_CLIENT_ID || DEFAULT_GITHUB_CLIENT_ID).trim(),
+    safeStorage: {
+      isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+      encryptString: (plainText) => safeStorage.encryptString(plainText),
+      decryptString: (encrypted) => safeStorage.decryptString(encrypted),
+      getSelectedStorageBackend: () =>
+        typeof safeStorage.getSelectedStorageBackend === 'function'
+          ? safeStorage.getSelectedStorageBackend()
+          : undefined,
+    },
+    tokenFilePath: path.join(app.getPath('userData'), GITHUB_TOKEN_FILE_NAME),
+    sendState: (snapshot) => {
+      if (canSendToWindow(mainWindow)) {
+        mainWindow.webContents.send('github:state', snapshot);
+      }
+    },
+    openExternal: (url) => shell.openExternal(url),
+    isAllowedSourcePath: (candidate) =>
+      isPathWithinAllowedRoots(path.resolve(candidate), [
+        ...allowedWorkspaceRoots,
+        path.resolve(app.getPath('downloads')),
+        path.resolve(os.tmpdir()),
+      ]),
+    logger: (line) => console.warn(line),
+  });
+  registerGitHubUploadIpc({
+    ipcMain: {
+      handle: (channel, listener) => {
+        ipcMain.handle(channel, listener as (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown);
+      },
+    },
+    service: githubUpload,
+    authorize: (event, channel) => requireMainSender(event as Electron.IpcMainInvokeEvent, channel),
   });
 
   // Device picker (Track 68, CDK-R95-01): renderer answers the device:pickerOpen modal with
@@ -1054,6 +1106,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   exportCancelRegistry.cancelAll();
   devicePicker.cancelAll();
+  githubUpload?.dispose();
   cliBridge.killAll();
   let shutdownTimer: ReturnType<typeof setTimeout> | null = null;
   void Promise.race([

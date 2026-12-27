@@ -4,6 +4,12 @@ import type {
   DevicePickerOpenPayload,
   DevicePickerSelectionResult,
 } from '../components/devicePickerModel';
+import type {
+  GitHubOpenVerificationResponse,
+  GitHubUploadRequest,
+  GitHubUploadResponse,
+  GitHubUploadSnapshot,
+} from '../components/githubUploadModel';
 export type { CodockAsset, CodockAssetKind, InstalledCodockSdkExtension };
 
 export type RuntimeEngine = 'web' | 'flutter';
@@ -157,6 +163,17 @@ export interface CodockDevicePickerAPI {
   cancel(requestId: string): Promise<DevicePickerSelectionResult>;
 }
 
+export interface CodockGitHubUploadAPI {
+  /** Subscribes to main-process `github:state` snapshots. Returns an unsubscribe function. */
+  onState(cb: (snapshot: GitHubUploadSnapshot) => void): () => void;
+  getState(): Promise<GitHubUploadSnapshot>;
+  startDeviceFlow(): Promise<GitHubUploadSnapshot>;
+  cancelDeviceFlow(): Promise<GitHubUploadSnapshot>;
+  openVerification(): Promise<GitHubOpenVerificationResponse>;
+  upload(request: GitHubUploadRequest): Promise<GitHubUploadResponse>;
+  logout(): Promise<GitHubUploadSnapshot>;
+}
+
 export interface CodockElectronAPI {
   isElectron: true;
   platform: string;
@@ -168,6 +185,8 @@ export interface CodockElectronAPI {
   device?: {
     picker: CodockDevicePickerAPI;
   };
+  /** Track 70: GitHub one-click upload bridge (Device Flow + safeStorage; token never crosses IPC). */
+  github?: CodockGitHubUploadAPI;
   workspace: {
     getDefaultDir(): Promise<string>;
     pickFolder(): Promise<string | null>;
