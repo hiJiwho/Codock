@@ -2068,6 +2068,42 @@ interface IntervalEntry {
   isAsync: boolean;
 }
 
+/**
+ * R88 (CDK-R88-01/02): merges the bodies of every handler that shares one generated Dart method.
+ *
+ * - A single entry is emitted exactly as before (indent 4, no extra block) so existing generated-Dart
+ *   snapshots stay byte-identical.
+ * - Two or more entries are each emitted inside their own Dart block scope (`{ … }`). Before this,
+ *   two click/change/start handlers on the same component that both declared a local with the same
+ *   name (`const x = …`) produced two `dynamic x = …;` lines in one block → `duplicate_definition`
+ *   (the exported Flutter app failed `flutter analyze` / compile).
+ * - A change handler whose parameter name differs from the shared method parameter gets a
+ *   `final dynamic <own> = <shared>;` alias, so its body no longer references an undeclared
+ *   identifier (`onChange('id', (v) => …)` + `onChange('id', (val) => …)` → `Undefined name 'val'`).
+ */
+function emitMergedHandlerBodies(
+  emitter: DartEmitter,
+  entries: Array<{ body: Stmt[]; paramName?: string | null }>,
+  sharedParam: string | null,
+): string {
+  if (entries.length === 1) {
+    return emitter.emitStmts(entries[0].body, 4);
+  }
+  return entries
+    .map((entry) => {
+      const ownParam = entry.paramName ? safeDartIdent(entry.paramName) : null;
+      const alias =
+        sharedParam && ownParam && ownParam !== sharedParam
+          ? `      final dynamic ${ownParam} = ${sharedParam};\n`
+          : '';
+      const body = emitter.emitStmts(entry.body, 6);
+      if (!alias && !body) return '';
+      return `    {\n${alias}${body}\n    }`;
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
 function extractCallbackBody(fnExpr: Expr | undefined, returnExpr = false): {
   params: string[];
   body: Stmt[];
@@ -2166,8 +2202,13 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
           (chain.join('.') === 'codock.onStart' || chain.join('.') === 'codock.ui.onStart')
         ) {
           const cb = extractCallbackBody(call.args[0]);
-          if (cb && cb.body.length > 0) {
-            startBlocks.push({ body: cb.body, isAsync: cb.isAsync });
+          if (cb) {
+            // R88 (CDK-R88-03): an empty start callback is a no-op. Before, it fell through to the
+            // generic top-level statement path and emitted `_codockUnsupported('codock.onStart')`
+            // (a false "web/Electron-only API" debug log on every app start).
+            if (cb.body.length > 0) {
+              startBlocks.push({ body: cb.body, isAsync: cb.isAsync });
+            }
             continue;
           }
         }
@@ -2185,8 +2226,12 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         // Blockly on_start IIFE: (async () => { ... })()
         if (call.callee.type === 'ArrowFunc') {
           const cb = extractCallbackBody(call.callee);
-          if (cb && cb.body.length > 0) {
-            startBlocks.push({ body: cb.body, isAsync: cb.isAsync });
+          if (cb) {
+            // R88 (CDK-R88-03): an empty Blockly `when start` block (`(async () => { })();`) is a
+            // no-op — it no longer emits an empty `() async { }();` closure inside `_onStart()`.
+            if (cb.body.length > 0) {
+              startBlocks.push({ body: cb.body, isAsync: cb.isAsync });
+            }
             continue;
           }
         }
@@ -2249,10 +2294,8 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
     }
     usedClickMethods.add(methodName);
     const anyAsync = entries.some((e) => e.isAsync);
-    const mergedBody = entries
-      .map((e) => emitter.emitStmts(e.body, 4))
-      .filter(Boolean)
-      .join('\n');
+    // R88 (CDK-R88-02): multiple click handlers on one component are block-scoped separately.
+    const mergedBody = emitMergedHandlerBodies(emitter, entries, null);
     const ret = anyAsync ? 'Future<void>' : 'void';
     const asyncKw = anyAsync ? ' async' : '';
     clickMethodBlocks.push(`  ${ret} ${methodName}()${asyncKw} {\n${mergedBody}\n  }`);
@@ -2282,10 +2325,9 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
     const anyAsync = entries.some((e) => e.isAsync);
     const paramName = entries.find((e) => e.paramName)?.paramName;
     const dartParam = paramName ? safeDartIdent(paramName) : '_value';
-    const mergedBody = entries
-      .map((e) => emitter.emitStmts(e.body, 4))
-      .filter(Boolean)
-      .join('\n');
+    // R88 (CDK-R88-01/02): multiple change handlers on one component are block-scoped separately and
+    // any handler that named its parameter differently gets `final dynamic <own> = <shared>;`.
+    const mergedBody = emitMergedHandlerBodies(emitter, entries, paramName ? dartParam : null);
     const ret = anyAsync ? 'Future<void>' : 'void';
     const asyncKw = anyAsync ? ' async' : '';
     changeMethodBlocks.push(
@@ -2300,10 +2342,9 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   let onStartMethod = '';
   if (startBlocks.length > 0) {
     const anyAsync = startBlocks.some((b) => b.isAsync);
-    const mergedBody = startBlocks
-      .map((b) => emitter.emitStmts(b.body, 4))
-      .filter(Boolean)
-      .join('\n');
+    // R88 (CDK-R88-02): multiple start blocks are block-scoped separately so identical local names
+    // (`const t = …` in two `when start` blocks) no longer collide as `duplicate_definition`.
+    const mergedBody = emitMergedHandlerBodies(emitter, startBlocks, null);
     const ret = anyAsync ? 'Future<void>' : 'void';
     const asyncKw = anyAsync ? ' async' : '';
     onStartMethod = `  ${ret} _onStart()${asyncKw} {\n${mergedBody}\n  }`;
