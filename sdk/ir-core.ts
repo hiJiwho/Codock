@@ -897,8 +897,13 @@ const codock = (() => {
       setValue: (id, v) => {
         const el = document.getElementById(id);
         if (!el) return;
-        if (el.type === 'checkbox') el.checked = Boolean(v);
-        else el.value = String(v);
+        if (el.type === 'checkbox') {
+          // CDK-R88b-04 (Track 48): codock_set_value emits String(value), so setting a switch to
+          // 'false' arrived here as the non-empty string 'false' and Boolean('false') === true
+          // CHECKED every switch the block tried to uncheck. Treat only true/'true'/1/'1' as on.
+          const raw = typeof v === 'string' ? v.trim().toLowerCase() : v;
+          el.checked = raw === true || raw === 1 || raw === 'true' || raw === '1' || raw === 'on';
+        } else el.value = String(v);
       },
       setVisible: (id, v) => { const el = document.getElementById(id); if (el) el.style.display = v ? '' : 'none'; },
       setStyle: (id, prop, val) => {
@@ -1882,11 +1887,11 @@ export function renderNodeToDart(
   budget.count += 1;
   visited.add(nodeId);
   let childrenDart = '';
+  let childDartList: string[] = [];
   try {
     const childIds = Array.isArray(node.nodes) ? node.nodes : [];
-    childrenDart = childIds
-      .map((cid) => renderNodeToDart(tree, cid, indent + 4, visited, depth + 1, budget))
-      .join(',\n');
+    childDartList = childIds.map((cid) => renderNodeToDart(tree, cid, indent + 4, visited, depth + 1, budget));
+    childrenDart = childDartList.join(',\n');
   } finally {
     visited.delete(nodeId);
   }
@@ -1897,12 +1902,22 @@ export function renderNodeToDart(
   switch (type) {
     case 'PageContainer':
       return `${pad}Container(\n${pad}  color: const Color(${hexToDartColor(String(p.background || '#0A0D14'))}),\n${pad}  padding: const EdgeInsets.all(${safeDartDouble(p.padding, 24, 0, 500)}),\n${pad}  child: ListView(\n${pad}    children: [\n${childrenDart}\n${pad}    ],\n${pad}  ),\n${pad})`;
-    case 'RowBox':
+    case 'RowBox': {
+      // CDK-R88b-01 (Track 48): a Row hands its children UNBOUNDED width, which crashes Flutter at
+      // layout time for TextField (CodockInput/CodockTextarea), SwitchListTile (CodockSwitch) and
+      // flex children such as CodockProgress — the Web export lays them out fine, so the same app
+      // that works on the web showed a red error screen after Flutter export. Wrapping every row
+      // child in Expanded bounds the width (Expanded is the flex wrapper flutter_eval 1.0.1
+      // bridges; $Flexible has no constructor binding, so EVC compile rejects Flexible(...)).
+      const rowChildren = childDartList
+        .map((d) => `${' '.repeat(indent + 4)}Expanded(child: ${d.trim()}),`)
+        .join('\n');
       return wrapVisibilityDart(
         compId,
-        `Row(children: [\n${childrenDart}\n${pad}])`,
+        `Row(children: [\n${rowChildren}\n${pad}])`,
         pad
       );
+    }
     case 'ColumnBox':
       return wrapVisibilityDart(
         compId,
@@ -1940,13 +1955,13 @@ export function renderNodeToDart(
     case 'CodockInput':
       return wrapVisibilityDart(
         compId,
-        `TextField(style: const TextStyle(color: Colors.white), onChanged: (v) => _handleChange('${compId}', v))`,
+        `TextField(controller: _textControllerFor('${compId}'), style: const TextStyle(color: Colors.white), onChanged: (v) => _handleChange('${compId}', v))`,
         pad
       );
     case 'CodockTextarea':
       return wrapVisibilityDart(
         compId,
-        `TextField(maxLines: ${safeDartInt(p.rows, 3, 1, 50)}, style: const TextStyle(color: Colors.white), onChanged: (v) => _handleChange('${compId}', v))`,
+        `TextField(controller: _textControllerFor('${compId}'), maxLines: ${safeDartInt(p.rows, 3, 1, 50)}, style: const TextStyle(color: Colors.white), onChanged: (v) => _handleChange('${compId}', v))`,
         pad
       );
     case 'CodockSwitch':
@@ -2000,13 +2015,20 @@ export function renderNodeToDart(
         pad
       );
     case 'CodockProgress': {
+      // CDK-R88b-03 (Track 48): until the app calls codock.ui.setProgress() the bar keeps the
+      // static UI-JSON value (exactly as before). Once setProgress() writes a runtime value into
+      // _progressValues[compId] (0..1) the bar follows it in real time — the Web export already
+      // moves the bar, the Flutter export was frozen at the initial value.
       const clamped = safeDartInt(p.value, 60, 0, 100);
       const rest = Math.max(0, 100 - clamped);
-      const fillBar = `Expanded(flex: ${Math.max(1, clamped)}, child: Container(color: const Color(${hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6')})))`;
+      const fillColor = hexToDartColor(String(p.color || '#3B82F6'), '0xFF3B82F6');
+      const fillBar = `Expanded(flex: ${Math.max(1, clamped)}, child: Container(color: const Color(${fillColor})))`;
       const restBar = rest > 0 ? `, Expanded(flex: ${rest}, child: const SizedBox.shrink())` : '';
+      const staticBar = `Container(height: 8.0, color: const Color(0xFF1E293B), child: Row(children: [${clamped > 0 ? fillBar : 'const SizedBox.shrink()'}${restBar}]))`;
+      const liveBar = `Container(height: 8.0, color: const Color(0xFF1E293B), child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: (_progressValues['${compId}'] ?? ${(clamped / 100).toFixed(4)}).clamp(0.0, 1.0).toDouble(), child: Container(color: const Color(${fillColor}))))`;
       return wrapVisibilityDart(
         compId,
-        `Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '진행률'))}', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12)), const SizedBox(height: 6), Container(height: 8.0, color: const Color(0xFF1E293B), child: Row(children: [${clamped > 0 ? fillBar : 'const SizedBox.shrink()'}${restBar}]))])`,
+        `Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '진행률'))}', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12)), const SizedBox(height: 6), _progressValues['${compId}'] == null ? ${staticBar} : ${liveBar}])`,
         pad
       );
     }
