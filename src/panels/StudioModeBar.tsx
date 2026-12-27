@@ -4,6 +4,7 @@ import {
   STUDIO_MODES,
   getEditorLayoutDescriptor,
   getStudioModeDescriptor,
+  getStudioTargetPlatform,
   type EditorLayoutMode,
   type StudioMode,
 } from '../../sdk/studio-mode';
@@ -33,6 +34,9 @@ export const StudioModeBar: React.FC<StudioModeBarProps> = ({
 }) => {
   const studioDesc = getStudioModeDescriptor(studioMode);
   const layoutDesc = getEditorLayoutDescriptor(editorLayout);
+  // CDK-R80-03: surface the studio mode's default Export target next to the studio chips.
+  const targetPlatform = getStudioTargetPlatform(studioMode);
+  const targetLabel = targetPlatform === 'flutter-bdm' ? '*.flutter.BDM' : '*.web.BDM';
   return (
     <div
       className="studio-mode-bar"
@@ -80,6 +84,14 @@ export const StudioModeBar: React.FC<StudioModeBarProps> = ({
           );
         })}
       </div>
+      <span
+        className="studio-target-badge"
+        data-testid="codock-studio-target-badge"
+        data-target-platform={targetPlatform}
+        title={`${studioDesc.label}의 기본 Export 타깃: ${targetLabel} (실제 Export 가능 여부는 프로젝트 유형 기준)`}
+      >
+        Export → {targetLabel}
+      </span>
       {layoutDesc.hasPrototypeToggle && (
         <button
           type="button"

@@ -24,6 +24,7 @@ import {
   type BlocklyEventLike,
 } from './blocklyAutoConnect';
 import { filterExtensionsForStudio, type StudioMode } from '../../sdk/studio-mode';
+import { applyStudioDevicePermissionBadges } from '../services/device/studio-device-wiring.mjs';
 import type { InstalledCodockSdkExtension, ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
 import '../styles/blockly-entry.css';
@@ -39,6 +40,8 @@ interface BlocklyWorkspaceProps {
   sdkExtensions?: InstalledCodockSdkExtension[];
   /** Round 79 — active studio mode. Exclusive blocks of the other studio are filtered out. */
   studioMode?: StudioMode;
+  /** Round 82 (Track 25) — opt-in device permission badge labels keyed by SDK extension name. */
+  devicePermissionBadges?: Record<string, string> | null;
   onAddSdkExtension?: (ext: InstalledCodockSdkExtension) => void;
   onRemoveSdkExtension?: (extId: string) => void;
 }
@@ -57,6 +60,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   tsDivergedFromBlocks = false,
   sdkExtensions: installedSdkExtensions = [],
   studioMode,
+  devicePermissionBadges = null,
   onAddSdkExtension,
   onRemoveSdkExtension,
 }) => {
@@ -165,7 +169,16 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
   }, [compIds]);
 
   useEffect(() => {
-    syncDynamicSdkExtensions(sdkExtensions);
+    // CDK-R80-01: studio filtering only hides blocks from the toolbox (`sdkExtensions`). Block
+    // definitions (and their JS generators) must stay registered for every *installed* extension —
+    // otherwise a block that is already on the workspace loses its generator and
+    // `javascriptGenerator.workspaceToCode` throws on the next edit, freezing blocks → TS sync for
+    // the whole workspace. Legacy callers without a studio mode keep the exact previous call.
+    if (studioMode === undefined) {
+      syncDynamicSdkExtensions(sdkExtensions);
+    } else {
+      syncDynamicSdkExtensions(installedSdkExtensions);
+    }
     const ws = workspaceRef.current;
     if (!ws) {
       // The workspace is injected by the effect below; record the keys it is built with.
@@ -184,8 +197,28 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     toolboxProjectKeyRef.current = nextProjectKey;
     toolboxCompIdKeyRef.current = toolboxCompIdSignature;
     // CDK-R70-06: the flyout blocks' default COMP_ID comes from the project's real compIds.
-    ws.updateToolbox(getCodockToolbox(projectKind, sdkExtensions));
+    // CDK-R80-03: built-in categories follow the active studio mode too (Web-only Node/Network
+    // built-ins are hidden in Flutter studio). Legacy callers without a studioMode keep the
+    // original 2-argument call unchanged.
+    if (studioMode === undefined) {
+      ws.updateToolbox(getCodockToolbox(projectKind, sdkExtensions));
+    } else {
+      ws.updateToolbox(getCodockToolbox(projectKind, sdkExtensions, studioMode));
+    }
   }, [projectKind, sdkExtensions, compIdSignature]);
+
+  // Round 82 (Track 25): opt-in device permission badges. With no injected bridge the prop stays
+  // null, so this effect returns early and the R80/R81 toolbox calls above remain the only writers.
+  const devicePermissionBadgeKey = devicePermissionBadges ? JSON.stringify(devicePermissionBadges) : '';
+  useEffect(() => {
+    if (!devicePermissionBadges || !devicePermissionBadgeKey || devicePermissionBadgeKey === '{}') return;
+    const ws = workspaceRef.current;
+    if (!ws) return;
+    const baseToolbox = studioMode === undefined
+      ? getCodockToolbox(projectKind, sdkExtensions)
+      : getCodockToolbox(projectKind, sdkExtensions, studioMode);
+    ws.updateToolbox(applyStudioDevicePermissionBadges(baseToolbox, devicePermissionBadges));
+  }, [devicePermissionBadgeKey, projectKind, sdkExtensions, studioMode]);
 
   const isMountedRef = useRef(true);
 
@@ -229,6 +262,12 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
 
     let disposed = false;
     workspaceRef.current = ws;
+    // CDK-R80-03: the injected toolbox is the default (Web) one; in Flutter studio apply the
+    // studio-filtered built-in categories immediately. Later studio switches are handled by the
+    // updateToolbox effect above (its `sdkExtensions` identity changes with `studioMode`).
+    if (studioMode !== undefined) {
+      ws.updateToolbox(getCodockToolbox(projectKind, sdkExtensions, studioMode));
+    }
 
     const updateHistoryState = () => {
       if (disposed || workspaceRef.current !== ws) return;

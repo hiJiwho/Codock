@@ -36,6 +36,18 @@
   flex-direction: column;
 }
 
+/* CDK-R80-02: Figma layout — the layer panel & inspector are portaled into the App-level
+   left/right panes, so the in-canvas builder grid keeps only the centre canvas column. */
+.fb-root.fb-root--figma-shell {
+  display: flex;
+  flex-direction: column;
+}
+
+.fb-root.fb-root--figma-shell .fb-center-col {
+  min-width: 0;
+  min-height: 0;
+}
+
 /* CDX-10: Visible keyboard focus ring for builder controls */
 .fb-root button:focus-visible,
 .fb-icon-btn:focus-visible,

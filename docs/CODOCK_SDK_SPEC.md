@@ -101,7 +101,7 @@
 
 - `platform`을 **생략한 기존(v1 레거시) 블록**은 `common`으로 취급하되, 호환성을 위해 추가 템플릿을 강제하지 않습니다.
   새 블록은 항상 `platform`을 명시하세요.
-- `platforms: ["web", "flutter"]` 배열 형태도 모델(`sdk/studio-mode.ts`의 `resolveBlockPlatform`)이 해석합니다.
+- `platforms: ["web", "flutter"]` 배열 형태도 허용하며, 검증기(`validateCodockSdkManifest`)가 `platform`으로 정규화해 `platform` 키만 저장합니다(`platform`이 있으면 그 값이 우선). 모델(`sdk/studio-mode.ts`의 `resolveBlockPlatform`)도 배열을 직접 해석합니다.
 - 배열이 없거나 알 수 없는 값이면 `common`으로 폴백합니다.
 
 ### 3.2 스튜디오 모드별 필터링

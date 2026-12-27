@@ -1027,6 +1027,24 @@ export function validateCodockSdkManifest(raw: unknown): CodockSdkValidationResu
         } else {
           errors.push(`${bp}.platform은 "common" | "web" | "flutter" 중 하나여야 합니다.`);
         }
+      } else if (b.platforms !== undefined) {
+        // CDK-R80-07: accept the spec's `platforms: ["web", "flutter"]` array form and normalize it
+        // into the canonical `platform` field so it survives sanitization and the platform ↔
+        // template checks below still run. Mirrors `resolveBlockPlatform()` in `studio-mode.ts`:
+        // aliases are recognised, unknown entries are ignored, and an empty/unknown-only list
+        // falls back to "common".
+        if (!Array.isArray(b.platforms)) {
+          errors.push(`${bp}.platforms는 플랫폼 이름 배열이어야 합니다(예: ["web", "flutter"]).`);
+        } else {
+          let hasWeb = false;
+          let hasFlutter = false;
+          for (const entry of b.platforms) {
+            const value = typeof entry === 'string' ? entry.trim().toLowerCase() : '';
+            if (value === 'web' || value === 'react' || value === 'npm') hasWeb = true;
+            if (value === 'flutter' || value === 'dart' || value === 'pub' || value === 'pub.dev') hasFlutter = true;
+          }
+          platform = hasWeb && hasFlutter ? 'common' : hasFlutter ? 'flutter' : hasWeb ? 'web' : 'common';
+        }
       }
 
       let dartCodeTemplate: string | undefined;
@@ -1072,6 +1090,10 @@ export function validateCodockSdkManifest(raw: unknown): CodockSdkValidationResu
       if (platform) {
         const hasDartEquivalent = Boolean(irHint?.dartEquivalent && irHint.dartEquivalent.trim());
         if (platform === 'web') {
+          // CDK-R80-04: mirror `validateBlockPlatformConsistency` (`WEB_BLOCK_MISSING_WEB_TEMPLATE`).
+          if (codeTemplate === undefined || codeTemplate.trim().length === 0) {
+            errors.push(`${bp}는 Web 전용 블록이므로 codeTemplate이 필요합니다.`);
+          }
           if (dartCodeTemplate !== undefined || hasDartEquivalent) {
             errors.push(`${bp}는 Web 전용 블록이므로 dartCodeTemplate/irHint.dartEquivalent를 지정할 수 없습니다.`);
           }

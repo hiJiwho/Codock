@@ -1,6 +1,7 @@
 import * as Blockly from 'blockly';
 import { javascriptGenerator, Order } from 'blockly/javascript';
 import type { InstalledCodockSdkExtension, ProjectKind } from '../types/project';
+import type { StudioMode } from '../../sdk/studio-mode';
 import type { CodockSdkBlockDef } from '../../sdk/codock-sdk-extension';
 
 let registered = false;
@@ -1148,9 +1149,41 @@ export function syncDynamicSdkExtensions(extensions: InstalledCodockSdkExtension
   }
 }
 
+/**
+ * CDK-R80-03: built-in block types that only exist in the Web/Electron studio.
+ * Must stay in sync with `BUILTIN_STUDIO_BLOCK_PLATFORMS` in `sdk/studio-mode.ts`
+ * (round 81 test `CDK-R81-04c` asserts both lists are identical).
+ * Kept local (no runtime import of sdk/studio-mode) so Node-based test loaders that
+ * transpile this file in isolation keep working.
+ */
+export const CODOCK_STUDIO_WEB_ONLY_BUILTIN_BLOCKS: readonly string[] = [
+  'codock_node_read_file',
+  'codock_node_write_file',
+  'codock_node_exec',
+  'codock_node_platform',
+  'codock_npm_import',
+  'codock_net_fetch',
+  'codock_net_json',
+  'codock_json_pick',
+];
+
+const CODOCK_STUDIO_WEB_ONLY_BUILTIN_SET = new Set<string>(CODOCK_STUDIO_WEB_ONLY_BUILTIN_BLOCKS);
+
+/**
+ * Returns whether a built-in block type is offered in the given studio mode.
+ * Web-only built-ins are hidden in `flutter`; everything else is shared (`common`).
+ */
+export function isBuiltinBlockAvailableInStudio(blockType: unknown, studioMode?: StudioMode): boolean {
+  if (studioMode === undefined) return true;
+  const key = typeof blockType === 'string' ? blockType.trim() : '';
+  if (!key || !CODOCK_STUDIO_WEB_ONLY_BUILTIN_SET.has(key)) return true;
+  return studioMode !== 'flutter';
+}
+
 export function getCodockToolbox(
   projectKind: ProjectKind = 'electron-app',
   sdkExtensions: InstalledCodockSdkExtension[] = [],
+  studioMode?: StudioMode,
 ) {
   const isBodock = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
 
@@ -1328,8 +1361,29 @@ export function getCodockToolbox(
       })),
     ];
 
+  // CDK-R80-03: built-in categories also follow the active studio mode.
+  // Flutter studio hides the Web/Electron-only built-ins (Node.js · NPM, 네트워크 · JSON);
+  // legacy callers that omit `studioMode` keep the exact previous toolbox (Web default).
+  const studioFilteredRawContents: typeof rawContents =
+    studioMode === undefined
+      ? rawContents
+      : ((rawContents as unknown as Array<Record<string, unknown>>)
+          .map((cat) => {
+            const catContents = (cat as { contents?: unknown }).contents;
+            if (!Array.isArray(catContents)) return cat;
+            const filtered = catContents.filter((item) => {
+              const type = (item as { type?: unknown }).type;
+              return typeof type !== 'string' || isBuiltinBlockAvailableInStudio(type, studioMode);
+            });
+            return { ...cat, contents: filtered };
+          })
+          .filter((cat) => {
+            const catContents = (cat as { contents?: unknown }).contents;
+            return !Array.isArray(catContents) || catContents.length > 0;
+          }) as unknown as typeof rawContents);
+
   // CDK-R70-06: flyout blocks for COMP_ID blocks carry the project's real compId via blockxml.
-  const contents = rawContents.map((cat) => {
+  const contents = studioFilteredRawContents.map((cat) => {
     const catContents = (cat as { contents?: unknown }).contents;
     if (!Array.isArray(catContents)) return cat;
     return {

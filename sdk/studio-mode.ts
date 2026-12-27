@@ -668,6 +668,165 @@ export interface StudioModeSummary {
   prototypeToggleVisible: boolean;
 }
 
+// ── CDK-R80-03: built-in block platforms & studio switch impact ─────────────
+
+/**
+ * Built-in (non-SDK) Codock blocks that only make sense in the Web/Electron runtime.
+ * Kept in sync with `CODOCK_STUDIO_WEB_ONLY_BUILTIN_BLOCKS` in `src/logic/codockBlocks.ts`
+ * (round 81 test `CDK-R81-04c` asserts both lists are identical).
+ */
+export const BUILTIN_STUDIO_BLOCK_PLATFORMS: Readonly<Record<string, BlockPlatform>> = {
+  codock_node_read_file: 'web',
+  codock_node_write_file: 'web',
+  codock_node_exec: 'web',
+  codock_node_platform: 'web',
+  codock_npm_import: 'web',
+  codock_net_fetch: 'web',
+  codock_net_json: 'web',
+  codock_json_pick: 'web',
+};
+
+/**
+ * Returns the studio platform of a built-in block type. Unknown / common Blockly
+ * blocks (controls_if, math_number, codock_toast, …) classify as `common`.
+ */
+export function getBuiltinBlockPlatform(blockType: unknown): BlockPlatform {
+  const key = typeof blockType === 'string' ? blockType.trim() : '';
+  if (!key) return 'common';
+  if (!Object.prototype.hasOwnProperty.call(BUILTIN_STUDIO_BLOCK_PLATFORMS, key)) return 'common';
+  return BUILTIN_STUDIO_BLOCK_PLATFORMS[key];
+}
+
+export function isBuiltinBlockAvailableInStudio(blockType: unknown, mode: unknown): boolean {
+  const platform = getBuiltinBlockPlatform(blockType);
+  if (platform === 'common') return true;
+  return platform === normalizeStudioMode(mode);
+}
+
+const MAX_WORKSPACE_XML_CHARS = 2 * 1024 * 1024;
+const MAX_WORKSPACE_BLOCK_TYPES = 256;
+const WORKSPACE_BLOCK_TYPE_RE = /\btype="([A-Za-z][A-Za-z0-9_]{0,63})"/g;
+
+/**
+ * Extracts the distinct `type="…"` block types referenced by a serialized Blockly
+ * workspace XML string. Pure string scan (no DOM / XML parser) — safe in Electron main
+ * and in Node-based tests. Returns `[]` for empty, non-string or oversized input.
+ */
+export function extractWorkspaceBlockTypes(blocksXml: unknown): string[] {
+  if (typeof blocksXml !== 'string' || !blocksXml.trim() || blocksXml.length > MAX_WORKSPACE_XML_CHARS) return [];
+  const types: string[] = [];
+  const seen = new Set<string>();
+  WORKSPACE_BLOCK_TYPE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = WORKSPACE_BLOCK_TYPE_RE.exec(blocksXml)) !== null) {
+    const type = match[1];
+    if (seen.has(type)) continue;
+    seen.add(type);
+    types.push(type);
+    if (types.length >= MAX_WORKSPACE_BLOCK_TYPES) break;
+  }
+  return types;
+}
+
+export interface StudioSwitchImpact {
+  from: StudioMode;
+  to: StudioMode;
+  /** SDK extension blocks that disappear from the toolbox in the target studio. */
+  hiddenExtensionBlockTypes: string[];
+  hiddenExtensionNames: string[];
+  /** Block types already placed on the workspace that the target studio cannot offer. */
+  workspaceIncompatibleBlockTypes: string[];
+  hasImpact: boolean;
+}
+
+/**
+ * Computes the non-destructive impact of switching the studio mode: which SDK extension
+ * blocks are hidden from the toolbox and which existing workspace blocks belong to the
+ * other studio. Nothing is removed from the workspace or the project data.
+ */
+export function assessStudioSwitch(
+  extensions: unknown,
+  workspaceBlockTypes: unknown,
+  from: unknown,
+  to: unknown,
+): StudioSwitchImpact {
+  const fromMode = normalizeStudioMode(from);
+  const toMode = normalizeStudioMode(to);
+  const hiddenExtensionBlockTypes: string[] = [];
+  const hiddenExtensionNames: string[] = [];
+  const platformByType = new Map<string, BlockPlatform>();
+
+  if (Array.isArray(extensions)) {
+    for (const ext of extensions) {
+      if (!ext || typeof ext !== 'object') continue;
+      const manifest = (ext as { manifest?: { id?: unknown; name?: unknown; blocks?: unknown } }).manifest;
+      if (!manifest || typeof manifest !== 'object') continue;
+      const blocks = Array.isArray(manifest.blocks) ? manifest.blocks : [];
+      const extName =
+        typeof manifest.name === 'string' && manifest.name.trim()
+          ? manifest.name.trim()
+          : typeof manifest.id === 'string' && manifest.id.trim()
+            ? manifest.id.trim()
+            : 'SDK';
+      for (const block of blocks) {
+        const platform = resolveBlockPlatform(block);
+        const type =
+          block && typeof block === 'object' && typeof (block as { type?: unknown }).type === 'string'
+            ? (block as { type: string }).type
+            : '';
+        if (type) platformByType.set(type, platform);
+        if (platform === 'common' || platform === toMode) continue;
+        hiddenExtensionBlockTypes.push(type || extName);
+        if (!hiddenExtensionNames.includes(extName)) hiddenExtensionNames.push(extName);
+      }
+    }
+  }
+
+  const workspaceIncompatibleBlockTypes: string[] = [];
+  const workspaceTypes = Array.isArray(workspaceBlockTypes) ? workspaceBlockTypes : [];
+  for (const raw of workspaceTypes) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    const type = raw.trim();
+    if (workspaceIncompatibleBlockTypes.includes(type)) continue;
+    const platform = platformByType.has(type) ? (platformByType.get(type) as BlockPlatform) : getBuiltinBlockPlatform(type);
+    if (platform !== 'common' && platform !== toMode) workspaceIncompatibleBlockTypes.push(type);
+  }
+
+  return {
+    from: fromMode,
+    to: toMode,
+    hiddenExtensionBlockTypes,
+    hiddenExtensionNames,
+    workspaceIncompatibleBlockTypes,
+    hasImpact: hiddenExtensionBlockTypes.length > 0 || workspaceIncompatibleBlockTypes.length > 0,
+  };
+}
+
+/**
+ * Korean one-line summary for the studio switch notice banner.
+ */
+export function formatStudioSwitchSummary(impact: StudioSwitchImpact): string {
+  const toLabel = STUDIO_MODE_DESCRIPTORS[normalizeStudioMode(impact.to)].label;
+  const parts: string[] = [];
+  const hiddenCount = Array.isArray(impact.hiddenExtensionBlockTypes) ? impact.hiddenExtensionBlockTypes.length : 0;
+  if (hiddenCount > 0) {
+    const names = (impact.hiddenExtensionNames || []).slice(0, 3).join(', ');
+    parts.push(
+      `SDK 확장 블록 ${hiddenCount}개가 ${toLabel} 툴박스에서 숨겨집니다${names ? ` (${names})` : ''}.`,
+    );
+  }
+  const incompatible = Array.isArray(impact.workspaceIncompatibleBlockTypes) ? impact.workspaceIncompatibleBlockTypes : [];
+  if (incompatible.length > 0) {
+    parts.push(
+      `워크스페이스의 비호환 블록 ${incompatible.length}개(${incompatible.slice(0, 3).join(', ')})는 삭제되지 않고 유지되며, 지금은 TS 코드로 계속 생성됩니다(Dart 코드젠은 2단계).`,
+    );
+  }
+  if (parts.length === 0) {
+    parts.push('전환할 스튜디오와 호환되지 않는 블록이 없습니다.');
+  }
+  return parts.join(' ');
+}
+
 export function describeStudioState(
   studioMode: unknown,
   editorLayout: unknown,

@@ -8,7 +8,7 @@
  * Pure module (zero Node/DOM imports), no network access.
  */
 import type { CodockSdkManifest } from './codock-sdk-extension';
-import { STUDIO_MODES, type StudioMode } from './studio-mode';
+import { resolveBlockPlatform, STUDIO_MODES, type StudioMode } from './studio-mode';
 
 export const CODOCK_SDK_REGISTRY_URL = 'https://sdks.codock.753210.xyz/registry.json';
 export const CODOCK_SDK_REGISTRY_SCHEMA_VERSION = 1 as const;
@@ -444,10 +444,12 @@ export function buildSdkRegistryEntryFromManifest(
   let hasWeb = false;
   let hasFlutter = false;
   for (const block of blocks) {
-    const platform = (block as { platform?: unknown }).platform;
-    const value = typeof platform === 'string' ? platform.trim().toLowerCase() : 'common';
-    if (value === 'web') hasWeb = true;
-    else if (value === 'flutter') hasFlutter = true;
+    // CDK-R80-07: resolve the canonical `platform` (plus the legacy `platforms[]` array form and
+    // aliases) through the same model helper the studio filter uses, so raw manifests derive the
+    // same registry platforms whether or not they went through `validateCodockSdkManifest`.
+    const platform = resolveBlockPlatform(block);
+    if (platform === 'web') hasWeb = true;
+    else if (platform === 'flutter') hasFlutter = true;
     else {
       hasWeb = true;
       hasFlutter = true;

@@ -2,6 +2,7 @@ import { isValidCraftUiJson } from '../../sdk/ir-core';
 import { createInspectorHistoryGrouper, isInspectorTextEntryValue } from '../../sdk/inspector-history-grouping';
 import { isInspectorEditableTarget } from '../../sdk/inspector-history-grouping';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Editor, Frame, Element, useEditor } from '@craftjs/core';
 import {
   AlertCircle,
@@ -97,6 +98,12 @@ interface CraftCanvasProps {
   onChangeUiJson: (json: string) => void;
   onChangeWidgetUiJson?: (json: string) => void;
   onJumpToCode?: (compId: string, eventType: 'click' | 'change') => void;
+  /** CDK-R80-02 — Figma layout: portal the real layer/palette panel into the App-level left pane. */
+  leftPanelPortalTarget?: HTMLElement | null;
+  /** CDK-R80-02 — Figma layout: portal the real property Inspector into the App-level right pane. */
+  inspectorPortalTarget?: HTMLElement | null;
+  /** CDK-R80-02 — Figma layout layer list selection (compId → canvas selection). */
+  externalSelectCompId?: string | null;
 }
 
 const PROP_LABELS: Record<string, string> = {
@@ -2048,6 +2055,34 @@ const KeyboardShortcutsBridge: React.FC = () => {
 
 export const MAX_CRAFT_UI_JSON_BYTES = 2 * 1024 * 1024;
 
+/** CDK-R80-02 — Figma layout layer list: selects the canvas node whose compId matches. */
+const ExternalSelectionBridge: React.FC<{ compId?: string | null }> = ({ compId }) => {
+  const { actions, query } = useEditor();
+  // CDK-R81-audit: `useEditor()` returns a fresh `actions` object on every render, so this
+  // effect re-runs on unrelated re-renders of the canvas. Apply each compId only once —
+  // otherwise every re-render would re-select the last layer-list pick and fight the
+  // user's own canvas selection.
+  const lastAppliedCompIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!compId) {
+      lastAppliedCompIdRef.current = null;
+      return;
+    }
+    if (lastAppliedCompIdRef.current === compId) return;
+    try {
+      const nodes = query.getNodes() as Record<string, { data?: { props?: Record<string, unknown> } }>;
+      const match = Object.keys(nodes).find(
+        (id) => String(nodes[id]?.data?.props?.compId ?? '') === compId,
+      );
+      lastAppliedCompIdRef.current = compId;
+      if (match) actions.selectNode(match);
+    } catch {
+      // stale / unknown compId (layer was deleted) — keep the current selection
+    }
+  }, [compId, actions, query]);
+  return null;
+};
+
 const ExternalSyncBridge: React.FC<{
   uiJson: string;
   lastEmittedRef: React.MutableRefObject<string>;
@@ -2131,6 +2166,9 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
   onChangeUiJson,
   onChangeWidgetUiJson,
   onJumpToCode,
+  leftPanelPortalTarget = null,
+  inspectorPortalTarget = null,
+  externalSelectCompId = null,
 }) => {
   const showWidgetTab = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
   const [surface, setSurface] = useState<'main' | 'widget'>('main');
@@ -2230,6 +2268,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
         }}
       >
         <ExternalSyncBridge uiJson={activeJson} lastEmittedRef={lastEmittedRef} />
+        <ExternalSelectionBridge compId={externalSelectCompId} />
         <KeyboardShortcutsBridge />
         {compact ? (
           <div className="fb-root fb-root--compact">
@@ -2249,15 +2288,29 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
             {renderStage()}
           </div>
         ) : (
-          <div className="fb-root">
-            <PaletteAndLayers
-              projectId={projectId}
-              assets={assets}
-              onChangeAssets={onChangeAssets}
-              onNotify={onNotify}
-              requestedTab={requestedLeftTab}
-              onTabRequestHandled={onLeftTabRequestHandled}
-            />
+          <div className={`fb-root${leftPanelPortalTarget || inspectorPortalTarget ? ' fb-root--figma-shell' : ''}`}>
+            {leftPanelPortalTarget
+              ? createPortal(
+                  <PaletteAndLayers
+                    projectId={projectId}
+                    assets={assets}
+                    onChangeAssets={onChangeAssets}
+                    onNotify={onNotify}
+                    requestedTab={requestedLeftTab}
+                    onTabRequestHandled={onLeftTabRequestHandled}
+                  />,
+                  leftPanelPortalTarget,
+                )
+              : (
+                  <PaletteAndLayers
+                    projectId={projectId}
+                    assets={assets}
+                    onChangeAssets={onChangeAssets}
+                    onNotify={onNotify}
+                    requestedTab={requestedLeftTab}
+                    onTabRequestHandled={onLeftTabRequestHandled}
+                  />
+                )}
             <div className="fb-center-col">
               <StageToolbar
                 viewport={viewport}
@@ -2274,7 +2327,9 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
               />
               {renderStage()}
             </div>
-            <Inspector assets={assets} onJumpToCode={onJumpToCode} />
+            {inspectorPortalTarget
+              ? createPortal(<Inspector assets={assets} onJumpToCode={onJumpToCode} />, inspectorPortalTarget)
+              : <Inspector assets={assets} onJumpToCode={onJumpToCode} />}
           </div>
         )}
       </Editor>
