@@ -14,6 +14,22 @@ export interface CompiledFlutterLogic {
   handlersDart: string;
 }
 
+/**
+ * CDK-R90-01 (U3): initial UI state gathered from the Craft UI JSON so the generated
+ * `_getValue` / `_getText` helpers return the same value as the Web runtime before any
+ * interaction (Web reads the DOM: checkbox `checked` → 'true'/'false', textContent → text).
+ * Missing/empty maps leave the generated Dart byte-identical to R88b for apps without
+ * switch or text components.
+ */
+export interface FlutterLogicUiSeed {
+  /** CodockSwitch compId → initial `checked` state (Web getValue → String(el.checked)). */
+  switchInitial?: Record<string, boolean>;
+  /** Leaf text component compId → initial textContent (Web getText). */
+  textInitial?: Record<string, string>;
+  /** CodockStat compId → Web textContent is label + value while Flutter renders the value only. */
+  statInitial?: Record<string, { label: string; value: string }>;
+}
+
 /* ============================================================================
  * 1. Lexer
  * ========================================================================== */
@@ -2357,7 +2373,7 @@ function extractCallbackBody(fnExpr: Expr | undefined, returnExpr = false): {
   };
 }
 
-export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
+export function compileTsToFlutterDart(tsCode: string, uiSeed?: FlutterLogicUiSeed): CompiledFlutterLogic {
   const trimmed = (tsCode || '').trim();
   const emitter = new DartEmitter();
 
@@ -2619,9 +2635,15 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
       `    _setText(componentId, 'Triggered: ' + componentId);\n` +
       `  }`;
 
+  // CDK-R91-02 (Track 56): Track 52 p16 showed `setState() called after dispose()` when a callback
+  // fires after the State is unmounted. Every helper that calls setState already returns early on
+  // `!mounted`; `_handleChange` was the one remaining unguarded setState, so a widget callback
+  // captured before unmount crashed when invoked afterwards. Keep the exact R90 body apart from the
+  // one guard line.
   const handleChangeDart =
     changeCases.length > 0
       ? `  void _handleChange(String componentId, String value) {\n` +
+        `    if (!mounted) return;\n` +
         `    setState(() {\n` +
         `      _inputValues[componentId] = value;\n` +
         `      if (value == 'true' || value == 'false') {\n` +
@@ -2631,6 +2653,7 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `    switch (componentId) {\n${changeCases.join('\n')}\n      default:\n        break;\n    }\n` +
         `  }`
       : `  void _handleChange(String componentId, String value) {\n` +
+        `    if (!mounted) return;\n` +
         `    setState(() {\n` +
         `      _inputValues[componentId] = value;\n` +
         `      if (value == 'true' || value == 'false') {\n` +
@@ -2677,11 +2700,29 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
     }
     lifecycleParts.push(`  @override\n  void initState() {\n${initLines.join('\n')}\n  }`);
   }
+  // CDK-R91-01 (Track 56): `_textControllers` is declared unconditionally (CDK-R88b-02) but dispose()
+  // only cancelled `_timers` and existed only when a timer was used — every TextEditingController
+  // created by `_textControllerFor` leaked when the State was unmounted. dispose() is now always
+  // emitted: timers are cancelled first (so no pending tick can touch a disposed controller), then
+  // every controller is disposed and the map cleared. Without timers the timer lines stay absent.
+  const disposeLines: string[] = ['  @override', '  void dispose() {'];
   if (emitter.flags.usesAsyncTimer) {
-    lifecycleParts.push(
-      `  @override\n  void dispose() {\n    for (final t in _timers) {\n      t.cancel();\n    }\n    _timers.clear();\n    super.dispose();\n  }`
+    disposeLines.push(
+      '    for (final t in _timers) {',
+      '      t.cancel();',
+      '    }',
+      '    _timers.clear();'
     );
   }
+  disposeLines.push(
+    '    for (final tc in _textControllers.values) {',
+    '      tc.dispose();',
+    '    }',
+    '    _textControllers.clear();',
+    '    super.dispose();',
+    '  }'
+  );
+  lifecycleParts.push(disposeLines.join('\n'));
 
   // 9) Assemble helper methods (only emit what is referenced so `flutter analyze` stays clean)
   const helpers: string[] = [];
@@ -2699,6 +2740,9 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
   if (emitter.flags.usesAsyncTimer) {
     emitter.flags.usesToNum = true;
     emitter.flags.usesToSafeInt = true;
+    // CDK-R91-02 (Track 56): an async continuation (e.g. `await codock.delay(...)`) can reach
+    // setInterval after the State was disposed. The periodic timer is now cancelled immediately
+    // instead of being registered post-dispose, so no tick can fire on an unmounted State.
     helpers.push(
       `  Timer _startInterval(dynamic ms, void Function(Timer) cb) {\n` +
         `    final t = Timer.periodic(Duration(milliseconds: _toSafeInt(ms, 1000, 16)), (timer) {\n` +
@@ -2708,6 +2752,10 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `      }\n` +
         `      cb(timer);\n` +
         `    });\n` +
+        `    if (!mounted) {\n` +
+        `      t.cancel();\n` +
+        `      return t;\n` +
+        `    }\n` +
         `    _timers.add(t);\n` +
         `    return t;\n` +
         `  }`
@@ -2870,7 +2918,30 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
     );
   }
   if (emitter.flags.usesGetText) {
-    helpers.push("  String _getText(String id) => _stateText[id] ?? '';");
+    // CDK-R90-01 (U3): the Web runtime reads `#id.textContent`, so a text component answers with
+    // its rendered default text before setText() is called; Flutter returned '' instead. Seed the
+    // default only for leaf text components (and keep the exact R88b one-liner when there are none).
+    const textInitial = uiSeed?.textInitial ?? {};
+    const statInitial = uiSeed?.statInitial ?? {};
+    const textIds = Object.keys(textInitial);
+    const statIds = Object.keys(statInitial);
+    if (textIds.length === 0 && statIds.length === 0) {
+      helpers.push("  String _getText(String id) => _stateText[id] ?? '';");
+    } else {
+      const lines: string[] = ['  String _getText(String id) {'];
+      for (const id of statIds) {
+        const seed = statInitial[id];
+        lines.push(
+          `    if (id == '${escapeDartStr(id)}') return '${escapeDartStr(seed.label)}' + (_stateText[id] ?? '${escapeDartStr(seed.value)}');`
+        );
+      }
+      for (const id of textIds) {
+        lines.push(`    if (id == '${escapeDartStr(id)}') return _stateText[id] ?? '${escapeDartStr(textInitial[id])}';`);
+      }
+      lines.push("    return _stateText[id] ?? '';");
+      lines.push('  }');
+      helpers.push(lines.join('\n'));
+    }
   }
   if (emitter.flags.usesSetVisible) {
     helpers.push(
@@ -2905,13 +2976,32 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
     );
   }
   if (emitter.flags.usesGetValue) {
-    helpers.push(
-      `  String _getValue(String id) {\n` +
-        `    if (_inputValues.containsKey(id)) return _inputValues[id] ?? '';\n` +
-        `    if (_switchValues.containsKey(id)) return (_switchValues[id] ?? false).toString();\n` +
-        `    return '';\n` +
-        `  }`
-    );
+    // CDK-R90-01 (U3): a CodockSwitch that has never been toggled answered '' on Flutter while the
+    // Web runtime returns String(el.checked) → 'true'/'false' from the initial `checked` prop.
+    // Keep the exact R88b helper when the UI JSON has no switch component.
+    const switchInitial = uiSeed?.switchInitial ?? {};
+    const switchIds = Object.keys(switchInitial);
+    if (switchIds.length === 0) {
+      helpers.push(
+        `  String _getValue(String id) {\n` +
+          `    if (_inputValues.containsKey(id)) return _inputValues[id] ?? '';\n` +
+          `    if (_switchValues.containsKey(id)) return (_switchValues[id] ?? false).toString();\n` +
+          `    return '';\n` +
+          `  }`
+      );
+    } else {
+      const lines: string[] = [
+        '  String _getValue(String id) {',
+        "    if (_inputValues.containsKey(id)) return _inputValues[id] ?? '';",
+        "    if (_switchValues.containsKey(id)) return (_switchValues[id] ?? false).toString();",
+      ];
+      for (const id of switchIds) {
+        lines.push(`    if (id == '${escapeDartStr(id)}') return '${switchInitial[id] ? 'true' : 'false'}';`);
+      }
+      lines.push("    return '';");
+      lines.push('  }');
+      helpers.push(lines.join('\n'));
+    }
   }
   if (emitter.flags.usesSetProgress) {
     helpers.push(
