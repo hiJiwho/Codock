@@ -1208,7 +1208,7 @@ const DART_RESERVED = new Set([
   '_bodockKvSet', '_bodockKvGet', '_bodockKvRemove', '_bodockNeisCall',
   '_bodockSysApiDirectCall', '_bodockSysApiCall', '_codockShowUnsupportedPopup',
   '_codockDual', '_codockNow', '_math',
-  '_slice', '_toFixed', '_codockRegExp', '_regexTest',
+  '_slice', '_toFixed', '_codockRegExp', '_regexTest', '_cmpStr', '_sortList',
   // Core Dart type names referenced in generated State class fields/signatures
   'String', 'int', 'double', 'num', 'bool', 'List', 'Map', 'Set', 'Future', 'Duration', 'Timer', 'Object', 'Iterable',
 ]);
@@ -1420,6 +1420,45 @@ function isNumericLiteral(expr: Expr): boolean {
   return false;
 }
 
+/**
+ * CDK-R90-01 (Track 51): true when an expression is definitely a string in the generated Dart.
+ * JS allows relational operators on strings (`String(a) > String(b)` — Blockly's own
+ * `listsGetSortCompare` TEXT/IGNORE_CASE branches do this), but Dart has no `>` on `String`
+ * (`The operator '>' isn't defined for the type 'String'` → flutter analyze error). Such
+ * comparisons are routed through `_cmpStr(a, b)` (code-unit order, same as JS).
+ */
+function isStringExpr(expr: Expr): boolean {
+  if (expr.type === 'Literal' && typeof expr.value === 'string') return true;
+  if (expr.type === 'Template') return true;
+  if (expr.type === 'AwaitExpr') return isStringExpr(expr.arg);
+  if (expr.type === 'CallExpr') {
+    if (expr.callee.type === 'Identifier' && expr.callee.name === 'String') return true;
+    if (expr.callee.type === 'MemberExpr' && !expr.callee.computed) {
+      const prop = expr.callee.property;
+      if (
+        prop === 'toLowerCase' ||
+        prop === 'toUpperCase' ||
+        prop === 'trim' ||
+        prop === 'toString' ||
+        prop === 'join' ||
+        prop === 'substring' ||
+        prop === 'charAt' ||
+        prop === 'padStart' ||
+        prop === 'padEnd'
+      ) {
+        return true;
+      }
+    }
+  }
+  if (expr.type === 'BinaryExpr' && expr.op === '+') {
+    return isStringExpr(expr.left) || isStringExpr(expr.right);
+  }
+  if (expr.type === 'ConditionalExpr') {
+    return isStringExpr(expr.consequent) && isStringExpr(expr.alternate);
+  }
+  return false;
+}
+
 interface EmitFlags {
   usesMath: boolean;
   usesAsyncTimer: boolean;
@@ -1430,6 +1469,8 @@ interface EmitFlags {
   usesIsTruthy: boolean;
   usesTypeof: boolean;
   usesAdd: boolean;
+  usesCmpStr: boolean;
+  usesSortList: boolean;
   usesSetText: boolean;
   usesGetText: boolean;
   usesSetVisible: boolean;
@@ -1464,6 +1505,8 @@ class DartEmitter {
     usesIsTruthy: false,
     usesTypeof: false,
     usesAdd: false,
+    usesCmpStr: false,
+    usesSortList: false,
     usesSetText: false,
     usesGetText: false,
     usesSetVisible: false,
@@ -1731,6 +1774,12 @@ class DartEmitter {
         }
         if (expr.op === '-' || expr.op === '*' || expr.op === '/' || expr.op === '%') {
           return `(${l} ${expr.op} ${r})`;
+        }
+        // CDK-R90-01: Dart has no relational operators on String — compare via _cmpStr (JS order).
+        if (['>', '<', '>=', '<='].includes(expr.op) && (isStringExpr(expr.left) || isStringExpr(expr.right))) {
+          this.flags.usesCmpStr = true;
+          this.flags.usesToText = true;
+          return `(_cmpStr(${l}, ${r}) ${expr.op} 0)`;
         }
         return `(${l} ${expr.op} ${r})`;
       }
@@ -2157,6 +2206,32 @@ class DartEmitter {
       if (expr.optional) {
         return wrapOpt((t) => `((dynamic _fn) => _fn == null ? null : _fn(${emittedArgs.join(', ')}))(${t}.${safeProp})`);
       }
+      // CDK-R90-01 (Track 51): Blockly's `lists_sort` block compiles to `list.slice().sort(compare)`.
+      // Dart has no Array.slice() and List.sort() returns void (JS sort returns the array), so the
+      // whole `X.slice().sort(cmp)` pair maps to a stable copy-sort helper that leaves X untouched
+      // and returns the sorted copy — exactly the JS `slice().sort()` contract.
+      if (
+        prop === 'sort' &&
+        args.length === 1 &&
+        expr.callee.object.type === 'CallExpr' &&
+        expr.callee.object.callee.type === 'MemberExpr' &&
+        !expr.callee.object.callee.computed &&
+        expr.callee.object.callee.property === 'slice' &&
+        expr.callee.object.args.length === 0
+      ) {
+        this.flags.usesSortList = true;
+        this.flags.usesToNum = true;
+        const baseObj = this.emitExpr(expr.callee.object.callee.object);
+        const baseOpt = Boolean(expr.callee.object.callee.optional);
+        const sorted = `_sortList(${baseObj}, ${emittedArgs[0]})`;
+        return baseOpt ? `((dynamic _o) => _o == null ? null : _sortList(_o, ${emittedArgs[0]}))(${baseObj})` : (expr.optional ? `((dynamic _o) => _o == null ? null : _sortList(_o, ${emittedArgs[0]}))(${sorted})` : sorted);
+      }
+      // CDK-R89-01 × CDK-R90-01 merge (Track 55): Track 51's zero-arg `X.slice()` → `.toList()`
+      // shortcut is intentionally NOT emitted — on a String receiver `.toList()` does not exist
+      // (CDK-R90-01 only ever needed it as the source copy for `X.slice().sort(cmp)`, which is
+      // handled by the `_sortList` branch above). R89's `_slice(X)` covers zero-arg slice for both
+      // String (substring(0, len)) and List (sublist(0, len) = fresh copy) with JS semantics,
+      // so CDK-R89-01 stays authoritative for every `.slice(...)` form.
       if (prop === 'push') {
         if (emittedArgs.length === 1) return wrapOpt((t) => `${t}.add(${emittedArgs[0]})`);
         return wrapOpt((t) => `${t}.addAll(<dynamic>[${emittedArgs.join(', ')}])`);
@@ -2641,6 +2716,39 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
 
   if (emitter.flags.usesToText) {
     helpers.push("  String _toText(dynamic v) => v == null ? '' : v.toString();");
+  }
+  if (emitter.flags.usesCmpStr) {
+    helpers.push(
+      `  int _cmpStr(dynamic a, dynamic b) {\n` +
+        `    final sa = _toText(a);\n` +
+        `    final sb = _toText(b);\n` +
+        `    if (sa == sb) return 0;\n` +
+        `    return sa.compareTo(sb) > 0 ? 1 : -1;\n` +
+        `  }`
+    );
+  }
+  if (emitter.flags.usesSortList) {
+    // Stable insertion sort on a copy: JS `list.slice().sort(compare)` semantics without Dart's
+    // missing slice() / void List.sort(). Compare returns a number like Array.prototype.sort.
+    helpers.push(
+      `  dynamic _sortList(dynamic list, dynamic compare) {\n` +
+        `    final out = <dynamic>[];\n` +
+        `    final src = list as List;\n` +
+        `    for (int idx = 0; idx < src.length; idx++) {\n` +
+        `      out.add(src[idx]);\n` +
+        `    }\n` +
+        `    for (int i = 1; i < out.length; i++) {\n` +
+        `      final item = out[i];\n` +
+        `      var j = i - 1;\n` +
+        `      while (j >= 0 && _toNum(compare(out[j], item)) > 0) {\n` +
+        `        out[j + 1] = out[j];\n` +
+        `        j--;\n` +
+        `      }\n` +
+        `      out[j + 1] = item;\n` +
+        `    }\n` +
+        `    return out;\n` +
+        `  }`
+    );
   }
   if (emitter.flags.usesToNum) {
     helpers.push(
