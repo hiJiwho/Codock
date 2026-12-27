@@ -19,6 +19,28 @@ contextBridge.exposeInMainWorld('codockElectron', {
   preview: {
     open: (project: unknown) => ipcRenderer.invoke('preview:open', project),
   },
+  // Track 68 (CDK-R95-01): Electron device picker bridge (serial / usb / bluetooth / hid).
+  // Main → renderer: `device:pickerOpen` payload. Renderer → main: select / cancel invokes.
+  device: {
+    picker: {
+      onOpen: (cb: (payload: unknown) => void) => {
+        if (typeof cb !== 'function') return () => {};
+        const listener = (_: unknown, payload: unknown) => cb(payload);
+        ipcRenderer.on('device:pickerOpen', listener);
+        return () => {
+          ipcRenderer.removeListener('device:pickerOpen', listener);
+        };
+      },
+      select: (requestId: unknown, deviceId: unknown) =>
+        ipcRenderer.invoke(
+          'device:pickerSelect',
+          typeof requestId === 'string' ? requestId : '',
+          typeof deviceId === 'string' ? deviceId : ''
+        ),
+      cancel: (requestId: unknown) =>
+        ipcRenderer.invoke('device:pickerCancel', typeof requestId === 'string' ? requestId : ''),
+    },
+  },
   workspace: {
     getDefaultDir: () => ipcRenderer.invoke('workspace:getDefaultDir'),
     pickFolder: () => ipcRenderer.invoke('workspace:pickFolder'),

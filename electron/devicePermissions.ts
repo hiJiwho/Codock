@@ -36,6 +36,11 @@
  */
 import type { BrowserWindow } from 'electron';
 import { isFileUrlWithinDir } from './securityGuards';
+import {
+  sanitizePickerCandidate,
+  type DevicePickerCandidate,
+  type DevicePickerKind,
+} from '../src/components/devicePickerModel';
 
 /** Hardware permissions the mainWindow origin may ever be granted. Order is stable for tests. */
 export const HARDWARE_PERMISSION_WHITELIST = Object.freeze([
@@ -81,21 +86,46 @@ export interface HardwareDecision {
 }
 
 export interface HardwareSelectRequest {
-  kind: 'serial' | 'usb' | 'hid' | 'bluetooth';
+  kind: DevicePickerKind;
   /** Device identifiers offered by Electron (portId / deviceId), in chooser order. */
   deviceIds: readonly string[];
   /** URL of the frame that initiated the request (already verified as trusted). */
   sourceUrl: string;
+  /**
+   * Sanitized candidate descriptors (label/detail/boardHint — short strings only) built by the
+   * optional `describeDevice` hook. Present only when that hook was supplied; the base
+   * `{ kind, deviceIds, sourceUrl }` shape is unchanged for callers without it (Track 68).
+   */
+  devices?: readonly DevicePickerCandidate[];
+}
+
+export interface HardwareDeviceDescription {
+  label?: unknown;
+  detail?: unknown;
+  boardHint?: unknown;
 }
 
 export interface InstallHardwarePermissionsOptions {
   policy: HardwareOriginPolicy;
   /**
    * Explicit user-driven device picker. Return one of `request.deviceIds` to allow that
-   * device for this session, or null/undefined/'' to cancel. Omitted → every selection is
-   * cancelled (fail-closed, and the pending promise is rejected instead of deadlocking).
+   * device for this session, or null/undefined/'' to cancel. May also return a Promise (Track 68:
+   * the renderer modal round-trip) — the select callback is still called exactly once, and a
+   * rejected promise cancels. Omitted → every selection is cancelled (fail-closed, and the
+   * pending promise is rejected instead of deadlocking).
    */
-  pickDevice?: (request: HardwareSelectRequest) => string | null | undefined;
+  pickDevice?: (
+    request: HardwareSelectRequest
+  ) => string | null | undefined | Promise<string | null | undefined>;
+  /**
+   * Optional label builder for the device picker UI (Track 68). Called only for devices that
+   * already passed the mainWindow/origin trust gate; the returned strings are sanitized and
+   * capped before they cross IPC (raw Electron device objects never leave the main process).
+   */
+  describeDevice?: (
+    device: unknown,
+    context: { kind: DevicePickerKind; id: string; index: number }
+  ) => HardwareDeviceDescription | null | undefined;
   /** Diagnostics hook — only strings/booleans, never raw device objects. */
   onDecision?: (decision: HardwareDecision) => void;
 }
@@ -353,8 +383,10 @@ export function installMainWindowHardwarePermissions(
 ): InstalledHardwarePermissions {
   const policy = options.policy;
   const pickDevice = options.pickDevice;
+  const describeDevice = options.describeDevice;
   const onDecision = options.onDecision;
   const grantedDevices = new Set<string>();
+  let disposed = false;
   const mainWindow = win as unknown as {
     isDestroyed?: () => boolean;
     webContents: WebContentsLike & {
@@ -505,29 +537,52 @@ export function installMainWindowHardwarePermissions(
   mainWindow.webContents.session.setPermissionCheckHandler(permissionCheck);
   mainWindow.webContents.session.setDevicePermissionHandler(devicePermission);
 
-  const grantSelectedDevice = (
-    kind: HardwareSelectRequest['kind'],
-    offered: readonly unknown[],
+  const buildSelectionCandidates = (
+    kind: DevicePickerKind,
+    list: readonly unknown[],
+    ids: readonly string[],
+    idOf: (device: unknown) => string
+  ): DevicePickerCandidate[] | undefined => {
+    if (typeof describeDevice !== 'function') return undefined;
+    const out: DevicePickerCandidate[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < list.length && out.length < MAX_GRANTED_DEVICES; i += 1) {
+      const device = list[i];
+      const id = idOf(device);
+      if (typeof id !== 'string' || !ids.includes(id) || seen.has(id)) continue;
+      let info: HardwareDeviceDescription | null | undefined = null;
+      try {
+        info = describeDevice(device, { kind, id, index: out.length });
+      } catch {
+        info = null;
+      }
+      const candidate = sanitizePickerCandidate(
+        {
+          id,
+          label: info && typeof info === 'object' ? info.label : undefined,
+          detail: info && typeof info === 'object' ? info.detail : undefined,
+          boardHint: info && typeof info === 'object' ? info.boardHint : undefined,
+        },
+        out.length
+      );
+      if (!candidate || seen.has(candidate.id)) continue;
+      seen.add(candidate.id);
+      out.push(candidate);
+    }
+    return out;
+  };
+
+  const finalizeSelection = (
+    kind: DevicePickerKind,
+    list: readonly unknown[],
+    ids: readonly string[],
     idOf: (device: unknown) => string,
     deviceType: string,
-    sourceUrl: string,
-    frameAllowed: boolean
+    picked: unknown
   ): string => {
-    const trusted = frameAllowed && isMainWindowContents(mainWindow.webContents) && isTrustedHardwareUrl(sourceUrl, policy);
-    if (!trusted) {
-      emit({ stage: 'select', permission: kind, allowed: false, reason: 'origin-not-trusted' });
+    if (disposed) {
+      emit({ stage: 'select', permission: kind, allowed: false, reason: 'disposed' });
       return '';
-    }
-    const list = Array.isArray(offered) ? offered : [];
-    const ids = list.map((device) => idOf(device)).filter((id) => typeof id === 'string' && id.length > 0);
-    const request: HardwareSelectRequest = { kind, deviceIds: ids, sourceUrl };
-    let picked: string | null | undefined = null;
-    if (typeof pickDevice === 'function' && ids.length > 0) {
-      try {
-        picked = pickDevice(request);
-      } catch {
-        picked = null;
-      }
     }
     if (typeof picked === 'string' && picked && ids.includes(picked)) {
       const chosen = list.find((device) => idOf(device) === picked);
@@ -536,8 +591,104 @@ export function installMainWindowHardwarePermissions(
       emit({ stage: 'select', permission: kind, allowed: true, reason: 'user-selected-device' });
       return picked;
     }
-    emit({ stage: 'select', permission: kind, allowed: false, reason: ids.length === 0 ? 'no-devices' : 'selection-cancelled' });
+    emit({ stage: 'select', permission: kind, allowed: false, reason: 'selection-cancelled' });
     return '';
+  };
+
+  // Returns the picked id synchronously for sync pickers (Track 64 contract) or a Promise for
+  // async pickers (Track 68 renderer modal). Every path resolves to the picked id or ''.
+  const grantSelectedDevice = (
+    kind: DevicePickerKind,
+    offered: readonly unknown[],
+    idOf: (device: unknown) => string,
+    deviceType: string,
+    sourceUrl: string,
+    frameAllowed: boolean
+  ): string | Promise<string> => {
+    const trusted = frameAllowed && isMainWindowContents(mainWindow.webContents) && isTrustedHardwareUrl(sourceUrl, policy);
+    if (!trusted) {
+      emit({ stage: 'select', permission: kind, allowed: false, reason: 'origin-not-trusted' });
+      return '';
+    }
+    const list = Array.isArray(offered) ? offered : [];
+    const ids = list.map((device) => idOf(device)).filter((id) => typeof id === 'string' && id.length > 0);
+    if (!(typeof pickDevice === 'function' && ids.length > 0)) {
+      emit({
+        stage: 'select',
+        permission: kind,
+        allowed: false,
+        reason: ids.length === 0 ? 'no-devices' : 'selection-cancelled',
+      });
+      return '';
+    }
+    const candidates = buildSelectionCandidates(kind, list, ids, idOf);
+    const request: HardwareSelectRequest = {
+      kind,
+      deviceIds: ids,
+      sourceUrl,
+      ...(candidates ? { devices: candidates } : {}),
+    };
+    let picked: unknown;
+    try {
+      picked = pickDevice(request);
+    } catch {
+      picked = null;
+    }
+    if (isThenable(picked)) {
+      return Promise.resolve(picked).then(
+        (value) => finalizeSelection(kind, list, ids, idOf, deviceType, value),
+        () => finalizeSelection(kind, list, ids, idOf, deviceType, null)
+      );
+    }
+    return finalizeSelection(kind, list, ids, idOf, deviceType, picked);
+  };
+
+  const settleStringCallback = (outcome: string | Promise<string>, callback: (value: string) => void): void => {
+    if (typeof outcome === 'string') {
+      callback(outcome);
+      return;
+    }
+    void Promise.resolve(outcome).then(
+      (value) => {
+        try {
+          callback(value);
+        } catch {
+          // consumer callback errors must never cause a second callback invocation
+        }
+      },
+      () => {
+        try {
+          callback('');
+        } catch {
+          // ignore
+        }
+      }
+    );
+  };
+
+  const settleOptionalCallback = (outcome: string | Promise<string>, callback: (value?: string) => void): void => {
+    if (typeof outcome === 'string') {
+      if (outcome) callback(outcome);
+      else callback();
+      return;
+    }
+    void Promise.resolve(outcome).then(
+      (value) => {
+        try {
+          if (value) callback(value);
+          else callback();
+        } catch {
+          // ignore
+        }
+      },
+      () => {
+        try {
+          callback();
+        } catch {
+          // ignore
+        }
+      }
+    );
   };
 
   // Every select listener always calls event.preventDefault() first → Chromium never
@@ -552,15 +703,20 @@ export function installMainWindowHardwarePermissions(
     safePreventDefault(event);
     const callerAllowed = isMainWindowContents(webContents);
     const sourceUrl = currentSourceUrl(webContents);
-    const portId = grantSelectedDevice(
-      'serial',
-      Array.isArray(portList) ? portList : [],
-      (device) => (device && typeof device === 'object' ? String((device as { portId?: unknown }).portId ?? '') : ''),
-      'serial',
-      sourceUrl,
-      callerAllowed
-    );
-    callback(portId);
+    let outcome: string | Promise<string>;
+    try {
+      outcome = grantSelectedDevice(
+        'serial',
+        Array.isArray(portList) ? portList : [],
+        (device) => (device && typeof device === 'object' ? String((device as { portId?: unknown }).portId ?? '') : ''),
+        'serial',
+        sourceUrl,
+        callerAllowed
+      );
+    } catch {
+      outcome = '';
+    }
+    settleStringCallback(outcome, callback);
   };
 
   const onSelectUsbDevice = (event: unknown, details: unknown, callback: (deviceId?: string) => void): void => {
@@ -572,16 +728,20 @@ export function installMainWindowHardwarePermissions(
     const frameUrl = d.frame && typeof d.frame.url === 'string' ? d.frame.url : '';
     const sourceUrl = frameUrl || currentSourceUrl(mainWindow.webContents);
     const frameOk = !d.frame || !mainWindow.webContents.mainFrame || d.frame === mainWindow.webContents.mainFrame;
-    const deviceId = grantSelectedDevice(
-      'usb',
-      Array.isArray(d.deviceList) ? d.deviceList : [],
-      (device) => (device && typeof device === 'object' ? String((device as { deviceId?: unknown }).deviceId ?? '') : ''),
-      'usb',
-      sourceUrl,
-      frameOk && isMainWindowContents(mainWindow.webContents)
-    );
-    if (deviceId) callback(deviceId);
-    else callback();
+    let outcome: string | Promise<string>;
+    try {
+      outcome = grantSelectedDevice(
+        'usb',
+        Array.isArray(d.deviceList) ? d.deviceList : [],
+        (device) => (device && typeof device === 'object' ? String((device as { deviceId?: unknown }).deviceId ?? '') : ''),
+        'usb',
+        sourceUrl,
+        frameOk && isMainWindowContents(mainWindow.webContents)
+      );
+    } catch {
+      outcome = '';
+    }
+    settleOptionalCallback(outcome, callback);
   };
 
   const onSelectHidDevice = (
@@ -597,16 +757,20 @@ export function installMainWindowHardwarePermissions(
     const frameUrl = d.frame && typeof d.frame.url === 'string' ? d.frame.url : '';
     const sourceUrl = frameUrl || currentSourceUrl(mainWindow.webContents);
     const frameOk = !d.frame || !mainWindow.webContents.mainFrame || d.frame === mainWindow.webContents.mainFrame;
-    const deviceId = grantSelectedDevice(
-      'hid',
-      Array.isArray(d.deviceList) ? d.deviceList : [],
-      (device) => (device && typeof device === 'object' ? String((device as { deviceId?: unknown }).deviceId ?? '') : ''),
-      'hid',
-      sourceUrl,
-      frameOk && isMainWindowContents(mainWindow.webContents)
-    );
-    if (deviceId) callback(deviceId);
-    else callback();
+    let outcome: string | Promise<string>;
+    try {
+      outcome = grantSelectedDevice(
+        'hid',
+        Array.isArray(d.deviceList) ? d.deviceList : [],
+        (device) => (device && typeof device === 'object' ? String((device as { deviceId?: unknown }).deviceId ?? '') : ''),
+        'hid',
+        sourceUrl,
+        frameOk && isMainWindowContents(mainWindow.webContents)
+      );
+    } catch {
+      outcome = '';
+    }
+    settleOptionalCallback(outcome, callback);
   };
 
   const onSelectBluetoothDevice = (
@@ -616,15 +780,20 @@ export function installMainWindowHardwarePermissions(
   ): void => {
     safePreventDefault(event);
     const sourceUrl = currentSourceUrl(mainWindow.webContents);
-    const deviceId = grantSelectedDevice(
-      'bluetooth',
-      Array.isArray(devices) ? devices : [],
-      (device) => (device && typeof device === 'object' ? String((device as { deviceId?: unknown }).deviceId ?? '') : ''),
-      'bluetooth',
-      sourceUrl,
-      isMainWindowContents(mainWindow.webContents)
-    );
-    callback(deviceId);
+    let outcome: string | Promise<string>;
+    try {
+      outcome = grantSelectedDevice(
+        'bluetooth',
+        Array.isArray(devices) ? devices : [],
+        (device) => (device && typeof device === 'object' ? String((device as { deviceId?: unknown }).deviceId ?? '') : ''),
+        'bluetooth',
+        sourceUrl,
+        isMainWindowContents(mainWindow.webContents)
+      );
+    } catch {
+      outcome = '';
+    }
+    settleStringCallback(outcome, callback);
   };
 
   const wc = mainWindow.webContents as unknown as {
@@ -641,6 +810,7 @@ export function installMainWindowHardwarePermissions(
 
   return {
     dispose: () => {
+      disposed = true;
       grantedDevices.clear();
       const remove = typeof wc.removeListener === 'function' ? wc.removeListener : wc.off;
       if (typeof remove === 'function') {
@@ -657,6 +827,11 @@ export function installMainWindowHardwarePermissions(
       devicePermission,
     },
   };
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  if (!value || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  return typeof (value as { then?: unknown }).then === 'function';
 }
 
 function describeDeny(

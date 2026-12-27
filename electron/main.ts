@@ -28,6 +28,11 @@ import { injectWebTitlebar } from '../sdk/titlebar-spec';
 import { initAutoUpdaterScaffold } from './updater';
 import { extractAllowedArchiveExt, injectCspMetaSafe, isFileUrlWithinDir, isPathWithinAllowedRoots, isSafeExternalHttpUrl, validateCliArgs } from './securityGuards';
 import { installMainWindowHardwarePermissions } from './devicePermissions';
+import {
+  createDevicePickerService,
+  describeDeviceCandidate,
+  registerDevicePickerIpc,
+} from './devicePicker';
 
 let mainWindow: BrowserWindow | null = null;
 let previewWindow: BrowserWindow | null = null;
@@ -52,6 +57,25 @@ function cleanupPreviewDir(dir: string | null): void {
 const mcpServer = new CodockMcpServer();
 const cliBridge = new AntigravityCliBridge();
 const exportCancelRegistry = new ExportCancelRegistry();
+
+// Track 68 (CDK-R95-01): user-driven device picker (serial/usb/bluetooth/hid chooser modal).
+// One active request at a time, 30s hard deadline → pending requestPort()/requestDevice() can
+// never hang; select/cancel answers are validated & serialized by the service.
+const devicePicker = createDevicePickerService({
+  timeoutMs: 30000,
+  sendOpen: (payload) => {
+    if (canSendToWindow(mainWindow)) {
+      mainWindow.webContents.send('device:pickerOpen', payload);
+    }
+  },
+  onEvent: (event) => {
+    if (event.type === 'timeout' || event.type === 'send-failed' || event.type === 'rejected') {
+      console.warn(
+        `[Codock] device picker ${event.type}${event.kind ? ` (${event.kind})` : ''}${event.reason ? `: ${event.reason}` : ''}`
+      );
+    }
+  },
+});
 
 const allowedWorkspaceRoots = new Set<string>([path.resolve(os.homedir())]);
 
@@ -286,6 +310,9 @@ function createMainWindow(): void {
       prodDistDir: PROD_DIST_DIR,
       appOrigins: [],
     },
+    // Track 68 (CDK-R95-02): connect the fail-closed `pickDevice` hook to the renderer modal.
+    pickDevice: (request) => devicePicker.pickDevice(request),
+    describeDevice: (device, context) => describeDeviceCandidate(device, context),
     onDecision: (decision) => {
       if (!decision.allowed) {
         console.warn(`[Codock] hardware permission denied (${decision.stage}/${decision.permission}): ${decision.reason}`);
@@ -338,6 +365,7 @@ function createMainWindow(): void {
   mainWindow.maximize();
 
   mainWindow.on('closed', () => {
+    devicePicker.cancelAll();
     mainWindow = null;
     if (previewWindow && !previewWindow.isDestroyed()) {
       previewWindow.close();
@@ -604,6 +632,19 @@ function registerIpcHandlers(): void {
     if (canSendToWindow(mainWindow)) {
       mainWindow.webContents.send('cli:output', ev);
     }
+  });
+
+  // Device picker (Track 68, CDK-R95-01): renderer answers the device:pickerOpen modal with
+  // device:pickerSelect / device:pickerCancel. Both handlers verify the sender FIRST
+  // (mainWindow webContents + main frame + trusted app URL) via requireMainSender.
+  registerDevicePickerIpc({
+    ipcMain: {
+      handle: (channel, listener) => {
+        ipcMain.handle(channel, listener as (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown);
+      },
+    },
+    service: devicePicker,
+    authorize: (event, channel) => requireMainSender(event as Electron.IpcMainInvokeEvent, channel),
   });
 
   // Window Controls (Maximize/Restore + Close ONLY — NO minimize)
@@ -1012,6 +1053,7 @@ app.on('before-quit', (event) => {
   isQuitting = true;
   event.preventDefault();
   exportCancelRegistry.cancelAll();
+  devicePicker.cancelAll();
   cliBridge.killAll();
   let shutdownTimer: ReturnType<typeof setTimeout> | null = null;
   void Promise.race([
