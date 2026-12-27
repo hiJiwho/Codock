@@ -4043,8 +4043,15 @@ export const App: React.FC = () => {
               <h2 id="codock-figma-layers-title" className="figma-pane-title">
                 <Layers size={14} aria-hidden="true" /> 레이어 트리
               </h2>
-              <span className="figma-pane-count" aria-label={`레이어 ${compIds.length}개`}>
-                {compIds.length}
+              {/* CDK-R87-P3-5: a bare <span> ignores aria-label on its generic role, so screen readers
+                  only heard the number. role="status" exposes the name, and the visible count is
+                  aria-hidden to avoid the label being read twice ("레이어 3개 3"). */}
+              <span
+                className="figma-pane-count"
+                role="status"
+                aria-label={`레이어 ${compIds.length}개`}
+              >
+                <span aria-hidden="true">{compIds.length}</span>
               </span>
             </div>
             <p className="figma-pane-desc">레이어를 클릭해 선택하고, 탭에서 팔레트·에셋을 열 수 있습니다.</p>

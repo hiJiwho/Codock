@@ -3026,6 +3026,15 @@ textarea:focus-visible,
   grid-template-rows: minmax(0, 1fr);
 }
 
+/* CDK-R87-P3-12: between 961 and 1100px the fixed 236px + 292px side columns plus the 50px rail
+   left almost no room for the canvas. Narrow the two side columns in that band only; the
+   wide-screen rule above (CDK-R81-05a) and the <=960px stacked fallback stay untouched. */
+@media (max-width: 1100px) {
+  .studio-shell--layout-figma .studio-body[data-editor-layout='figma'] {
+    grid-template-columns: 50px minmax(168px, 200px) minmax(0, 1fr) minmax(200px, 240px) auto auto;
+  }
+}
+
 /* Contrast: activity icons on the dark #0F172A rail — #CBD5E1 is 11.9:1 (>= 4.5:1). */
 .studio-shell--layout-figma .studio-body[data-editor-layout='figma'] .ide-activity-bar .ide-activity-btn {
   color: #cbd5e1;
