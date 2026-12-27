@@ -3493,6 +3493,8 @@ export const App: React.FC = () => {
             aria-label="프로젝트 이름"
           />
           <span
+            className="brand-kind-badge"
+            title={kindLabel}
             style={{
               fontSize: 11,
               padding: '3px 9px',
