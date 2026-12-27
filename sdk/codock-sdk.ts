@@ -397,6 +397,15 @@ export function canHostFeature(
 
 const DEFAULT_SDK_FETCH_TIMEOUT_MS = 15_000;
 
+// CDK-R90-02 (U4): <input type="checkbox"> keeps its form-submission string in `.value`
+// (unrelated to the checked state). Match the Web runtime contract: getValue → String(checked),
+// setValue → only true/'true'/1/'1'/on switches the box on (everything else switches it off).
+const TRUTHY_SWITCH_VALUES = new Set(['true', '1', 'on']);
+
+function isTruthySwitchValue(value: unknown): boolean {
+  return TRUTHY_SWITCH_VALUES.has(String(value ?? '').trim().toLowerCase());
+}
+
 async function fetchWithTimeout(
   url: string,
   init?: RequestInit,
@@ -738,11 +747,17 @@ export function createCodockSDK(): CodockRuntimeAPI {
       },
       getValue(id) {
         const el = (typeof document !== 'undefined' ? document.getElementById(id) : null) as HTMLInputElement | HTMLTextAreaElement | null;
-        return el?.value ?? '';
+        if (!el) return '';
+        return el.type === 'checkbox' ? String((el as HTMLInputElement).checked) : (el.value ?? '');
       },
       setValue(id, value) {
         const el = (typeof document !== 'undefined' ? document.getElementById(id) : null) as HTMLInputElement | HTMLTextAreaElement | null;
-        if (el) el.value = value;
+        if (!el) return;
+        if (el.type === 'checkbox') {
+          (el as HTMLInputElement).checked = isTruthySwitchValue(value);
+          return;
+        }
+        el.value = value;
       },
       setVisible(id, visible) {
         const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
@@ -870,6 +885,16 @@ export function createCodockSDK(): CodockRuntimeAPI {
         const el = (typeof document !== 'undefined' ? document.getElementById(id) : null) as HTMLInputElement | HTMLTextAreaElement | null;
         if (!el) return () => {};
         const listener = () => {
+          // CDK-R91-03: a checkbox reports String(el.checked) ('true'/'false') — the same value as
+          // ui.getValue() (CDK-R90-02) and the Web runtime readVal() — instead of the HTML default
+          // el.value ('on'). Non-checkbox elements keep the exact R90 line below untouched.
+          if (el.type === 'checkbox') {
+            const checked = String((el as HTMLInputElement).checked);
+            void Promise.resolve().then(() => handler(checked)).catch(() => {
+              // prevent unhandled rejection from async change handlers (CDK-R60-07)
+            });
+            return;
+          }
           void Promise.resolve().then(() => handler(el.value)).catch(() => {
             // prevent unhandled rejection from async change handlers (CDK-R60-07)
           });

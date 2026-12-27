@@ -10,7 +10,7 @@ import {
   buildWebTitlebarScript,
   injectWebTitlebar,
 } from './titlebar-spec';
-import { compileTsToFlutterDart } from './flutter-logic-codegen';
+import { compileTsToFlutterDart, type FlutterLogicUiSeed } from './flutter-logic-codegen';
 import { inlineAssetDataUris, isSafeAssetDataUri, type CodockAsset } from './asset-utils';
 import type { PreviewScenarioId } from './preview-scenarios';
 
@@ -123,6 +123,70 @@ function toSafeFiniteNum(raw: unknown, fallback: number): number {
   if (raw === null || raw === undefined || raw === '') return fallback;
   const n = Number(raw);
   return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * CDK-R90-03 (U5): Web progress labels printed the raw float (e.g. `33.333333333333336%`).
+ * Round to a whole percent and clamp to 0..100 — width/aria-valuenow stay untouched.
+ */
+export function formatProgressPercent(rawPercent: unknown): string {
+  const n = Number(rawPercent);
+  const clamped = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+  return `${Math.round(clamped)}%`;
+}
+
+/**
+ * CDK-R90-01 (U3): collect the initial UI state the Web runtime reads from the DOM so the
+ * Flutter `_getValue` / `_getText` helpers can answer the same value before any interaction.
+ * Only leaf widgets are collected; containers aggregate child text on the Web (textContent).
+ */
+function collectFlutterUiSeed(tree: CraftSerializedTree): FlutterLogicUiSeed {
+  const seed: FlutterLogicUiSeed = { switchInitial: {}, textInitial: {}, statInitial: {} };
+  const visited = new Set<string>();
+  let count = 0;
+  const walk = (nodeId: string, depth: number): void => {
+    if (depth > MAX_IR_RENDER_DEPTH || count >= MAX_IR_RENDER_NODES || visited.has(nodeId)) return;
+    if (!Object.prototype.hasOwnProperty.call(tree, nodeId)) return;
+    const node = tree[nodeId];
+    if (!node || typeof node !== 'object') return;
+    count += 1;
+    visited.add(nodeId);
+    try {
+      const type = getTypeName(node);
+      const p = node.props && typeof node.props === 'object' ? node.props : {};
+      const compId = String(p.compId || nodeId);
+      if (type === 'CodockSwitch') {
+        seed.switchInitial![compId] = Boolean(p.checked);
+      } else if (type === 'CodockText') {
+        seed.textInitial![compId] = String(p.text ?? '텍스트');
+      } else if (type === 'CodockButton') {
+        seed.textInitial![compId] = String(p.label ?? '버튼');
+      } else if (type === 'CodockBadge') {
+        seed.textInitial![compId] = String(p.text ?? 'LIVE');
+      } else if (type === 'CodockAlert') {
+        seed.textInitial![compId] = String(p.text ?? '안내 메시지입니다.');
+      } else if (type === 'FreeItem') {
+        seed.textInitial![compId] = String(p.text ?? '');
+      } else if (type === 'CodockStat') {
+        seed.statInitial![compId] = {
+          label: String(p.label ?? '지표'),
+          value: String(p.value ?? '0'),
+        };
+      }
+      const childIds = Array.isArray(node.nodes) ? node.nodes : [];
+      for (const cid of childIds) walk(String(cid), depth + 1);
+    } finally {
+      visited.delete(nodeId);
+    }
+  };
+  walk('ROOT', 0);
+  return seed;
+}
+
+function mergeFlutterUiSeed(target: FlutterLogicUiSeed, extra: FlutterLogicUiSeed): void {
+  Object.assign(target.switchInitial!, extra.switchInitial);
+  Object.assign(target.textInitial!, extra.textInitial);
+  Object.assign(target.statInitial!, extra.statInitial);
 }
 
 function safeCssDeclValue(raw: unknown, fallback: string): string {
@@ -284,7 +348,7 @@ export function renderNodeToHtml(
     case 'CodockProgress': {
       const pct = Math.max(0, Math.min(100, toSafeFiniteNum(p.value, 60)));
       const labelText = String(p.label ?? '진행률');
-      return `<div class="cd-progress-wrap"><div class="cd-progress-head"><span>${escapeHtml(labelText)}</span><span id="${compId}_label">${pct}%</span></div><div class="cd-progress-track" role="progressbar" aria-label="${escapeHtml(labelText)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div id="${compId}" class="cd-progress-fill" style="width:${pct}%;background:${escapeHtml(safeCssDeclValue(p.color, '#3B82F6'))};"></div></div></div>`;
+      return `<div class="cd-progress-wrap"><div class="cd-progress-head"><span>${escapeHtml(labelText)}</span><span id="${compId}_label">${formatProgressPercent(pct)}</span></div><div class="cd-progress-track" role="progressbar" aria-label="${escapeHtml(labelText)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div id="${compId}" class="cd-progress-fill" style="width:${pct}%;background:${escapeHtml(safeCssDeclValue(p.color, '#3B82F6'))};"></div></div></div>`;
     }
     case 'FreeCanvas':
       return `<div id="${compId}" class="cd-free-board" style="position:relative;width:100%;height:${toSafeFiniteNum(p.height, 360)}px;background:${escapeHtml(safeCssDeclValue(p.background, '#0B1220'))};border-radius:${toSafeFiniteNum(p.radius, 14)}px;overflow:hidden;">\n${childrenHtml}\n</div>`;
@@ -444,6 +508,14 @@ const codock = (() => {
   const KV_PREFIX = ${JSON.stringify(kvPrefix)};
   const STORAGE_PREFIX = ${JSON.stringify(storagePrefix)};
   let __codockPaused = false;
+
+  // CDK-R90-03 (U5): progress label formatter — round to a whole percent and clamp 0..100
+  // (same rule as the exported formatProgressPercent used by the initial HTML render).
+  const formatProgressPercent = (rawPercent) => {
+    const numeric = Number(rawPercent);
+    const clamped = Number.isFinite(numeric) ? Math.max(0, Math.min(100, numeric)) : 0;
+    return Math.round(clamped) + '%';
+  };
 
   // Safe localStorage wrapper with in-memory Map fallback for sandboxed iframes (opaque origin)
   const __memoryStore = new Map();
@@ -945,7 +1017,7 @@ const codock = (() => {
         const fill = document.getElementById(id);
         if (fill) fill.style.width = n + '%';
         const lbl = document.getElementById(id + '_label');
-        if (lbl) lbl.textContent = n + '%';
+        if (lbl) lbl.textContent = formatProgressPercent(n);
       },
       setBg: (id, color) => {
         const el = document.getElementById(id);
@@ -2078,7 +2150,14 @@ export function buildFlutterDartSource(
   }
   const tree = parseCraftTree(input.uiJson);
   const bodyWidget = renderNodeToDart(tree, 'ROOT', 8);
-  const logic = compileTsToFlutterDart(input.tsCode || '');
+  const hasCustomWidget = Boolean(input.widgetUiJson && input.widgetUiJson.trim().length > 0);
+  const widgetTree = hasCustomWidget ? parseCraftTree(input.widgetUiJson!) : null;
+  // CDK-R90-01 (U3): seed initial switch/text values from the UI JSON so Flutter `_getValue` / `_getText`
+  // match the Web runtime before any interaction. Empty for apps without those components → Dart
+  // output stays byte-identical to R88b.
+  const uiSeed = collectFlutterUiSeed(tree);
+  if (widgetTree) mergeFlutterUiSeed(uiSeed, collectFlutterUiSeed(widgetTree));
+  const logic = compileTsToFlutterDart(input.tsCode || '', uiSeed);
   const stateBody = buildStateBodyFromLogic(logic);
   const extraImportsBlock =
     logic.extraImports.length > 0 ? logic.extraImports.join('\n') + '\n' : '';
@@ -2139,9 +2218,8 @@ export function buildFlutterDartSource(
           )
           .replace(/^[ \t]*_v_void;\s*\n/gm, '');
 
-  const hasCustomWidget = Boolean(input.widgetUiJson && input.widgetUiJson.trim().length > 0);
-  const widgetBodyDart = hasCustomWidget
-    ? renderNodeToDart(parseCraftTree(input.widgetUiJson!), 'ROOT', 6)
+  const widgetBodyDart = widgetTree
+    ? renderNodeToDart(widgetTree, 'ROOT', 6)
     : '';
 
   const customWidgetClass = hasCustomWidget
