@@ -107,7 +107,7 @@ UI 빌더(Craft.js) 또는 직접 작성한 HTML의 `id` (`compId`)를 기준으
 
 ## 4. BDM 2nd (Flutter `dart_eval`) 코딩 가이드
 
-> **참고 (준비 중)**: `.flutter.BDM` 패키징은 `dart_eval` `module.evc` 컴파일러(`CODOCK_EVC_COMPILER`)가 필요하여 기본 환경에서는 **준비 중(비활성)**으로 표시됩니다. 활성화하려면 컴파일러 설치 후 `CODOCK_EVC_COMPILER` 환경변수에 실행 파일 경로를 설정하고(Windows 예: `setx CODOCK_EVC_COMPILER C:\path\to\evc-compiler.exe`) **Codock Studio를 재시작**하세요. 지금은 Bo-dock 모듈 배포에 `.web.BDM`을, Flutter 빌드에는 독립 앱(`*-flutter-app.zip`)을 이용해 주세요.
+> **참고 (준비 중)**: `.flutter.BDM` 패키징은 `dart_eval` `module.evc` 컴파일러(`CODOCK_EVC_COMPILER`)가 필요하여 기본 환경에서는 **준비 중(비활성)**으로 표시됩니다. 활성화하려면 컴파일러 설치 후 `CODOCK_EVC_COMPILER` 환경변수에 실행 파일 경로를 설정하고(Windows 예: `setx CODOCK_EVC_COMPILER C:\path\to\evc-compiler.exe`) **Codock Studio를 재시작**하세요. 외부 바이너리 없이도 `tools/evc_compiler` 내장 컴파일러와 Flutter SDK(`flutter` 실행 파일이 `FLUTTER_ROOT` 또는 `PATH`에 있어야 함)가 준비되어 있으면 자동으로 인식되며, 첫 실행 전 `tools/evc_compiler`에서 `flutter pub get`(네트워크 필요)으로 의존성을 받아 두어야 합니다. 지금은 Bo-dock 모듈 배포에 `.web.BDM`을, Flutter 빌드에는 독립 앱(`*-flutter-app.zip`)을 이용해 주세요.
 
 `bodock-flutter` 프로젝트에서는 타이핑 코딩 기본 언어가 **Dart (`main.dart`)**입니다.
 - `Widget buildApp(BuildContext context)` — 메인 앱 화면 진입점

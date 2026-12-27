@@ -9,6 +9,7 @@ import {
   buildBdmManifest,
   checkEmptyProject,
   formatMissingBdmMetaKo,
+  getFlutterExportCompatibility,
   getMissingRequiredBdmMeta,
   serializeBdmManifest,
   validateBdmManifest,
@@ -559,6 +560,23 @@ export async function exportFlutterBdm(
           message: dualReport.summaryKo,
         };
       }
+    }
+
+    // F2 (Track 32 / Round 83): Web/Electron-only APIs and the Web-only `codock_npm_import`
+    // block have no Dart counterpart. Block the export before any Dart is generated so a
+    // broken `codock.*` identifier can never leak into `.flutter.BDM`'s lib/main.dart.
+    // A non-empty custom Dart override replaces TS logic entirely, so only guard TS then.
+    const hasCustomDart = Boolean(project.dartCode && project.dartCode.trim().length > 0);
+    const flutterCompat = getFlutterExportCompatibility(hasCustomDart ? '' : project.tsCode);
+    if (!flutterCompat.compatible) {
+      return {
+        ok: false,
+        target: 'flutter-bdm',
+        errorCode: 'FLUTTER_INCOMPATIBLE',
+        message:
+          flutterCompat.reason ??
+          '웹/Electron 전용 기능이 포함되어 Flutter(.flutter.BDM)로 내보낼 수 없습니다.',
+      };
     }
 
     const dartSource = buildFlutterDartSource({

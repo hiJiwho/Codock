@@ -267,7 +267,7 @@ export function registerCodockBlocks(): void {
         { type: 'input_statement', name: 'DO' },
       ],
       colour: CODOCK_ENTRY_PALETTE.events.primary,
-      tooltip: '입력창이나 토글 스위치가 변경될 때 안쪽 블록을 실행합니다.',
+      tooltip: '입력창이나 토글 스위치가 변경될 때 안쪽 블록을 실행합니다. 바뀐 값은 "입력/선택 … 의 값 가져오기" 블록으로 읽을 수 있습니다.',
     },
     {
       type: 'codock_interval',
@@ -762,6 +762,9 @@ export function registerCodockBlocks(): void {
     `(async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}})();\n`;
   javascriptGenerator.forBlock['codock_on_click'] = (b, g) =>
     `codock.ui.onClick(${JSON.stringify(b.getFieldValue('COMP_ID') || 'btn_1')}, async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}});\n`;
+  // F9 (Track 34 / Round 84): codock.ui.onChange runtime passes the changed value to the handler, but
+  // Blockly blocks read it back with the codock_get_value block (see the codock_on_change tooltip).
+  // The generated callback stays zero-arg on purpose so user variables named `value` are never shadowed.
   javascriptGenerator.forBlock['codock_on_change'] = (b, g) =>
     `codock.ui.onChange(${JSON.stringify(b.getFieldValue('COMP_ID') || 'input_1')}, async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}});\n`;
   javascriptGenerator.forBlock['codock_interval'] = (b, g) => {

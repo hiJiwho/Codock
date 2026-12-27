@@ -842,7 +842,7 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
     const normCat = normalizeBdmCategory(manifest.category).toLowerCase();
     if (!BODOCK_VALID_CATEGORIES.includes(normCat)) {
       warnings.push(
-        `category("${manifest.category}")는 표준 스토어 카테고리(${BODOCK_VALID_CATEGORIES.join(', ')}) 외의 값입니다.`
+        `category("${manifest.category}")는 표준 스토어 카테고리(${BODOCK_VALID_CATEGORIES.join(', ')}) 외의 값입니다. 한국어 라벨(예: 교육)은 자동으로 영문 카테고리로 변환됩니다.`
       );
     }
   }
@@ -1492,8 +1492,126 @@ export function getWebExportIncompatibilityReasons(
   return getWebExportCompatibility(tsCode, extraPermissions).reasons;
 }
 
+export interface FlutterExportCompatibility {
+  compatible: boolean;
+  unsupportedApis: string[];
+  unsupportedBlocks: string[];
+  reasons: string[];
+  reason?: string;
+}
+
+/**
+ * F2 (Track 32 / Round 83): maps a privileged API token (from `detectPrivilegedApis`)
+ * to the built-in Codock workspace block that normally generates it. Diagnostics only —
+ * used to tell the user which Web-only block to remove before a Flutter export.
+ */
+function resolveFlutterBlockHintForApi(api: string): string | null {
+  const tokens = String(api || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  const has = (token: string): boolean => tokens.includes(token);
+  if (has('node')) {
+    if (has('readfile')) return 'codock_node_read_file';
+    if (has('writefile')) return 'codock_node_write_file';
+    if (has('exec')) return 'codock_node_exec';
+    if (has('platform')) return 'codock_node_platform';
+  }
+  if (has('net')) {
+    if (has('fetchtext')) return 'codock_net_fetch';
+    if (has('fetchjson')) return 'codock_net_json';
+    if (has('jsonpick')) return 'codock_json_pick';
+  }
+  if (has('os')) {
+    if (has('clipboardset')) return 'codock_clipboard_set';
+    if (has('clipboardget')) return 'codock_clipboard_get';
+    if (has('openurl')) return 'codock_open_url';
+  }
+  return null;
+}
+
+/**
+ * Privileged (`codock.os.*`) tokens that sdk/flutter-logic-codegen.ts intentionally
+ * supports in Dart — CDK-R8-02 maps `codock.os.clipboardSet` → `_bodockSync('clipboard.write', ...)`.
+ * Every other privileged token has no Dart counterpart and blocks Flutter export.
+ */
+const FLUTTER_SUPPORTED_PRIVILEGED_API_RES: readonly RegExp[] = [
+  /^codock\s*\??\.\s*os\s*\??\.\s*clipboardSet\b/i,
+];
+
+function isFlutterSupportedPrivilegedApi(api: string): boolean {
+  const normalized = String(api || '').trim();
+  return FLUTTER_SUPPORTED_PRIVILEGED_API_RES.some((re) => re.test(normalized));
+}
+
+/**
+ * F2 (Track 32 / Round 83): Flutter (.flutter.BDM / Flutter 독립 앱) export guard.
+ *
+ * Mirrors `getWebExportCompatibility`: Web/Electron-only privileged APIs (`codock.node.*`,
+ * `codock.net.*`, `codock.os.*`, `codockDesktop.*`, Node globals) and the Web-only
+ * `codock_npm_import` block have no Dart counterpart in `sdk/flutter-logic-codegen.ts`.
+ * Without this guard they would leak a raw `codock` identifier into generated Dart and
+ * fail `flutter analyze` with `Undefined name 'codock'`.
+ */
+export function getFlutterExportCompatibility(tsCode: string): FlutterExportCompatibility {
+  const code = tsCode ?? '';
+  const privilegedApis = detectPrivilegedApis(code);
+  const unsupportedApis: string[] = [];
+  const unsupportedBlocks: string[] = [];
+  const pushUnique = (list: string[], value: string): void => {
+    if (value && !list.includes(value)) list.push(value);
+  };
+  for (const api of privilegedApis) {
+    if (isFlutterSupportedPrivilegedApi(api)) continue;
+    pushUnique(unsupportedApis, api);
+    const blockHint = resolveFlutterBlockHintForApi(api);
+    if (blockHint) pushUnique(unsupportedBlocks, blockHint);
+  }
+  // The Web-only `codock_npm_import` block only emits a `// @codock-npm: pkg@ver`
+  // comment marker, which comment stripping would hide — scan the raw code for it.
+  if (/^[ \t]*\/\/[ \t]*@codock-npm:[ \t]*\S+/m.test(code)) {
+    pushUnique(unsupportedApis, '@codock-npm');
+    pushUnique(unsupportedBlocks, 'codock_npm_import');
+  }
+  const reasons: string[] = [];
+  if (unsupportedApis.length > 0 || unsupportedBlocks.length > 0) {
+    const details: string[] = [];
+    if (unsupportedApis.length > 0) details.push(unsupportedApis.join(', '));
+    if (unsupportedBlocks.length > 0) details.push(`블록 ${unsupportedBlocks.join(', ')}`);
+    reasons.push(
+      `웹/Electron 전용 기능(${details.join(' · ')})이 포함되어 Flutter(.flutter.BDM / Flutter 독립 앱)로 내보낼 수 없습니다. 워크스페이스에서 해당 Web 전용 블록을 삭제하거나 Flutter에서 지원되는 블록으로 바꾼 뒤 다시 내보내세요.`
+    );
+  }
+  return {
+    compatible: reasons.length === 0,
+    unsupportedApis,
+    unsupportedBlocks,
+    reasons,
+    reason: reasons[0],
+  };
+}
+
+export function getFlutterExportIncompatibilityReasons(tsCode: string): string[] {
+  return getFlutterExportCompatibility(tsCode).reasons;
+}
+
 export const LEGACY_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
   classroom: 'education',
+  // F7 (Track 34 / Round 84): Korean store labels (e.g. a project imported with category "교육") map to the
+  // canonical English Bo-dock store categories instead of triggering a non-standard category warning.
+  '교육': 'education',
+  '교육 / 수업': 'education',
+  '생산성': 'productivity',
+  '유틸리티': 'utility',
+  '도구': 'tool',
+  '게임': 'game',
+  '미디어': 'media',
+  '소통': 'communication',
+  '참고 자료': 'reference',
+  '참고자료': 'reference',
+  '생활': 'lifestyle',
+  '개발자': 'developer',
+  '기타': 'other',
 };
 
 export function normalizeBdmCategory(category?: string): string {

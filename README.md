@@ -14,7 +14,7 @@
   - **Monaco Editor**: `codock.*` `.d.ts` 자동완성, BDM 2nd는 **Dart (`main.dart`)** 기본, Electron/BDM 3rd는 **TS (`app.ts`) + `index.html` / `styles.css` 직접 UI 편집** 지원
   - **1-클릭 스타터 템플릿**: 오늘의 급식 알리미(BDM 3rd), 학급 타이머 위젯(BDM 2nd), 로컬 파일 메모장(Electron)
 - **3-Target Export & Bo-dock Store PR**:
-  - `*.web.BDM` (`tier: third`, `widget.html` 자동 빌드), `*.flutter.BDM` (`tier: second`, 현재 준비 중 — `dart_eval` `module.evc` 컴파일러 설치 후 `CODOCK_EVC_COMPILER` 환경변수 지정 및 Codock Studio 재시작 시 활성화; 미설정 시 `Flutter 독립 앱(*-flutter-app.zip)` 또는 `.web.BDM` 사용), Electron 멀티 OS
+  - `*.web.BDM` (`tier: third`, `widget.html` 자동 빌드), `*.flutter.BDM` (`tier: second`, 현재 준비 중 — `dart_eval` `module.evc` 컴파일러 설치 후 `CODOCK_EVC_COMPILER` 환경변수 지정(또는 내장 `tools/evc_compiler` + Flutter SDK 자동 인식, 첫 실행 전 `tools/evc_compiler`에서 `flutter pub get` 필요) 및 Codock Studio 재시작 시 활성화; 미설정 시 `Flutter 독립 앱(*-flutter-app.zip)` 또는 `.web.BDM` 사용), Electron 멀티 OS
   - `*-flutter-app.zip`은 **Android · iOS · Windows · macOS** 빌드 템플릿(`.github/workflows/build.yml`, `build-ios`는 `macos-latest`)을 포함합니다. iOS는 macOS + Xcode + CocoaPods가 필요하며, Windows/Linux에서는 GitHub Actions로 빌드합니다 (Flutter web 타깃은 제외).
   - `Bodock-store` Schema v3 & `store-pr-bot` 사전 검증(`auto-merge` / `needs-maintainer-review` / `rejected`) 및 PR 명령어 복사
 - **AI 2-모드**:

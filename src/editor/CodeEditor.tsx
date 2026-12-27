@@ -209,11 +209,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   const autoDart = useMemo(() => {
     if (!isActive || lang !== 'dart' || isCustomDart) return '';
     try {
-      return buildLiveFlutterDartPreview(projectName, uiJson);
+      // F1 (Track 32 / Round 83): pass tsCode so the `main.dart (자동)` tab matches the
+      // logic included in Flutter Export (ExportModal passes project.tsCode the same way).
+      return buildLiveFlutterDartPreview(projectName, uiJson, undefined, undefined, tsCode);
     } catch {
       return '// UI 트리 파싱 오류로 Dart 미리보기를 생성할 수 없습니다.';
     }
-  }, [isActive, lang, isCustomDart, projectName, uiJson]);
+  }, [isActive, lang, isCustomDart, projectName, uiJson, tsCode]);
   const autoHtml = useMemo(() => {
     if (!isActive || lang !== 'html' || isCustomHtml) return '';
     try {
