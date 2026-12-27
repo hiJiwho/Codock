@@ -2262,6 +2262,45 @@ textarea:focus-visible,
 }
 
 /* ==========================================================================
+   CDK-R92: Studio topbar responsive shell (Track 57 pixel audit F1 · F3 · F8)
+   - F1: the topbar wraps instead of clipping its controls. .brand-group keeps
+     its intrinsic width (never collapses to 0px) and the action row wraps on
+     its own line, so Export / AI·MCP / Web·Flutter / 클래식·Figma / 라이브러리
+     stay reachable at every width below ~1330px.
+   - F3: .brand-group no longer shrinks below its content, so the project-kind
+     badge is never painted underneath .mode-tabs (1920px included).
+   - F8: .studio-mode-bar stays on one line and is centred vertically with the
+     other action buttons (see the .studio-mode-bar rule below).
+   ========================================================================== */
+.studio-topbar {
+  height: auto;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: center;
+  align-content: center;
+  row-gap: 6px;
+  column-gap: 10px;
+  padding: 6px 14px;
+}
+
+.brand-group {
+  flex: 0 0 auto;
+}
+
+.mode-tabs {
+  flex: 0 0 auto;
+}
+
+.topbar-actions {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  row-gap: 6px;
+  min-width: 0;
+}
+
+/* ==========================================================================
    Mobile / Tablet Responsive Layout (Desktop >960px strictly preserved)
    ========================================================================== */
 @media (max-width: 960px) {
@@ -2941,8 +2980,17 @@ textarea:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  align-self: center;
   margin-left: 6px;
+}
+
+/* CDK-R92 (F8): the mode/layout chips must stay on one line (a squeezed
+   .studio-mode-bar used to wrap to a second line and hug y=0 instead of sharing
+   the vertical centre of the other topbar action buttons). */
+.studio-mode-bar > * {
+  flex-shrink: 0;
 }
 
 .studio-mode-segment,
@@ -3622,6 +3670,82 @@ textarea:focus-visible,
   overflow: auto;
   max-height: 220px;
   white-space: pre;
+}
+
+/* ==========================================================================
+   CDK-R92-03 (Track 57 audit F2): 390px mobile studio overview
+   - compact topbar: single-line brand row, ONE horizontally scrollable action
+     row (the mode bar no longer stacks into 4 lines), tighter mode tabs.
+     Topbar height at 390px: ~296px -> ~160px.
+   - the classic 3-pane stack shows the design canvas first and reserves a
+     minimum height (45vh) so the frame body - not just the canvas toolbar -
+     is visible on a phone.
+   ========================================================================== */
+@media (max-width: 720px) {
+  .studio-topbar {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .brand-group {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .brand-logo {
+    flex-shrink: 0;
+  }
+
+  .brand-kind-badge {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .project-name-input {
+    flex: 1 1 64px;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 5px 8px;
+  }
+
+  .topbar-actions {
+    flex: 1 1 100%;
+    row-gap: 0;
+    scrollbar-width: thin;
+  }
+
+  .topbar-actions > * {
+    flex-shrink: 0;
+  }
+
+  .studio-mode-bar {
+    width: auto;
+    margin-left: 0;
+  }
+
+  .mode-tabs {
+    padding: 3px;
+  }
+
+  .mode-tab {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .fb-root:not(.fb-root--figma-shell) > .fb-center-col {
+    order: -1;
+    min-height: 45vh;
+  }
+
+  .fb-root:not(.fb-root--figma-shell) > .fb-left-panel,
+  .fb-root:not(.fb-root--figma-shell) > .fb-inspector {
+    min-height: 30vh;
+  }
 }
 
 @media (max-width: 960px) {
