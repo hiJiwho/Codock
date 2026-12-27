@@ -1583,12 +1583,19 @@ describe('Round 99 — CDK-R99-02: void procedures containing await emit async f
     assert.ok(syncTs.includes('function showIt() {\n  codock.ui.setText("txt_a", String(\'hi\'));\n}\n'), 'sync procedures must stay plain function');
     assert.equal(syncTs.includes('async function showIt'), false);
 
-    // value-returning procedures are untouched (stock generator) — minimal scope: void procedures only
+    // CDK-R100-01 (Track 83): value-returning procedures now get the same promotion — R99 left
+    // them stock (a known limitation: `await` in RETURN broke the Web export). Value-returning
+    // procedures WITHOUT await stay stock functions. Regression lives in
+    // tests/codock-round100-checklist-and-async-return.test.mjs.
     const retXml = '<xml xmlns="https://developers.google.com/blockly/xml"><variables><variable id="v1">x</variable></variables><block type="procedures_defreturn"><field name="NAME">readIt</field><statement name="STACK"></statement><value name="RETURN"><block type="codock_bodock_kv_get"><field name="KEY">k</field></block></value></block></xml>';
     const retTs = tsFromXml(retXml);
-    assert.ok(retTs.includes('function readIt() {'));
-    assert.equal(retTs.includes('async function readIt'), false);
+    assert.ok(retTs.includes('async function readIt() {'), 'CDK-R100-01: await in RETURN is promoted to async function');
     assert.ok(retTs.includes("return ((await codock.kv.get(\"k\")) ?? '');"));
+    assert.doesNotThrow(() => new vm.Script(irTranspiler.transpileCodockTs(retTs), { filename: 'async-ret-probe.js' }));
+    const retSyncXml = '<xml xmlns="https://developers.google.com/blockly/xml"><block type="procedures_defreturn"><field name="NAME">readPlain</field><statement name="STACK"></statement><value name="RETURN"><block type="text"><field name="TEXT">ok</field></block></value></block></xml>';
+    const retSyncTs = tsFromXml(retSyncXml);
+    assert.ok(retSyncTs.includes('function readPlain() {'));
+    assert.equal(retSyncTs.includes('async function readPlain'), false);
 
     // generated JS must parse (the pre-fix output threw SyntaxError at script load)
     const js = irTranspiler.transpileCodockTs(asyncTs);
