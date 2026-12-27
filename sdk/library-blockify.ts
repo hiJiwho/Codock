@@ -7,7 +7,7 @@
  *    `pub.dev:<pkg>` spec into a schema-v1 Codock SDK block definition (JSON) plus
  *    the matching import + call snippet for the active studio mode.
  */
-import type { CodockSdkBlockArg, CodockSdkBlockDef, CodockSdkManifest } from './codock-sdk-extension';
+import { validateCodockSdkManifest, type CodockSdkBlockArg, type CodockSdkBlockDef, type CodockSdkManifest } from './codock-sdk-extension';
 import {
   renderBlockCodeForStudio,
   type StudioLanguage,
@@ -834,6 +834,16 @@ export function blockifyCustomSpec(input: unknown, options: BlockifyOptions = {}
     [block],
     [isWeb ? 'web-bdm' : 'flutter-bdm'],
   );
+  // CDK-R80-06: never hand back a manifest that the loader's own validator would reject
+  // (e.g. over-long argDefault, HTML in label, forbidden fnName in the generated template).
+  const selfCheck = validateCodockSdkManifest(manifest);
+  if (!selfCheck.valid) {
+    return {
+      ok: false,
+      error: `생성된 블록이 코독 SDK 스키마 검증을 통과하지 못했습니다: ${selfCheck.errors.slice(0, 2).join(' / ')}`,
+      notes: [],
+    };
+  }
   const snippet = renderSnippet(block, isWeb ? 'web' : 'flutter', importLine);
   return {
     ok: true,

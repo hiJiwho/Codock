@@ -1,0 +1,231 @@
+import React from 'react';
+import { Layers, MoveVertical, Palette, SlidersHorizontal } from 'lucide-react';
+import {
+  ROOT_CONTAINER_LAYOUT_MAX,
+  ROOT_CONTAINER_LAYOUT_MIN,
+  readRootContainerLayout,
+  updateRootContainerLayout,
+  type UiComponentEntry,
+} from '../utils/uiTreeUtils';
+
+export const FIGMA_GAP_PRESETS = [8, 14, 24, 36] as const;
+export const FIGMA_PADDING_PRESETS = [12, 24, 32, 48] as const;
+export const FIGMA_BACKGROUND_PRESETS = ['#0A0D14', '#0F172A', '#FFFFFF', '#F8FAFC'] as const;
+
+export interface FigmaLayerListProps {
+  entries: UiComponentEntry[];
+  activeCompId?: string | null;
+  onPick?: (compId: string) => void;
+}
+
+/**
+ * CDK-R80-02 — Figma layout left pane fallback layer list.
+ * Shown while the Craft canvas is not mounted (blocks / code / split / prototype preview);
+ * when the canvas is mounted its real `PaletteAndLayers` (레이어 트리) is portaled into the pane.
+ */
+export const FigmaLayerList: React.FC<FigmaLayerListProps> = ({ entries, activeCompId, onPick }) => {
+  if (!entries.length) {
+    return (
+      <div className="figma-layer-empty" data-testid="codock-figma-layers-empty">
+        <Layers size={18} aria-hidden="true" />
+        <strong>아직 레이어가 없습니다</strong>
+        <p>UI 설계 모드에서 요소를 추가하면 이 레이어 트리에 표시됩니다.</p>
+      </div>
+    );
+  }
+  return (
+    <ul className="figma-layer-list" role="tree" aria-label="레이어 트리 목록" data-testid="codock-figma-layer-list">
+      {entries.map((entry, idx) => {
+        const active = Boolean(activeCompId) && activeCompId === entry.compId;
+        return (
+          <li key={entry.compId} role="none">
+            <button
+              type="button"
+              role="treeitem"
+              aria-selected={active}
+              aria-level={1}
+              aria-setsize={entries.length}
+              aria-posinset={idx + 1}
+              className={`figma-layer-row${active ? ' figma-layer-row--active' : ''}`}
+              data-testid={`codock-figma-layer-${entry.compId}`}
+              tabIndex={idx === 0 ? 0 : -1}
+              onClick={() => onPick?.(entry.compId)}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+                e.preventDefault();
+                const list = e.currentTarget.closest('.figma-layer-list');
+                const buttons = list ? Array.from(list.querySelectorAll<HTMLButtonElement>('.figma-layer-row')) : [];
+                if (!buttons.length) return;
+                const current = buttons.indexOf(e.currentTarget);
+                let next = current;
+                if (e.key === 'ArrowDown') next = (current + 1) % buttons.length;
+                else if (e.key === 'ArrowUp') next = (current - 1 + buttons.length) % buttons.length;
+                else if (e.key === 'Home') next = 0;
+                else next = buttons.length - 1;
+                buttons.forEach((btn, i) => {
+                  btn.tabIndex = i === next ? 0 : -1;
+                });
+                buttons[next]?.focus();
+              }}
+            >
+              <span className="figma-layer-type">{entry.type}</span>
+              <span className="figma-layer-label">{entry.label}</span>
+              <span className="figma-layer-id">{entry.compId}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+};
+
+export interface FigmaAutoLayoutPanelProps {
+  uiJson: string;
+  onChangeUiJson: (next: string) => void;
+}
+
+/**
+ * CDK-R80-02 — Figma layout right pane: Auto Layout controls for the root PageContainer
+ * (vertical stack · gap · padding · background). Every edit is a normal Craft.js JSON
+ * update through `onChangeUiJson`, so undo/dirty/autosave flows stay untouched.
+ */
+export const FigmaAutoLayoutPanel: React.FC<FigmaAutoLayoutPanelProps> = ({ uiJson, onChangeUiJson }) => {
+  const layout = readRootContainerLayout(uiJson);
+
+  const apply = (patch: { padding?: number; gap?: number; background?: string }) => {
+    const next = updateRootContainerLayout(uiJson, patch);
+    if (next) onChangeUiJson(next);
+  };
+
+  if (!layout) {
+    return (
+      <section className="figma-autolayout" aria-labelledby="codock-figma-autolayout-title">
+        <div className="figma-autolayout-head">
+          <h3 id="codock-figma-autolayout-title" className="figma-autolayout-title">
+            <MoveVertical size={13} aria-hidden="true" /> Auto Layout
+          </h3>
+        </div>
+        <p className="figma-autolayout-empty" data-testid="codock-figma-autolayout-empty">
+          루트 컨테이너(페이지)를 읽을 수 없습니다. UI 설계 모드에서 캔버스를 초기화하면 Auto Layout을 조정할 수 있습니다.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="figma-autolayout" aria-labelledby="codock-figma-autolayout-title" data-testid="codock-figma-autolayout">
+      <div className="figma-autolayout-head">
+        <h3 id="codock-figma-autolayout-title" className="figma-autolayout-title">
+          <MoveVertical size={13} aria-hidden="true" /> Auto Layout
+        </h3>
+        <span className="figma-autolayout-badge" title="루트 페이지 컨테이너는 세로 스택 Auto Layout입니다">
+          세로 스택 · 루트
+        </span>
+      </div>
+
+      <div className="figma-autolayout-field">
+        <label className="figma-autolayout-label" htmlFor="codock-figma-gap">
+          세로 간격 (gap)
+        </label>
+        <div className="figma-autolayout-control">
+          <input
+            id="codock-figma-gap"
+            name="figmaAutoLayoutGap"
+            type="range"
+            min={ROOT_CONTAINER_LAYOUT_MIN}
+            max={ROOT_CONTAINER_LAYOUT_MAX}
+            step={1}
+            value={layout.gap}
+            aria-label="Auto Layout 세로 간격 (gap)"
+            aria-valuetext={`${layout.gap}px`}
+            onChange={(e) => apply({ gap: Number(e.target.value) })}
+          />
+          <span className="figma-autolayout-value" data-testid="codock-figma-gap-value">
+            {layout.gap}px
+          </span>
+        </div>
+        <div className="figma-autolayout-presets" role="group" aria-label="세로 간격 프리셋">
+          {FIGMA_GAP_PRESETS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={`figma-autolayout-chip${layout.gap === value ? ' active' : ''}`}
+              aria-pressed={layout.gap === value}
+              onClick={() => apply({ gap: value })}
+            >
+              {value}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="figma-autolayout-field">
+        <label className="figma-autolayout-label" htmlFor="codock-figma-padding">
+          안쪽 여백 (padding)
+        </label>
+        <div className="figma-autolayout-control">
+          <input
+            id="codock-figma-padding"
+            name="figmaAutoLayoutPadding"
+            type="range"
+            min={ROOT_CONTAINER_LAYOUT_MIN}
+            max={ROOT_CONTAINER_LAYOUT_MAX}
+            step={1}
+            value={layout.padding}
+            aria-label="Auto Layout 안쪽 여백 (padding)"
+            aria-valuetext={`${layout.padding}px`}
+            onChange={(e) => apply({ padding: Number(e.target.value) })}
+          />
+          <span className="figma-autolayout-value" data-testid="codock-figma-padding-value">
+            {layout.padding}px
+          </span>
+        </div>
+        <div className="figma-autolayout-presets" role="group" aria-label="안쪽 여백 프리셋">
+          {FIGMA_PADDING_PRESETS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={`figma-autolayout-chip${layout.padding === value ? ' active' : ''}`}
+              aria-pressed={layout.padding === value}
+              onClick={() => apply({ padding: value })}
+            >
+              {value}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="figma-autolayout-field">
+        <span className="figma-autolayout-label" id="codock-figma-bg-label">
+          <Palette size={12} aria-hidden="true" /> 배경색
+        </span>
+        <div className="figma-autolayout-presets" role="group" aria-labelledby="codock-figma-bg-label">
+          {FIGMA_BACKGROUND_PRESETS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={`figma-autolayout-swatch${layout.background.toLowerCase() === value.toLowerCase() ? ' active' : ''}`}
+              aria-pressed={layout.background.toLowerCase() === value.toLowerCase()}
+              aria-label={`배경색 ${value}`}
+              title={`배경색 ${value}`}
+              style={{ backgroundColor: value }}
+              onClick={() => apply({ background: value })}
+            />
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+};
+
+export interface FigmaInspectorHeadingProps {
+  canvasMounted: boolean;
+}
+
+/** Heading row shown above the portaled Craft property inspector. */
+export const FigmaInspectorHeading: React.FC<FigmaInspectorHeadingProps> = () => (
+  <div className="figma-inspector-heading">
+    <SlidersHorizontal size={13} aria-hidden="true" />
+    <span>속성 인스펙터</span>
+  </div>
+);

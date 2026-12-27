@@ -58,6 +58,112 @@ export function extractCompIdsFromUiJson(uiJson: string): UiComponentEntry[] {
   }
 }
 
+// ── CDK-R80-02: Figma layout Auto Layout panel — root PageContainer props ────
+
+export interface RootContainerLayout {
+  padding: number;
+  gap: number;
+  background: string;
+}
+
+export const ROOT_CONTAINER_DEFAULT_LAYOUT: Readonly<RootContainerLayout> = {
+  padding: 24,
+  gap: 14,
+  background: '#0A0D14',
+};
+
+export const ROOT_CONTAINER_LAYOUT_MIN = 0;
+export const ROOT_CONTAINER_LAYOUT_MAX = 96;
+const ROOT_BACKGROUND_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+function normalizeRootNumber(value: unknown, fallback: number): number {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(ROOT_CONTAINER_LAYOUT_MIN, Math.min(ROOT_CONTAINER_LAYOUT_MAX, Math.round(n)));
+}
+
+function parseRootUiJson(uiJson: unknown): Record<string, unknown> | null {
+  if (typeof uiJson !== 'string' || !uiJson.trim() || uiJson.length > MAX_UI_JSON_CHARS) return null;
+  try {
+    const parsed = JSON.parse(uiJson) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const root = record.ROOT;
+    if (!root || typeof root !== 'object' || Array.isArray(root)) return null;
+    return record;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads the Auto Layout props (padding / gap / background) of the root PageContainer
+ * from a serialized Craft.js JSON string. Never throws — returns `null` on invalid input.
+ */
+export function readRootContainerLayout(uiJson: unknown): RootContainerLayout | null {
+  const record = parseRootUiJson(uiJson);
+  if (!record) return null;
+  const root = record.ROOT as { props?: unknown };
+  const props = root.props && typeof root.props === 'object' && !Array.isArray(root.props)
+    ? (root.props as Record<string, unknown>)
+    : {};
+  return {
+    padding: normalizeRootNumber(props.padding, ROOT_CONTAINER_DEFAULT_LAYOUT.padding),
+    gap: normalizeRootNumber(props.gap, ROOT_CONTAINER_DEFAULT_LAYOUT.gap),
+    background:
+      typeof props.background === 'string' && ROOT_BACKGROUND_RE.test(props.background.trim())
+        ? props.background.trim()
+        : ROOT_CONTAINER_DEFAULT_LAYOUT.background,
+  };
+}
+
+/**
+ * Applies a partial Auto Layout patch to the root PageContainer and returns the new JSON
+ * string. Invalid patch fields are ignored; returns `null` when no valid field was applied
+ * or the project JSON is unreadable (caller keeps the previous value).
+ */
+export function updateRootContainerLayout(
+  uiJson: unknown,
+  patch: { padding?: unknown; gap?: unknown; background?: unknown },
+): string | null {
+  const record = parseRootUiJson(uiJson);
+  if (!record || !patch || typeof patch !== 'object') return null;
+  const root = record.ROOT as { props?: unknown };
+  const props =
+    root.props && typeof root.props === 'object' && !Array.isArray(root.props)
+      ? { ...(root.props as Record<string, unknown>) }
+      : {};
+  let applied = false;
+  if (patch.padding !== undefined) {
+    const raw = typeof patch.padding === 'number' ? patch.padding : Number(patch.padding);
+    if (Number.isFinite(raw)) {
+      props.padding = Math.max(ROOT_CONTAINER_LAYOUT_MIN, Math.min(ROOT_CONTAINER_LAYOUT_MAX, Math.round(raw)));
+      applied = true;
+    }
+  }
+  if (patch.gap !== undefined) {
+    const raw = typeof patch.gap === 'number' ? patch.gap : Number(patch.gap);
+    if (Number.isFinite(raw)) {
+      props.gap = Math.max(ROOT_CONTAINER_LAYOUT_MIN, Math.min(ROOT_CONTAINER_LAYOUT_MAX, Math.round(raw)));
+      applied = true;
+    }
+  }
+  if (patch.background !== undefined) {
+    const bg = typeof patch.background === 'string' ? patch.background.trim() : '';
+    if (ROOT_BACKGROUND_RE.test(bg)) {
+      props.background = bg;
+      applied = true;
+    }
+  }
+  if (!applied) return null;
+  const next = { ...record, ROOT: { ...root, props } };
+  try {
+    return JSON.stringify(next);
+  } catch {
+    return null;
+  }
+}
+
 export const STARTER_WIDGET_UI_JSON = JSON.stringify({
   ROOT: {
     type: { resolvedName: 'PageContainer' },

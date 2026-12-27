@@ -39,6 +39,11 @@ import {
 } from '../../sdk/dual-runtime-guard';
 import type { CodockProject, ElectronPlatform, ExportResult } from '../types/project';
 import { createExportRequestId, getElectronRuntimeFallbackAction } from './exportResultHelpers';
+import {
+  getStudioModeDescriptor,
+  getStudioTargetPlatform,
+  type StudioMode,
+} from '../../sdk/studio-mode';
 
 interface ExportModalProps {
   project: CodockProject;
@@ -46,6 +51,8 @@ interface ExportModalProps {
   onNotify: (msg: string) => void;
   isSignedIn?: boolean;
   onRequireLogin?: () => void;
+  /** CDK-R80-03: active studio mode — drives the default Export target guide/badge. */
+  studioMode?: StudioMode;
 }
 
 const ALL_PLATFORMS: Array<{ id: ElectronPlatform; label: string }> = [
@@ -230,6 +237,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onNotify,
   isSignedIn = true,
   onRequireLogin,
+  studioMode,
 }) => {
   const [selectedPlatforms, setSelectedPlatforms] = useState<ElectronPlatform[]>(['win32-x64']);
   const [autoDownloadRuntime, setAutoDownloadRuntime] = useState(true);
@@ -382,6 +390,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const projectKind = project.meta.projectKind;
   const isFlutterTarget = projectKind === 'bodock-flutter';
   const useNodeJs = Boolean(project.meta.useNodeJs) && !isFlutterTarget;
+  // CDK-R80-03: studio mode → default Export target badge / guide (project kind still gates what can run).
+  const studioModeDesc = studioMode ? getStudioModeDescriptor(studioMode) : null;
+  const studioTargetPlatform = studioMode ? getStudioTargetPlatform(studioMode) : null;
+  const studioTargetLabel = studioTargetPlatform === 'flutter-bdm' ? '*.flutter.BDM' : '*.web.BDM';
+  const studioTargetMismatch = Boolean(studioMode) && (studioMode === 'flutter' ? !isFlutterTarget : isFlutterTarget);
 
   const webBdmCheck = useMemo(() => canExportTarget(projectKind, 'web-bdm', { useNodeJs }), [projectKind, useNodeJs]);
   const flutterBdmCheck = useMemo(() => canExportTarget(projectKind, 'flutter-bdm', { useNodeJs }), [projectKind, useNodeJs]);
@@ -1267,6 +1280,51 @@ jobs:
           )}
         </div>
 
+        {studioModeDesc && studioTargetPlatform && (
+          <div
+            className="export-option-card"
+            data-testid="codock-export-studio-target-guide"
+            data-target-platform={studioTargetPlatform}
+            style={{
+              background: studioTargetMismatch ? 'rgba(254, 243, 199, 0.85)' : 'rgba(239, 246, 255, 0.9)',
+              borderColor: studioTargetMismatch ? 'rgba(217, 119, 6, 0.5)' : 'rgba(37, 99, 235, 0.35)',
+              color: studioTargetMismatch ? '#92400E' : '#1E3A8A',
+              padding: '10px 12px',
+              fontSize: 12,
+            }}
+          >
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+              <strong>스튜디오 모드 기준 Export 타깃:</strong>
+              <span
+                data-testid="codock-export-studio-target"
+                style={{
+                  fontSize: 11,
+                  fontWeight: 800,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  background: 'rgba(37, 99, 235, 0.12)',
+                  border: '1px solid rgba(37, 99, 235, 0.35)',
+                }}
+              >
+                {studioTargetLabel}
+              </span>
+              <span>({studioModeDesc.label})</span>
+            </div>
+            <div style={{ fontSize: 11.5, marginTop: 6 }}>
+              스튜디오 모드는 편집 환경(라이브러리·블록함)을, Export 가능 여부는 프로젝트 유형(projectKind: {String(projectKind ?? '미지정')})을 기준으로 결정합니다.
+            </div>
+            {studioTargetMismatch && (
+              <div
+                role="status"
+                data-testid="codock-export-studio-mismatch"
+                style={{ fontSize: 11.5, fontWeight: 700, marginTop: 6 }}
+              >
+                현재 {studioModeDesc.label} 모드이지만 프로젝트 유형은 {String(projectKind ?? '미지정')}입니다. 가능한 Export 대상은 프로젝트 유형 기준으로 제한됩니다.
+              </div>
+            )}
+          </div>
+        )}
+
         <div
           className="export-option-card"
           data-testid="codock-export-dual-runtime-card"
@@ -1342,7 +1400,25 @@ jobs:
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' }}>
               <Globe size={16} color="#0284C7" style={{ flexShrink: 0 }} />
               <div style={{ minWidth: 0 }}>
-                <strong>Bo-dock Web 모듈 (*.web.BDM)</strong>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <strong>Bo-dock Web 모듈 (*.web.BDM)</strong>
+                  {studioTargetPlatform === 'web-bdm' && (
+                    <span
+                      data-testid="codock-export-preferred-target-badge"
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 800,
+                        padding: '1px 7px',
+                        borderRadius: 999,
+                        background: 'rgba(37, 99, 235, 0.14)',
+                        color: '#1D4ED8',
+                        border: '1px solid rgba(37, 99, 235, 0.4)',
+                      }}
+                    >
+                      현재 스튜디오 기준 타깃
+                    </span>
+                  )}
+                </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                   tier: third · schemaVersion: 3 · webview.sys.BDM 호환
                 </div>
@@ -1406,6 +1482,22 @@ jobs:
               <div style={{ minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <strong>Bo-dock Flutter 모듈 (*.flutter.BDM)</strong>
+                  {studioTargetPlatform === 'flutter-bdm' && (
+                    <span
+                      data-testid="codock-export-preferred-target-badge-flutter"
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 800,
+                        padding: '1px 7px',
+                        borderRadius: 999,
+                        background: 'rgba(37, 99, 235, 0.14)',
+                        color: '#1D4ED8',
+                        border: '1px solid rgba(37, 99, 235, 0.4)',
+                      }}
+                    >
+                      현재 스튜디오 기준 타깃
+                    </span>
+                  )}
                   {flutterBdmAvailability.badgeLabel && (
                     <span
                       data-testid="codock-export-flutter-bdm-badge"

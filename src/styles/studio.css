@@ -3016,6 +3016,476 @@ textarea:focus-visible,
 
 .studio-shell--layout-figma .studio-body[data-editor-layout='figma'] .ide-activity-bar {
   background: #0f172a;
+  border-right-color: #1e293b;
+}
+
+/* ── CDK-R80-02: Figma layout — real 3-pane shell (레이어 트리 · 자유 캔버스 · Auto Layout/인스펙터) ── */
+.studio-shell--layout-figma .studio-body[data-editor-layout='figma'] {
+  display: grid;
+  grid-template-columns: 50px 236px minmax(0, 1fr) 292px auto auto;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* Contrast: activity icons on the dark #0F172A rail — #CBD5E1 is 11.9:1 (>= 4.5:1). */
+.studio-shell--layout-figma .studio-body[data-editor-layout='figma'] .ide-activity-bar .ide-activity-btn {
+  color: #cbd5e1;
+}
+
+.studio-shell--layout-figma .studio-body[data-editor-layout='figma'] .ide-activity-bar .ide-activity-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.studio-shell--layout-figma .studio-body[data-editor-layout='figma'] .ide-activity-bar .ide-activity-btn.active {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+.figma-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #ffffff;
+  color: #0f172a;
+  overflow: hidden;
+}
+
+.figma-pane--layers {
+  border-right: 1px solid #e2e8f0;
+}
+
+.figma-pane--inspector {
+  border-left: 1px solid #e2e8f0;
+}
+
+.figma-pane:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+.figma-pane:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+/* CDK-R81-audit: F6 also focuses <main class="studio-main--figma-canvas" tabIndex={-1}>.
+   The global [tabindex]:not([tabindex='-1']):focus-visible rule excludes it, so give the
+   canvas pane the same visible focus ring as the two <aside> panes (WCAG 2.4.7). */
+.studio-main--figma-canvas:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+.figma-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  flex-shrink: 0;
+}
+
+.figma-pane-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0f172a;
+  letter-spacing: -0.01em;
+}
+
+.figma-pane-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #1d4ed8;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.figma-pane-desc {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #475569;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.figma-pane-empty {
+  margin: 0;
+  padding: 12px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #475569;
+}
+
+.figma-portal-slot {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.figma-portal-slot--inspector {
+  flex: 1 1 auto;
+  border-top: 1px solid #e2e8f0;
+}
+
+.figma-portal-slot > .fb-left-panel,
+.figma-portal-slot > .fb-inspector {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  border-left: 0;
+  border-right: 0;
+}
+
+.figma-inspector-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Fallback layer list (canvas not mounted: blocks / code / split / prototype preview) */
+.figma-layer-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.figma-layer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'label id' 'type id';
+  align-items: center;
+  gap: 0 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #0f172a;
+  text-align: left;
+  cursor: pointer;
+}
+
+.figma-layer-row:hover {
+  background: #f1f5f9;
+}
+
+.figma-layer-row--active {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
+.figma-layer-row:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.figma-layer-type {
+  grid-area: type;
+  font-size: 10.5px;
+  color: #475569;
+}
+
+.figma-layer-label {
+  grid-area: label;
+  font-size: 12px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figma-layer-id {
+  grid-area: id;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: #475569;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figma-layer-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 11.5px;
+  color: #475569;
+}
+
+.figma-layer-empty strong {
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.figma-layer-empty p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* Auto Layout panel (right pane, above the portaled property inspector) */
+.figma-autolayout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  flex-shrink: 0;
+}
+
+.figma-autolayout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.figma-autolayout-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.figma-autolayout-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e0e7ff;
+  color: #3730a3;
+  border: 1px solid #a5b4fc;
+  white-space: nowrap;
+}
+
+.figma-autolayout-empty {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #475569;
+}
+
+.figma-autolayout-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.figma-autolayout-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.figma-autolayout-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.figma-autolayout-control input[type='range'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: #2563eb;
+}
+
+.figma-autolayout-control input[type='range']:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.figma-autolayout-value {
+  min-width: 40px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+}
+
+.figma-autolayout-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.figma-autolayout-chip {
+  min-width: 32px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.figma-autolayout-chip.active {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+
+.figma-autolayout-chip:focus-visible,
+.figma-autolayout-swatch:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.figma-autolayout-swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  /* CDK-R81-audit: #cbd5e1 on #f8fafc was 1.42:1 (< 3:1, WCAG 1.4.11) and the #FFFFFF /
+     #F8FAFC swatches were nearly invisible; #64748b is 4.57:1 on the panel. */
+  border: 2px solid #64748b;
+  cursor: pointer;
+}
+
+.figma-autolayout-swatch.active {
+  border-color: #1d4ed8;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+}
+
+.figma-inspector-heading {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 12px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #0f172a;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+/* Figma layout — prototype preview stage (the design surface is replaced by the live preview) */
+.figma-prototype-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.figma-prototype-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: #f5f3ff;
+  border-bottom: 1px solid #c4b5fd;
+  color: #4c1d95;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.figma-prototype-badge {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #6d28d9;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.figma-prototype-note {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: #4c1d95;
+}
+
+/* CDK-R80-03: studio switch notice banner + Export target badge */
+.studio-switch-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 14px;
+  background: #fffbeb;
+  border-bottom: 1px solid #fcd34d;
+  color: #78350f;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.studio-switch-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.studio-switch-notice-title {
+  font-weight: 800;
+}
+
+.studio-switch-notice-desc {
+  color: #92400e;
+}
+
+.studio-switch-notice-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.studio-target-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #a5b4fc;
+  background: #eef2ff;
+  color: #3730a3;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
 }
 
 /* Library → block instant blockify panel */
@@ -3153,5 +3623,23 @@ textarea:focus-visible,
   .library-blockify-panel {
     width: 96vw;
     padding: 14px;
+  }
+  /* CDK-R80-02: Figma layout falls back to a vertical stack on narrow screens. */
+  .studio-shell--layout-figma .studio-body[data-editor-layout='figma'] {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .studio-shell--layout-figma .studio-body[data-editor-layout='figma'] .figma-pane--layers,
+  .studio-shell--layout-figma .studio-body[data-editor-layout='figma'] .figma-pane--inspector {
+    border-left: 0;
+    border-right: 0;
+    border-top: 1px solid #e2e8f0;
+    max-height: 38vh;
+    flex: 0 0 auto;
+  }
+  .studio-shell--layout-figma .studio-body[data-editor-layout='figma'] .studio-main--figma-canvas {
+    min-height: 52vh;
+    flex: 1 1 auto;
   }
 }

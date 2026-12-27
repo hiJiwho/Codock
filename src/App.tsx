@@ -13,6 +13,7 @@ import {
   FolderOpen,
   Home,
   Image as ImageIcon,
+  Layers,
   Layout,
   LogOut,
   PanelRightClose,
@@ -22,6 +23,7 @@ import {
   Save,
   Search,
   Settings,
+  SlidersHorizontal,
   Square,
   Terminal,
   X,
@@ -156,6 +158,16 @@ const OnboardingOverlay = lazy(() => retryDynamicImport(() => import('./panels/O
 import { inlineAssetDataUris } from '../sdk/asset-utils';
 import { extractCompIdsFromUiJson, STARTER_WIDGET_UI_JSON } from './utils/uiTreeUtils';
 import { renderSandboxedPopupPreview } from './utils/sandboxedPopupPreview';
+import {
+  beginStudioDeviceRun,
+  bindStudioDeviceRun,
+  collectStudioDevicePermissionBadges,
+  injectStudioDeviceBridge,
+  injectStudioDeviceProxyScript,
+  isStudioDeviceBridgeInjected,
+  subscribeStudioDeviceWiring,
+  syncStudioDeviceMode,
+} from './services/device/studio-device-wiring.mjs';
 import { PanelErrorBoundary } from './components/PanelErrorBoundary';
 import { ModalLoadingFallback, PanelLoadingFallback } from './components/PanelErrorBoundary';
 import {
@@ -173,14 +185,22 @@ import {
 import { TITLEBAR_HEIGHT, TITLEBAR_ICON_SIZE, TITLEBAR_TOOLTIPS, injectWebTitlebar } from '../sdk/titlebar-spec';
 import { StudioModeBar } from './panels/StudioModeBar';
 import { LibraryBlockifyPanel } from './panels/LibraryBlockifyPanel';
+import { FigmaAutoLayoutPanel, FigmaLayerList } from './panels/FigmaLayoutPanes';
 import {
   STUDIO_PREFERENCES_STORAGE_KEY,
   parseStudioPreferences,
   serializeStudioPreferences,
   getStudioModeDescriptor,
+  getStudioTargetPlatform,
+  normalizeStudioMode,
+  assessStudioSwitch,
+  extractWorkspaceBlockTypes,
+  formatStudioSwitchSummary,
   toggleEditorLayout,
   toggleStudioMode,
+  type StudioMode,
   type StudioPreferences,
+  type StudioSwitchImpact,
 } from '../sdk/studio-mode';
 import type { CodockProject, CodockProjectMeta, EditorMode } from './types/project';
 
@@ -299,6 +319,31 @@ export const App: React.FC = () => {
   const studioMode = studioPrefs.studioMode;
   const editorLayout = studioPrefs.editorLayout;
   const prototypePreview = studioPrefs.prototypePreview;
+  // CDK-R80-02 / CDK-R80-03: derived studio state for the Figma shell + Export target guide.
+  const isFigmaLayout = editorLayout === 'figma';
+  const studioTargetPlatform = getStudioTargetPlatform(studioMode);
+  // Round 82 (Track 25): opt-in device adapter wiring. Without an injected bridge
+  // (window.codockDeviceBridge or injectStudioDeviceBridge()) every hook below is a no-op.
+  const [deviceWiringRevision, setDeviceWiringRevision] = useState(0);
+  useEffect(() => subscribeStudioDeviceWiring(() => setDeviceWiringRevision((n) => n + 1)), []);
+  useEffect(() => {
+    if (typeof window === 'undefined' || isStudioDeviceBridgeInjected()) return;
+    const bridge = (window as unknown as { codockDeviceBridge?: unknown }).codockDeviceBridge;
+    if (!bridge) return;
+    injectStudioDeviceBridge(bridge, { studioMode });
+  }, [studioMode]);
+  const devicePermissionBadges = useMemo(() => {
+    if (!isStudioDeviceBridgeInjected()) return null;
+    return collectStudioDevicePermissionBadges(project.sdkExtensions ?? []);
+  }, [project.sdkExtensions, deviceWiringRevision, studioMode]);
+  const [studioSwitchNotice, setStudioSwitchNotice] = useState<StudioSwitchImpact | null>(null);
+  const [figmaSelectedCompId, setFigmaSelectedCompId] = useState<string | null>(null);
+  // Portal hosts for the Craft layer panel / property inspector inside the Figma panes.
+  const [figmaLeftPortalTarget, setFigmaLeftPortalTarget] = useState<HTMLDivElement | null>(null);
+  const [figmaInspectorPortalTarget, setFigmaInspectorPortalTarget] = useState<HTMLDivElement | null>(null);
+  const figmaLayersPaneRef = useRef<HTMLElement | null>(null);
+  const figmaCanvasPaneRef = useRef<HTMLElement | null>(null);
+  const figmaInspectorPaneRef = useRef<HTMLElement | null>(null);
   const [libraryBlockifyOpen, setLibraryBlockifyOpen] = useState(false);
   useEffect(() => {
     const storage = getLocalStorageSafe();
@@ -1491,6 +1536,30 @@ export const App: React.FC = () => {
         return;
       }
       if (hasAnyModal) return;
+      // CDK-R80-02: Figma layout — F6 / Shift+F6 cycles keyboard focus across
+      // [레이어 트리] → [자유 캔버스] → [Auto Layout · 속성 인스펙터] panes.
+      if (editorLayout === 'figma' && e.key === 'F6' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const paneOrder = [figmaLayersPaneRef, figmaCanvasPaneRef, figmaInspectorPaneRef];
+        const paneNames = ['레이어 트리', '자유 캔버스', 'Auto Layout · 속성 인스펙터'];
+        const activeEl = document.activeElement as Node | null;
+        const currentIdx = paneOrder.findIndex((r) => Boolean(r.current && activeEl && r.current.contains(activeEl)));
+        const delta = e.shiftKey ? -1 : 1;
+        // CDK-R81-audit: from outside all panes F6 → first pane, Shift+F6 → last pane
+        // (the old (-1 + -1 + 3) % 3 = 1 put Shift+F6 on the middle pane).
+        const nextIdx =
+          currentIdx === -1
+            ? e.shiftKey
+              ? paneOrder.length - 1
+              : 0
+            : (currentIdx + delta + paneOrder.length) % paneOrder.length;
+        const targetPane = paneOrder[nextIdx]?.current;
+        if (targetPane) {
+          targetPane.focus();
+          notify(`패널 포커스: ${paneNames[nextIdx]}`);
+        }
+        return;
+      }
       const mod = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
@@ -1530,7 +1599,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [screen, mode, notify, showExport, driveConflict, pendingDraftOverwrite, showPalette, showShortcutHelp, showSettings, showOnboarding, openExportModal, tunnelDraftConflict, tunnelSaveConflict]);
+  }, [screen, mode, notify, showExport, driveConflict, pendingDraftOverwrite, showPalette, showShortcutHelp, showSettings, showOnboarding, openExportModal, tunnelDraftConflict, tunnelSaveConflict, editorLayout]);
 
   const resetDriveStateOnProjectSwitch = useCallback((clearDriveLink = true) => {
     syncGenRef.current += 1;
@@ -2383,6 +2452,8 @@ export const App: React.FC = () => {
   const handleRunPopup = async () => {
     // CDK-R55-07: read latestProjectRef.current so Ctrl/Cmd+R outside split mode never runs a stale closure snapshot
     const project = latestProjectRef.current;
+    // Round 82 (Track 25): opt-in device run runtime (no-op without an injected bridge). Electron preview stays untouched.
+    const deviceRun = window.codockElectron?.preview ? null : beginStudioDeviceRun();
     if (window.codockElectron?.preview) {
       const reqPopupGen = ++popupRunGenRef.current;
       try {
@@ -2410,7 +2481,7 @@ export const App: React.FC = () => {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
-      const html = project.customHtml?.trim()
+      let html = project.customHtml?.trim()
         ? inlineAssetDataUris(
             injectWebTitlebar(
               `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>${safeTitle}</title><style>${safeCustomCss}</style></head><body>${project.customHtml}</body></html>`,
@@ -2428,15 +2499,23 @@ export const App: React.FC = () => {
             { assets: project.assets }
           );
       if (!isMountedRef.current || popupRunGenRef.current !== reqPopupGen || popup.closed) {
+        if (deviceRun) deviceRun.abort();
         return;
       }
+      if (deviceRun) html = injectStudioDeviceProxyScript(html, deviceRun.runId);
       const rendered = renderSandboxedPopupPreview(popup, project.meta.name, html);
+      if (rendered && deviceRun) {
+        bindStudioDeviceRun(deviceRun, { popup });
+      } else if (deviceRun) {
+        deviceRun.abort();
+      }
       if (!rendered && isMountedRef.current) {
         notify('팝업 미리보기를 렌더링하지 못했습니다. 팝업 창을 닫고 다시 실행해주세요.');
       }
     } catch (err) {
       // CDK-R66-06: verify popup generation before closing reused codock_live_popup window
       if (!isMountedRef.current || popupRunGenRef.current !== reqPopupGen) return;
+      if (deviceRun) deviceRun.abort();
       try {
         if (!popup.closed) popup.close();
       } catch {
@@ -2505,6 +2584,46 @@ export const App: React.FC = () => {
     latestProjectRef.current = { ...latestProjectRef.current, uiJson };
     setProject((p) => ({ ...p, uiJson }));
   }, []);
+  // CDK-R80-03: studio mode switch — never deletes workspace blocks; instead surfaces a
+  // non-blocking notice that lists hidden SDK blocks / incompatible workspace blocks.
+  const handleStudioModeChange = useCallback(
+    (next: StudioMode) => {
+      const normalized = normalizeStudioMode(next);
+      if (normalized === studioMode) return;
+      const impact = assessStudioSwitch(
+        project.sdkExtensions ?? [],
+        extractWorkspaceBlockTypes(project.blocksXml),
+        studioMode,
+        normalized,
+      );
+      setStudioSwitchNotice(impact.hasImpact ? impact : null);
+      setStudioPrefs((prev) => ({ ...prev, studioMode: normalized }));
+      // Round 82 (Track 25): keep the device session across studio switches (no-op when no bridge injected).
+      syncStudioDeviceMode(normalized);
+    },
+    [project.sdkExtensions, project.blocksXml, studioMode],
+  );
+  const handleRevertStudioMode = useCallback(() => {
+    if (!studioSwitchNotice) return;
+    const previousMode = studioSwitchNotice.from;
+    setStudioPrefs((prev) => ({ ...prev, studioMode: previousMode }));
+    syncStudioDeviceMode(previousMode);
+    setStudioSwitchNotice(null);
+  }, [studioSwitchNotice]);
+  const handlePickFigmaLayer = useCallback(
+    (compId: string) => {
+      setFigmaSelectedCompId(compId);
+      if (mode !== 'visual') {
+        setMode('visual');
+        // CDK-R81-audit: the fallback layer list unmounts when the mode switches to visual —
+        // hand keyboard focus to the canvas pane so keyboard/SR users do not lose their place.
+        if (typeof window !== 'undefined') {
+          window.requestAnimationFrame(() => figmaCanvasPaneRef.current?.focus());
+        }
+      }
+    },
+    [mode],
+  );
   const handleChangeWidgetUiJson = useCallback((widgetUiJson: string) => {
     latestProjectRef.current = { ...latestProjectRef.current, widgetUiJson };
     setProject((p) => ({ ...p, widgetUiJson }));
@@ -3627,7 +3746,7 @@ export const App: React.FC = () => {
           </button>
           <StudioModeBar
             studioMode={studioMode}
-            onStudioModeChange={(next) => setStudioPrefs((prev) => ({ ...prev, studioMode: next }))}
+            onStudioModeChange={handleStudioModeChange}
             editorLayout={editorLayout}
             onEditorLayoutChange={(next) => setStudioPrefs((prev) => ({ ...prev, editorLayout: next }))}
             prototypePreview={prototypePreview}
@@ -3636,6 +3755,45 @@ export const App: React.FC = () => {
           />
         </div>
       </header>
+
+      {/* CDK-R80-03: studio switch notice — non-destructive warning about hidden/incompatible blocks */}
+      {studioSwitchNotice && (
+        <div
+          className="studio-switch-notice"
+          role="status"
+          aria-live="polite"
+          data-testid="codock-studio-switch-notice"
+          data-from={studioSwitchNotice.from}
+          data-to={studioSwitchNotice.to}
+        >
+          <AlertTriangle size={16} color="#B45309" aria-hidden="true" />
+          <div className="studio-switch-notice-body">
+            <strong className="studio-switch-notice-title">
+              {getStudioModeDescriptor(studioSwitchNotice.to).label}로 전환했습니다
+            </strong>
+            <span className="studio-switch-notice-desc">{formatStudioSwitchSummary(studioSwitchNotice)}</span>
+          </div>
+          <div className="studio-switch-notice-actions">
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="codock-studio-switch-revert"
+              title={`${getStudioModeDescriptor(studioSwitchNotice.from).label}로 되돌리기`}
+              onClick={handleRevertStudioMode}
+            >
+              {getStudioModeDescriptor(studioSwitchNotice.from).shortLabel} 스튜디오로 되돌리기
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="codock-studio-switch-dismiss"
+              onClick={() => setStudioSwitchNotice(null)}
+            >
+              확인
+            </button>
+          </div>
+        </div>
+      )}
 
       {tunnelEmbed && tunnelDraftConflict && tunnelDraftConflictInfo && (
         <div
@@ -3862,8 +4020,84 @@ export const App: React.FC = () => {
           </div>
         </aside>
 
-        <main className="studio-main">
+        {/* CDK-R80-02: Figma layout — left pane (레이어 트리). The real Craft layer/palette panel
+            is portaled here while the canvas is mounted; other modes fall back to a layer list. */}
+        {isFigmaLayout && (
+          <aside
+            className="figma-pane figma-pane--layers"
+            id="codock-figma-layers-pane"
+            role="region"
+            aria-labelledby="codock-figma-layers-title"
+            aria-keyshortcuts="F6"
+            data-testid="codock-figma-layers-pane"
+            tabIndex={-1}
+            ref={figmaLayersPaneRef}
+          >
+            <div className="figma-pane-header">
+              <h2 id="codock-figma-layers-title" className="figma-pane-title">
+                <Layers size={14} aria-hidden="true" /> 레이어 트리
+              </h2>
+              <span className="figma-pane-count" aria-label={`레이어 ${compIds.length}개`}>
+                {compIds.length}
+              </span>
+            </div>
+            <p className="figma-pane-desc">레이어를 클릭해 선택하고, 탭에서 팔레트·에셋을 열 수 있습니다.</p>
+            <div
+              className="figma-portal-slot figma-portal-slot--layers"
+              ref={setFigmaLeftPortalTarget}
+              data-testid="codock-figma-layers-slot"
+            />
+            {!(mode === 'visual' && !prototypePreview) && (
+              <FigmaLayerList
+                entries={compIds}
+                activeCompId={figmaSelectedCompId}
+                onPick={handlePickFigmaLayer}
+              />
+            )}
+          </aside>
+        )}
+
+        <main
+          className={`studio-main${isFigmaLayout ? ' studio-main--figma-canvas' : ''}`}
+          aria-label={isFigmaLayout ? '자유 캔버스' : undefined}
+          aria-keyshortcuts={isFigmaLayout ? 'F6' : undefined}
+          data-testid={isFigmaLayout ? 'codock-figma-canvas-pane' : undefined}
+          tabIndex={isFigmaLayout ? -1 : undefined}
+          ref={figmaCanvasPaneRef}
+        >
           <div className="workspace-pane">
+            {isFigmaLayout && prototypePreview ? (
+              <div
+                className="figma-prototype-stage"
+                role="region"
+                aria-label="프로토타입 미리보기"
+                data-testid="codock-figma-prototype-stage"
+              >
+                <div className="figma-prototype-bar">
+                  <span className="figma-prototype-badge">프로토타입 미리보기</span>
+                  <span className="figma-prototype-note">
+                    디자인 표면을 미리보기 모드로 전환했습니다. 편집을 계속하려면 종료하세요.
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="codock-prototype-preview-exit"
+                    onClick={() => setStudioPrefs((prev) => ({ ...prev, prototypePreview: false }))}
+                  >
+                    편집으로 돌아가기
+                  </button>
+                </div>
+                <Suspense fallback={<PanelLoadingFallback label="프로토타입 미리보기를 불러오는 중..." />}>
+                  <PreviewPane
+                    key={projectSessionId}
+                    docked
+                    project={project}
+                    restartSignal={previewRestartSignal}
+                    stopSignal={previewStopSignal}
+                  />
+                </Suspense>
+              </div>
+            ) : (
             <Suspense fallback={<PanelLoadingFallback label="작업 공간을 불러오는 중..." />}>
             {mode === 'visual' && (
               <PanelErrorBoundary
@@ -3886,6 +4120,9 @@ export const App: React.FC = () => {
                   onChangeUiJson={handleChangeUiJson}
                   onChangeWidgetUiJson={handleChangeWidgetUiJson}
                   onJumpToCode={handleJumpToCode}
+                  leftPanelPortalTarget={isFigmaLayout ? figmaLeftPortalTarget : null}
+                  inspectorPortalTarget={isFigmaLayout ? figmaInspectorPortalTarget : null}
+                  externalSelectCompId={isFigmaLayout ? figmaSelectedCompId : null}
                 />
               </PanelErrorBoundary>
             )}
@@ -3920,6 +4157,7 @@ export const App: React.FC = () => {
                     onSyncFromBlocks={handleSyncFromBlocks}
                     sdkExtensions={project.sdkExtensions ?? []}
                     studioMode={studioMode}
+                    devicePermissionBadges={devicePermissionBadges}
                     onAddSdkExtension={handleAddSdkExtension}
                     onRemoveSdkExtension={handleRemoveSdkExtension}
                   />
@@ -4074,6 +4312,7 @@ export const App: React.FC = () => {
                           onSyncFromBlocks={handleSyncFromBlocks}
                           sdkExtensions={project.sdkExtensions ?? []}
                           studioMode={studioMode}
+                          devicePermissionBadges={devicePermissionBadges}
                           onAddSdkExtension={handleAddSdkExtension}
                           onRemoveSdkExtension={handleRemoveSdkExtension}
                         />
@@ -4123,8 +4362,42 @@ export const App: React.FC = () => {
               </div>
             )}
             </Suspense>
+            )}
           </div>
         </main>
+
+        {/* CDK-R80-02: Figma layout — right pane (Auto Layout + portaled 속성 인스펙터). */}
+        {isFigmaLayout && (
+          <aside
+            className="figma-pane figma-pane--inspector"
+            id="codock-figma-inspector-pane"
+            role="region"
+            aria-labelledby="codock-figma-inspector-title"
+            aria-keyshortcuts="F6"
+            data-testid="codock-figma-inspector-pane"
+            tabIndex={-1}
+            ref={figmaInspectorPaneRef}
+          >
+            <div className="figma-pane-header">
+              <h2 id="codock-figma-inspector-title" className="figma-pane-title">
+                <SlidersHorizontal size={14} aria-hidden="true" /> Auto Layout · 속성 인스펙터
+              </h2>
+            </div>
+            <div className="figma-inspector-scroll">
+              <FigmaAutoLayoutPanel uiJson={project.uiJson} onChangeUiJson={handleChangeUiJson} />
+              <div
+                className="figma-portal-slot figma-portal-slot--inspector"
+                ref={setFigmaInspectorPortalTarget}
+                data-testid="codock-figma-inspector-slot"
+              />
+              {!(mode === 'visual' && !prototypePreview) && (
+                <p className="figma-pane-empty" data-testid="codock-figma-inspector-empty">
+                  UI 설계 모드에서 캔버스 요소를 선택하면 속성 인스펙터가 여기에 표시됩니다.
+                </p>
+              )}
+            </div>
+          </aside>
+        )}
 
         {assetDrawerOpen && mode !== 'visual' && (
           <aside className="ai-dock asset-dock" data-testid="codock-asset-drawer">
@@ -4287,6 +4560,7 @@ export const App: React.FC = () => {
               onNotify={notify}
               isSignedIn={Boolean(googleAuth)}
               onRequireLogin={() => void handleGoogleLogin()}
+              studioMode={studioMode}
             />
           </Suspense>
         </PanelErrorBoundary>
@@ -4302,7 +4576,7 @@ export const App: React.FC = () => {
           { label: '에셋 스튜디오 열기 (이미지/효과음/프리셋)', shortcut: '', run: () => openAssetStudio() },
           { label: '도킹 프리뷰 다시 시작', shortcut: 'F5', run: () => { setMode('split'); setPreviewRestartSignal((n) => n + 1); } },
           { label: '도킹 프리뷰 정지', shortcut: isMac ? '⇧F5' : 'Shift+F5', run: () => { setMode('split'); setPreviewStopSignal((n) => n + 1); } },
-          { label: `스튜디오 모드 전환 (Web ↔ Flutter) — 현재: ${getStudioModeDescriptor(studioMode).shortLabel}`, shortcut: '', run: () => setStudioPrefs((prev) => ({ ...prev, studioMode: toggleStudioMode(prev.studioMode) })) },
+          { label: `스튜디오 모드 전환 (Web ↔ Flutter) — 현재: ${getStudioModeDescriptor(studioMode).shortLabel}`, shortcut: '', run: () => handleStudioModeChange(toggleStudioMode(studioMode)) },
           { label: `에디터 레이아웃 전환 (클래식 ↔ Figma) — 현재: ${editorLayout === 'figma' ? 'Figma' : '클래식'}`, shortcut: '', run: () => setStudioPrefs((prev) => ({ ...prev, editorLayout: toggleEditorLayout(prev.editorLayout) })) },
           { label: '라이브러리 → 블록 (즉석 블록화)', shortcut: '', run: () => setLibraryBlockifyOpen(true) },
           { label: '프로젝트 저장', shortcut: formatModShortcut('S', isMac), run: () => void handleSave() },
