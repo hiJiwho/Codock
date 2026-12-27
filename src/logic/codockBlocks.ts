@@ -6,6 +6,15 @@ import type { CodockSdkBlockDef } from '../../sdk/codock-sdk-extension';
 
 let registered = false;
 
+// CDK-R99-02 (Track 79): Blockly's stock procedure generator always emits `function name(...)`,
+// but Codock API blocks (codock_bodock_kv_set/get, codock_delay, codock_net_*, …) emit `await`.
+// A void procedure that used one produced `await` inside a non-async function → the exported
+// .web.BDM failed with "SyntaxError: await is only valid in async functions" while the Flutter
+// export (which auto-detects await in functions) already emitted `Future<dynamic> name(...) async`.
+// Capture the stock generators at module load (before registerCodockBlocks overrides them) so a
+// void procedure containing `await` is promoted to `async function`.
+const STOCK_PROCEDURES_DEFNORETURN = javascriptGenerator.forBlock['procedures_defnoreturn'];
+
 /**
  * Tooltip label and block types that emit privileged APIs triggering
  * BODOCK_FORBIDDEN_PERMISSIONS (fs, net, os) in Bo-dock Store PR validation.
@@ -279,6 +288,29 @@ export function registerCodockBlocks(): void {
       ],
       colour: CODOCK_ENTRY_PALETTE.events.primary,
       tooltip: '설정한 시간(밀리초) 간격으로 안쪽 블록을 주기적으로 반복 실행합니다.',
+    },
+    {
+      type: 'codock_set_interval',
+      message0: '타이머 변수 %1 에 %2 밀리초마다 반복 실행 저장 %3 %4',
+      args0: [
+        { type: 'field_variable', name: 'VAR', variable: 'timerId' },
+        { type: 'field_number', name: 'MS', value: 1000, min: 100 },
+        { type: 'input_dummy' },
+        { type: 'input_statement', name: 'DO' },
+      ],
+      previousStatement: null,
+      nextStatement: null,
+      colour: CODOCK_ENTRY_PALETTE.events.primary,
+      tooltip: '설정한 시간(밀리초) 간격으로 반복 실행하는 타이머를 시작하고, 타이머 ID를 선택한 변수에 저장합니다. "타이머 정지" 블록으로 멈출 수 있습니다.',
+    },
+    {
+      type: 'codock_clear_interval',
+      message0: '타이머 변수 %1 정지',
+      args0: [{ type: 'field_variable', name: 'VAR', variable: 'timerId' }],
+      previousStatement: null,
+      nextStatement: null,
+      colour: CODOCK_ENTRY_PALETTE.events.primary,
+      tooltip: '"타이머 저장" 블록이 변수에 넣어 둔 타이머를 정지합니다. 타이머 변수는 비워집니다.',
     },
 
     /* --- 2. UI 조작 --- */
@@ -772,6 +804,34 @@ export function registerCodockBlocks(): void {
     const ms = Number.isFinite(rawMs) ? Math.max(100, Math.round(rawMs)) : 1000;
     return `setInterval(async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}}, ${ms});\n`;
   };
+  // CDK-R99-01 (Track 79): timer-handle blocks so an interval can be stopped (pause / reset / phase end)
+  // instead of leaking a fresh timer on every click. `codock_set_interval` stores the id in a Blockly
+  // variable; `codock_clear_interval` clears it and resets the variable to null (safe to call when idle).
+  const timerVarName = (b: Blockly.Block, g: typeof javascriptGenerator): string => {
+    const id = b.getFieldValue('VAR');
+    const gen = g as unknown as { nameDB_?: unknown; getVariableName?: (v: string) => string };
+    if (gen && gen.nameDB_ && typeof gen.getVariableName === 'function') {
+      return gen.getVariableName(id);
+    }
+    // Toolbox/audit harnesses call generators outside workspaceToCode (no nameDB_ yet):
+    // read the variable name from the field directly so the generator never throws.
+    const field = typeof b.getField === 'function' ? b.getField('VAR') : null;
+    const variable = field && typeof (field as unknown as { getVariable?: () => { name?: string } }).getVariable === 'function'
+      ? (field as unknown as { getVariable: () => { name?: string } }).getVariable()
+      : null;
+    const name = variable && typeof variable.name === 'string' ? variable.name : '';
+    return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : 'timerId';
+  };
+  javascriptGenerator.forBlock['codock_set_interval'] = (b, g) => {
+    const rawMs = Number(b.getFieldValue('MS'));
+    const ms = Number.isFinite(rawMs) ? Math.max(100, Math.round(rawMs)) : 1000;
+    const varName = timerVarName(b, g);
+    return `${varName} = setInterval(async (): Promise<void> => {\n${g.statementToCode(b, 'DO')}}, ${ms});\n`;
+  };
+  javascriptGenerator.forBlock['codock_clear_interval'] = (b, g) => {
+    const varName = timerVarName(b, g);
+    return `clearInterval(${varName});\n${varName} = null;\n`;
+  };
 
   javascriptGenerator.forBlock['codock_set_text'] = (b, g) =>
     `codock.ui.setText(${JSON.stringify(b.getFieldValue('COMP_ID') || 'txt_1')}, String(${g.valueToCode(b, 'VALUE', Order.NONE) || "''"}));\n`;
@@ -928,6 +988,29 @@ export function registerCodockBlocks(): void {
     const catchBody = gen.statementToCode(block, 'CATCH');
     return `try {\n${tryBody}} catch (err) {\n${catchBody}}\n`;
   };
+
+  // CDK-R99-02 (Track 79): promote a void procedure whose generated body contains `await` to
+  // `async function` so the Web export is valid JavaScript (pairs with flutter-logic-codegen's
+  // existing `Future<dynamic>` auto-async). Procedures without await stay byte-identical.
+  // Blockly's stock generator writes the function source into `gen.definitions_['%<name>']` and
+  // returns null, so the promotion edits that definition entry in place.
+  if (typeof STOCK_PROCEDURES_DEFNORETURN === 'function') {
+    javascriptGenerator.forBlock['procedures_defnoreturn'] = (block, gen) => {
+      const result = STOCK_PROCEDURES_DEFNORETURN(block, gen);
+      const g = gen as unknown as {
+        definitions_?: Record<string, string>;
+        getProcedureName?: (name: string) => string;
+      };
+      const procName = typeof g.getProcedureName === 'function' ? g.getProcedureName(block.getFieldValue('NAME')) : '';
+      const key = procName ? `%${procName}` : '';
+      const defs = g.definitions_;
+      const fn = defs && key ? defs[key] : undefined;
+      if (defs && key && typeof fn === 'string' && /\bawait\b/.test(fn) && !/^async\s+function\b/.test(fn.trimStart())) {
+        defs[key] = fn.replace(/^function\b/, 'async function');
+      }
+      return result;
+    };
+  }
 
   // Upgrade every COMP_ID text field into a dynamic dropdown synced with Craft.js canvas
   for (const blockType of COMP_ID_BLOCK_TYPES) {
@@ -1201,6 +1284,8 @@ export function getCodockToolbox(
           { kind: 'block', type: 'codock_on_click' },
           { kind: 'block', type: 'codock_on_change' },
           { kind: 'block', type: 'codock_interval' },
+          { kind: 'block', type: 'codock_set_interval' },
+          { kind: 'block', type: 'codock_clear_interval' },
         ],
       },
       {

@@ -2212,6 +2212,14 @@ class DartEmitter {
           return `_startInterval(${msCode}, (_)${asyncKw} {\n${body}\n    })`;
         }
       }
+      // CDK-R99-01 (Track 79): `clearInterval(handle)` previously leaked into Dart verbatim
+      // (`Undefined name 'clearInterval'` → flutter analyze / EVC export failed). Map it to the
+      // `_clearInterval` helper that cancels the stored Timer and drops it from `_timers`.
+      if (joined === 'clearInterval') {
+        this.flags.usesAsyncTimer = true;
+        const target = args[0] ? this.emitExpr(args[0]) : 'null';
+        return `_clearInterval(${target})`;
+      }
     }
 
     // F2 (Track 32 / Round 83): Web/Electron-only or otherwise unmapped codock API.
@@ -2831,6 +2839,16 @@ export function compileTsToFlutterDart(tsCode: string, uiSeed?: FlutterLogicUiSe
         `    }\n` +
         `    _timers.add(t);\n` +
         `    return t;\n` +
+        `  }`
+    );
+    // CDK-R99-01 (Track 79): cancels a Timer handle produced by `_startInterval` and removes it
+    // from `_timers`. Null / non-Timer handles are a no-op so an idle `clearInterval(timerId)` is safe.
+    helpers.push(
+      `  void _clearInterval(dynamic t) {\n` +
+        `    if (t is Timer) {\n` +
+        `      t.cancel();\n` +
+        `      _timers.remove(t);\n` +
+        `    }\n` +
         `  }`
     );
   }
