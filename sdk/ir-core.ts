@@ -2111,9 +2111,15 @@ export function renderNodeToDart(
       const restBar = rest > 0 ? `, Expanded(flex: ${rest}, child: const SizedBox.shrink())` : '';
       const staticBar = `Container(height: 8.0, color: const Color(0xFF1E293B), child: Row(children: [${clamped > 0 ? fillBar : 'const SizedBox.shrink()'}${restBar}]))`;
       const liveBar = `Container(height: 8.0, color: const Color(0xFF1E293B), child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: (_progressValues['${compId}'] ?? ${(clamped / 100).toFixed(4)}).clamp(0.0, 1.0).toDouble(), child: Container(color: const Color(${fillColor}))))`;
+      // CDK-R98-01 (Track 75): the Web CodockProgress renders a header row with the label on the
+      // left AND the rounded percent readout (`#<id>_label`, formatProgressPercent) on the right.
+      // The Flutter widget only rendered the label + bar, so the numeric completion rate vanished
+      // on the Flutter export. Mirror the Web header: label (left) + percent (right), where the
+      // percent follows _progressValues once setProgress() has written a normalized 0..1 share.
+      const percentText = `_progressValues['${compId}'] == null ? '${Math.round(clamped)}%' : '\${(_progressValues['${compId}']! * 100).round()}%'`;
       return wrapVisibilityDart(
         compId,
-        `Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('${escapeDart(String(p.label ?? '진행률'))}', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12)), const SizedBox(height: 6), _progressValues['${compId}'] == null ? ${staticBar} : ${liveBar}])`,
+        `Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('${escapeDart(String(p.label ?? '진행률'))}', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12)), Text(${percentText}, style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 12, fontWeight: FontWeight.bold))]), const SizedBox(height: 6), _progressValues['${compId}'] == null ? ${staticBar} : ${liveBar}])`,
         pad
       );
     }
