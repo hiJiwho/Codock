@@ -784,9 +784,9 @@ describe('Round 88b — CDK-R88b-03: .flutter.BDM export (830-block app) + R88b 
       assert.ok(!bodockTypes.includes('codock_net_fetch'), `bodock ${mode} toolbox must not offer net blocks`);
       assert.ok(!bodockTypes.includes('codock_node_write_file'));
     }
-    // The toolbox does not list Blockly's built-in text_indexOf yet — the app used it for substring
-    // search (reported as UX finding P3-1 in APP2_E2E_REPORT.md); the block itself is registered.
-    assert.equal(webTypes.includes('text_indexOf'), false);
+    // R103 (Track 96, U1 resolved): Blockly's built-in text_indexOf is now listed in the
+    // "텍스트 · 리스트" category with a flyout shadow default (it was missing from the palette in R88b).
+    assert.equal(webTypes.includes('text_indexOf'), true);
     assert.ok(Blockly.Blocks['text_indexOf']);
   });
 

@@ -778,7 +778,7 @@ describe('Round 90 — CDK-R90-02: .web.BDM export (1086-block app) + jsdom runt
 // 3) Flutter .flutter.BDM export + CDK-R90-01 Dart codegen fixes
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 describe('Round 90 — CDK-R90-03: .flutter.BDM export (1086-block app) + CDK-R90-01 Dart codegen fixes', () => {
-  it('CDK-R90-03a: the app uses no web-only block, and the toolbox gap for list blocks is documented (blocks_sort registered but not in toolbox)', () => {
+  it('CDK-R90-03a: the app uses no web-only block, and the list blocks are exposed in the toolbox (U1 resolved in R103)', () => {
     const webOnly = [...codockBlocks.CODOCK_STUDIO_WEB_ONLY_BUILTIN_BLOCKS].sort();
     assert.deepEqual(webOnly, Object.keys(studio.BUILTIN_STUDIO_BLOCK_PLATFORMS).sort());
     const used = studio.extractWorkspaceBlockTypes(LF(spec.blocksXml));
@@ -794,10 +794,10 @@ describe('Round 90 — CDK-R90-03: .flutter.BDM export (1086-block app) + CDK-R9
       assert.ok(bodockTypes.includes('codock_interval'));
       assert.ok(!bodockTypes.includes('codock_net_fetch'));
       assert.ok(!bodockTypes.includes('codock_node_write_file'));
-      // UX gap (reported as U1): Blockly's built-in lists_sort / lists_setIndex are registered and
-      // generate both TS and Dart, but the Codock toolbox "텍스트 · 리스트" category does not list them.
-      assert.equal(bodockTypes.includes('lists_sort'), false);
-      assert.equal(bodockTypes.includes('lists_setIndex'), false);
+      // R103 (Track 96, U1 resolved): lists_sort / lists_setIndex are now listed in the
+      // "텍스트 · 리스트" category with flyout shadow defaults (they were a documented UX gap in R90).
+      assert.equal(bodockTypes.includes('lists_sort'), true);
+      assert.equal(bodockTypes.includes('lists_setIndex'), true);
       assert.equal(bodockTypes.includes('lists_getIndex'), true);
       assert.ok(Blockly.Blocks['lists_sort']);
       assert.ok(Blockly.Blocks['lists_setIndex']);

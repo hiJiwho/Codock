@@ -199,7 +199,63 @@ export function buildToolboxBlockXml(blockType: string): string {
   return `<block type="${safeType}"><field name="COMP_ID">${escapeToolboxXmlText(preferred)}</field></block>`;
 }
 
+/**
+ * CDK-R103-01 (Track 96, resolves U1 from R90/R102): flyout shadow defaults for seven registered
+ * stock Blockly blocks that were missing from the Codock toolbox palette. A dragged block gets
+ * ready-to-run inputs in both target runtimes (Web TS + Flutter Dart):
+ *   - math_modulo: 10 and 3 so the default is never `0 % 0` (NaN in JS, division-by-zero in Dart)
+ *   - lists_sort / lists_setIndex: a 3-item number list (non-empty, so Dart `<dynamic>[][0] = ...` cannot RangeError)
+ *   - text_indexOf (1-based, 0 = not found), text_getSubstring, text_trim, math_round: typed shadows
+ * The XML is static (no COMP_ID); Blockly's flyout inflater creates the block via domToBlock(xml).
+ */
+const CODOCK_TOOLBOX_LIST_SHADOW_XML =
+  '<shadow type="lists_create_with"><mutation items="3"></mutation>' +
+  '<value name="ADD0"><shadow type="math_number"><field name="NUM">0</field></shadow></value>' +
+  '<value name="ADD1"><shadow type="math_number"><field name="NUM">0</field></shadow></value>' +
+  '<value name="ADD2"><shadow type="math_number"><field name="NUM">0</field></shadow></value>' +
+  '</shadow>';
+
+export const CODOCK_TOOLBOX_SHADOW_BLOCKXML: Readonly<Record<string, string>> = {
+  math_modulo:
+    '<block type="math_modulo">' +
+    '<value name="DIVIDEND"><shadow type="math_number"><field name="NUM">10</field></shadow></value>' +
+    '<value name="DIVISOR"><shadow type="math_number"><field name="NUM">3</field></shadow></value>' +
+    '</block>',
+  math_round:
+    '<block type="math_round">' +
+    '<value name="NUM"><shadow type="math_number"><field name="NUM">0</field></shadow></value>' +
+    '</block>',
+  text_indexOf:
+    '<block type="text_indexOf">' +
+    '<value name="VALUE"><shadow type="text"><field name="TEXT"></field></shadow></value>' +
+    '<value name="FIND"><shadow type="text"><field name="TEXT"></field></shadow></value>' +
+    '</block>',
+  text_getSubstring:
+    '<block type="text_getSubstring">' +
+    '<value name="STRING"><shadow type="text"><field name="TEXT"></field></shadow></value>' +
+    '<value name="AT1"><shadow type="math_number"><field name="NUM">1</field></shadow></value>' +
+    '<value name="AT2"><shadow type="math_number"><field name="NUM">1</field></shadow></value>' +
+    '</block>',
+  text_trim:
+    '<block type="text_trim">' +
+    '<value name="TEXT"><shadow type="text"><field name="TEXT"></field></shadow></value>' +
+    '</block>',
+  lists_sort:
+    '<block type="lists_sort">' +
+    `<value name="LIST">${CODOCK_TOOLBOX_LIST_SHADOW_XML}</value>` +
+    '</block>',
+  lists_setIndex:
+    '<block type="lists_setIndex">' +
+    `<value name="LIST">${CODOCK_TOOLBOX_LIST_SHADOW_XML}</value>` +
+    '<value name="AT"><shadow type="math_number"><field name="NUM">1</field></shadow></value>' +
+    '<value name="TO"><shadow type="text"><field name="TEXT"></field></shadow></value>' +
+    '</block>',
+};
+
 function toolboxBlockItem(blockType: string): { kind: 'block'; type: string; blockxml?: string } {
+  if (Object.prototype.hasOwnProperty.call(CODOCK_TOOLBOX_SHADOW_BLOCKXML, blockType)) {
+    return { kind: 'block', type: blockType, blockxml: CODOCK_TOOLBOX_SHADOW_BLOCKXML[blockType] };
+  }
   if (!BLOCK_COMP_ID_TYPE_HINTS[blockType]) return { kind: 'block', type: blockType };
   const preferred = pickPreferredCompId(blockType, projectCompIdEntries);
   if (!preferred) return { kind: 'block', type: blockType };
@@ -1489,6 +1545,8 @@ export function getCodockToolbox(
           { kind: 'block', type: 'logic_boolean' },
           { kind: 'block', type: 'math_number' },
           { kind: 'block', type: 'math_arithmetic' },
+          { kind: 'block', type: 'math_modulo' },
+          { kind: 'block', type: 'math_round' },
           { kind: 'block', type: 'math_random_int' },
         ],
       },
@@ -1502,9 +1560,14 @@ export function getCodockToolbox(
           { kind: 'block', type: 'text_join' },
           { kind: 'block', type: 'text_length' },
           { kind: 'block', type: 'text_changeCase' },
+          { kind: 'block', type: 'text_indexOf' },
+          { kind: 'block', type: 'text_getSubstring' },
+          { kind: 'block', type: 'text_trim' },
           { kind: 'block', type: 'lists_create_with' },
           { kind: 'block', type: 'lists_length' },
           { kind: 'block', type: 'lists_getIndex' },
+          { kind: 'block', type: 'lists_setIndex' },
+          { kind: 'block', type: 'lists_sort' },
         ],
       },
       {
