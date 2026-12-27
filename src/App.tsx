@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { createReloadableLazy as lazy, retryDynamicImport } from './utils/lazyWithRetry';
+import { DevicePickerModal } from './components/DevicePickerModal';
 const CraftCanvas = lazy(() => retryDynamicImport(() => import('./builder/CraftCanvas').then((m) => ({ default: m.CraftCanvas })), { cacheKey: 'CraftCanvas' }));
 import { buildDriveCopyProjectId } from '../sdk/bdm-manifest';
 import { isTunnelEditorEmbedLocation } from '../sdk/tunnel-shell';
@@ -3446,6 +3447,7 @@ export const App: React.FC = () => {
           </div>
         )}
         {draftMigrationBanner}
+        <DevicePickerModal />
         {toast && <div className="toast-bar" role="status" aria-live="polite">{toast}</div>}
       </div>
     );
@@ -5011,6 +5013,7 @@ export const App: React.FC = () => {
         )}
         {onboardingOverlay}
         {draftMigrationBanner}
+        <DevicePickerModal />
         {toast && <div className="toast-bar" role="status" aria-live="polite">{toast}</div>}
       </div>
     </div>

@@ -1,5 +1,9 @@
 import type { CodockAsset, CodockAssetKind } from '../../sdk/asset-utils';
 import type { InstalledCodockSdkExtension } from '../../sdk/codock-sdk-extension';
+import type {
+  DevicePickerOpenPayload,
+  DevicePickerSelectionResult,
+} from '../components/devicePickerModel';
 export type { CodockAsset, CodockAssetKind, InstalledCodockSdkExtension };
 
 export type RuntimeEngine = 'web' | 'flutter';
@@ -146,12 +150,23 @@ export interface CodockWindowControlsAPI {
   onMaximizedChanged(cb: (maximized: boolean) => void): () => void;
 }
 
+export interface CodockDevicePickerAPI {
+  /** Subscribes to main-process `device:pickerOpen` payloads. Returns an unsubscribe function. */
+  onOpen(cb: (payload: DevicePickerOpenPayload) => void): () => void;
+  select(requestId: string, deviceId: string): Promise<DevicePickerSelectionResult>;
+  cancel(requestId: string): Promise<DevicePickerSelectionResult>;
+}
+
 export interface CodockElectronAPI {
   isElectron: true;
   platform: string;
   windowControls?: CodockWindowControlsAPI;
   preview: {
     open(project: CodockProject): Promise<{ ok: boolean }>;
+  };
+  /** Track 68: device picker modal bridge (present in Electron mainWindow; absent in web). */
+  device?: {
+    picker: CodockDevicePickerAPI;
   };
   workspace: {
     getDefaultDir(): Promise<string>;
