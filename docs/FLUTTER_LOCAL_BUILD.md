@@ -14,6 +14,7 @@ Codock은 런타임 경계와 동작 신뢰성을 보장하기 위해 아래 전
 >
 > **`.flutter.BDM` 빌드 현황 (준비 중)**: `.flutter.BDM` 패키징에는 `dart_eval` 바이트코드(`module.evc`) 컴파일러(`CODOCK_EVC_COMPILER` 환경변수)가 필요합니다. 기본 웹/데스크톱 환경에서는 컴파일러가 포함되어 있지 않아 `.flutter.BDM` 내보내기가 **준비 중(비활성)** 상태로 표시됩니다.
 > - **활성화 방법**: ① `dart_eval` `module.evc` 컴파일러를 설치 → ② `CODOCK_EVC_COMPILER` 환경변수에 실행 파일 경로를 지정(Windows 예: `setx CODOCK_EVC_COMPILER C:\path\to\evc-compiler.exe`) → ③ **Codock Studio 재시작**.
+> - **내장 컴파일러 경로(외부 바이너리 없이)**: Codock 설치본/저장소의 `tools/evc_compiler`(dart_eval + flutter_eval 1.0.1)와 Flutter SDK(`flutter` 실행 파일이 `FLUTTER_ROOT` 또는 `PATH`에 있어야 함)가 있으면 `CODOCK_EVC_COMPILER` 없이도 자동으로 `flutter test test/compile_evc_test.dart` 컴파일을 사용합니다. 첫 실행 전에 `tools/evc_compiler` 폴더에서 `flutter pub get`(네트워크 필요)으로 의존성을 받아 두어야 합니다. Flutter SDK를 찾지 못하면 같은 "컴파일러 미설정" 안내가 표시됩니다.
 > - **대체 내보내기**: 지금은 **`*-flutter-app.zip` (Flutter 독립 앱)** 또는 **`.web.BDM`**으로 빌드해 주세요.
 
 ---

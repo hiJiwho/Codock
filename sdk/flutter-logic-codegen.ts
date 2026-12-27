@@ -1162,6 +1162,32 @@ function getMemberChain(expr: Expr): string[] | null {
   return null;
 }
 
+/**
+ * F2 (Track 32 / Round 83): best-effort static path for optional/computed member
+ * chains (e.g. `codock?.node?.writeFile` → `codock.node.writeFile`, `codock['net']['fetchText']`).
+ */
+function getStaticMemberPath(expr: Expr): string | null {
+  if (expr.type === 'Identifier') return expr.name;
+  if (expr.type === 'MemberExpr') {
+    const base = getStaticMemberPath(expr.object);
+    if (!base) return null;
+    if (!expr.computed) return `${base}.${expr.property}`;
+    if (
+      expr.indexExpr &&
+      expr.indexExpr.type === 'Literal' &&
+      (typeof expr.indexExpr.value === 'string' || typeof expr.indexExpr.value === 'number')
+    ) {
+      return `${base}.${String(expr.indexExpr.value)}`;
+    }
+    return base;
+  }
+  return null;
+}
+
+function isCodockNamespaceRoot(root: string | null): boolean {
+  return root === 'codock' || root === 'codockDesktop' || root === 'BodockSDK';
+}
+
 function containsAwaitInExpr(expr: Expr | null | undefined): boolean {
   if (!expr) return false;
   switch (expr.type) {
@@ -1315,6 +1341,7 @@ interface EmitFlags {
   usesUnsupportedPopup: boolean;
   usesNow: boolean;
   usesBodockSyncDirect: boolean;
+  usesUnsupportedCodockApi: boolean;
 }
 
 class DartEmitter {
@@ -1343,7 +1370,17 @@ class DartEmitter {
     usesUnsupportedPopup: false,
     usesNow: false,
     usesBodockSyncDirect: false,
+    usesUnsupportedCodockApi: false,
   };
+
+  /**
+   * F2 (Track 32 / Round 83): emits a diagnostic no-op stub instead of a raw `codock`
+   * identifier so web-only APIs can never break `flutter analyze` / dart_eval.
+   */
+  emitUnsupportedCodockExpr(api: string): string {
+    this.flags.usesUnsupportedCodockApi = true;
+    return `_codockUnsupported('${escapeDartStr(api || 'codock')}')`;
+  }
 
   emitBoolCondition(expr: Expr): string {
     if (isBooleanExpr(expr)) {
@@ -1491,6 +1528,9 @@ class DartEmitter {
         return `'${segments.join('')}'`;
       }
       case 'Identifier':
+        if (isCodockNamespaceRoot(expr.name)) {
+          return this.emitUnsupportedCodockExpr(expr.name);
+        }
         return safeDartIdent(expr.name);
       case 'ArrayExpr':
         return `<dynamic>[${expr.elements.map((e) => this.emitExpr(e)).join(', ')}]`;
@@ -1602,6 +1642,11 @@ class DartEmitter {
           if (mChain[2] === 'hostMode') return "(_codockIsHost() ? 'full' : 'standalone')";
           if (mChain[2] === 'track') return "'flutter'";
         }
+        const memberPath = getStaticMemberPath(expr);
+        const memberRoot = memberPath ? memberPath.split('.')[0] : null;
+        if (isCodockNamespaceRoot(memberRoot)) {
+          return this.emitUnsupportedCodockExpr(memberPath ?? memberRoot ?? 'codock');
+        }
         if (expr.computed && expr.indexExpr) {
           const obj = this.emitExpr(expr.object);
           const idx = this.emitExpr(expr.indexExpr);
@@ -1697,6 +1742,18 @@ class DartEmitter {
         if (fn === 'random') {
           this.flags.usesMath = true;
           return `_math.Random().nextDouble()`;
+        }
+      }
+
+      // JSON.stringify / JSON.parse
+      // The Web-only `codock_net_json` block emits `JSON.stringify(await codock.net.fetchJson(...))`.
+      // Map to dart:convert so the raw `JSON` identifier never leaks into Dart (F2, Track 32).
+      if (chain[0] === 'JSON' && chain.length === 2) {
+        if (chain[1] === 'stringify') {
+          return `jsonEncode(${args[0] ? this.emitExpr(args[0]) : 'null'})`;
+        }
+        if (chain[1] === 'parse') {
+          return `jsonDecode(${args[0] ? this.emitExpr(args[0]) : "''"})`;
         }
       }
 
@@ -1914,6 +1971,16 @@ class DartEmitter {
       }
     }
 
+    // F2 (Track 32 / Round 83): Web/Electron-only or otherwise unmapped codock API.
+    // Never emit the raw `codock` identifier into Dart — dart_eval / flutter analyze
+    // would fail with "Undefined name 'codock'". Export is also blocked earlier by
+    // getFlutterExportCompatibility (sdk/bdm-manifest.ts).
+    const calleePath = getStaticMemberPath(expr.callee);
+    const calleeRoot = calleePath ? calleePath.split('.')[0] : null;
+    if (isCodockNamespaceRoot(calleeRoot)) {
+      return this.emitUnsupportedCodockExpr(calleePath ?? calleeRoot ?? 'codock');
+    }
+
     // Method calls on expressions: `.push(...)`, `.pop()`, `.includes(...)`, etc.
     if (expr.callee.type === 'MemberExpr' && !expr.callee.computed) {
       const obj = this.emitExpr(expr.callee.object);
@@ -2040,8 +2107,8 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         const call = stmt.expr;
         const chain = getMemberChain(call.callee);
 
-        // codock.ui.onClick('id', () => { ... })
-        if (chain && chain.join('.') === 'codock.ui.onClick') {
+        // codock.ui.onClick('id', () => { ... }) or legacy codock.onClick('id', () => { ... })
+        if (chain && (chain.join('.') === 'codock.ui.onClick' || chain.join('.') === 'codock.onClick')) {
           const idArg = call.args[0];
           const compId = idArg && idArg.type === 'Literal' ? String(idArg.value ?? '') : '';
           const cb = extractCallbackBody(call.args[1]);
@@ -2051,8 +2118,8 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
           }
         }
 
-        // codock.ui.onChange('id', (val) => { ... })
-        if (chain && chain.join('.') === 'codock.ui.onChange') {
+        // codock.ui.onChange('id', (val) => { ... }) or legacy codock.onChange('id', (val) => { ... })
+        if (chain && (chain.join('.') === 'codock.ui.onChange' || chain.join('.') === 'codock.onChange')) {
           const idArg = call.args[0];
           const compId = idArg && idArg.type === 'Literal' ? String(idArg.value ?? '') : '';
           const cb = extractCallbackBody(call.args[1]);
@@ -2655,6 +2722,15 @@ export function compileTsToFlutterDart(tsCode: string): CompiledFlutterLogic {
         `    final h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;\n` +
         `    if (f == 'time') return '\$period \${h12.toString().padLeft(2, '0')}:\${now.minute.toString().padLeft(2, '0')}:\${now.second.toString().padLeft(2, '0')}';\n` +
         `    return '\${now.year}. \${now.month}. \${now.day}. \$period \$h12:\${now.minute.toString().padLeft(2, '0')}:\${now.second.toString().padLeft(2, '0')}';\n` +
+        `  }`
+    );
+  }
+
+  if (emitter.flags.usesUnsupportedCodockApi) {
+    helpers.push(
+      `  dynamic _codockUnsupported(String api) {\n` +
+        `    debugPrint('[Codock] 웹/Electron 전용 API는 Flutter에서 지원되지 않습니다: ' + api);\n` +
+        `    return null;\n` +
         `  }`
     );
   }

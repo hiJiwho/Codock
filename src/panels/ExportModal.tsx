@@ -13,6 +13,7 @@ import {
   checkEmptyProject,
   formatMissingBdmMetaKo,
   formatReviewPolicyKo,
+  getFlutterExportCompatibility,
   getMissingRequiredBdmMeta,
   getWebExportCompatibility,
   serializeBdmManifest,
@@ -419,10 +420,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const dualRuntimeBlockedReason =
     enforceDualRuntime && !dualReport.compliant ? dualReport.summaryKo : undefined;
 
-  const flutterBdmUnavailableReason = flutterBdmAvailability.reason || dualRuntimeBlockedReason;
+  // F2 (Track 32 / Round 83): Web/Electron-only blocks/APIs cannot be converted to Dart.
+  // A non-empty custom Dart override replaces TS logic entirely — only guard TS then.
+  const flutterCompat = useMemo(
+    () => getFlutterExportCompatibility(project.dartCode?.trim() ? '' : project.tsCode),
+    [project.dartCode, project.tsCode]
+  );
+  const flutterCompatBlockedReason = !flutterCompat.compatible
+    ? flutterCompat.reason
+    : undefined;
+  const flutterBdmHardBlocked =
+    !flutterBdmCheck.allowed || !flutterCompat.compatible || Boolean(dualRuntimeBlockedReason);
+
+  const flutterBdmUnavailableReason =
+    flutterBdmAvailability.reason || flutterCompatBlockedReason || dualRuntimeBlockedReason;
   const flutterBdmComingSoon = Boolean(flutterBdmAvailability.badgeLabel);
   const flutterBdmDisabled =
-    busy || !flutterBdmAvailability.available || Boolean(dualRuntimeBlockedReason);
+    busy ||
+    !flutterBdmAvailability.available ||
+    !flutterCompat.compatible ||
+    Boolean(dualRuntimeBlockedReason);
 
   const storeValidation = useMemo(() => {
     const manifest = buildBdmManifest(project, {
@@ -466,7 +483,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     busy || !isElectronEnv || selectedPlatforms.length === 0 || !electronCheck.allowed || Boolean(dualRuntimeBlockedReason);
   const flutterAppBlockedReason = !flutterAppCheck.allowed
     ? flutterAppCheck.reason
-    : dualRuntimeBlockedReason;
+    : flutterCompatBlockedReason || dualRuntimeBlockedReason;
 
   const copyTextToClipboard = async (text: string): Promise<boolean> => {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -774,6 +791,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onNotify(dualRuntimeBlockedReason);
       return;
     }
+    if (flutterCompatBlockedReason) {
+      lastActionRef.current = null;
+      setResults([{ ok: false, target: 'flutter-bdm', errorCode: 'FLUTTER_INCOMPATIBLE', message: flutterCompatBlockedReason }]);
+      onNotify(flutterCompatBlockedReason);
+      return;
+    }
     lastActionRef.current = { kind: 'flutter-bdm' };
     const signal = beginExportSignal('flutter-bdm');
     const gen = runGenerationRef.current;
@@ -860,6 +883,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       lastActionRef.current = null;
       setResults([{ ok: false, target: 'flutter-app', errorCode: 'DUAL_RUNTIME_REQUIRED', message: dualRuntimeBlockedReason }]);
       onNotify(dualRuntimeBlockedReason);
+      return;
+    }
+    if (flutterCompatBlockedReason) {
+      lastActionRef.current = null;
+      setResults([{ ok: false, target: 'flutter-app', errorCode: 'FLUTTER_INCOMPATIBLE', message: flutterCompatBlockedReason }]);
+      onNotify(flutterCompatBlockedReason);
       return;
     }
     lastActionRef.current = { kind: 'flutter-app' };
@@ -1547,12 +1576,12 @@ jobs:
               data-testid="codock-export-flutter-bdm-notice"
               style={{
                 fontSize: 11.5,
-                color: !flutterBdmCheck.allowed ? '#DC2626' : '#B45309',
+                color: flutterBdmHardBlocked ? '#DC2626' : '#B45309',
                 marginTop: 6,
                 fontWeight: 600,
               }}
             >
-              {!flutterBdmCheck.allowed ? '✕' : 'ℹ'} {flutterBdmUnavailableReason}
+              {flutterBdmHardBlocked ? '✕' : 'ℹ'} {flutterBdmUnavailableReason}
             </div>
           )}
         </div>
@@ -1654,7 +1683,7 @@ jobs:
           )}
         </div>
 
-        <div className="export-option-card" style={!flutterAppCheck.allowed ? { opacity: 0.6 } : undefined}>
+        <div className="export-option-card" style={!flutterAppCheck.allowed || !flutterCompat.compatible ? { opacity: 0.6 } : undefined}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' }}>
               <Layers size={16} color="#8B5CF6" style={{ flexShrink: 0 }} />
@@ -1668,7 +1697,7 @@ jobs:
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={busy || !flutterAppCheck.allowed || Boolean(dualRuntimeBlockedReason)}
+              disabled={busy || !flutterAppCheck.allowed || !flutterCompat.compatible || Boolean(dualRuntimeBlockedReason)}
               aria-busy={busy}
               aria-describedby={flutterAppBlockedReason ? 'codock-export-flutter-app-blocked-msg' : undefined}
               title={flutterAppBlockedReason || 'Flutter 독립 앱 패키지 빌드'}

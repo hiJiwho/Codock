@@ -106,6 +106,9 @@ export interface FlutterStandalonePubspecOptions {
 
 /**
  * Builds a valid standalone Flutter `pubspec.yaml` document.
+ * F5 (Track 34 / Round 84): generated standalone Dart never imports `package:http`, so no
+ * unconstrained `http: any` dependency is emitted (it only forced unnecessary downloads).
+ * `http` stays in FLUTTER_SDK_RESERVED_PACKAGES so a project id can never collide with it.
  */
 export function buildFlutterStandalonePubspecYaml(options: FlutterStandalonePubspecOptions): string {
   const safeName = sanitizeDartPackageName(options.packageName);
@@ -122,7 +125,6 @@ export function buildFlutterStandalonePubspecYaml(options: FlutterStandalonePubs
     'dependencies:',
     '  flutter:',
     '    sdk: flutter',
-    '  http: any',
     'flutter:',
     '  uses-material-design: true',
     '',
