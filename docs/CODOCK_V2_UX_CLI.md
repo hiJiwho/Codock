@@ -81,6 +81,15 @@ export interface CodockProjectSurfaces {
 | `2` | 검증 실패 (프로젝트 파일 누락, JSON/Craft IR 오류, 매니페스트 오류) |
 | `3` | SDK 레지스트리 또는 네트워크/로컬 레지스트리 파일 로드 실패 |
 
+### 설치본 패키징 (`asarUnpack`)
+
+`scripts/electron-signing-config.cjs`의 `files`에 `cli/**/*`를 포함하고, `asarUnpack`으로 `cli/**/*` · `dist-electron/**/*` · `sdk/**/*`와 CLI가 `require()`하는 프로덕션 npm 의존성(`jszip`과 그 전이 의존성, `typescript`)을 `app.asar` 밖으로 노출합니다. 일반 `node`(예: Bodock 인스톨러가 설치한 `codock` 래퍼)는 `app.asar` 내부를 읽을 수 없으므로, 설치된 Codock Studio 앱에서 CLI를 실행할 때는 다음 경로를 사용합니다.
+
+- Windows/Linux: `<설치 폴더>/resources/app.asar.unpacked/cli/codock-cli.mjs`
+- macOS: `Codock Studio.app/Contents/Resources/app.asar.unpacked/cli/codock-cli.mjs`
+
+`cli/codock-cli.mjs`는 `__dirname` 기준 `../dist-electron`(컴파일된 SDK·Electron 모듈)과 `../sdk/codock-cli.mjs`(레거시 위임 명령)를 찾으므로, 두 디렉터리도 같은 `app.asar.unpacked/` 트리에 함께 노출됩니다. 또한 일반 `node`의 모듈 탐색은 `app.asar` 내부 `node_modules`에 닿지 않으므로, CLI 모듈이 런타임에 `require()`하는 `node_modules/jszip`(전이 의존성 포함)과 `node_modules/typescript`도 `app.asar.unpacked/node_modules/`로 함께 노출됩니다. `init`·`validate`·`build`·`pack`·`sdk list`와 레거시 `pack-web*`·`pack-flutter`·`pack-electron`·`mcp` 명령이 설치본의 `app.asar.unpacked/`만으로 동작합니다. `dist/**`(웹 에디터 번들)는 asar 안에 남으므로 레거시 `codock edit`의 로컬 웹 UI 서빙은 개발 체크아웃에서 실행합니다.
+
 ---
 
 ## 5. 보독/독립앱 플랫폼 경계 불변식 & SDK 스토어 배선 (W6)
