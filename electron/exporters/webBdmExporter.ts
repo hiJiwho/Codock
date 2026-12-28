@@ -22,6 +22,7 @@ import { getAssetUsageSummary, inlineAssetDataUris, type CodockAsset } from '../
 import { canExportTarget } from '../../sdk/conversion-rules';
 import { analyzeDualRuntimeCompliance } from '../../sdk/dual-runtime-guard';
 import { findDuplicateCompIds, isValidCraftUiJson } from '../../sdk/ir-core';
+import { extractMainOnlyProject, extractWidgetOnlyProject, type CodockProjectSurfaces } from '../../sdk/surfaces';
 import {
   assertWithinBundleSizeLimit,
   checkExportAbort,
@@ -47,6 +48,7 @@ export interface ExporterProjectInput {
   };
   uiJson: string;
   widgetUiJson?: string;
+  surfaces?: CodockProjectSurfaces;
   customHtml?: string;
   customCss?: string;
   npmDependencies?: Record<string, string>;
@@ -169,15 +171,18 @@ export async function exportWebBdm(
 
     checkExportAbort(opts?.signal);
 
+    const hasSurfaces = Boolean(project.surfaces);
+    const mainProj = hasSurfaces ? extractMainOnlyProject(project) : project;
     const { html, css, js } = buildWebBundleFiles({
       id: project.meta.id,
       name: project.meta.name,
       projectKind:
         (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind ??
         'bodock-web',
-      uiJson: project.uiJson,
-      tsCode: project.tsCode,
+      uiJson: mainProj.uiJson,
+      tsCode: mainProj.tsCode,
       assets: project.assets,
+      screens: hasSurfaces ? mainProj.surfaces?.screens : undefined,
     });
 
     const finalCss = project.customCss?.trim() ? project.customCss : css;
@@ -200,23 +205,28 @@ export async function exportWebBdm(
     zip.file('app.js', js);
 
     if (hasCustomWidget && project.widgetUiJson) {
+      const widgetProj = hasSurfaces ? extractWidgetOnlyProject(project) : null;
       const widgetBundle = buildWebBundleFiles({
         id: `${manifest.id}-widget`,
         name: `${manifest.name} Widget`,
         projectKind: 'bodock-web',
-        uiJson: project.widgetUiJson,
-        tsCode: project.tsCode,
+        uiJson: widgetProj ? widgetProj.uiJson : project.widgetUiJson,
+        tsCode: widgetProj ? widgetProj.tsCode : project.tsCode,
         assets: project.assets,
       });
+      const widgetJs = widgetProj ? widgetBundle.js : js;
       const widgetHtml = buildWebBdmWidgetHtml({
         moduleId: manifest.id,
         widgetBundleHtml: widgetBundle.html,
         widgetCss: widgetBundle.css,
-        mainJs: js,
+        mainJs: widgetJs,
         assets: project.assets,
       });
       zip.file('widget.html', widgetHtml);
       zip.file('widget.css', inlineAssetDataUris(widgetBundle.css, project.assets));
+      if (widgetProj) {
+        zip.file('widget.js', widgetJs);
+      }
     }
 
     checkExportAbort(opts?.signal);

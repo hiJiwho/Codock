@@ -13,6 +13,12 @@ import {
 import { compileTsToFlutterDart, type FlutterLogicUiSeed } from './flutter-logic-codegen';
 import { inlineAssetDataUris, isSafeAssetDataUri, type CodockAsset } from './asset-utils';
 import type { PreviewScenarioId } from './preview-scenarios';
+import {
+  buildScreenNavigationRuntimeScript,
+  isValidSurfaceId,
+  MAIN_SURFACE_ID,
+  type CodockScreen,
+} from './surfaces';
 
 export interface CraftSerializedNode {
   type: { resolvedName: string } | string;
@@ -36,6 +42,10 @@ export interface TranspileInput {
   dartCodeOverride?: string;
   assets?: CodockAsset[];
   previewScenario?: PreviewScenarioId;
+  /** Codock v2 W3: optional sub-screens for multi-screen apps (omitted for isolated widget builds). */
+  screens?: ReadonlyArray<Pick<CodockScreen, 'id' | 'name' | 'uiJson' | 'tsCode'>>;
+  /** Codock v2 W3: initial screen id for multi-screen rendering (defaults to 'main'). */
+  initialScreenId?: string;
 }
 
 export function escapeHtml(s: string): string {
@@ -331,7 +341,8 @@ export function renderNodeToHtml(
       const variant = String(p.variant || 'primary');
       const fullWidth = p.fullWidth ? 'width:100%;' : '';
       const bgImg = formatBgImageCss(p.backgroundImage);
-      return `<button id="${compId}" class="cd-btn cd-btn-${escapeHtml(variant)}" style="${fullWidth}${bgImg}">${escapeHtml(String(p.label ?? '버튼'))}</button>`;
+      const navTarget = typeof p.navigateScreen === 'string' && isValidSurfaceId(p.navigateScreen) ? ` data-navigate-screen="${escapeHtml(p.navigateScreen)}"` : '';
+      return `<button id="${compId}" class="cd-btn cd-btn-${escapeHtml(variant)}"${navTarget} style="${fullWidth}${bgImg}">${escapeHtml(String(p.label ?? '버튼'))}</button>`;
     }
     case 'CodockInput':
       return `<input id="${compId}" class="cd-input" type="${escapeHtml(String(p.inputType || 'text'))}" placeholder="${escapeHtml(String(p.placeholder ?? '입력하세요...'))}" value="${escapeHtml(String(p.defaultValue ?? ''))}" />`;
@@ -380,6 +391,32 @@ export function renderNodeToHtml(
 export function buildHtmlBodyFromUiJson(uiJson: string): string {
   const tree = parseCraftTree(uiJson);
   return renderNodeToHtml(tree, 'ROOT');
+}
+
+export function buildMultiScreenBodyHtml(
+  mainUiJson: string,
+  screens?: ReadonlyArray<Pick<CodockScreen, 'id' | 'name' | 'uiJson'>>,
+  initialScreenId: string = MAIN_SURFACE_ID
+): string {
+  const mainBody = buildHtmlBodyFromUiJson(mainUiJson);
+  if (!screens || screens.length === 0) return mainBody;
+  const validScreens = screens.filter((s) => s && isValidSurfaceId(s.id) && s.id !== MAIN_SURFACE_ID);
+  if (validScreens.length === 0) return mainBody;
+  const activeId = validScreens.some((s) => s.id === initialScreenId) ? initialScreenId : MAIN_SURFACE_ID;
+  const blocks: string[] = [
+    `<div data-codock-screen="${MAIN_SURFACE_ID}"${activeId === MAIN_SURFACE_ID ? ' aria-hidden="false"' : ' style="display:none" aria-hidden="true"'}>
+${mainBody}
+</div>`,
+  ];
+  for (const s of validScreens) {
+    const isVisible = activeId === s.id;
+    blocks.push(
+      `<div data-codock-screen="${escapeHtml(s.id)}" data-codock-screen-name="${escapeHtml(s.name)}"${isVisible ? ' aria-hidden="false"' : ' style="display:none" aria-hidden="true"'}>
+${buildHtmlBodyFromUiJson(s.uiJson)}
+</div>`
+    );
+  }
+  return blocks.join('\n');
 }
 
 export const CODOCK_BASE_CSS = `
@@ -1460,8 +1497,12 @@ export function assembleWebBundleFiles(
   css: string;
   js: string;
 } {
-  const bodyHtml = buildHtmlBodyFromUiJson(input.uiJson);
-  const js = buildRuntimeScript(input, runnableJs, { isPreview: false });
+  const bodyHtml = buildMultiScreenBodyHtml(input.uiJson, input.screens, input.initialScreenId);
+  const navRuntimeJs =
+    input.screens && input.screens.length > 0
+      ? `\n${buildScreenNavigationRuntimeScript(input.screens.map((s) => s.id), input.initialScreenId)}`
+      : '';
+  const js = buildRuntimeScript(input, runnableJs, { isPreview: false }) + navRuntimeJs;
   const titlebarHtml = buildWebTitlebarHtml(input.name);
   const titlebarScript = escapeInlineScript(buildWebTitlebarScript({ isPreview: false }));
 
@@ -1822,8 +1863,12 @@ export function buildWebBdmWidgetHtml(opts: {
 }
 
 export function assembleLivePreviewHtml(input: TranspileInput, runnableJs: string): string {
-  const bodyHtml = buildHtmlBodyFromUiJson(input.uiJson);
-  const safeInlineJs = escapeInlineScript(buildRuntimeScript(input, runnableJs, { isPreview: true }));
+  const bodyHtml = buildMultiScreenBodyHtml(input.uiJson, input.screens, input.initialScreenId);
+  const navRuntimeJs =
+    input.screens && input.screens.length > 0
+      ? `\n${buildScreenNavigationRuntimeScript(input.screens.map((s) => s.id), input.initialScreenId)}`
+      : '';
+  const safeInlineJs = escapeInlineScript(buildRuntimeScript(input, runnableJs, { isPreview: true }) + navRuntimeJs);
   const titlebarHtml = buildWebTitlebarHtml(input.name);
   const titlebarScript = escapeInlineScript(buildWebTitlebarScript({ isPreview: true }));
   const toastCss =

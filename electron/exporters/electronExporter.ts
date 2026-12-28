@@ -7,6 +7,7 @@ import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import JSZip from 'jszip';
 import { buildWebBundleFiles } from './irTranspiler';
+import { extractMainOnlyProject } from '../../sdk/surfaces';
 import { injectCspMetaSafe } from '../securityGuards';
 import { escapeHtml } from '../../sdk/ir-core';
 import { inlineAssetDataUris } from '../../sdk/asset-utils';
@@ -2425,13 +2426,16 @@ export async function exportElectronApp(
     }
 
     const safeId = sanitizeExportFilename(project.meta.id || 'codock-app', 'codock-app');
+    const hasSurfaces = Boolean(project.surfaces);
+    const mainProj = hasSurfaces ? extractMainOnlyProject(project) : project;
     const { html, css, js } = buildWebBundleFiles({
       id: safeId,
       name: project.meta.name,
       projectKind: (project.meta as { projectKind?: 'electron-app' | 'bodock-flutter' | 'bodock-web' }).projectKind,
-      uiJson: project.uiJson,
-      tsCode: project.tsCode,
+      uiJson: mainProj.uiJson,
+      tsCode: mainProj.tsCode,
       assets: project.assets,
+      screens: hasSurfaces ? mainProj.surfaces?.screens : undefined,
     });
 
     const STANDALONE_META_CSP =

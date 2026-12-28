@@ -129,8 +129,8 @@ describe('Round 92 — CDK-R92-01 (F1): topbar wraps and brand-group keeps its i
 describe('Round 92 — CDK-R92-02 (F3): project-kind badge is never painted under .mode-tabs', () => {
   it('App.tsx exposes the kind badge as .brand-kind-badge inside .brand-group', () => {
     const app = readLf(APP_TSX);
-    const brandStart = app.indexOf('<div className="brand-group">');
-    assert.ok(brandStart > 0, 'brand-group must exist in the studio topbar');
+    const brandStart = app.indexOf('className="brand-group');
+    assert.ok(brandStart > 0, 'brand-group must exist in the unified left navigation drawer');
     const brandEnd = app.indexOf('</div>', brandStart);
     // the brand-group closes after the badge span; search a window that covers all its children
     const window = app.slice(brandStart, brandStart + 2600);
@@ -169,11 +169,11 @@ describe('Round 92 — CDK-R92-03 (F8): mode chips share the vertical centre of 
     assert.doesNotMatch(bar, /flex-wrap:\s*wrap;/, 'the old wrapping mode bar rule must be gone');
   });
 
-  it('the single-line mode bar is still fed into the wrapping action row', () => {
+  it('the mode bar is mounted inside the unified left navigation drawer (W1)', () => {
     const app = readLf(APP_TSX);
-    const actionsIdx = app.indexOf('<div className="topbar-actions">');
-    const modeBarIdx = app.indexOf('<StudioModeBar', actionsIdx);
-    assert.ok(actionsIdx > 0 && modeBarIdx > actionsIdx, 'StudioModeBar stays inside .topbar-actions');
+    const drawerIdx = app.indexOf('className="codock-left-drawer"');
+    const modeBarIdx = app.indexOf('<StudioModeBar', drawerIdx);
+    assert.ok(drawerIdx > 0 && modeBarIdx > drawerIdx, 'StudioModeBar stays inside .codock-left-drawer');
     const css = readLf(STUDIO_CSS);
     assert.match(ruleBody(r92DesktopBlock(css), '.topbar-actions'), /align-items:\s*center;/);
   });
@@ -301,13 +301,14 @@ describe('Round 92 — CDK-R92-06: existing R49 / R79 / R81 / R87 CSS contract a
     assert.match(css, /@media \(max-width: 768px\)[\s\S]*?\.mode-tab,[\s\S]*?\.btn,[\s\S]*?min-height:\s*44px;/);
   });
 
-  it('App.tsx still renders every topbar control (home, name input, tabs, Export, AI · MCP, StudioModeBar)', () => {
+  it('App.tsx removes studio-topbar and renders every control in the unified left navigation (W1)', () => {
     const app = readLf(APP_TSX);
-    assert.match(app, /<header className="studio-topbar">/);
+    assert.doesNotMatch(app, /<header className="studio-topbar">/, 'W1 removes the horizontal studio-topbar header');
+    assert.match(app, /data-testid="codock-left-nav"/);
+    assert.match(app, /data-testid="codock-left-drawer"/);
     assert.match(app, /aria-label="홈 화면으로 돌아가기"/);
     assert.match(app, /id="codock-project-name"/);
     assert.match(app, /className="mode-tabs"/);
-    assert.match(app, /className="topbar-actions"/);
     assert.match(app, /aria-label="Export \/ BDM 패키징"/);
     assert.match(app, /aria-label="AI · MCP 패널 토글"/);
     assert.match(app, /<StudioModeBar/);

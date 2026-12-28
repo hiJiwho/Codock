@@ -71,6 +71,8 @@ export async function buildLivePreviewHtml(
     previewScenario?: TranspileInput['previewScenario'];
     customHtml?: TranspileInput['customHtml'];
     customCss?: TranspileInput['customCss'];
+    screens?: TranspileInput['screens'];
+    initialScreenId?: TranspileInput['initialScreenId'];
   }
 ): Promise<string> {
   return buildLivePreviewHtmlAsync({
@@ -83,5 +85,7 @@ export async function buildLivePreviewHtml(
     customCss: options?.customCss,
     assets: options?.assets,
     previewScenario: options?.previewScenario,
+    screens: options?.screens,
+    initialScreenId: options?.initialScreenId,
   });
 }

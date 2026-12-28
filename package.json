@@ -6,7 +6,7 @@
   "author": "hiJiwho",
   "main": "dist-electron/electron/main.js",
   "bin": {
-    "codock": "./sdk/codock-cli.mjs"
+    "codock": "./cli/codock-cli.mjs"
   },
   "scripts": {
     "dev": "vite",

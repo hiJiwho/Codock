@@ -1,4 +1,10 @@
 import type { CodockAsset, CodockAssetKind } from '../../sdk/asset-utils';
+import type {
+  CodockProjectSurfaces,
+  CodockScreen,
+  CodockSurface,
+  CodockSurfaceKind,
+} from '../../sdk/surfaces';
 import type { InstalledCodockSdkExtension } from '../../sdk/codock-sdk-extension';
 import type {
   DevicePickerOpenPayload,
@@ -10,7 +16,15 @@ import type {
   GitHubUploadResponse,
   GitHubUploadSnapshot,
 } from '../components/githubUploadModel';
-export type { CodockAsset, CodockAssetKind, InstalledCodockSdkExtension };
+export type {
+  CodockAsset,
+  CodockAssetKind,
+  InstalledCodockSdkExtension,
+  CodockProjectSurfaces,
+  CodockScreen,
+  CodockSurface,
+  CodockSurfaceKind,
+};
 
 export type RuntimeEngine = 'web' | 'flutter';
 export type PackagingMode = 'app' | 'bdm';
@@ -99,6 +113,8 @@ export interface CodockProject {
   uiJson: string;
   /** Optional serialized Craft.js JSON node tree for Bo-dock Home Screen Widget (BDM 2nd/3rd) */
   widgetUiJson?: string;
+  /** Codock v2 isolated surfaces model (widget vs main vs multi-screen sub-screens) */
+  surfaces?: CodockProjectSurfaces;
   /** Optional direct HTML override for Electron / BDM 3rd pro editing */
   customHtml?: string;
   /** Optional direct CSS override for Electron / BDM 3rd pro editing */
