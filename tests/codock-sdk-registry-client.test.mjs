@@ -797,3 +797,178 @@ describe('S8 — Trust Badge Policy, Self-Declaration Spoofing & UI Contract', (
     assert.ok(panelSrc.includes('rel="noopener noreferrer"'));
   });
 });
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+ * S11: Standalone App (lang) vs Bo-dock Module (ext) Platform Boundary Enforcement
+ * ═══════════════════════════════════════════════════════════════════════════════ */
+describe('S11 — Standalone App vs Bo-dock Module Boundary (No BodockSDK in lang SDKs)', () => {
+  it('S11-01: rejects lang ZIP containing BodockSDK references in templates, blocks, build, or manifest', async () => {
+    const v = verifierMod();
+
+    const forbiddenSamples = [
+      { file: 'templates/index.html', content: '<script src="bodock-sdk.js"></script>' },
+      { file: 'templates/app.js', content: 'window.BodockSDK.getMeal();' },
+      { file: 'blocks/index.mjs', content: 'import { BodockSDK } from "@bodock/sdk";' },
+      { file: 'build/helper.mjs', content: 'const api = bodockSdk.init();' },
+      { file: 'templates/pkg.json', content: '{"dependencies":{"bodock-sdk":"^2.0.0"}}' },
+    ];
+
+    for (const sample of forbiddenSamples) {
+      const blocksJson = JSON.stringify({
+        sdkId: 'bad-lang',
+        blocks: [{ type: 'bad-lang.run', label: 'Run' }],
+      });
+      const baseFiles = new Map([
+        ['blocks/blocks.json', new Uint8Array(Buffer.from(blocksJson, 'utf8'))],
+        ['blocks/index.mjs', new Uint8Array(Buffer.from('export const ok = true;\n', 'utf8'))],
+      ]);
+      baseFiles.set(sample.file, new Uint8Array(Buffer.from(sample.content, 'utf8')));
+
+      const payloadSha = await v.computeLangPayloadSha256(baseFiles);
+      const manifest = {
+        schemaVersion: 1,
+        id: 'bad-lang',
+        name: 'Bad Lang',
+        version: '1.0.0',
+        kind: 'lang',
+        entry: 'blocks/index.mjs',
+        files: Array.from(baseFiles.keys()).sort(),
+        sha256: payloadSha,
+      };
+      const zipEntries = [
+        ...Array.from(baseFiles.entries()).map(([name, data]) => ({ name, data })),
+        { name: 'sdk.manifest.json', data: JSON.stringify(manifest) },
+      ];
+      const zipBytes = buildCustomZip(zipEntries);
+      const res = await v.verifySdkPackageZip(zipBytes, {
+        id: 'bad-lang',
+        version: '1.0.0',
+        kind: 'lang',
+        sha256: sha256HexSync(zipBytes),
+        manifestPayloadSha256: payloadSha,
+        sizeBytes: zipBytes.byteLength,
+        blockCount: 1,
+      });
+
+      assert.equal(res.ok, false, `Expected rejection for ${sample.file} (${sample.content})`);
+      assert.ok(
+        res.errors.some((e) => e.includes('E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP')),
+        `Expected E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP for ${sample.file}, got: ${res.errors.join(' | ')}`,
+      );
+      assert.equal(res.requiresBodockSdk, false);
+      assert.equal(res.boundaryLabel, '독립 앱 · BodockSDK 미사용');
+    }
+  });
+
+  it('S11-02: allows BodockSDK references inside ext ZIP packages (real web-bdm + synthetic ext)', async () => {
+    const v = verifierMod();
+
+    // Real ext-sdk web-bdm-1.0.0.zip bundles build/vendor/bodock-sdk.js and must pass
+    const extRegPath = path.join(EXT_SDK_REPO, 'registry.json');
+    if (fs.existsSync(extRegPath)) {
+      const extReg = JSON.parse(fs.readFileSync(extRegPath, 'utf8'));
+      const webBdm = extReg.packages.find((p) => p.id === 'web-bdm');
+      const zipBytes = new Uint8Array(
+        fs.readFileSync(path.join(EXT_SDK_REPO, 'dist', `${webBdm.id}-${webBdm.version}.zip`)),
+      );
+      const res = await v.verifySdkPackageZip(zipBytes, webBdm);
+      assert.equal(res.ok, true, res.errors.join(' | '));
+      assert.equal(res.requiresBodockSdk, true);
+      assert.equal(res.boundaryLabel, '보독 모듈 · BodockSDK 사용');
+      assert.ok(res.files.has('build/vendor/bodock-sdk.js'));
+    }
+
+    // Direct assertSdkPlatformBoundary check for ext with BodockSDK
+    const extFiles = new Map([
+      ['build/exporter.mjs', new Uint8Array(Buffer.from('window.BodockSDK.toast("ok");'))],
+    ]);
+    const boundary = v.assertSdkPlatformBoundary('ext', extFiles);
+    assert.equal(boundary.ok, true);
+    assert.equal(boundary.requiresBodockSdk, true);
+    assert.equal(boundary.boundaryLabel, '보독 모듈 · BodockSDK 사용');
+  });
+
+  it('S11-03: verifies all 5 real Codock-lang-sdk starter packages pass standalone boundary check', async () => {
+    const v = verifierMod();
+    const langRegPath = path.join(LANG_SDK_REPO, 'registry.json');
+    if (!fs.existsSync(langRegPath)) return;
+    const langReg = JSON.parse(fs.readFileSync(langRegPath, 'utf8'));
+    assert.equal(langReg.packages.length, 5);
+
+    for (const pkg of langReg.packages) {
+      const zipBytes = new Uint8Array(
+        fs.readFileSync(path.join(LANG_SDK_REPO, 'packages', `${pkg.id}-${pkg.version}.zip`)),
+      );
+      const res = await v.verifySdkPackageZip(zipBytes, pkg, {
+        allowLegacyLangManifestVerifiedField: true,
+      });
+      assert.equal(res.ok, true, `Expected real lang-sdk "${pkg.id}" to pass boundary check, got: ${res.errors.join(' | ')}`);
+      assert.equal(res.requiresBodockSdk, false);
+      assert.equal(res.boundaryLabel, '독립 앱 · BodockSDK 미사용');
+    }
+  });
+
+  it('S11-04: enforces requiresBodockSdk:false in registry/namespace and exposes boundary labels in trust policy & UI', () => {
+    const c = clientMod();
+    const ns = nsMod();
+    const t = trustMod();
+
+    // Registry client enforces requiresBodockSdk: false on valid lang packages
+    const validLang = c.validateLangRegistryPayload(c.BUNDLED_LANG_REGISTRY_SNAPSHOT);
+    assert.equal(validLang.ok, true);
+    for (const pkg of validLang.value.packages) {
+      assert.equal(pkg.requiresBodockSdk, false);
+      assert.equal(pkg.trust.boundaryLabel, '독립 앱 · BodockSDK 미사용');
+    }
+
+    // Registry client rejects lang package with requiresBodockSdk: true
+    const tamperedLang = JSON.parse(JSON.stringify(c.BUNDLED_LANG_REGISTRY_SNAPSHOT));
+    tamperedLang.packages[0].requiresBodockSdk = true;
+    const badLang = c.validateLangRegistryPayload(tamperedLang);
+    assert.equal(badLang.ok, false);
+    assert.ok(badLang.errors.some((e) => e.includes('E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP')));
+
+    // Namespace registry rejects lang package declaring requiresBodockSdk: true & attaches boundaryLabel
+    const reg = new ns.SdkBlockNamespaceRegistry();
+    const badNs = reg.registerPackage({
+      id: 'bad-standalone',
+      kind: 'lang',
+      requiresBodockSdk: true,
+      blocks: [{ type: 'bad-standalone.run' }],
+    });
+    assert.equal(badNs.ok, false);
+    assert.ok(badNs.errors.some((e) => e.code === 'E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP'));
+
+    const okLangNs = reg.registerPackage({
+      id: 'good-standalone',
+      kind: 'lang',
+      blocks: [{ type: 'good-standalone.run' }],
+    });
+    assert.equal(okLangNs.ok, true);
+    assert.equal(okLangNs.registered.requiresBodockSdk, false);
+    assert.equal(okLangNs.registered.boundaryLabel, '독립 앱 · BodockSDK 미사용');
+
+    const okExtNs = reg.registerPackage({
+      id: 'good-module',
+      kind: 'ext',
+      blocks: ['good-module.widget'],
+    });
+    assert.equal(okExtNs.ok, true);
+    assert.equal(okExtNs.registered.requiresBodockSdk, true);
+    assert.equal(okExtNs.registered.boundaryLabel, '보독 모듈 · BodockSDK 사용');
+
+    // UI store items & SdkStorePanel.tsx contract
+    const storeItems = t.buildSdkStoreListItems([
+      { id: 'electron', name: 'Electron', version: '1.0.0', kind: 'lang', verified: true, badge: '공식 검증됨', author: 'hiJiwho' },
+      { id: 'web-bdm', name: 'Web BDM', version: '1.0.0', kind: 'ext', verified: true, badge: null },
+    ]);
+    assert.equal(storeItems[0].requiresBodockSdk, false);
+    assert.equal(storeItems[0].boundaryLabel, '독립 앱 · BodockSDK 미사용');
+    assert.equal(storeItems[1].requiresBodockSdk, true);
+    assert.equal(storeItems[1].boundaryLabel, '보독 모듈 · BodockSDK 사용');
+
+    const panelSrc = fs.readFileSync(path.join(ROOT, 'src/panels/SdkStorePanel.tsx'), 'utf8');
+    assert.ok(panelSrc.includes('item.boundaryLabel'));
+    assert.ok(panelSrc.includes('data-sdk-requires-bodock'));
+  });
+});

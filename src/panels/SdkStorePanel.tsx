@@ -172,6 +172,21 @@ export const SdkStorePanel: React.FC<SdkStorePanelProps> = ({
                     <code style={{ fontSize: 12 }}>{item.id}@{item.version}</code>
                     <span style={{ fontSize: 11, opacity: 0.75 }}>[{item.kind}]</span>
                     <SdkTrustBadge trust={item.trust} compact />
+                    <span
+                      aria-label={`플랫폼 경계: ${item.boundaryLabel}`}
+                      data-sdk-requires-bodock={item.requiresBodockSdk ? 'true' : 'false'}
+                      style={{
+                        fontSize: 11,
+                        padding: '2px 7px',
+                        borderRadius: 999,
+                        border: '1px solid rgba(100, 116, 139, 0.4)',
+                        backgroundColor: item.requiresBodockSdk
+                          ? 'rgba(59, 130, 246, 0.12)'
+                          : 'rgba(100, 116, 139, 0.12)',
+                      }}
+                    >
+                      {item.boundaryLabel}
+                    </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {item.safeDeveloperUrl && (

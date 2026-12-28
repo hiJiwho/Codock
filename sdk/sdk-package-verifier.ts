@@ -29,7 +29,7 @@ import {
   validateSdkNamespaceId,
 } from './sdk-block-namespace';
 import { parseSafeRegistryJson } from './sdk-registry-client';
-import { assertNoManifestTrustSelfDeclaration, type SdkPackageKind } from './sdk-trust-policy';
+import { assertNoManifestTrustSelfDeclaration, getSdkPlatformBoundaryInfo, type SdkPackageKind } from './sdk-trust-policy';
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const ALL_ZERO_SHA256_RE = /^0{64}$/;
@@ -93,12 +93,29 @@ export interface VerifyPackageOptions {
   allowLegacyLangManifestVerifiedField?: boolean;
 }
 
+export interface PlatformBoundaryViolation {
+  code: 'E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP';
+  file: string;
+  match: string;
+  message: string;
+}
+
+export interface PlatformBoundaryCheckResult {
+  ok: boolean;
+  kind: SdkPackageKind;
+  requiresBodockSdk: boolean;
+  boundaryLabel: string;
+  violations: PlatformBoundaryViolation[];
+}
+
 export interface PackageVerificationResult {
   ok: boolean;
   zipSha256: string;
   payloadSha256: string | null;
   manifest: Record<string, unknown> | null;
   blockIds: string[];
+  requiresBodockSdk: boolean;
+  boundaryLabel: string;
   files: ReadonlyMap<string, Uint8Array>;
   errors: string[];
 }
@@ -569,6 +586,91 @@ export async function readAndVerifyZipArchive(
   return files;
 }
 
+
+/* ───────────────────────────── S11: Standalone App vs Bo-dock Module Boundary ───────────────────────────── */
+
+export const BODOCK_SDK_FORBIDDEN_PATTERNS: readonly RegExp[] = Object.freeze([
+  /\bwindow\.BodockSDK\b/i,
+  /\bBodockSDK\b/i,
+  /\bbodock-sdk(?:\.js|\.mjs|\.cjs|\.ts)?\b/i,
+  /\bbodock_sdk\b/i,
+  /@bodock(?:\/[a-z0-9._-]+)?/i,
+]);
+
+const BINARY_ASSET_EXT_RE = /\.(?:png|jpe?g|gif|webp|ico|bmp|woff2?|ttf|otf|eot|mp3|wav|ogg|mp4|webm|pdf|evc|wasm|jar|class)$/i;
+
+/**
+ * Enforces S11 architectural boundary:
+ *  - `kind === 'lang'` (standalone apps: html-ts, electron, flutter, java, python-cef)
+ *    MUST NOT depend on, inject, import, or reference BodockSDK anywhere in the package ZIP.
+ *    Any match fails closed with `E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP`.
+ *  - `kind === 'ext'` (.web.BDM / .flutter.BDM Bo-dock modules & widgets)
+ *    IS allowed to reference and bundle BodockSDK.
+ */
+export function assertSdkPlatformBoundary(
+  kind: SdkPackageKind,
+  files: ReadonlyMap<string, Uint8Array>,
+  manifest?: Record<string, unknown> | null,
+): PlatformBoundaryCheckResult {
+  const boundary = getSdkPlatformBoundaryInfo(kind);
+  if (kind === 'ext') {
+    return {
+      ok: true,
+      kind,
+      requiresBodockSdk: true,
+      boundaryLabel: boundary.label,
+      violations: [],
+    };
+  }
+
+  const violations: PlatformBoundaryViolation[] = [];
+  if (manifest && manifest.requiresBodockSdk === true) {
+    violations.push({
+      code: 'E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP',
+      file: 'sdk.manifest.json',
+      match: 'requiresBodockSdk: true',
+      message:
+        'E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP: Standalone lang SDK manifest cannot declare requiresBodockSdk=true.',
+    });
+  }
+
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  for (const [relPath, bytes] of files.entries()) {
+    if (BINARY_ASSET_EXT_RE.test(relPath)) continue;
+    // Skip buffers containing NUL bytes (binary content)
+    let hasNul = false;
+    for (let i = 0; i < bytes.byteLength; i += 1) {
+      if (bytes[i] === 0) {
+        hasNul = true;
+        break;
+      }
+    }
+    if (hasNul) continue;
+
+    const text = decoder.decode(bytes);
+    for (const pattern of BODOCK_SDK_FORBIDDEN_PATTERNS) {
+      const m = pattern.exec(text);
+      if (m) {
+        violations.push({
+          code: 'E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP',
+          file: relPath,
+          match: m[0],
+          message: `E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP: Standalone lang SDK file "${relPath}" contains forbidden BodockSDK reference ("${m[0]}").`,
+        });
+        break;
+      }
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    kind,
+    requiresBodockSdk: false,
+    boundaryLabel: boundary.label,
+    violations,
+  };
+}
+
 /* ───────────────────────────── Full SDK Package Verification ───────────────────────────── */
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -591,10 +693,11 @@ export async function verifySdkPackageZip(
 ): Promise<PackageVerificationResult> {
   const errors: string[] = [];
   const emptyFiles = new Map<string, Uint8Array>();
+  const boundaryInfo = getSdkPlatformBoundaryInfo(target?.kind === 'ext' ? 'ext' : 'lang');
 
   const idErr = validateSdkNamespaceId(target?.id);
   if (idErr) {
-    return { ok: false, zipSha256: '', payloadSha256: null, manifest: null, blockIds: [], files: emptyFiles, errors: [idErr.message] };
+    return { ok: false, zipSha256: '', payloadSha256: null, manifest: null, blockIds: [], requiresBodockSdk: boundaryInfo.requiresBodockSdk, boundaryLabel: boundaryInfo.label, files: emptyFiles, errors: [idErr.message] };
   }
   const sdkId = target.id.trim();
 
@@ -605,6 +708,8 @@ export async function verifySdkPackageZip(
       payloadSha256: null,
       manifest: null,
       blockIds: [],
+      requiresBodockSdk: boundaryInfo.requiresBodockSdk,
+      boundaryLabel: boundaryInfo.label,
       files: emptyFiles,
       errors: [`E_SHA256_PLACEHOLDER: Target "${sdkId}" has missing, invalid, or all-zero sha256.`],
     };
@@ -623,6 +728,8 @@ export async function verifySdkPackageZip(
       payloadSha256: null,
       manifest: null,
       blockIds: [],
+      requiresBodockSdk: boundaryInfo.requiresBodockSdk,
+      boundaryLabel: boundaryInfo.label,
       files: emptyFiles,
       errors: [
         `E_SHA256_PLACEHOLDER: Target "${sdkId}" has missing, invalid, or all-zero ${target.kind === 'lang' ? 'manifestPayloadSha256' : 'contentSha256'}.`,
@@ -649,6 +756,8 @@ export async function verifySdkPackageZip(
       payloadSha256: null,
       manifest: null,
       blockIds: [],
+      requiresBodockSdk: boundaryInfo.requiresBodockSdk,
+      boundaryLabel: boundaryInfo.label,
       files: emptyFiles,
       errors,
     };
@@ -668,6 +777,8 @@ export async function verifySdkPackageZip(
       payloadSha256: null,
       manifest: null,
       blockIds: [],
+      requiresBodockSdk: boundaryInfo.requiresBodockSdk,
+      boundaryLabel: boundaryInfo.label,
       files: emptyFiles,
       errors: [err instanceof Error ? err.message : String(err)],
     };
@@ -682,6 +793,8 @@ export async function verifySdkPackageZip(
       payloadSha256: null,
       manifest: null,
       blockIds: [],
+      requiresBodockSdk: boundaryInfo.requiresBodockSdk,
+      boundaryLabel: boundaryInfo.label,
       files,
       errors: ['E_MANIFEST_MISSING: ZIP archive is missing required "sdk.manifest.json".'],
     };
@@ -702,6 +815,8 @@ export async function verifySdkPackageZip(
       payloadSha256: null,
       manifest: null,
       blockIds: [],
+      requiresBodockSdk: boundaryInfo.requiresBodockSdk,
+      boundaryLabel: boundaryInfo.label,
       files,
       errors: [err instanceof Error ? err.message : String(err)],
     };
@@ -849,12 +964,22 @@ export async function verifySdkPackageZip(
     }
   }
 
+  // 7. S11: Standalone App vs Bo-dock Module boundary check
+  const boundaryCheck = assertSdkPlatformBoundary(target.kind, files, manifest);
+  if (!boundaryCheck.ok) {
+    for (const v of boundaryCheck.violations) {
+      errors.push(v.message);
+    }
+  }
+
   return {
     ok: errors.length === 0,
     zipSha256: actualZipSha256,
     payloadSha256: computedPayloadSha,
     manifest,
     blockIds,
+    requiresBodockSdk: boundaryCheck.requiresBodockSdk,
+    boundaryLabel: boundaryCheck.boundaryLabel,
     files,
     errors,
   };

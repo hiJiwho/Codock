@@ -81,6 +81,8 @@ export interface LangSdkPackageEntry {
   entry: string;
   blockPrefix: string;
   blockCount: number;
+  /** S11: Standalone lang SDKs MUST NOT require BodockSDK (always false). */
+  requiresBodockSdk: false;
   apiVersion?: string;
   minCodockVersion?: string;
   compatibility?: Record<string, unknown>;
@@ -104,6 +106,8 @@ export interface ExtSdkPackageEntry {
   contentSha256: string;
   sizeBytes: number;
   blocks: string[];
+  /** S11: Extension SDKs (.web.BDM / .flutter.BDM) are Bo-dock modules allowed to use BodockSDK. */
+  requiresBodockSdk: boolean;
   trust: PackageTrustEvaluation;
 }
 
@@ -455,6 +459,11 @@ export function validateLangRegistryPayload(
     if (blockCount < 0) {
       errors.push(`Package "${id}": blockCount must be a non-negative integer.`);
     }
+    if (item.requiresBodockSdk === true) {
+      errors.push(
+        `E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP: Standalone lang package "${id}" cannot set requiresBodockSdk=true.`,
+      );
+    }
 
     const trust = evaluatePackageTrust(
       {
@@ -507,6 +516,7 @@ export function validateLangRegistryPayload(
       entry: typeof item.entry === 'string' ? item.entry.trim() : '',
       blockPrefix: expectedPrefix,
       blockCount,
+      requiresBodockSdk: false,
       ...(typeof item.apiVersion === 'string' ? { apiVersion: item.apiVersion.trim() } : {}),
       ...(typeof item.minCodockVersion === 'string' ? { minCodockVersion: item.minCodockVersion.trim() } : {}),
       ...(isPlainRecord(item.compatibility) ? { compatibility: item.compatibility } : {}),
@@ -684,6 +694,7 @@ export function validateExtRegistryPayload(
       contentSha256,
       sizeBytes,
       blocks,
+      requiresBodockSdk: item.requiresBodockSdk !== false,
       trust,
     });
   }

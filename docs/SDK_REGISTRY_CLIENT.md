@@ -94,3 +94,19 @@
 - 3rd-party가 `verified: true` 또는 `"공식 검증됨"` 배지를 주장하면 강제 강등 + `E_UNVERIFIED_SPOOFING_DEMOTED` 위반을 기록합니다.
 - 공식 `verified: true` 엔트리의 배지가 기대 규격(`lang: "공식 검증됨"`, `ext: null | "공식 검증됨"`)과 다르면 `E_BADGE_TAMPER` 오류로 차단합니다.
 - UI 컴포넌트 `src/components/SdkTrustBadge.tsx`와 `src/panels/SdkStorePanel.tsx`는 `role="status"` + `aria-label`을 제공하며, `dangerouslySetInnerHTML`/`innerHTML`을 일절 사용하지 않고, `https://` allowlist 호스트 링크만 허용합니다.
+
+---
+
+## 6. S11 — 독립 앱 vs 보독 모듈 경계 불변식
+
+> **"독립 앱은 BodockSDK를 절대 사용하지 않는다."**
+
+| 구분 | `kind` | 대상 | `requiresBodockSdk` | UI 경계 라벨 | BodockSDK 참조 허용 |
+| --- | --- | --- | :---: | --- | :---: |
+| **독립 앱** (`Codock-lang-sdk`) | `"lang"` | `html-ts`, `electron`, `flutter`, `java`, `python-cef` | `false` (강제) | `독립 앱 · BodockSDK 미사용` | **금지 (Fail-Closed)** |
+| **보독 모듈·위젯** (`Codock-ext-sdk`) | `"ext"` | `.web.BDM`, `.flutter.BDM` | `true` | `보독 모듈 · BodockSDK 사용` | **허용** |
+
+### 검증 규칙
+- `assertSdkPlatformBoundary(kind, files, manifest)` 및 `verifySdkPackageZip`은 `kind: "lang"` 패키지 ZIP 내부의 모든 텍스트 파일(`templates/*`, `blocks/*`, `sdk.manifest.json`, `build/*` 등)을 스캔하여 `BodockSDK`, `window.BodockSDK`, `bodock-sdk`, `bodockSdk`, `bodock-sdk.js`, `bodock_sdk`, `@bodock` 참조가 발견되면 `E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP` 오류로 즉시 차단합니다.
+- `lang` 레지스트리 엔트리·매니페스트·네임스페이스 등록 시 `requiresBodockSdk: true` 선언도 동일하게 `E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP`으로 거부하며, 모든 유효한 `lang` 패키지 메타에는 `requiresBodockSdk: false`가 강제됩니다.
+- `kind: "ext"` 패키지는 Bo-dock 모듈/위젯이므로 `BodockSDK` 번들링 및 참조를 정상 허용합니다.

@@ -19,6 +19,32 @@ export type SdkPackageKind = 'lang' | 'ext';
 export const OFFICIAL_VERIFIED_BADGE_LABEL = '공식 검증됨' as const;
 export const UNVERIFIED_BADGE_LABEL = '미검증' as const;
 export const OFFICIAL_STARTER_AUTHOR = 'hiJiwho' as const;
+export const STANDALONE_APP_BOUNDARY_LABEL = '독립 앱 · BodockSDK 미사용' as const;
+export const BODOCK_MODULE_BOUNDARY_LABEL = '보독 모듈 · BodockSDK 사용' as const;
+
+export interface SdkPlatformBoundaryInfo {
+  kind: SdkPackageKind;
+  requiresBodockSdk: boolean;
+  label: typeof STANDALONE_APP_BOUNDARY_LABEL | typeof BODOCK_MODULE_BOUNDARY_LABEL;
+  ariaLabel: string;
+}
+
+export function getSdkPlatformBoundaryInfo(kind: SdkPackageKind): SdkPlatformBoundaryInfo {
+  if (kind === 'ext') {
+    return {
+      kind: 'ext',
+      requiresBodockSdk: true,
+      label: BODOCK_MODULE_BOUNDARY_LABEL,
+      ariaLabel: `플랫폼 경계: ${BODOCK_MODULE_BOUNDARY_LABEL}`,
+    };
+  }
+  return {
+    kind: 'lang',
+    requiresBodockSdk: false,
+    label: STANDALONE_APP_BOUNDARY_LABEL,
+    ariaLabel: `플랫폼 경계: ${STANDALONE_APP_BOUNDARY_LABEL}`,
+  };
+}
 
 export const OFFICIAL_LANG_STARTER_IDS: readonly string[] = Object.freeze([
   'electron',
@@ -88,6 +114,8 @@ export interface PackageTrustContext {
 export interface PackageTrustEvaluation {
   id: string;
   kind: SdkPackageKind;
+  requiresBodockSdk: boolean;
+  boundaryLabel: typeof STANDALONE_APP_BOUNDARY_LABEL | typeof BODOCK_MODULE_BOUNDARY_LABEL;
   isOfficialStarter: boolean;
   verified: boolean;
   /** Canonical UI display badge label: `"공식 검증됨"` or `"미검증"`. */
@@ -140,6 +168,8 @@ export interface SdkStoreListItem {
   blockCount: number;
   safeDownloadUrl: string | null;
   safeDeveloperUrl: string | null;
+  requiresBodockSdk: boolean;
+  boundaryLabel: typeof STANDALONE_APP_BOUNDARY_LABEL | typeof BODOCK_MODULE_BOUNDARY_LABEL;
   trust: PackageTrustEvaluation;
   badgeView: TrustBadgeViewModel;
 }
@@ -241,6 +271,7 @@ export function evaluatePackageTrust(
   const fromOfficialRegistry = context.fromOfficialRegistry !== false;
   const id = typeof pkg?.id === 'string' ? pkg.id.trim() : '';
   const kind: SdkPackageKind = pkg?.kind === 'ext' ? 'ext' : 'lang';
+  const boundary = getSdkPlatformBoundaryInfo(kind);
   const violations: TrustViolation[] = [];
 
   const allowlisted =
@@ -265,6 +296,8 @@ export function evaluatePackageTrust(
         return {
           id,
           kind,
+          requiresBodockSdk: boundary.requiresBodockSdk,
+          boundaryLabel: boundary.label,
           isOfficialStarter: true,
           verified: false,
           badge: UNVERIFIED_BADGE_LABEL,
@@ -277,6 +310,8 @@ export function evaluatePackageTrust(
       return {
         id,
         kind,
+        requiresBodockSdk: boundary.requiresBodockSdk,
+        boundaryLabel: boundary.label,
         isOfficialStarter: true,
         verified: true,
         badge: OFFICIAL_VERIFIED_BADGE_LABEL,
@@ -309,6 +344,8 @@ export function evaluatePackageTrust(
     return {
       id,
       kind,
+      requiresBodockSdk: boundary.requiresBodockSdk,
+      boundaryLabel: boundary.label,
       isOfficialStarter: true,
       verified: false,
       badge: UNVERIFIED_BADGE_LABEL,
@@ -346,6 +383,8 @@ export function evaluatePackageTrust(
   return {
     id,
     kind,
+    requiresBodockSdk: boundary.requiresBodockSdk,
+    boundaryLabel: boundary.label,
     isOfficialStarter: false,
     verified: false,
     badge: UNVERIFIED_BADGE_LABEL,
@@ -467,6 +506,8 @@ export function buildSdkStoreListItems(
       blockCount,
       safeDownloadUrl: sanitizeStoreExternalUrl(pkg.url),
       safeDeveloperUrl: sanitizeStoreExternalUrl(rawDevUrl),
+      requiresBodockSdk: trust.requiresBodockSdk,
+      boundaryLabel: trust.boundaryLabel,
       trust,
       badgeView,
     };

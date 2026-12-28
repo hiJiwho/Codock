@@ -19,7 +19,7 @@
  * Pure module (zero Node/DOM imports) — safe for both Web (Vite) and Electron (CJS).
  */
 
-import type { SdkPackageKind } from './sdk-trust-policy';
+import { getSdkPlatformBoundaryInfo, type SdkPackageKind } from './sdk-trust-policy';
 
 export const SDK_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,63}$/;
 export const RESERVED_SDK_ID_PREFIXES: readonly string[] = Object.freeze(['sys-', 'mod-']);
@@ -51,7 +51,8 @@ export type NamespaceErrorCode =
   | 'E_BLOCK_PREFIX_MISMATCH'
   | 'E_BLOCK_NAMESPACE_VIOLATION'
   | 'E_DUPLICATE_PACKAGE_ID'
-  | 'E_BLOCK_COLLISION';
+  | 'E_BLOCK_COLLISION'
+  | 'E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP';
 
 export interface NamespaceError {
   code: NamespaceErrorCode;
@@ -70,6 +71,8 @@ export interface NamespacePackageDescriptor {
   blocks: ReadonlyArray<string | { type?: unknown; id?: unknown }>;
   /** Optional source repository label for diagnostics (e.g. `'lang-sdk'` | `'ext-sdk'`). */
   sourceRepo?: string;
+  /** S11: lang packages must NOT require BodockSDK (`false` enforced). */
+  requiresBodockSdk?: boolean;
 }
 
 export interface RegisteredSdkNamespace {
@@ -77,6 +80,8 @@ export interface RegisteredSdkNamespace {
   kind: SdkPackageKind;
   blockPrefix: string;
   blocks: readonly string[];
+  requiresBodockSdk: boolean;
+  boundaryLabel: string;
   sourceRepo?: string;
 }
 
@@ -237,6 +242,15 @@ export class SdkBlockNamespaceRegistry {
 
     const sdkId = descriptor.id.trim();
     const expectedPrefix = `${sdkId}.`;
+    const boundary = getSdkPlatformBoundaryInfo(descriptor.kind);
+
+    if (descriptor.kind === 'lang' && descriptor.requiresBodockSdk === true) {
+      errors.push({
+        code: 'E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP',
+        sdkId,
+        message: `E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP: Standalone lang SDK "${sdkId}" cannot set requiresBodockSdk=true.`,
+      });
+    }
 
     if (descriptor.blockPrefix !== undefined && descriptor.blockPrefix !== expectedPrefix) {
       errors.push({
@@ -302,6 +316,8 @@ export class SdkBlockNamespaceRegistry {
       kind: descriptor.kind,
       blockPrefix: expectedPrefix,
       blocks: Object.freeze(validBlocks),
+      requiresBodockSdk: boundary.requiresBodockSdk,
+      boundaryLabel: boundary.label,
       ...(descriptor.sourceRepo ? { sourceRepo: descriptor.sourceRepo } : {}),
     };
 
