@@ -121,7 +121,7 @@ import {
   isMacPlatform,
 } from './utils/shortcutLabels';
 import { syncPaletteScrollToActiveOption } from './utils/commandPaletteScroll';
-import { writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
+import { formatAutoSaveStatusLabel, writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
 
 function getLocalStorageSafe(): Storage | null {
   try {
@@ -216,6 +216,7 @@ import {
   extractWorkspaceBlockTypes,
   formatStudioSwitchSummary,
   toggleEditorLayout,
+  syncProjectMetaForStudioMode,
   toggleStudioMode,
   type StudioMode,
   type StudioPreferences,
@@ -258,8 +259,9 @@ codock.ui.onClick('btn_copy', async (): Promise<void> => {
 void initApp();
 `;
 
-function formatProjectBranchLabel(meta: CodockProjectMeta): string {
+function formatProjectBranchLabel(meta: CodockProjectMeta, activeStudioMode?: StudioMode): string {
   const runtime =
+    activeStudioMode ||
     meta.runtimeEngine ||
     (meta.projectKind === 'bodock-flutter' ? 'flutter' : 'web');
   const packaging =
@@ -413,11 +415,14 @@ export const App: React.FC = () => {
   const [activeDriveFileId, setActiveDriveFileId] = useState<string | undefined>(undefined);
   const [driveSyncStatus, setDriveSyncStatus] = useState<DriveSyncStatus>('idle');
   const [driveBusy, setDriveBusy] = useState(false);
+  const [oauthWaiting, setOauthWaiting] = useState(false);
+  const oauthAbortControllerRef = useRef<AbortController | null>(null);
   const [showDraftMigrationPrompt, setShowDraftMigrationPrompt] = useState(false);
   const [hasLocalDraft, setHasLocalDraft] = useState(false);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
   const [lastAutoSavedAt, setLastAutoSavedAt] = useState<number | null>(null);
+  const [autoSaveClockNow, setAutoSaveClockNow] = useState<number>(() => Date.now());
   const [pendingDraftOverwrite, setPendingDraftOverwrite] = useState<{
     label: string;
     onConfirm: () => void;
@@ -667,14 +672,31 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleCancelGoogleLogin = useCallback(() => {
+    const controller = oauthAbortControllerRef.current;
+    oauthAbortControllerRef.current = null;
+    if (controller && !controller.signal.aborted) {
+      controller.abort();
+    }
+    authGenRef.current += 1;
+    loginInFlightRef.current = false;
+    setOauthWaiting(false);
+    setDriveBusy(false);
+    notify('Google 로그인을 취소했습니다. 다시 시도하려면 로그인 버튼을 눌러 주세요.');
+  }, [notify]);
+
   const handleGoogleLogin = useCallback(async () => {
     if (loginInFlightRef.current) return;
     loginInFlightRef.current = true;
     const loginAuthGen = ++authGenRef.current;
+    const controller = new AbortController();
+    oauthAbortControllerRef.current = controller;
     setDriveBusy(true);
+    setOauthWaiting(true);
     try {
       const session = await startGoogleOAuthLogin({
         shouldPersist: () => isMountedRef.current && authGenRef.current === loginAuthGen,
+        signal: controller.signal,
       });
       if (!session || !isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       setGoogleAuth(session);
@@ -686,10 +708,14 @@ export const App: React.FC = () => {
       if (!isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       notify(err instanceof Error ? err.message : 'Google Drive 로그인에 실패했습니다.');
     } finally {
+      if (oauthAbortControllerRef.current === controller) {
+        oauthAbortControllerRef.current = null;
+      }
       if (authGenRef.current === loginAuthGen) {
         loginInFlightRef.current = false;
       }
       if (isMountedRef.current && authGenRef.current === loginAuthGen) {
+        setOauthWaiting(false);
         setDriveBusy(false);
       }
     }
@@ -1087,8 +1113,10 @@ export const App: React.FC = () => {
       if (writeRes.ok) {
         lastWrittenDraftHashRef.current = writeRes.hash ?? computeProjectHash(project);
         const savedMs = writeRes.savedAt ? Date.parse(writeRes.savedAt) : Date.now();
+        const resolvedSavedMs = Number.isFinite(savedMs) ? savedMs : Date.now();
         setHasLocalDraft(true);
-        setLastAutoSavedAt(Number.isFinite(savedMs) ? savedMs : Date.now());
+        setLastAutoSavedAt(resolvedSavedMs);
+        setAutoSaveClockNow(Date.now());
         setAutoSaveError(null);
         setAutoSaveStatus('saved');
       } else {
@@ -1124,6 +1152,10 @@ export const App: React.FC = () => {
           setAutoSaveError(res.message || '자동 저장에 실패했습니다.');
         } else {
           lastWrittenDraftHashRef.current = res.hash ?? computeProjectHash(latest);
+          const flushedMs = res.savedAt ? Date.parse(res.savedAt) : Date.now();
+          setLastAutoSavedAt(Number.isFinite(flushedMs) ? flushedMs : Date.now());
+          setAutoSaveClockNow(Date.now());
+          setAutoSaveStatus('saved');
         }
       }
       if (!tunnelEmbed) return;
@@ -2441,6 +2473,9 @@ export const App: React.FC = () => {
         notify(res.message || '워크스페이스 저장에 실패했습니다.');
         return;
       }
+      const savedNow = Date.now();
+      setLastAutoSavedAt(savedNow);
+      setAutoSaveClockNow(savedNow);
       setAutoSaveError(null);
       setAutoSaveStatus('saved');
       if (res?.dir) {
@@ -2625,14 +2660,34 @@ export const App: React.FC = () => {
       setStudioPrefs((prev) => ({ ...prev, studioMode: normalized }));
       // Round 82 (Track 25): keep the device session across studio switches (no-op when no bridge injected).
       syncStudioDeviceMode(normalized);
+      // Codock v2 QA-1: keep project runtimeEngine/projectKind, editor (TS/Dart), status bar, and export target in sync.
+      setProject((prev) => {
+        const nextMeta = syncProjectMetaForStudioMode(prev.meta, normalized);
+        if (nextMeta === prev.meta) return prev;
+        const updated = { ...prev, meta: nextMeta };
+        latestProjectRef.current = updated;
+        return updated;
+      });
+      notify(
+        normalized === 'flutter'
+          ? 'Flutter 스튜디오로 전환했습니다 (Dart 편집기 · Flutter 타깃 동기화)'
+          : 'Web 스튜디오로 전환했습니다 (TS 편집기 · Web 타깃 동기화)',
+      );
     },
-    [project.sdkExtensions, project.blocksXml, studioMode],
+    [project.sdkExtensions, project.blocksXml, studioMode, notify],
   );
   const handleRevertStudioMode = useCallback(() => {
     if (!studioSwitchNotice) return;
     const previousMode = studioSwitchNotice.from;
     setStudioPrefs((prev) => ({ ...prev, studioMode: previousMode }));
     syncStudioDeviceMode(previousMode);
+    setProject((prev) => {
+      const nextMeta = syncProjectMetaForStudioMode(prev.meta, previousMode);
+      if (nextMeta === prev.meta) return prev;
+      const updated = { ...prev, meta: nextMeta };
+      latestProjectRef.current = updated;
+      return updated;
+    });
     setStudioSwitchNotice(null);
   }, [studioSwitchNotice]);
   const handlePickFigmaLayer = useCallback(
@@ -2914,22 +2969,22 @@ export const App: React.FC = () => {
       ? 'codock-titlebar--frameless'
       : '';
 
-  const kindLabel = formatProjectBranchLabel(project.meta);
+  useEffect(() => {
+    if (autoSaveStatus !== 'saved' || lastAutoSavedAt === null) return;
+    setAutoSaveClockNow(Date.now());
+    const tickId = window.setInterval(() => {
+      setAutoSaveClockNow(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(tickId);
+  }, [autoSaveStatus, lastAutoSavedAt]);
+
+  const kindLabel = formatProjectBranchLabel(project.meta, studioMode);
   const autoSaveStatusLabel = (() => {
-    if (autoSaveStatus === 'error') return '자동 저장 실패 — 다시 시도';
-    if (autoSaveStatus === 'saving') return '자동 저장 중...';
-    if (autoSaveStatus === 'saved') {
-      if (typeof lastAutoSavedAt === 'number' && Number.isFinite(lastAutoSavedAt)) {
-        const ageMs = Date.now() - lastAutoSavedAt;
-        if (ageMs >= 0 && ageMs < 60_000) return '방금 자동 저장됨';
-        return `${new Date(lastAutoSavedAt).toLocaleTimeString('ko-KR', {
-          hour: '2-digit',
-          minute: '2-digit',
-        })} 자동 저장됨`;
-      }
-      return '방금 자동 저장됨';
+    if (autoSaveStatus === 'saved' && typeof lastAutoSavedAt === 'number' && Number.isFinite(lastAutoSavedAt)) {
+      const ageMs = autoSaveClockNow - lastAutoSavedAt;
+      if (ageMs >= 0 && ageMs < 60_000) return '방금 자동 저장됨';
     }
-    return '자동 저장 대기';
+    return formatAutoSaveStatusLabel(autoSaveStatus, lastAutoSavedAt, autoSaveClockNow);
   })();
   const syncStatusLabel =
     driveSyncStatus === 'syncing'
@@ -4300,6 +4355,7 @@ export const App: React.FC = () => {
                   uiJson={activeSurface.uiJson}
                   widgetUiJson={normalizedSurfaces.widget?.uiJson ?? project.widgetUiJson}
                   activeSurfaceId={activeSurfaceId}
+                  onSurfaceChange={setActiveSurfaceId}
                   availableScreens={availableScreens}
                   projectKind={project.meta.projectKind || 'electron-app'}
                   assets={project.assets || []}
@@ -4412,6 +4468,7 @@ export const App: React.FC = () => {
                       uiJson={activeSurface.uiJson}
                       widgetUiJson={normalizedSurfaces.widget?.uiJson ?? project.widgetUiJson}
                       activeSurfaceId={activeSurfaceId}
+                      onSurfaceChange={setActiveSurfaceId}
                       availableScreens={availableScreens}
                       projectKind={project.meta.projectKind || 'electron-app'}
                       assets={project.assets || []}
@@ -4944,6 +5001,43 @@ export const App: React.FC = () => {
           </button>
         </div>
       </footer>
+
+        {oauthWaiting && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="codock-oauth-waiting-banner"
+            style={{
+              position: 'fixed',
+              bottom: 'calc(44px + var(--kb-offset, 0px))',
+              right: 16,
+              maxWidth: 'min(420px, calc(100vw - 32px))',
+              zIndex: 1185,
+              background: '#EFF6FF',
+              border: '1px solid #93C5FD',
+              color: '#1E3A8A',
+              borderRadius: 10,
+              padding: '8px 12px',
+              fontSize: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.14)',
+            }}
+          >
+            <span>Google 인증 창 대기 중… 창을 닫았거나 반응이 없으면 취소 후 다시 시도하세요.</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="codock-oauth-cancel-btn"
+              onClick={handleCancelGoogleLogin}
+              style={{ flexShrink: 0 }}
+            >
+              취소
+            </button>
+          </div>
+        )}
 
         {isOffline && (
           <div

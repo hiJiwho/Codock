@@ -24,12 +24,16 @@ import {
   registerExternalTsTranspiler,
   type ExternalTsTranspiler,
 } from '../../sdk/ts-transpiler-browser';
+import { CODOCK_MONACO_DTS } from './codockMonacoTypes';
+
+export const CODOCK_SDK_DTS_URI = 'ts:filename/codock-sdk.d.ts';
 
 const MONACO_TRANSPILE_SCRATCH_PREFIX = 'codock://internal/__codock_transpile_';
 const MONACO_TRANSPILE_TIMEOUT_MS = 2500;
 
 let monacoConfigured = false;
 let monacoTsWorkerTranspilerRegistered = false;
+let codockMonacoTypesRegistered = false;
 
 export interface MonacoTsWorkerLike {
   Uri: { parse: (value: string) => { toString: () => string } };
@@ -178,7 +182,75 @@ export function ensureLocalMonacoConfigured(): void {
   };
 
   loader.config({ monaco });
+  registerCodockMonacoTypes(monaco as unknown as Parameters<typeof registerCodockMonacoTypes>[0]);
   monacoConfigured = true;
+}
+
+/**
+ * Registers ambient `codock` runtime declarations on both TypeScript and JavaScript
+ * Monaco language defaults with eager model sync so starter `app.ts` has zero red squiggles.
+ */
+export function registerCodockMonacoTypes(
+  monacoApi: {
+    languages?: {
+      typescript?: {
+        ScriptTarget?: { ES2020?: number };
+        ModuleResolutionKind?: { NodeJs?: number };
+        typescriptDefaults?: {
+          setEagerModelSync?: (value: boolean) => void;
+          setCompilerOptions?: (options: Record<string, unknown>) => void;
+          getCompilerOptions?: () => Record<string, unknown>;
+          addExtraLib?: (content: string, filePath?: string) => unknown;
+        };
+        javascriptDefaults?: {
+          setEagerModelSync?: (value: boolean) => void;
+          addExtraLib?: (content: string, filePath?: string) => unknown;
+        };
+      };
+    };
+  } = monaco as unknown as {
+    languages?: {
+      typescript?: {
+        ScriptTarget?: { ES2020?: number };
+        ModuleResolutionKind?: { NodeJs?: number };
+        typescriptDefaults?: {
+          setEagerModelSync?: (value: boolean) => void;
+          setCompilerOptions?: (options: Record<string, unknown>) => void;
+          getCompilerOptions?: () => Record<string, unknown>;
+          addExtraLib?: (content: string, filePath?: string) => unknown;
+        };
+        javascriptDefaults?: {
+          setEagerModelSync?: (value: boolean) => void;
+          addExtraLib?: (content: string, filePath?: string) => unknown;
+        };
+      };
+    };
+  },
+): boolean {
+  if (codockMonacoTypesRegistered) return true;
+  const tsLang = monacoApi?.languages?.typescript;
+  const tsDefaults = tsLang?.typescriptDefaults;
+  if (!tsDefaults || typeof tsDefaults.addExtraLib !== 'function') return false;
+  try {
+    tsDefaults.setEagerModelSync?.(true);
+    const prevOpts = typeof tsDefaults.getCompilerOptions === 'function' ? tsDefaults.getCompilerOptions() : {};
+    tsDefaults.setCompilerOptions?.({
+      ...prevOpts,
+      allowNonTsExtensions: true,
+      noEmit: true,
+      ...(tsLang?.ScriptTarget?.ES2020 !== undefined ? { target: tsLang.ScriptTarget.ES2020 } : {}),
+      ...(tsLang?.ModuleResolutionKind?.NodeJs !== undefined
+        ? { moduleResolution: tsLang.ModuleResolutionKind.NodeJs }
+        : {}),
+    });
+    tsDefaults.addExtraLib(CODOCK_MONACO_DTS, CODOCK_SDK_DTS_URI);
+    tsLang?.javascriptDefaults?.setEagerModelSync?.(true);
+    tsLang?.javascriptDefaults?.addExtraLib?.(CODOCK_MONACO_DTS, CODOCK_SDK_DTS_URI);
+    codockMonacoTypesRegistered = true;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 ensureLocalMonacoConfigured();

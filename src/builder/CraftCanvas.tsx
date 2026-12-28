@@ -1,7 +1,8 @@
 import { isValidCraftUiJson } from '../../sdk/ir-core';
+import { resolveCanvasSurface } from '../../sdk/surfaces';
 import { createInspectorHistoryGrouper, isInspectorTextEntryValue } from '../../sdk/inspector-history-grouping';
 import { isInspectorEditableTarget } from '../../sdk/inspector-history-grouping';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Editor, Frame, Element, useEditor } from '@craftjs/core';
 import {
@@ -107,6 +108,8 @@ interface CraftCanvasProps {
   externalSelectCompId?: string | null;
   /** Codock v2 W2/W3 — active surface id ('main' | 'widget' | screenId) for isolated history & editing */
   activeSurfaceId?: string;
+  /** Codock v2 QA-2 — single-source-of-truth surface change callback synced with App & ScreenManagerPanel */
+  onSurfaceChange?: (surfaceId: string) => void;
   /** Codock v2 W3 — available navigable screens for Inspector target selection */
   availableScreens?: ReadonlyArray<{ id: string; name: string }>;
 }
@@ -2207,17 +2210,37 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
   inspectorPortalTarget = null,
   externalSelectCompId = null,
   activeSurfaceId = 'main',
+  onSurfaceChange,
   availableScreens,
 }) => {
   const showWidgetTab = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
-  const [surface, setSurface] = useState<'main' | 'widget'>('main');
+  const [surface, setSurface] = useState<'main' | 'widget'>(() =>
+    activeSurfaceId === 'widget' ? 'widget' : 'main',
+  );
   const [widgetPreset, setWidgetPreset] = useState<WidgetPreset>('medium');
   const [viewport, setViewport] = useState<ViewportPreset>('desktop');
   const [zoom, setZoom] = useState<number>(1);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const artboardFrameRef = useRef<HTMLDivElement | null>(null);
 
-  const activeSurface = activeSurfaceId === 'widget' && showWidgetTab ? 'widget' : (showWidgetTab ? surface : 'main');
+  useEffect(() => {
+    setSurface(activeSurfaceId === 'widget' ? 'widget' : 'main');
+  }, [activeSurfaceId]);
+
+  const handleSurfaceSelect = useCallback(
+    (next: 'main' | 'widget') => {
+      setSurface(next);
+      onSurfaceChange?.(next === 'widget' ? 'widget' : 'main');
+    },
+    [onSurfaceChange],
+  );
+
+  const activeSurface = resolveCanvasSurface({
+    activeSurfaceId,
+    internalSurface: surface,
+    showWidgetTab,
+    controlled: typeof onSurfaceChange === 'function',
+  });
   const rawActiveJson = activeSurface === 'widget' ? (widgetUiJson || STARTER_WIDGET_UI_JSON) : uiJson;
   const activeJson = useMemo(() => {
     const fallback = activeSurface === 'widget' ? STARTER_WIDGET_UI_JSON : EMPTY_CANVAS_JSON;
@@ -2316,7 +2339,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
               viewport={viewport}
               onViewport={setViewport}
               surface={activeSurface}
-              onSurface={setSurface}
+              onSurface={handleSurfaceSelect}
               showWidgetTab={showWidgetTab}
               widgetPreset={widgetPreset}
               onWidgetPreset={setWidgetPreset}
@@ -2356,7 +2379,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
                 viewport={viewport}
                 onViewport={setViewport}
                 surface={activeSurface}
-                onSurface={setSurface}
+                onSurface={handleSurfaceSelect}
                 showWidgetTab={showWidgetTab}
                 widgetPreset={widgetPreset}
                 onWidgetPreset={setWidgetPreset}

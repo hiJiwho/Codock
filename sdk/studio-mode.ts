@@ -845,3 +845,52 @@ export function describeStudioState(
     prototypeToggleVisible: layoutDesc.hasPrototypeToggle,
   };
 }
+
+/**
+ * Synchronizes project metadata (`runtimeEngine`, `projectKind`, `useNodeJs`)
+ * with the active Studio Mode so the status bar, code editor (TS vs Dart),
+ * and export target stay consistent without leaving a mixed state.
+ */
+export function syncProjectMetaForStudioMode<
+  T extends {
+    runtimeEngine?: 'web' | 'flutter';
+    projectKind?: 'electron-app' | 'bodock-web' | 'bodock-flutter' | string;
+    packagingMode?: 'app' | 'bdm';
+    distributionMode?: string;
+    useNodeJs?: boolean;
+  },
+>(meta: T, nextMode: StudioMode): T {
+  const targetRuntime = normalizeStudioMode(nextMode);
+  const isStandalone =
+    meta.packagingMode === 'app' ||
+    meta.distributionMode === 'standalone-app' ||
+    (!meta.packagingMode && meta.projectKind === 'electron-app');
+
+  if (targetRuntime === 'flutter') {
+    const nextProjectKind = 'bodock-flutter';
+    const nextUseNodeJs = false;
+    if (
+      meta.runtimeEngine === 'flutter' &&
+      meta.projectKind === nextProjectKind &&
+      Boolean(meta.useNodeJs) === nextUseNodeJs
+    ) {
+      return meta;
+    }
+    return {
+      ...meta,
+      runtimeEngine: 'flutter',
+      projectKind: nextProjectKind,
+      useNodeJs: nextUseNodeJs,
+    };
+  }
+
+  const nextProjectKind = isStandalone ? 'electron-app' : 'bodock-web';
+  if (meta.runtimeEngine === 'web' && meta.projectKind === nextProjectKind) {
+    return meta;
+  }
+  return {
+    ...meta,
+    runtimeEngine: 'web',
+    projectKind: nextProjectKind,
+  };
+}

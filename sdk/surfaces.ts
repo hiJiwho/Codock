@@ -702,3 +702,21 @@ export function buildScreenNavigationRuntimeScript(
   }
 })();`;
 }
+
+/**
+ * Resolves the active CraftCanvas surface ('main' | 'widget') from a single source of truth.
+ * When controlled by App (`controlled: true`), `activeSurfaceId` is authoritative so clicking
+ * between Main Screen and Home Widget tabs always stays synchronized with ScreenManagerPanel.
+ */
+export function resolveCanvasSurface(options: {
+  activeSurfaceId?: string;
+  internalSurface?: 'main' | 'widget';
+  showWidgetTab: boolean;
+  controlled?: boolean;
+}): 'main' | 'widget' {
+  if (!options.showWidgetTab) return 'main';
+  if (options.controlled) {
+    return options.activeSurfaceId === WIDGET_SURFACE_ID ? 'widget' : 'main';
+  }
+  return options.internalSurface === 'widget' ? 'widget' : 'main';
+}

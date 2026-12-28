@@ -341,7 +341,7 @@ export function isAllowedOAuthOrigin(origin: string): boolean {
  * instead of redirecting the page (preserving in-progress user input/state).
  */
 export function startGoogleOAuthLogin(options?: {
-  shouldPersist?: () => boolean;
+  shouldPersist?: () => boolean; signal?: AbortSignal; timeoutMs?: number; onPopupClosed?: () => void;
 }): Promise<GoogleAuthSession | null> {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined') {
@@ -371,9 +371,9 @@ export function startGoogleOAuthLogin(options?: {
 
     let settled = false;
     const cleanup = () => {
-      window.removeEventListener('message', onMessage);
-      window.clearInterval(pollTimer);
-      clearPersistedOAuthState();
+      window.removeEventListener('message', onMessage); if (typeof window.removeEventListener === 'function') window.removeEventListener('focus', onWindowFocusCheck);
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', onVisibilityCheck);
+      if (options?.signal && typeof options.signal.removeEventListener === 'function') options.signal.removeEventListener('abort', onAbort); window.clearInterval(pollTimer); clearPersistedOAuthState();
     };
 
     const onMessage = async (event: MessageEvent) => {
@@ -443,24 +443,84 @@ export function startGoogleOAuthLogin(options?: {
       resolve(session);
     };
 
-    window.addEventListener('message', onMessage);
-
+    const timeoutMs =
+      typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+        ? options.timeoutMs
+        : OAUTH_POPUP_TIMEOUT_MS;
+    const closePopupSafe = () => {
+      try {
+        popup.close();
+      } catch {
+        // ignore cross-origin close error
+      }
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      closePopupSafe();
+      reject(new Error('Google 로그인을 취소했습니다. 다시 시도하려면 로그인 버튼을 눌러 주세요.'));
+    };
     const startedAt = Date.now();
-    const pollTimer = window.setInterval(() => {
+    const checkPopupStatus = () => {
+      if (settled) return;
       let isClosed = false;
       try {
         isClosed = Boolean(popup.closed);
       } catch {
         isClosed = false;
       }
-      if ((isClosed || Date.now() - startedAt > 5 * 60_000) && !settled) {
+      if (isClosed) {
         settled = true;
         cleanup();
-        resolve(null);
+        options?.onPopupClosed?.();
+        reject(new Error('Google 인증 창이 닫혀 로그인이 취소되었습니다. 다시 로그인해 주세요.'));
+        return;
       }
-    }, 600);
+      if (Date.now() - startedAt > timeoutMs) {
+        settled = true;
+        cleanup();
+        closePopupSafe();
+        reject(
+          new Error(
+            'Google 인증 응답 시간이 초과되었습니다. 팝업 창이 닫혔거나 차단되었는지 확인한 뒤 다시 시도해 주세요.'
+          )
+        );
+      }
+    };
+    const onWindowFocusCheck = () => {
+      checkPopupStatus();
+    };
+    const onVisibilityCheck = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        checkPopupStatus();
+      }
+    };
+
+    if (options?.signal?.aborted) {
+      settled = true;
+      closePopupSafe();
+      clearPersistedOAuthState();
+      reject(new Error('Google 로그인을 취소했습니다. 다시 시도하려면 로그인 버튼을 눌러 주세요.'));
+      return;
+    }
+
+    window.addEventListener('message', onMessage);
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('focus', onWindowFocusCheck);
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityCheck);
+    }
+    if (options?.signal && typeof options.signal.addEventListener === 'function') {
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const pollTimer = window.setInterval(checkPopupStatus, 500);
   });
 }
+
+export const OAUTH_POPUP_TIMEOUT_MS = 90_000;
 
 const DRIVE_FETCH_TIMEOUT_MS = 15_000;
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './monacoSetup';
-import { registerMonacoTsWorkerTranspiler } from './monacoSetup';
+import { registerCodockMonacoTypes, registerMonacoTsWorkerTranspiler } from './monacoSetup';
 import Editor, { loader, type Monaco, type OnMount } from '@monaco-editor/react';
 import { AlertCircle, RefreshCw, RotateCcw, X } from 'lucide-react';
 import {
@@ -585,6 +585,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
             value={value}
             onChange={handleChange}
             beforeMount={(monaco: Monaco) => {
+              if (registerCodockMonacoTypes(monaco)) {
+                codockExtraLibRegistered = true;
+                return;
+              }
               if (codockExtraLibRegistered) return;
               try {
                 monaco.languages?.typescript?.typescriptDefaults?.addExtraLib(

@@ -166,7 +166,14 @@ interface CodockRuntimeAPI {
     /** 보독 내부(bodockCall) 또는 외부 앱(HTTPS)에서 sys-* 모듈 액션을 호출합니다. */
     call<T = unknown>(sysModId: string, action: string, payload?: Record<string, unknown>): Promise<T>;
   };
+  /** 멀티 화면 프로젝트에서 지정한 화면(surface/screen ID)으로 전환합니다. */
+  navigateScreen(screenId: string): boolean;
+  /** 현재 활성화된 화면 ID를 반환합니다. */
+  getCurrentScreen(): string;
 }
 
 declare const codock: CodockRuntimeAPI;
+interface Window {
+  readonly codock: CodockRuntimeAPI;
+}
 `;

@@ -2366,7 +2366,46 @@ ${bodyWidget},
     );
   }
 }
-${customWidgetClass}`;
+${customWidgetClass}${buildFlutterScreensRoutingBlock(input.screens)}`;
+}
+
+function buildFlutterScreensRoutingBlock(
+  screens?: ReadonlyArray<Pick<CodockScreen, 'id' | 'name' | 'uiJson' | 'tsCode'>>,
+): string {
+  const validScreens = Array.isArray(screens)
+    ? screens.filter((s) => s && typeof s.id === 'string' && s.id.trim() && s.id !== 'main')
+    : [];
+  if (validScreens.length === 0) return '';
+  const routeEntries = validScreens.map((s) => {
+    const safeId = s.id.replace(/[^A-Za-z0-9_-]/g, '_');
+    const safeTitle = (s.name || safeId).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const screenTree = parseCraftTree(s.uiJson || '');
+    const screenBody = renderNodeToDart(screenTree, 'ROOT', 10);
+    return (
+      `    '/${safeId}': (BuildContext context) => Scaffold(\n` +
+      `      appBar: AppBar(title: const Text('${safeTitle}')),\n` +
+      `      body: SingleChildScrollView(\n` +
+      `        padding: const EdgeInsets.all(16),\n` +
+      `        child: ${screenBody},\n` +
+      `      ),\n` +
+      `    ),`
+    );
+  });
+  return (
+    `\n\nMap<String, WidgetBuilder> buildCodockScreenRoutes() {\n` +
+    `  return <String, WidgetBuilder>{\n` +
+    `${routeEntries.join('\n')}\n` +
+    `  };\n` +
+    `}\n\n` +
+    `void navigateCodockScreen(BuildContext context, String screenId) {\n` +
+    `  final normalized = screenId.startsWith('/') ? screenId : '/\$screenId';\n` +
+    `  if (normalized == '/main') {\n` +
+    `    Navigator.of(context).popUntil((route) => route.isFirst);\n` +
+    `    return;\n` +
+    `  }\n` +
+    `  Navigator.of(context).pushNamed(normalized);\n` +
+    `}`
+  );
 }
 
 export function buildFlutterStandaloneDartSource(input: TranspileInput): string {
@@ -2448,6 +2487,9 @@ export function buildFlutterStandaloneDartSource(input: TranspileInput): string 
         `      debugShowCheckedModeBanner: false,\n` +
         `      theme: ThemeData.dark(useMaterial3: true),\n` +
         `      home: Builder(builder: (_) => ${rootExpr}),\n` +
+        (source.includes('buildCodockScreenRoutes()')
+          ? `      routes: buildCodockScreenRoutes(),\n`
+          : '') +
         `    );\n` +
         `  }\n` +
         `}`

@@ -663,7 +663,8 @@ export async function exportFlutterBdm(
       id: project.meta.id.trim(),
       name: project.meta.name.trim(),
       uiJson: project.uiJson,
-      widgetUiJson: project.meta.widgetEnabled ? project.widgetUiJson : undefined,
+      widgetUiJson: project.meta.widgetEnabled ? (project.surfaces?.widget?.uiJson ?? project.widgetUiJson) : undefined,
+      screens: project.surfaces?.screens?.map((s) => ({ id: s.id, name: s.name, uiJson: s.uiJson, tsCode: s.tsCode })),
       tsCode: project.tsCode,
       dartCodeOverride: project.dartCode,
     });

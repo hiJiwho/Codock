@@ -496,7 +496,18 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
     containerEl.addEventListener('keydown', onContainerKeyDownCapture, true);
     containerEl.addEventListener('compositionend', onContainerCompositionEnd, true);
 
+    const toolboxResizeListener = (ev: Blockly.Events.Abstract) => {
+      if (disposed || workspaceRef.current !== ws) return;
+      if (ev.type === Blockly.Events.TOOLBOX_ITEM_SELECT) {
+        window.requestAnimationFrame(() => {
+          if (!disposed && workspaceRef.current === ws) {
+            Blockly.svgResize(ws);
+          }
+        });
+      }
+    };
     ws.addChangeListener(listener);
+    ws.addChangeListener(toolboxResizeListener);
     let resizeRaf: number | null = null;
     const resizeObs = new ResizeObserver(() => {
       if (disposed || workspaceRef.current !== ws || resizeRaf !== null) return;
@@ -526,6 +537,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
       containerEl.removeEventListener('compositionend', onContainerCompositionEnd, true);
       resizeObs.disconnect();
       ws.removeChangeListener(listener);
+      ws.removeChangeListener(toolboxResizeListener);
       ws.dispose();
       workspaceRef.current = null;
       autoConnectRef.current = null;
