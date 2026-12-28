@@ -241,12 +241,31 @@ export async function defaultInflateRaw(compressed: Uint8Array, maxOutputBytes: 
   const writer = stream.writable.getWriter();
   const reader = stream.readable.getReader();
 
+  let limitExceeded = false;
+  let writeError: unknown = null;
+
+  // Pass a Uint8Array copy (NOT raw ArrayBuffer) for Node 22.12+ DecompressionStream compatibility.
+  const chunk = new Uint8Array(toOwnedArrayBuffer(compressed));
+
   const writePromise = (async () => {
     try {
-      await writer.write(toOwnedArrayBuffer(compressed));
+      await writer.write(chunk);
       await writer.close();
-    } catch {
-      // Ignore write errors if reader aborted early due to bomb limit
+    } catch (err) {
+      if (!limitExceeded) {
+        writeError = err;
+        // Cancel reader immediately so reader.read() never hangs on write/close failure.
+        try {
+          await reader.cancel(err);
+        } catch {
+          // ignore
+        }
+        try {
+          await writer.abort(err);
+        } catch {
+          // ignore
+        }
+      }
     }
   })();
 
@@ -260,6 +279,7 @@ export async function defaultInflateRaw(compressed: Uint8Array, maxOutputBytes: 
       if (value) {
         total += value.byteLength;
         if (total > maxOutputBytes) {
+          limitExceeded = true;
           try {
             await reader.cancel();
           } catch {
@@ -277,6 +297,10 @@ export async function defaultInflateRaw(compressed: Uint8Array, maxOutputBytes: 
     }
   } finally {
     await writePromise;
+  }
+
+  if (writeError !== null) {
+    throw writeError;
   }
 
   const out = new Uint8Array(total);

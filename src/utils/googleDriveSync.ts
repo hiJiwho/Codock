@@ -348,10 +348,10 @@ export function startGoogleOAuthLogin(options?: {
       resolve(null);
       return;
     }
-    const currentUrl = `${window.location.origin}${window.location.pathname}`;
     const oauthState = generateOAuthState();
-    persistOAuthState(oauthState);
-    const loginUrl = buildGoogleLoginUrl(currentUrl, oauthState);
+    if (window.location.protocol === 'file:' && typeof window.codockElectron?.oauth?.startLoopbackLogin === 'function') {
+      window.codockElectron.oauth.startLoopbackLogin({ scope: 'drive.appdata', expectedState: oauthState }).then(async (res) => { if (!res || !res.ok || !res.accessToken) { if (res?.error && !res.error.includes('취소')) reject(new Error(res.error)); else resolve(null); return; } const email = res.email || (await fetchGoogleUserEmail(res.accessToken)); const expiresInMs = parseOAuthExpiresInMs(res.expiresIn); const now = Date.now(); const session: GoogleAuthSession = { accessToken: res.accessToken, email: email || 'Google 계정', savedAt: now, ...(expiresInMs ? { expiresAt: now + expiresInMs } : {}) }; if (!options?.shouldPersist || options.shouldPersist()) saveGoogleAuth(session); resolve(session); }).catch((err) => reject(err instanceof Error ? err : new Error(String(err)))); return;
+    } persistOAuthState(oauthState); const loginUrl = buildGoogleLoginUrl(`${window.location.origin}${window.location.pathname}`, oauthState);
     const popup = window.open(
       loginUrl,
       'bodock_google_oauth',

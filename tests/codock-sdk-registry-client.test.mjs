@@ -972,3 +972,147 @@ describe('S11 — Standalone App vs Bo-dock Module Boundary (No BodockSDK in lan
     assert.ok(panelSrc.includes('data-sdk-requires-bodock'));
   });
 });
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+ * S12: defaultInflateRaw Uint8Array/Cancel Fix + Google OAuth Popup & Electron Loopback
+ * ═══════════════════════════════════════════════════════════════════════════════ */
+describe('S12 — defaultInflateRaw Node 22 compat & Google OAuth Popup / Electron Loopback', () => {
+  it('S12-01: defaultInflateRaw passes Uint8Array (not ArrayBuffer) and never hangs on write failure', async () => {
+    const v = verifierMod();
+    const original = new TextEncoder().encode('hello node 22 DecompressionStream!');
+    const deflated = new Uint8Array(zlib.deflateRawSync(Buffer.from(original)));
+    const inflated = await v.defaultInflateRaw(deflated, 1024 * 1024);
+    assert.deepEqual(Buffer.from(inflated), Buffer.from(original));
+
+    // Verify with a fake DecompressionStream that strictly rejects ArrayBuffer
+    const OrigDS = globalThis.DecompressionStream;
+    try {
+      class StrictUint8ArrayDS {
+        constructor(format) {
+          assert.equal(format, 'deflate-raw');
+          const inner = new OrigDS(format);
+          this.readable = inner.readable;
+          const innerWriter = inner.writable.getWriter();
+          this.writable = new WritableStream({
+            async write(chunk) {
+              if (!(chunk instanceof Uint8Array)) {
+                throw new TypeError('ERR_INVALID_ARG_TYPE: chunk must be Uint8Array');
+              }
+              await innerWriter.write(chunk);
+            },
+            async close() {
+              await innerWriter.close();
+            },
+            async abort(reason) {
+              await innerWriter.abort(reason);
+            },
+          });
+        }
+      }
+      globalThis.DecompressionStream = StrictUint8ArrayDS;
+      const out = await v.defaultInflateRaw(deflated, 1024 * 1024);
+      assert.deepEqual(Buffer.from(out), Buffer.from(original));
+
+      // Verify failing writer cancels reader immediately instead of hanging
+      class FailingWriteDS {
+        constructor() {
+          this.readable = new ReadableStream({ start() {} });
+          this.writable = new WritableStream({
+            write() {
+              throw new TypeError('Simulated write failure');
+            },
+          });
+        }
+      }
+      globalThis.DecompressionStream = FailingWriteDS;
+      await assert.rejects(
+        () =>
+          Promise.race([
+            v.defaultInflateRaw(deflated, 1024),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('HUNG!')), 500)),
+          ]),
+        /Simulated write failure/,
+      );
+    } finally {
+      globalThis.DecompressionStream = OrigDS;
+    }
+  });
+
+  it('S12-02: web Google OAuth uses popup + postMessage with zero top-level redirects', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'src/utils/googleDriveSync.ts'), 'utf8');
+    assert.ok(src.includes("const LOGIN_ORIGIN_BASE = 'https://login.bodock.753210.xyz/';"));
+    assert.ok(src.includes('window.open('));
+    assert.ok(src.includes("data.type !== 'bodock-oauth-result'"));
+    assert.ok(src.includes("window.location.protocol === 'file:'"));
+    assert.ok(src.includes('startLoopbackLogin'));
+
+    // Ensure no top-level redirect calls exist
+    assert.ok(!/location\.href\s*=/.test(src), 'Must not assign location.href');
+    assert.ok(!/location\.replace\s*\(/.test(src), 'Must not call location.replace');
+    assert.ok(!/location\.assign\s*\(/.test(src), 'Must not call location.assign');
+  });
+
+  it('S12-03: Electron OAuth popup allowlist restricts window.open & child navigation hosts', () => {
+    const oauth = require(path.join(ROOT, 'dist-electron/electron/oauthPopup.js'));
+
+    // Only login.bodock.753210.xyz with app=codock may open in-app popup
+    assert.equal(
+      oauth.isAllowedOAuthPopupOpenUrl('https://login.bodock.753210.xyz/?app=codock&target=web&scope=drive.appdata'),
+      true,
+    );
+    assert.equal(oauth.isAllowedOAuthPopupOpenUrl('https://login.bodock.753210.xyz/?app=other'), false);
+    assert.equal(oauth.isAllowedOAuthPopupOpenUrl('http://login.bodock.753210.xyz/?app=codock'), false);
+    assert.equal(oauth.isAllowedOAuthPopupOpenUrl('https://evil.example.com/?app=codock'), false);
+    assert.equal(oauth.isAllowedOAuthPopupOpenUrl('https://login.bodock.753210.xyz:8443/?app=codock'), false);
+
+    // Child window navigation allowlist
+    assert.equal(oauth.isAllowedOAuthNavigationUrl('https://login.bodock.753210.xyz/callback'), true);
+    assert.equal(oauth.isAllowedOAuthNavigationUrl('https://accounts.google.com/o/oauth2/v2/auth'), true);
+    assert.equal(oauth.isAllowedOAuthNavigationUrl('https://ssl.gstatic.com/accounts/static/logo.png'), true);
+    assert.equal(oauth.isAllowedOAuthNavigationUrl('https://myaccount.google.com/'), true);
+    assert.equal(oauth.isAllowedOAuthNavigationUrl('https://evil.example.com/phish'), false);
+    assert.equal(oauth.isAllowedOAuthNavigationUrl('http://accounts.google.com/'), false);
+
+    // Sandboxed BrowserWindow options
+    const opts = oauth.buildElectronOAuthPopupWindowOptions();
+    assert.equal(opts.webPreferences.nodeIntegration, false);
+    assert.equal(opts.webPreferences.contextIsolation, true);
+    assert.equal(opts.webPreferences.sandbox, true);
+
+    // Verify electron/main.ts wires setWindowOpenHandler + did-create-window + IPC
+    const mainSrc = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
+    assert.ok(mainSrc.includes('isAllowedOAuthPopupOpenUrl(url)'));
+    assert.ok(mainSrc.includes('did-create-window'));
+    assert.ok(mainSrc.includes('isAllowedOAuthNavigationUrl'));
+    assert.ok(mainSrc.includes("ipcMain.handle('oauth:startLoopbackLogin'"));
+    assert.ok(mainSrc.includes('shell.openExternal'));
+  });
+
+  it('S12-04: loopback 127.0.0.1 OAuth server accepts matching state and rejects mismatched state', async () => {
+    const oauth = require(path.join(ROOT, 'dist-electron/electron/oauthPopup.js'));
+
+    // Valid callback
+    const srv1 = await oauth.createLoopbackOAuthServer({ expectedState: 'state-ok-123', timeoutMs: 5000 });
+    assert.ok(srv1.port > 0);
+    assert.ok(srv1.redirectUrl.startsWith('http://127.0.0.1:'));
+    assert.ok(srv1.loginUrl.includes('target=desktop'));
+    assert.ok(srv1.loginUrl.includes(`port=${srv1.port}`));
+
+    const cbUrl = `${srv1.redirectUrl}?auth=success&accessToken=tok-abc&email=user%40example.com&state=state-ok-123`;
+    const resp1 = await fetch(cbUrl);
+    assert.equal(resp1.status, 200);
+    const res1 = await srv1.waitForResult();
+    assert.equal(res1.ok, true);
+    assert.equal(res1.accessToken, 'tok-abc');
+    assert.equal(res1.email, 'user@example.com');
+    assert.equal(res1.state, 'state-ok-123');
+
+    // Mismatched state callback -> rejected 400
+    const srv2 = await oauth.createLoopbackOAuthServer({ expectedState: 'expected-state', timeoutMs: 5000 });
+    const resp2 = await fetch(`${srv2.redirectUrl}?auth=success&accessToken=tok-evil&state=wrong-state`);
+    assert.equal(resp2.status, 400);
+    const res2 = await srv2.waitForResult();
+    assert.equal(res2.ok, false);
+    assert.ok(res2.error.includes('state'));
+  });
+});

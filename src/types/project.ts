@@ -237,7 +237,18 @@ export interface CodockElectronAPI {
     onLog(cb: (msg: string) => void): () => void;
     onProjectMutated(cb: (project: CodockProject) => void): () => void;
   };
-  cli: {
+  oauth?: {
+    startLoopbackLogin(opts?: { scope?: string; expectedState?: string }): Promise<{
+      ok: boolean;
+      accessToken?: string;
+      email?: string;
+      expiresIn?: number;
+      state?: string;
+      error?: string;
+    }>;
+    cancelLoopbackLogin(): Promise<void>;
+  };
+    cli: {
     start(command: string, args: string[], cwd: string): Promise<{ sessionId: string }>;
     sendInput(sessionId: string, input: string): Promise<void>;
     kill(sessionId: string): Promise<void>;
