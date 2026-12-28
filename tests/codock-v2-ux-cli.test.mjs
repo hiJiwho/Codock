@@ -273,6 +273,11 @@ describe('Codock v2 W5 — Codock CLI (init / validate / build / pack / sdk list
       assert.equal(initJson.ok, true);
       assert.equal(initJson.schemaVersion, 3);
       assert.equal(initJson.surfaces.main, 'main');
+      assert.equal(
+        JSON.parse(fs.readFileSync(path.join(workDir, 'codock.project.json'), 'utf8')).meta.category,
+        'tool',
+        'CLI init must scaffold the canonical Bo-dock store category (B5)'
+      );
 
       // 2. validate (valid -> exit 0)
       const valOk = spawnSync(process.execPath, [CLI_PATH, 'validate', workDir, '--json'], { encoding: 'utf8' });
@@ -301,7 +306,13 @@ describe('Codock v2 W5 — Codock CLI (init / validate / build / pack / sdk list
         { encoding: 'utf8' }
       );
       assert.equal(packBdm.status, 0, packBdm.stderr);
-      assert.equal(JSON.parse(packBdm.stdout).ok, true);
+      const packBdmJson = JSON.parse(packBdm.stdout);
+      assert.equal(packBdmJson.ok, true);
+      assert.equal(
+        packBdmJson.warnings.some((w) => w.includes('표준 스토어 카테고리')),
+        false,
+        'CLI init + pack must not emit a non-standard category warning (B5)'
+      );
 
       const packDeploy = spawnSync(
         process.execPath,

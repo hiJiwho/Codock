@@ -51,7 +51,7 @@ function createDefaultProject(workspaceDir: string): StoredCodockProject {
       version: '0.1.0.0',
       author: 'Codock User',
       description: 'Created with Codock Studio',
-      category: 'tools',
+      category: 'tool',
       widgetEnabled: true,
       defaultSpanX: 2,
       defaultSpanY: 2,
