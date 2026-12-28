@@ -25,10 +25,10 @@
 ### 공식 엔드포인트
 - **Language SDK (`lang`)**
   - Primary: `https://lang.sdks.codock.753210.xyz/registry.json`
-  - Raw Fallback: `https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/feat/starter-lang-sdks-v1/registry.json`
+  - Raw Fallback: `https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/main/registry.json`
 - **Extension SDK (`ext`)**
   - Primary: `https://adds.sdks.codock.753210.xyz/registry.json`
-  - Raw Fallback: `https://raw.githubusercontent.com/hiJiwho/Codock-ext-sdk/feat/ext-sdk-gemini-v1/registry.json`
+  - Raw Fallback: `https://raw.githubusercontent.com/hiJiwho/Codock-ext-sdk/main/registry.json`
 
 ### 네트워크·파싱 보안 규칙
 - `https:` 프로토콜 전용, 호스트 allowlist(`lang.sdks.codock.753210.xyz`, `adds.sdks.codock.753210.xyz`, `raw.githubusercontent.com`), 자격증명·커스텀 포트·`..` 경로 금지.

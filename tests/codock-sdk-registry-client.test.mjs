@@ -342,6 +342,40 @@ describe('S5 — SDK Registry Client: loader, cache, timeout & offline fallback'
     assert.equal(errRes.registry, null);
     assert.ok(errRes.errors.length >= 2);
   });
+
+  it('S5-07: fallback URLs point at main (never feat/*) and bundled lang snapshot matches merged registry.json', async () => {
+    const c = clientMod();
+
+    assert.equal(
+      c.LANG_SDK_REGISTRY_FALLBACK_URL,
+      'https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/main/registry.json',
+    );
+    assert.equal(
+      c.EXT_SDK_REGISTRY_FALLBACK_URL,
+      'https://raw.githubusercontent.com/hiJiwho/Codock-ext-sdk/main/registry.json',
+    );
+    assert.ok(!c.LANG_SDK_REGISTRY_FALLBACK_URL.includes('/feat/'));
+    assert.ok(!c.EXT_SDK_REGISTRY_FALLBACK_URL.includes('/feat/'));
+
+    // Snapshot mirrors Codock-lang-sdk main registry.json (PR #1+#2+#3 merged, sha256 53478711…).
+    assert.equal(c.BUNDLED_LANG_REGISTRY_SNAPSHOT.generatedAt, '2026-12-28T06:48:43.895Z');
+    const validated = c.validateLangRegistryPayload(c.BUNDLED_LANG_REGISTRY_SNAPSHOT);
+    assert.equal(validated.ok, true, validated.errors.join(' | '));
+    assert.equal(validated.value.packages.length, 5);
+    const byId = new Map(validated.value.packages.map((p) => [p.id, p]));
+    const expected = {
+      electron: ['cc91751aacf0150703ae9ef281b615af1a0cbb00d97dca37ad5cf27d25de5584', 9000],
+      flutter: ['2abfb8c83a411be07b7b83f7dc74164491977657248643b6c3c581166efe2039', 9070],
+      'html-ts': ['923af612def56d6277de074b968b41256585696451d06168adc2d6d4c4ff914f', 9520],
+      java: ['fe5b433adfa8458d8d9d57aaeacfa5c29d3fca403d2298524206e26b3637028a', 6706],
+      'python-cef': ['139e1c92a1b140f9524844527ed841a52d63b0e221f092b6842eff8e0afebc09', 9165],
+    };
+    for (const [id, [sha256, sizeBytes]] of Object.entries(expected)) {
+      assert.equal(byId.get(id).sha256, sha256, `${id} sha256`);
+      assert.equal(byId.get(id).sizeBytes, sizeBytes, `${id} sizeBytes`);
+      assert.deepEqual(byId.get(id).compatibility, { bdmSchemaVersion: 3, minBodockKernelVersion: '0.8.0.0' });
+    }
+  });
 });
 
 /* ═══════════════════════════════════════════════════════════════════════════════
