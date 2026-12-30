@@ -24,6 +24,7 @@ import {
   type PreviewRuntimeState,
 } from './previewState';
 import type { CodockProject } from '../types/project';
+import { extractMainOnlyProject, extractWidgetOnlyProject, MAIN_SURFACE_ID, WIDGET_SURFACE_ID } from '../../sdk/surfaces';
 
 export type PreviewLogKind = 'sdk' | 'toast' | 'error' | 'system';
 
@@ -39,6 +40,8 @@ export interface PreviewLogEntry {
 interface PreviewPaneProps {
   project: CodockProject;
   docked?: boolean;
+  /** Codock v2 W2/W3: currently selected surface id ('main' | 'widget' | screenId) */
+  activeSurfaceId?: string;
   /** Incrementing this counter triggers a preview restart (e.g. from F5 shortcut). */
   restartSignal?: number;
   /** Incrementing this counter stops the preview (e.g. from Shift+F5 shortcut). */
@@ -73,6 +76,7 @@ export const PREVIEW_BUILD_DEBOUNCE_MS = 400;
 export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   project,
   docked = false,
+  activeSurfaceId = MAIN_SURFACE_ID,
   restartSignal = 0,
   stopSignal = 0,
 }) => {
@@ -220,7 +224,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
   }, [project.meta.id]);
 
   const lastImmediateBuildKeyRef = useRef<string | null>(null);
-  const useWidgetUi = viewportPreset === 'widget' && widgetEnabled && Boolean(project.widgetUiJson?.trim());
+  const useWidgetUi = (viewportPreset === 'widget' || activeSurfaceId === WIDGET_SURFACE_ID) && widgetEnabled && Boolean((project.surfaces?.widget?.uiJson || project.widgetUiJson)?.trim());
   const lastSurfaceModeRef = useRef<'widget' | 'main'>(useWidgetUi ? 'widget' : 'main');
 
   useEffect(() => {
@@ -233,7 +237,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
       lastSurfaceModeRef.current = surfaceMode;
       setPreviewState((prev) => ({ ...prev, committed: null }));
     }
-    const immediateKey = `${project.meta.id}:${targetScenario}:${restartCount}:${surfaceMode}`;
+    const immediateKey = `${project.meta.id}:${targetScenario}:${restartCount}:${surfaceMode}:${activeSurfaceId}`;
     const isImmediate = lastImmediateBuildKeyRef.current !== immediateKey;
     const delayMs = isImmediate ? 0 : PREVIEW_BUILD_DEBOUNCE_MS;
 
@@ -243,17 +247,28 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
       setBuildError(null);
       void (async () => {
         try {
+          const isolatedWidget = useWidgetUi ? extractWidgetOnlyProject(project) : null;
+          const isolatedMain = useWidgetUi ? null : extractMainOnlyProject(project);
+          const previewUiJson = useWidgetUi
+            ? (isolatedWidget?.uiJson || project.widgetUiJson || project.uiJson)
+            : (isolatedMain?.uiJson || project.uiJson);
+          const previewTsCode = useWidgetUi
+            ? (isolatedWidget?.tsCode ?? '')
+            : (isolatedMain?.tsCode ?? project.tsCode);
+          const previewScreens = useWidgetUi ? undefined : isolatedMain?.surfaces?.screens;
           let doc = await buildLivePreviewHtml(
             project.meta.id,
             project.meta.name,
-            useWidgetUi ? (project.widgetUiJson || project.uiJson) : project.uiJson,
-            project.tsCode,
+            previewUiJson,
+            previewTsCode,
             project.meta.projectKind,
             {
               assets: project.assets,
               previewScenario: targetScenario,
-              customHtml: useWidgetUi ? '' : project.customHtml,
-              customCss: project.customCss,
+              customHtml: useWidgetUi ? (isolatedWidget?.customHtml ?? '') : (isolatedMain?.customHtml ?? project.customHtml),
+              customCss: useWidgetUi ? (isolatedWidget?.customCss ?? '') : (isolatedMain?.customCss ?? project.customCss),
+              screens: previewScreens,
+              initialScreenId: useWidgetUi ? MAIN_SURFACE_ID : activeSurfaceId,
             }
           );
           if (!active || activeBuildVersionRef.current !== docVersion) return;
@@ -309,6 +324,8 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
     project.customHtml,
     project.customCss,
     project.assets,
+    project.surfaces,
+    activeSurfaceId,
     useWidgetUi,
     scenario,
     stopped,

@@ -4583,3 +4583,323 @@ textarea:focus-visible,
     flex: 1 1 auto;
   }
 }
+
+/* ============================================================================
+ * Codock v2 W1/W3/W4/W6: Unified Left Navigation Rail, Collapsible Drawer &
+ * Surfaces/Multi-Screen Manager (Top design bar removed for vertical space)
+ * ============================================================================ */
+.codock-left-nav {
+  width: 56px;
+  min-width: 56px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 4px;
+  gap: 6px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  z-index: 20;
+}
+
+.codock-left-nav .mode-tabs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 2px;
+  width: 100%;
+  background: transparent;
+  border: none;
+}
+
+.codock-left-nav .mode-tab {
+  width: 46px;
+  min-height: 40px;
+  padding: 4px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.left-nav-tab-label {
+  font-size: 9.5px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.codock-left-drawer {
+  width: 232px;
+  min-width: 212px;
+  max-width: 248px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  background: var(--bg-surface, #ffffff);
+  border-right: 1px solid var(--border, #e2e8f0);
+  overflow-y: auto;
+  overflow-x: hidden;
+  z-index: 18;
+}
+
+.codock-left-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.codock-left-brand .brand-logo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.codock-left-brand .project-name-input {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+.codock-left-status-section,
+.codock-left-drive-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.codock-left-btn-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.codock-left-studio-section .studio-mode-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.codock-left-studio-section .studio-mode-segment,
+.codock-left-studio-section .studio-layout-segment {
+  display: flex;
+  width: 100%;
+}
+
+.codock-left-studio-section .studio-mode-chip,
+.codock-left-studio-section .studio-layout-chip {
+  flex: 1 1 0;
+  justify-content: center;
+}
+
+.codock-left-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, #e2e8f0);
+}
+
+.codock-left-actions-grid .btn {
+  justify-content: center;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* W2/W3 Screen & Surface Manager */
+.codock-screen-manager {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  background: var(--bg-subtle, #f8fafc);
+}
+
+.codock-screen-manager-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.codock-screen-manager-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--text-secondary, #475569);
+}
+
+.codock-add-screen-btn {
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+.codock-screen-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.codock-screen-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+}
+
+.codock-screen-item.active {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
+.codock-screen-select-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.codock-screen-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+.codock-screen-id {
+  font-size: 10px;
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.codock-surface-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  flex-shrink: 0;
+}
+
+.codock-surface-pill--widget {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.codock-screen-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.btn-icon-xs {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary, #475569);
+  cursor: pointer;
+}
+
+.btn-icon-xs:hover {
+  background: rgba(15, 23, 42, 0.06);
+}
+
+.btn-icon-xs--danger:hover {
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+.codock-screen-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.codock-screen-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  padding: 2px 6px;
+  border: 1px solid #93c5fd;
+  border-radius: 5px;
+}
+
+/* 1000~1280px laptop responsive: keep 3-pane builder + left rail completely overlap-free */
+@media (max-width: 1280px) {
+  .codock-left-drawer {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 56px;
+    z-index: 45;
+    box-shadow: 12px 0 28px rgba(15, 23, 42, 0.16);
+  }
+}
+
+@media (max-width: 720px) {
+  .codock-left-nav {
+    width: 100%;
+    min-width: 0;
+    flex-direction: row;
+    padding: 4px 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .codock-left-nav .mode-tabs {
+    flex-direction: row;
+    width: auto;
+  }
+  .codock-left-nav .mode-tab {
+    width: auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+  .codock-left-drawer {
+    left: 0;
+    top: 56px;
+    width: min(86vw, 280px);
+  }
+}

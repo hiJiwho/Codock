@@ -179,13 +179,17 @@
   flex: 1;
   position: relative;
   min-height: 0;
+  height: 100%;
   width: 100%;
+  overflow: hidden;
   background: #F8FAFC;
 }
 
 .codock-blockly-canvas {
   position: absolute;
   inset: 0;
+  height: 100%;
+  width: 100%;
 }
 
 .codock-blockly-empty {
@@ -431,6 +435,22 @@
 
 .codock-blockly-canvas .blocklyFlyout {
   filter: drop-shadow(4px 0 12px rgba(15, 23, 42, 0.06));
+  max-height: 100%;
+}
+
+.codock-blockly-canvas .blocklyFlyoutScrollbar {
+  opacity: 0.9;
+  z-index: 25;
+}
+
+.codock-blockly-canvas .blocklyFlyoutScrollbar .blocklyScrollbarHandle {
+  fill: #94A3B8 !important;
+  fill-opacity: 0.78 !important;
+}
+
+.codock-blockly-canvas .blocklyFlyoutScrollbar:hover .blocklyScrollbarHandle {
+  fill: #64748B !important;
+  fill-opacity: 0.95 !important;
 }
 
 .codock-blockly-canvas .blocklyFlyoutButton {

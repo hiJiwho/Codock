@@ -110,3 +110,38 @@ export function writeLocalDraftThrottled(
     return { ...res, hash, backedUp: finalBackedUp };
   }
 }
+
+export type AutoSaveStatusKind = 'idle' | 'saving' | 'saved' | 'error';
+
+/**
+ * Formats the studio status-bar autosave label with relative elapsed time so the label
+ * updates dynamically on periodic clock ticks rather than staying frozen at render time.
+ */
+export function formatAutoSaveStatusLabel(
+  status: AutoSaveStatusKind,
+  lastAutoSavedAt: number | null,
+  nowMs: number = Date.now(),
+): string {
+  if (status === 'error') return '자동 저장 실패 — 다시 시도';
+  if (status === 'saving') return '자동 저장 중...';
+  if (status === 'saved') {
+    if (typeof lastAutoSavedAt === 'number' && Number.isFinite(lastAutoSavedAt)) {
+      const safeNow = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
+      const ageMs = safeNow - lastAutoSavedAt;
+      if (ageMs >= 0 && ageMs < 60_000) return '방금 자동 저장됨';
+      const timeLabel = new Date(lastAutoSavedAt).toLocaleTimeString('ko-KR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      if (ageMs < 0) return `${timeLabel} 자동 저장됨`;
+      const ageMinutes = Math.floor(ageMs / 60_000);
+      if (ageMinutes < 60) {
+        return `${ageMinutes}분 전 (${timeLabel}) 자동 저장됨`;
+      }
+      const ageHours = Math.floor(ageMinutes / 60);
+      return `${timeLabel} 자동 저장됨 (${ageHours}시간 전)`;
+    }
+    return '방금 자동 저장됨';
+  }
+  return '자동 저장 대기';
+}

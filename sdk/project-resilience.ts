@@ -9,8 +9,9 @@
 import { isSafeAssetDataUri } from './asset-utils';
 import { sanitizeInstalledSdkExtensions } from './codock-sdk-extension';
 import { normalizeProjectId } from './bdm-manifest';
+import { ensureProjectSurfaces } from './surfaces';
 
-export const CODOCK_PROJECT_SCHEMA_VERSION = 2;
+export const CODOCK_PROJECT_SCHEMA_VERSION = 3;
 
 export const DRAFT_STORAGE_KEY = 'codock_draft_project';
 export const DRAFT_SAVED_AT_KEY = 'codock_draft_saved_at';
@@ -482,8 +483,10 @@ export function migrateAndSanitizeProject<T extends Record<string, any>>(
     delete (project as Record<string, any>).sdkExtensions;
   }
 
+  const withSurfaces = ensureProjectSurfaces(project) as T;
+
   return {
-    project,
+    project: withSurfaces,
     migratedFrom,
     repairedFields,
     wasCorrupt: !rawMeta || repairedFields.includes('uiJson'),

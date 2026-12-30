@@ -1,7 +1,8 @@
 import { isValidCraftUiJson } from '../../sdk/ir-core';
+import { resolveCanvasSurface } from '../../sdk/surfaces';
 import { createInspectorHistoryGrouper, isInspectorTextEntryValue } from '../../sdk/inspector-history-grouping';
 import { isInspectorEditableTarget } from '../../sdk/inspector-history-grouping';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Editor, Frame, Element, useEditor } from '@craftjs/core';
 import {
@@ -83,6 +84,7 @@ import {
 
 // CDK-R70-05: one debounce grouper for inspector text edits (reset on undo/redo & selection change).
 const inspectorHistoryGrouper = createInspectorHistoryGrouper();
+const CodockScreensContext = React.createContext<ReadonlyArray<{ id: string; name: string }>>([]);
 
 interface CraftCanvasProps {
   projectId?: string;
@@ -104,6 +106,12 @@ interface CraftCanvasProps {
   inspectorPortalTarget?: HTMLElement | null;
   /** CDK-R80-02 — Figma layout layer list selection (compId → canvas selection). */
   externalSelectCompId?: string | null;
+  /** Codock v2 W2/W3 — active surface id ('main' | 'widget' | screenId) for isolated history & editing */
+  activeSurfaceId?: string;
+  /** Codock v2 QA-2 — single-source-of-truth surface change callback synced with App & ScreenManagerPanel */
+  onSurfaceChange?: (surfaceId: string) => void;
+  /** Codock v2 W3 — available navigable screens for Inspector target selection */
+  availableScreens?: ReadonlyArray<{ id: string; name: string }>;
 }
 
 const PROP_LABELS: Record<string, string> = {
@@ -143,6 +151,7 @@ const PROP_LABELS: Record<string, string> = {
   justify: '가로 배치',
   variant: '버튼 스타일',
   tone: '알림 종류',
+  navigateScreen: '클릭 시 이동할 화면',
 };
 
 const COLOR_PRESETS = [
@@ -494,6 +503,13 @@ const StageToolbar: React.FC<{
 
         <div className="fb-toolbar-divider" />
 
+        <span
+          className="fb-shortcut-hint"
+          data-testid="codock-builder-shortcut-hint"
+          title="단축키 안내: Ctrl/Cmd+Z 실행취소 · Shift+Z 다시실행 · Delete 삭제"
+        >
+          ⌘Z · ⇧⌘Z
+        </span>
         <button
           type="button"
           className={`fb-icon-btn ${showGrid ? 'active' : ''}`}
@@ -1305,6 +1321,7 @@ const Inspector: React.FC<{
   assets?: CodockAsset[];
   onJumpToCode?: (compId: string, eventType: 'click' | 'change') => void;
 }> = ({ assets = [], onJumpToCode }) => {
+  const availableScreens = React.useContext(CodockScreensContext);
   const { selected, actions } = useEditor((state, query) => {
     const [currentNodeId] = state.events.selected;
     if (!currentNodeId || !state.nodes[currentNodeId]) return { selected: null };
@@ -1464,6 +1481,28 @@ const Inspector: React.FC<{
                 <Copy size={13} />
               </button>
             </div>
+            {selected.name === 'CodockButton' && availableScreens && availableScreens.length > 0 && (
+              <div className="fb-field" style={{ marginTop: 8 }}>
+                <label className="fb-field-label" htmlFor="fb-inspector-navigate-screen">
+                  클릭 시 이동할 화면
+                </label>
+                <select
+                  id="fb-inspector-navigate-screen"
+                  name="navigateScreen"
+                  data-testid="codock-inspector-navigate-screen"
+                  className="fb-select"
+                  value={String(props.navigateScreen || '')}
+                  onChange={(e) => updateProp('navigateScreen', e.target.value)}
+                >
+                  <option value="">(이동 안 함)</option>
+                  {availableScreens.map((scr) => (
+                    <option key={scr.id} value={scr.id}>
+                      {scr.name} ({scr.id})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {compIdStr && onJumpToCode && (
               <div className="fb-row">
                 <button
@@ -1574,6 +1613,7 @@ const Inspector: React.FC<{
                       { val: 'center', icon: <AlignHorizontalJustifyCenter size={12} />, title: '가운데 정렬' },
                       { val: 'flex-end', icon: <AlignHorizontalJustifyEnd size={12} />, title: '오른쪽 정렬' },
                       { val: 'space-between', icon: <AlignHorizontalSpaceBetween size={12} />, title: '양끝 정렬' },
+                      { val: 'space-evenly', icon: <Space size={12} />, title: '균등 분배' },
                     ].map((opt) => (
                       <button
                         key={opt.val}
@@ -2169,16 +2209,38 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
   leftPanelPortalTarget = null,
   inspectorPortalTarget = null,
   externalSelectCompId = null,
+  activeSurfaceId = 'main',
+  onSurfaceChange,
+  availableScreens,
 }) => {
   const showWidgetTab = projectKind === 'bodock-web' || projectKind === 'bodock-flutter';
-  const [surface, setSurface] = useState<'main' | 'widget'>('main');
+  const [surface, setSurface] = useState<'main' | 'widget'>(() =>
+    activeSurfaceId === 'widget' ? 'widget' : 'main',
+  );
   const [widgetPreset, setWidgetPreset] = useState<WidgetPreset>('medium');
   const [viewport, setViewport] = useState<ViewportPreset>('desktop');
   const [zoom, setZoom] = useState<number>(1);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const artboardFrameRef = useRef<HTMLDivElement | null>(null);
 
-  const activeSurface = showWidgetTab ? surface : 'main';
+  useEffect(() => {
+    setSurface(activeSurfaceId === 'widget' ? 'widget' : 'main');
+  }, [activeSurfaceId]);
+
+  const handleSurfaceSelect = useCallback(
+    (next: 'main' | 'widget') => {
+      setSurface(next);
+      onSurfaceChange?.(next === 'widget' ? 'widget' : 'main');
+    },
+    [onSurfaceChange],
+  );
+
+  const activeSurface = resolveCanvasSurface({
+    activeSurfaceId,
+    internalSurface: surface,
+    showWidgetTab,
+    controlled: typeof onSurfaceChange === 'function',
+  });
   const rawActiveJson = activeSurface === 'widget' ? (widgetUiJson || STARTER_WIDGET_UI_JSON) : uiJson;
   const activeJson = useMemo(() => {
     const fallback = activeSurface === 'widget' ? STARTER_WIDGET_UI_JSON : EMPTY_CANVAS_JSON;
@@ -2252,6 +2314,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
 
   return (
     <CodockAssetsContext.Provider value={assets}>
+      <CodockScreensContext.Provider value={availableScreens ?? []}>
       <Editor
         key={activeSurface}
         resolver={CODOCK_CRAFT_RESOLVER}
@@ -2276,7 +2339,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
               viewport={viewport}
               onViewport={setViewport}
               surface={activeSurface}
-              onSurface={setSurface}
+              onSurface={handleSurfaceSelect}
               showWidgetTab={showWidgetTab}
               widgetPreset={widgetPreset}
               onWidgetPreset={setWidgetPreset}
@@ -2316,7 +2379,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
                 viewport={viewport}
                 onViewport={setViewport}
                 surface={activeSurface}
-                onSurface={setSurface}
+                onSurface={handleSurfaceSelect}
                 showWidgetTab={showWidgetTab}
                 widgetPreset={widgetPreset}
                 onWidgetPreset={setWidgetPreset}
@@ -2333,6 +2396,7 @@ export const CraftCanvas: React.FC<CraftCanvasProps> = React.memo(({
           </div>
         )}
       </Editor>
+      </CodockScreensContext.Provider>
     </CodockAssetsContext.Provider>
   );
 });

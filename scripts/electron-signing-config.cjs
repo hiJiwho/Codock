@@ -344,8 +344,38 @@ function createElectronBuilderConfig(env = process.env) {
     files: [
       'dist/**/*',
       'dist-electron/**/*',
+      'cli/**/*',
       'sdk/**/*',
       'package.json',
+    ],
+    // Codock CLI (`cli/codock-cli.mjs`) is executed by an external Node runtime
+    // (for example the `codock` wrapper installed by the Bodock installer), which
+    // cannot read inside `app.asar`. Unpack the CLI entrypoint and every module it
+    // resolves relative to its own directory (`../dist-electron`, `../sdk`) into
+    // `resources/app.asar.unpacked/` so plain Node can run the installed CLI.
+    asarUnpack: [
+      'cli/**/*',
+      'dist-electron/**/*',
+      'sdk/**/*',
+      // Plain Node resolves `require()` from `app.asar.unpacked/` upwards, so the
+      // production npm dependencies loaded by the unpacked CLI modules must also
+      // live outside `app.asar`:
+      //   - jszip (+ its transitive deps) — BDM / Electron exporters, web-bdm-browser
+      //   - typescript — irTranspiler / ts-transpiler-browser
+      'node_modules/jszip/**/*',
+      'node_modules/lie/**/*',
+      'node_modules/immediate/**/*',
+      'node_modules/pako/**/*',
+      'node_modules/readable-stream/**/*',
+      'node_modules/core-util-is/**/*',
+      'node_modules/inherits/**/*',
+      'node_modules/isarray/**/*',
+      'node_modules/process-nextick-args/**/*',
+      'node_modules/safe-buffer/**/*',
+      'node_modules/string_decoder/**/*',
+      'node_modules/util-deprecate/**/*',
+      'node_modules/setimmediate/**/*',
+      'node_modules/typescript/**/*',
     ],
     extraResources: [
       {

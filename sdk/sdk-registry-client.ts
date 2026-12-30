@@ -3,9 +3,9 @@
  *
  * Safely consumes `registry.json` from both official SDK repositories:
  *  - Language SDKs (`Codock-lang-sdk`): https://lang.sdks.codock.753210.xyz/registry.json
- *    (raw fallback: https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/feat/starter-lang-sdks-v1/registry.json)
+ *    (raw fallback: https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/main/registry.json)
  *  - Extension SDKs (`Codock-ext-sdk`): https://adds.sdks.codock.753210.xyz/registry.json
- *    (raw fallback: https://raw.githubusercontent.com/hiJiwho/Codock-ext-sdk/feat/ext-sdk-gemini-v1/registry.json)
+ *    (raw fallback: https://raw.githubusercontent.com/hiJiwho/Codock-ext-sdk/main/registry.json)
  *
  * Security & resilience:
  *  - Strict `https:` + host allowlist, `redirect: 'error'`, `credentials: 'omit'`
@@ -35,11 +35,11 @@ import {
 
 export const LANG_SDK_REGISTRY_PRIMARY_URL = 'https://lang.sdks.codock.753210.xyz/registry.json';
 export const LANG_SDK_REGISTRY_FALLBACK_URL =
-  'https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/feat/starter-lang-sdks-v1/registry.json';
+  'https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/main/registry.json';
 
 export const EXT_SDK_REGISTRY_PRIMARY_URL = 'https://adds.sdks.codock.753210.xyz/registry.json';
 export const EXT_SDK_REGISTRY_FALLBACK_URL =
-  'https://raw.githubusercontent.com/hiJiwho/Codock-ext-sdk/feat/ext-sdk-gemini-v1/registry.json';
+  'https://raw.githubusercontent.com/hiJiwho/Codock-ext-sdk/main/registry.json';
 
 export const SDK_REGISTRY_ALLOWED_HOSTS: readonly string[] = Object.freeze([
   'lang.sdks.codock.753210.xyz',
@@ -718,11 +718,13 @@ export function validateExtRegistryPayload(
 }
 
 /**
- * Bundled offline fallback snapshot for `Codock-lang-sdk` (commit d125ea5dff).
+ * Bundled offline fallback snapshot for `Codock-lang-sdk` (`main` after PR #1+#2+#3 merge,
+ * registry.json sha256: 534787119be1b2863113b44c39ce00c84950ab0c56fb86c864ff50026dad35fe).
  */
 export const BUNDLED_LANG_REGISTRY_SNAPSHOT = Object.freeze({
   schemaVersion: 1 as const,
-  generatedAt: '2026-12-28T05:16:02.465Z',
+  generatedAt: '2026-12-28T06:48:43.895Z',
+  counts: { total: 5, lang: 5, verified: 5, unverified: 0 },
   packages: [
     {
       id: 'electron',
@@ -738,15 +740,16 @@ export const BUNDLED_LANG_REGISTRY_SNAPSHOT = Object.freeze({
       license: 'MIT',
       url: 'https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/main/packages/electron-1.0.0.zip',
       packagePath: 'packages/electron-1.0.0.zip',
-      sha256: 'e09fa8581addbcda65bb8d8a66580f94885a97b961447cbd5d7bdc9ba9c4a748',
-      manifestPayloadSha256: 'cc49310dd4d93272a87d04cb34c379953c734d01e767ab3069d92bacff600794',
-      sizeBytes: 9018,
+      sha256: 'cc91751aacf0150703ae9ef281b615af1a0cbb00d97dca37ad5cf27d25de5584',
+      manifestPayloadSha256: 'b7585307275398498856c65c2a9bfeff1b184eb298f8d0960e8f7d2ead3f258a',
+      sizeBytes: 9000,
       targets: ['desktop'],
       entry: 'blocks/index.mjs',
       blockPrefix: 'electron.',
       blockCount: 4,
       apiVersion: '1.0.0',
       minCodockVersion: '0.9.8',
+      compatibility: { bdmSchemaVersion: 3, minBodockKernelVersion: '0.8.0.0' },
     },
     {
       id: 'flutter',
@@ -762,15 +765,16 @@ export const BUNDLED_LANG_REGISTRY_SNAPSHOT = Object.freeze({
       license: 'MIT',
       url: 'https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/main/packages/flutter-1.0.0.zip',
       packagePath: 'packages/flutter-1.0.0.zip',
-      sha256: 'fffa6f7208635e592dac84beb5828955dc3dc644b967433ca4f9020e82f519fe',
-      manifestPayloadSha256: '10e6db02e1a369c39542f3644008505f78b5cd0ca57073a1646c72938b116ee4',
-      sizeBytes: 9091,
+      sha256: '2abfb8c83a411be07b7b83f7dc74164491977657248643b6c3c581166efe2039',
+      manifestPayloadSha256: '750973f6181de178d05dd918447edb7deaffa3b0fb97fa742c0cd3bed8612d89',
+      sizeBytes: 9070,
       targets: ['desktop', 'mobile', 'web'],
       entry: 'blocks/index.mjs',
       blockPrefix: 'flutter.',
       blockCount: 4,
       apiVersion: '1.0.0',
       minCodockVersion: '0.9.8',
+      compatibility: { bdmSchemaVersion: 3, minBodockKernelVersion: '0.8.0.0' },
     },
     {
       id: 'html-ts',
@@ -786,15 +790,16 @@ export const BUNDLED_LANG_REGISTRY_SNAPSHOT = Object.freeze({
       license: 'MIT',
       url: 'https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/main/packages/html-ts-1.0.0.zip',
       packagePath: 'packages/html-ts-1.0.0.zip',
-      sha256: 'c0ec5ed96a23cf5c5c46e8881255d541a57ba0cb90d150115cfb68c3d28da55b',
-      manifestPayloadSha256: '77cd44d6b4e5ed5a9ec13f3e8788916c4e29dc5b443abf6f1985b0510392565f',
-      sizeBytes: 9539,
+      sha256: '923af612def56d6277de074b968b41256585696451d06168adc2d6d4c4ff914f',
+      manifestPayloadSha256: '125b6d8fa1b6519c929161cac99e2b64e327207c48aef0a822d53783640fde4c',
+      sizeBytes: 9520,
       targets: ['web'],
       entry: 'blocks/index.mjs',
       blockPrefix: 'html-ts.',
       blockCount: 5,
       apiVersion: '1.0.0',
       minCodockVersion: '0.9.8',
+      compatibility: { bdmSchemaVersion: 3, minBodockKernelVersion: '0.8.0.0' },
     },
     {
       id: 'java',
@@ -810,15 +815,16 @@ export const BUNDLED_LANG_REGISTRY_SNAPSHOT = Object.freeze({
       license: 'MIT',
       url: 'https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/main/packages/java-1.0.0.zip',
       packagePath: 'packages/java-1.0.0.zip',
-      sha256: 'a55adf6eba7ae2facc010284b685f19e8ee058373da14834d329798f071edf00',
-      manifestPayloadSha256: 'a9521fb70ede8e9c1c7793828a8775aa6242d66b01c3b16bdf43a5ad7e8e5579',
-      sizeBytes: 6730,
+      sha256: 'fe5b433adfa8458d8d9d57aaeacfa5c29d3fca403d2298524206e26b3637028a',
+      manifestPayloadSha256: 'bd23aeef5e71ab28a477a1f939f874522a8ecb54aabaaa20c2a305d54aba2040',
+      sizeBytes: 6706,
       targets: ['jvm'],
       entry: 'blocks/index.mjs',
       blockPrefix: 'java.',
       blockCount: 4,
       apiVersion: '1.0.0',
       minCodockVersion: '0.9.8',
+      compatibility: { bdmSchemaVersion: 3, minBodockKernelVersion: '0.8.0.0' },
     },
     {
       id: 'python-cef',
@@ -834,15 +840,16 @@ export const BUNDLED_LANG_REGISTRY_SNAPSHOT = Object.freeze({
       license: 'MIT',
       url: 'https://raw.githubusercontent.com/hiJiwho/Codock-lang-sdk/main/packages/python-cef-1.0.0.zip',
       packagePath: 'packages/python-cef-1.0.0.zip',
-      sha256: '79b5e07a19113d78d9380272af3fa73cf4f5198c44825c08b9e9f63cc12b3af6',
-      manifestPayloadSha256: '3e55b1a7fe85910cc6b8ef60bd3bb9191aac79f7c9f1807b8ae6bd0764c13bf8',
-      sizeBytes: 9183,
+      sha256: '139e1c92a1b140f9524844527ed841a52d63b0e221f092b6842eff8e0afebc09',
+      manifestPayloadSha256: '2505fa735b9dd4970bd66fc0eba5b5e1560cb6e8ca3330fa808dc8f6b09f7f0a',
+      sizeBytes: 9165,
       targets: ['desktop'],
       entry: 'blocks/index.mjs',
       blockPrefix: 'python-cef.',
       blockCount: 3,
       apiVersion: '1.0.0',
       minCodockVersion: '0.9.8',
+      compatibility: { bdmSchemaVersion: 3, minBodockKernelVersion: '0.8.0.0' },
     },
   ],
 });

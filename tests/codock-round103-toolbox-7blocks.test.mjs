@@ -216,8 +216,8 @@ describe('Round 103 — CDK-R103-01: the Codock toolbox exposes the 7 previously
       electronWeb.contents.map((c) => c.name),
       ['UI 이벤트', 'UI 조작', '앱 기본 · 저장소 · OS', '네트워크 · JSON', 'Node.js · NPM (Electron)', '제어 · 반복 · 예외', '논리 · 수학', '텍스트 · 리스트', '변수', '함수'],
     );
-    assert.equal(flatItems(electronWeb).length, 60, 'electron-app web: 53 baseline + 7 new');
-    assert.equal(flatItems(toolboxFor('electron-app', 'flutter')).length, 52, 'electron-app flutter: 45 baseline + 7 new');
+    assert.equal(flatItems(electronWeb).length, 61, 'electron-app web: 53 baseline + 7 R103 + 1 W3 navigate_screen');
+    assert.equal(flatItems(toolboxFor('electron-app', 'flutter')).length, 53, 'electron-app flutter: 45 baseline + 7 R103 + 1 W3 navigate_screen');
 
     for (const kind of ['bodock-web', 'bodock-flutter']) {
       const tb = toolboxFor(kind, 'web');
@@ -225,8 +225,8 @@ describe('Round 103 — CDK-R103-01: the Codock toolbox exposes the 7 previously
         tb.contents.map((c) => c.name),
         ['UI 이벤트', 'UI 조작', '앱 기본 · 저장소 · OS', 'Bo-dock SDK v2.0', '제어 · 반복 · 예외', '논리 · 수학', '텍스트 · 리스트', '변수', '함수'],
       );
-      assert.equal(flatItems(tb).length, 64, `${kind} web: 57 baseline + 7 new`);
-      assert.equal(flatItems(toolboxFor(kind, 'flutter')).length, 64, `${kind} flutter: 57 baseline + 7 new`);
+      assert.equal(flatItems(tb).length, 65, `${kind} web: 57 baseline + 7 R103 + 1 W3 navigate_screen`);
+      assert.equal(flatItems(toolboxFor(kind, 'flutter')).length, 65, `${kind} flutter: 57 baseline + 7 R103 + 1 W3 navigate_screen`);
     }
 
     // Every pre-existing block keeps its slot (only 7 additions, no removals).

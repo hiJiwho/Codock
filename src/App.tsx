@@ -16,6 +16,9 @@ import {
   Layers,
   Layout,
   LogOut,
+  Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Play,
@@ -118,7 +121,7 @@ import {
   isMacPlatform,
 } from './utils/shortcutLabels';
 import { syncPaletteScrollToActiveOption } from './utils/commandPaletteScroll';
-import { writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
+import { formatAutoSaveStatusLabel, writeLocalDraftThrottled, type AutosaveBackupTracker } from './utils/autosaveHelper';
 
 function getLocalStorageSafe(): Storage | null {
   try {
@@ -185,6 +188,21 @@ import {
 } from './utils/googleDriveSync';
 import { TITLEBAR_HEIGHT, TITLEBAR_ICON_SIZE, TITLEBAR_TOOLTIPS, injectWebTitlebar } from '../sdk/titlebar-spec';
 import { StudioModeBar } from './panels/StudioModeBar';
+import { SdkStorePanel } from './panels/SdkStorePanel';
+import { ScreenManagerPanel } from './panels/ScreenManagerPanel';
+import { createSdkRegistryClient, type RegistryLoadStatus } from '../sdk/sdk-registry-client';
+import type { SdkStoreListItemInput } from '../sdk/sdk-trust-policy';
+import {
+  addProjectScreen,
+  deleteProjectScreen,
+  duplicateProjectScreen,
+  ensureProjectSurfaces,
+  getProjectSurface,
+  MAIN_SURFACE_ID,
+  renameProjectScreen,
+  updateProjectSurface,
+  WIDGET_SURFACE_ID,
+} from '../sdk/surfaces';
 import { LibraryBlockifyPanel } from './panels/LibraryBlockifyPanel';
 import { FigmaAutoLayoutPanel, FigmaLayerList } from './panels/FigmaLayoutPanes';
 import {
@@ -198,6 +216,7 @@ import {
   extractWorkspaceBlockTypes,
   formatStudioSwitchSummary,
   toggleEditorLayout,
+  syncProjectMetaForStudioMode,
   toggleStudioMode,
   type StudioMode,
   type StudioPreferences,
@@ -240,8 +259,9 @@ codock.ui.onClick('btn_copy', async (): Promise<void> => {
 void initApp();
 `;
 
-function formatProjectBranchLabel(meta: CodockProjectMeta): string {
+function formatProjectBranchLabel(meta: CodockProjectMeta, activeStudioMode?: StudioMode): string {
   const runtime =
+    activeStudioMode ||
     meta.runtimeEngine ||
     (meta.projectKind === 'bodock-flutter' ? 'flutter' : 'web');
   const packaging =
@@ -395,11 +415,14 @@ export const App: React.FC = () => {
   const [activeDriveFileId, setActiveDriveFileId] = useState<string | undefined>(undefined);
   const [driveSyncStatus, setDriveSyncStatus] = useState<DriveSyncStatus>('idle');
   const [driveBusy, setDriveBusy] = useState(false);
+  const [oauthWaiting, setOauthWaiting] = useState(false);
+  const oauthAbortControllerRef = useRef<AbortController | null>(null);
   const [showDraftMigrationPrompt, setShowDraftMigrationPrompt] = useState(false);
   const [hasLocalDraft, setHasLocalDraft] = useState(false);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
   const [lastAutoSavedAt, setLastAutoSavedAt] = useState<number | null>(null);
+  const [autoSaveClockNow, setAutoSaveClockNow] = useState<number>(() => Date.now());
   const [pendingDraftOverwrite, setPendingDraftOverwrite] = useState<{
     label: string;
     onConfirm: () => void;
@@ -649,14 +672,31 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleCancelGoogleLogin = useCallback(() => {
+    const controller = oauthAbortControllerRef.current;
+    oauthAbortControllerRef.current = null;
+    if (controller && !controller.signal.aborted) {
+      controller.abort();
+    }
+    authGenRef.current += 1;
+    loginInFlightRef.current = false;
+    setOauthWaiting(false);
+    setDriveBusy(false);
+    notify('Google 로그인을 취소했습니다. 다시 시도하려면 로그인 버튼을 눌러 주세요.');
+  }, [notify]);
+
   const handleGoogleLogin = useCallback(async () => {
     if (loginInFlightRef.current) return;
     loginInFlightRef.current = true;
     const loginAuthGen = ++authGenRef.current;
+    const controller = new AbortController();
+    oauthAbortControllerRef.current = controller;
     setDriveBusy(true);
+    setOauthWaiting(true);
     try {
       const session = await startGoogleOAuthLogin({
         shouldPersist: () => isMountedRef.current && authGenRef.current === loginAuthGen,
+        signal: controller.signal,
       });
       if (!session || !isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       setGoogleAuth(session);
@@ -668,10 +708,14 @@ export const App: React.FC = () => {
       if (!isMountedRef.current || authGenRef.current !== loginAuthGen) return;
       notify(err instanceof Error ? err.message : 'Google Drive 로그인에 실패했습니다.');
     } finally {
+      if (oauthAbortControllerRef.current === controller) {
+        oauthAbortControllerRef.current = null;
+      }
       if (authGenRef.current === loginAuthGen) {
         loginInFlightRef.current = false;
       }
       if (isMountedRef.current && authGenRef.current === loginAuthGen) {
+        setOauthWaiting(false);
         setDriveBusy(false);
       }
     }
@@ -1069,8 +1113,10 @@ export const App: React.FC = () => {
       if (writeRes.ok) {
         lastWrittenDraftHashRef.current = writeRes.hash ?? computeProjectHash(project);
         const savedMs = writeRes.savedAt ? Date.parse(writeRes.savedAt) : Date.now();
+        const resolvedSavedMs = Number.isFinite(savedMs) ? savedMs : Date.now();
         setHasLocalDraft(true);
-        setLastAutoSavedAt(Number.isFinite(savedMs) ? savedMs : Date.now());
+        setLastAutoSavedAt(resolvedSavedMs);
+        setAutoSaveClockNow(Date.now());
         setAutoSaveError(null);
         setAutoSaveStatus('saved');
       } else {
@@ -1106,6 +1152,10 @@ export const App: React.FC = () => {
           setAutoSaveError(res.message || '자동 저장에 실패했습니다.');
         } else {
           lastWrittenDraftHashRef.current = res.hash ?? computeProjectHash(latest);
+          const flushedMs = res.savedAt ? Date.parse(res.savedAt) : Date.now();
+          setLastAutoSavedAt(Number.isFinite(flushedMs) ? flushedMs : Date.now());
+          setAutoSaveClockNow(Date.now());
+          setAutoSaveStatus('saved');
         }
       }
       if (!tunnelEmbed) return;
@@ -2423,6 +2473,9 @@ export const App: React.FC = () => {
         notify(res.message || '워크스페이스 저장에 실패했습니다.');
         return;
       }
+      const savedNow = Date.now();
+      setLastAutoSavedAt(savedNow);
+      setAutoSaveClockNow(savedNow);
       setAutoSaveError(null);
       setAutoSaveStatus('saved');
       if (res?.dir) {
@@ -2607,14 +2660,34 @@ export const App: React.FC = () => {
       setStudioPrefs((prev) => ({ ...prev, studioMode: normalized }));
       // Round 82 (Track 25): keep the device session across studio switches (no-op when no bridge injected).
       syncStudioDeviceMode(normalized);
+      // Codock v2 QA-1: keep project runtimeEngine/projectKind, editor (TS/Dart), status bar, and export target in sync.
+      setProject((prev) => {
+        const nextMeta = syncProjectMetaForStudioMode(prev.meta, normalized);
+        if (nextMeta === prev.meta) return prev;
+        const updated = { ...prev, meta: nextMeta };
+        latestProjectRef.current = updated;
+        return updated;
+      });
+      notify(
+        normalized === 'flutter'
+          ? 'Flutter 스튜디오로 전환했습니다 (Dart 편집기 · Flutter 타깃 동기화)'
+          : 'Web 스튜디오로 전환했습니다 (TS 편집기 · Web 타깃 동기화)',
+      );
     },
-    [project.sdkExtensions, project.blocksXml, studioMode],
+    [project.sdkExtensions, project.blocksXml, studioMode, notify],
   );
   const handleRevertStudioMode = useCallback(() => {
     if (!studioSwitchNotice) return;
     const previousMode = studioSwitchNotice.from;
     setStudioPrefs((prev) => ({ ...prev, studioMode: previousMode }));
     syncStudioDeviceMode(previousMode);
+    setProject((prev) => {
+      const nextMeta = syncProjectMetaForStudioMode(prev.meta, previousMode);
+      if (nextMeta === prev.meta) return prev;
+      const updated = { ...prev, meta: nextMeta };
+      latestProjectRef.current = updated;
+      return updated;
+    });
     setStudioSwitchNotice(null);
   }, [studioSwitchNotice]);
   const handlePickFigmaLayer = useCallback(
@@ -2633,8 +2706,132 @@ export const App: React.FC = () => {
   );
   const handleChangeWidgetUiJson = useCallback((widgetUiJson: string) => {
     latestProjectRef.current = { ...latestProjectRef.current, widgetUiJson };
-    setProject((p) => ({ ...p, widgetUiJson }));
+    setProject((p) => {
+      const next = updateProjectSurface(p, WIDGET_SURFACE_ID, { uiJson: widgetUiJson });
+      latestProjectRef.current = next;
+      return next;
+    });
   }, []);
+
+  // Codock v2 W1/W2/W3/W6: unified left drawer, isolated surfaces/screens, and SDK Store registry state
+  const [leftDrawerOpen, setLeftDrawerOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1280 : true
+  );
+  const [activeSurfaceId, setActiveSurfaceId] = useState<string>(MAIN_SURFACE_ID);
+  const [sdkStoreOpen, setSdkStoreOpen] = useState<boolean>(false);
+  const [sdkStorePackages, setSdkStorePackages] = useState<SdkStoreListItemInput[]>([]);
+  const [sdkStoreStatus, setSdkStoreStatus] = useState<RegistryLoadStatus>('fresh');
+  const [sdkStoreStale, setSdkStoreStale] = useState<boolean>(false);
+  const [sdkStoreLoading, setSdkStoreLoading] = useState<boolean>(false);
+  const sdkRegistryClientRef = useRef<ReturnType<typeof createSdkRegistryClient> | null>(null);
+  if (!sdkRegistryClientRef.current) {
+    sdkRegistryClientRef.current = createSdkRegistryClient();
+  }
+
+  const loadSdkStorePackages = useCallback(async (forceRefresh = false) => {
+    const client = sdkRegistryClientRef.current;
+    if (!client) return;
+    setSdkStoreLoading(true);
+    try {
+      const combined = await client.loadAllRegistries({ forceRefresh });
+      const merged: SdkStoreListItemInput[] = [
+        ...(combined.lang.registry?.packages ?? []),
+        ...(combined.ext.registry?.packages ?? []),
+      ];
+      setSdkStorePackages(merged);
+      const nextStatus: RegistryLoadStatus =
+        combined.lang.status === 'error' && combined.ext.status === 'error'
+          ? 'error'
+          : combined.lang.status === 'offline-fallback' || combined.ext.status === 'offline-fallback'
+            ? 'offline-fallback'
+            : combined.lang.status === 'stale-cache' || combined.ext.status === 'stale-cache'
+              ? 'stale-cache'
+              : combined.lang.status === 'cache' && combined.ext.status === 'cache'
+                ? 'cache'
+                : 'fresh';
+      setSdkStoreStatus(nextStatus);
+      setSdkStoreStale(Boolean(combined.lang.stale || combined.ext.stale));
+    } finally {
+      setSdkStoreLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sdkStoreOpen && sdkStorePackages.length === 0 && !sdkStoreLoading) {
+      void loadSdkStorePackages(false);
+    }
+  }, [sdkStoreOpen, sdkStorePackages.length, sdkStoreLoading, loadSdkStorePackages]);
+
+  useEffect(() => {
+    setActiveSurfaceId(MAIN_SURFACE_ID);
+  }, [projectSessionId]);
+
+  const normalizedSurfaces = useMemo(() => ensureProjectSurfaces(project).surfaces, [project]);
+  const activeSurface = useMemo(
+    () => getProjectSurface(project, activeSurfaceId) ?? normalizedSurfaces.main,
+    [project, activeSurfaceId, normalizedSurfaces]
+  );
+  const availableScreens = useMemo(
+    () => [
+      { id: MAIN_SURFACE_ID, name: normalizedSurfaces.main.name },
+      ...normalizedSurfaces.screens.map((s) => ({ id: s.id, name: s.name })),
+    ],
+    [normalizedSurfaces]
+  );
+
+  const handleChangeActiveUiJson = useCallback(
+    (nextUiJson: string) => {
+      setProject((p) => {
+        const next = updateProjectSurface(p, activeSurfaceId, { uiJson: nextUiJson });
+        latestProjectRef.current = next;
+        return next;
+      });
+    },
+    [activeSurfaceId]
+  );
+
+  const handleAddScreen = useCallback((name?: string) => {
+    const res = addProjectScreen(latestProjectRef.current, name ? { name } : {});
+    latestProjectRef.current = res.project;
+    setProject(res.project);
+    setActiveSurfaceId(res.screen.id);
+    notify(`새 화면 "${res.screen.name}"(${res.screen.id})을 추가했습니다.`);
+  }, [notify]);
+
+  const handleRenameScreen = useCallback((screenId: string, nextName: string) => {
+    const res = renameProjectScreen(latestProjectRef.current, screenId, nextName);
+    if (!res.ok) {
+      notify(res.error || '화면 이름을 변경하지 못했습니다.');
+      return;
+    }
+    latestProjectRef.current = res.project;
+    setProject(res.project);
+    notify(`화면 이름을 "${nextName}"(으)로 변경했습니다.`);
+  }, [notify]);
+
+  const handleDuplicateScreen = useCallback((screenId: string) => {
+    const res = duplicateProjectScreen(latestProjectRef.current, screenId);
+    if (!res.ok || !res.screen) {
+      notify(res.error || '화면을 복제하지 못했습니다.');
+      return;
+    }
+    latestProjectRef.current = res.project;
+    setProject(res.project);
+    setActiveSurfaceId(res.screen.id);
+    notify(`화면 "${res.screen.name}"을 복제했습니다.`);
+  }, [notify]);
+
+  const handleDeleteScreen = useCallback((screenId: string) => {
+    const res = deleteProjectScreen(latestProjectRef.current, screenId);
+    if (!res.ok) {
+      notify(res.error || '화면을 삭제할 수 없습니다.');
+      return;
+    }
+    latestProjectRef.current = res.project;
+    setProject(res.project);
+    setActiveSurfaceId((prev) => (prev === screenId ? MAIN_SURFACE_ID : prev));
+    notify('선택한 화면을 삭제했습니다.');
+  }, [notify]);
   const handleLeftTabRequestHandled = useCallback(() => {
     setRequestedCraftLeftTab(null);
   }, []);
@@ -2772,22 +2969,22 @@ export const App: React.FC = () => {
       ? 'codock-titlebar--frameless'
       : '';
 
-  const kindLabel = formatProjectBranchLabel(project.meta);
+  useEffect(() => {
+    if (autoSaveStatus !== 'saved' || lastAutoSavedAt === null) return;
+    setAutoSaveClockNow(Date.now());
+    const tickId = window.setInterval(() => {
+      setAutoSaveClockNow(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(tickId);
+  }, [autoSaveStatus, lastAutoSavedAt]);
+
+  const kindLabel = formatProjectBranchLabel(project.meta, studioMode);
   const autoSaveStatusLabel = (() => {
-    if (autoSaveStatus === 'error') return '자동 저장 실패 — 다시 시도';
-    if (autoSaveStatus === 'saving') return '자동 저장 중...';
-    if (autoSaveStatus === 'saved') {
-      if (typeof lastAutoSavedAt === 'number' && Number.isFinite(lastAutoSavedAt)) {
-        const ageMs = Date.now() - lastAutoSavedAt;
-        if (ageMs >= 0 && ageMs < 60_000) return '방금 자동 저장됨';
-        return `${new Date(lastAutoSavedAt).toLocaleTimeString('ko-KR', {
-          hour: '2-digit',
-          minute: '2-digit',
-        })} 자동 저장됨`;
-      }
-      return '방금 자동 저장됨';
+    if (autoSaveStatus === 'saved' && typeof lastAutoSavedAt === 'number' && Number.isFinite(lastAutoSavedAt)) {
+      const ageMs = autoSaveClockNow - lastAutoSavedAt;
+      if (ageMs >= 0 && ageMs < 60_000) return '방금 자동 저장됨';
     }
-    return '자동 저장 대기';
+    return formatAutoSaveStatusLabel(autoSaveStatus, lastAutoSavedAt, autoSaveClockNow);
   })();
   const syncStatusLabel =
     driveSyncStatus === 'syncing'
@@ -3447,6 +3644,18 @@ export const App: React.FC = () => {
           </div>
         )}
         {draftMigrationBanner}
+        <SdkStorePanel
+          open={sdkStoreOpen}
+          onClose={() => setSdkStoreOpen(false)}
+          packages={sdkStorePackages}
+          status={sdkStoreStatus}
+          stale={sdkStoreStale}
+          loading={sdkStoreLoading}
+          onRefresh={() => void loadSdkStorePackages(true)}
+          onSelectPackage={(item) => {
+            notify(`${item.name} (${item.id}@${item.version}) · ${item.boundaryLabel}`);
+          }}
+        />
         <DevicePickerModal />
         {toast && <div className="toast-bar" role="status" aria-live="polite">{toast}</div>}
       </div>
@@ -3457,314 +3666,8 @@ export const App: React.FC = () => {
     <div className="app-frame">
       {isElectron && customTitleBar}
       <div className={`studio-shell studio-shell--layout-${editorLayout}`} data-studio-mode={studioMode} data-editor-layout={editorLayout}>
-      <header className="studio-topbar">
-        <div className="brand-group">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setScreen('home')}
-            title="홈 화면으로 돌아가기"
-            aria-label="홈 화면으로 돌아가기"
-          >
-            <Home size={14} />
-          </button>
-          <div className="brand-logo">
-            <span className="brand-badge">CODOCK</span>
-          </div>
-          <input
-            id="codock-project-name"
-            name="projectName"
-            type="text"
-            className="project-name-input"
-            value={project.meta.name}
-            onChange={(e) => {
-              const nextName = e.target.value;
-              setProject((p) => {
-                const next = {
-                  ...p,
-                  meta: {
-                    ...p.meta,
-                    name: nextName,
-                  },
-                };
-                latestProjectRef.current = next;
-                return next;
-              });
-            }}
-            title="프로젝트 이름"
-            aria-label="프로젝트 이름"
-          />
-          <span
-            className="brand-kind-badge"
-            title={kindLabel}
-            style={{
-              fontSize: 11,
-              padding: '3px 9px',
-              borderRadius: 999,
-              background: '#EFF6FF',
-              border: '1px solid #BFDBFE',
-              color: '#1D4ED8',
-              fontWeight: 800,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {kindLabel}
-          </span>
-        </div>
+      {/* Codock v2 W1: Top design bar removed — unified into Left Navigation Rail & Drawer */}
 
-        <nav
-          className="mode-tabs"
-          role="tablist"
-          aria-label="에디터 작업 모드"
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-            const order: EditorMode[] = ['visual', 'blocks', 'code', 'split'];
-            const idx = order.indexOf(mode);
-            let nextIdx = -1;
-            if (e.key === 'ArrowRight') {
-              nextIdx = (idx + 1) % order.length;
-            } else if (e.key === 'ArrowLeft') {
-              nextIdx = (idx - 1 + order.length) % order.length;
-            } else if (e.key === 'Home') {
-              nextIdx = 0;
-            } else if (e.key === 'End') {
-              nextIdx = order.length - 1;
-            }
-            if (nextIdx !== -1) {
-              e.preventDefault();
-              setMode(order[nextIdx]);
-              e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIdx]?.focus();
-            }
-          }}
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'visual'}
-            tabIndex={mode === 'visual' ? 0 : -1}
-            className={`mode-tab ${mode === 'visual' ? 'active' : ''}`}
-            onClick={() => setMode('visual')}
-            title={`UI 설계 (${formatModShortcut('1', isMac)})`}
-            aria-label="1. UI 설계"
-          >
-            <Layout size={14} /> 1. UI 설계
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'blocks'}
-            tabIndex={mode === 'blocks' ? 0 : -1}
-            className={`mode-tab ${mode === 'blocks' ? 'active' : ''}`}
-            onClick={() => setMode('blocks')}
-            title={`블록 코딩 (${formatModShortcut('2', isMac)})`}
-            aria-label="2. 블록 코딩"
-          >
-            <Blocks size={14} /> 2. 블록 코딩
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'code'}
-            tabIndex={mode === 'code' ? 0 : -1}
-            className={`mode-tab ${mode === 'code' ? 'active' : ''}`}
-            onClick={() => setMode('code')}
-            title={`코드 에디터 (${formatModShortcut('3', isMac)})`}
-            aria-label="3. TS 코드"
-          >
-            <Code2 size={14} /> 3. TS 코드
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'split'}
-            tabIndex={mode === 'split' ? 0 : -1}
-            className={`mode-tab ${mode === 'split' ? 'active' : ''}`}
-            onClick={() => setMode('split')}
-            title={`UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (${formatModShortcut('4', isMac)})`}
-            aria-label="분할 뷰"
-          >
-            <Columns2 size={14} /> 분할
-          </button>
-        </nav>
-
-        <div className="topbar-actions">
-          {googleAuth ? (
-            <>
-              <span
-                data-testid="codock-storage-status-badge"
-                className={`drive-status-pill ${
-                  driveSyncStatus === 'synced'
-                    ? 'synced'
-                    : driveSyncStatus === 'error'
-                    ? 'error'
-                    : ''
-                }`}
-                title={`${googleAuth.email} · ${syncStatusLabel}`}
-              >
-                <Cloud size={13} />
-                <span>{googleAuth.email}</span>
-                <span style={{ opacity: 0.75 }}>· {syncStatusLabel}</span>
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={driveBusy}
-                onClick={() => void handleSyncToDrive()}
-                aria-busy={driveBusy}
-              title={driveBusy ? 'Google Drive 동기화 중...' : 'Google Drive (appDataFolder)에 현재 프로젝트 저장'}
-                aria-label="Google Drive에 현재 프로젝트 저장"
-              >
-                <CloudUpload size={14} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={handleGoogleLogout}
-                title="Google 로그아웃"
-                aria-label="Google 로그아웃"
-              >
-                <LogOut size={13} />
-              </button>
-            </>
-          ) : (
-            <>
-              <span
-                data-testid="codock-storage-status-badge"
-                className="drive-status-pill"
-                title={
-                  isElectron
-                    ? '로컬 PC 저장 모드'
-                    : tunnelEmbed
-                      ? '내 PC 터널 세션 · 이 브라우저에 자동 저장됨'
-                      : `이 브라우저의 로컬 저장소에 자동 저장됨 (${autoSaveStatusLabel})`
-                }
-              >
-                <span>{isElectron ? '로컬(PC)' : tunnelEmbed ? '내 PC 터널' : '로컬(브라우저)'}</span>
-                {!isElectron && (
-                  <span
-                    data-testid="codock-autosave-status"
-                    style={{ opacity: 0.8, fontWeight: 600 }}
-                  >
-                    · {autoSaveStatusLabel}
-                  </span>
-                )}
-              </span>
-              {tunnelEmbed && (
-                <span
-                  data-testid="codock-tunnel-project-status"
-                  data-status={tunnelSyncStatus}
-                  className={`drive-status-pill ${
-                    tunnelSyncBadge.tone === 'success'
-                      ? 'synced'
-                      : tunnelSyncBadge.tone === 'error'
-                      ? 'error'
-                      : ''
-                  }`}
-                  title={tunnelSyncBadge.title}
-                  aria-live="polite"
-                >
-                  <span>PC 파일</span>
-                  <span style={{ opacity: 0.8, fontWeight: 600 }}>· {tunnelSyncBadge.label}</span>
-                </span>
-              )}
-              {!tunnelEmbed && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={driveBusy}
-                  aria-busy={driveBusy}
-                  onClick={() => void handleGoogleLogin()}
-                  style={{
-                    background: '#EFF6FF',
-                    borderColor: '#BFDBFE',
-                    color: '#1D4ED8',
-                  }}
-                  title={driveBusy ? 'Google Drive 로그인 중...' : 'Google Drive 로그인'}
-                  aria-label="Google Drive 로그인"
-                >
-                  <Cloud size={14} /> Drive 로그인
-                </button>
-              )}
-            </>
-          )}
-          <button
-            type="button"
-            className="btn btn-cyan btn-sm"
-            onClick={() => void handleRunPopup()}
-            title="새 팝업 창으로 앱 실행"
-            aria-label="새 팝업 창으로 앱 실행"
-          >
-            <Play size={14} /> 실행
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setShowSettings(true)}
-            title="Bo-dock 매니페스트 설정"
-            aria-label="Bo-dock 매니페스트 설정"
-          >
-            <Settings size={14} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void handleOpenFolder()}
-            title="폴더 열기"
-            aria-label="폴더 열기"
-          >
-            <FolderOpen size={14} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            data-testid="codock-duplicate-project-btn"
-            onClick={handleDuplicateCurrentProject}
-            title="현재 프로젝트의 사본을 만들어 「내 프로젝트 (로컬 사본)」에 보관"
-            aria-label="프로젝트 사본 만들기"
-          >
-            <Copy size={14} /> 사본
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            data-saved={justSaved ? 'true' : 'false'}
-            onClick={() => void handleSave()}
-            title={justSaved ? `저장됨 (${formatModShortcut('S', isMac)})` : `저장 (${formatModShortcut('S', isMac)})`}
-            aria-label="저장 (Ctrl+S)"
-          >
-            {justSaved ? <CheckCircle2 size={14} color="#16a34a" /> : <Save size={14} />}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={openExportModal}
-            title="Export / BDM 패키징"
-            aria-label="Export / BDM 패키징"
-          >
-            <Download size={14} /> Export
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${aiDockOpen ? 'btn-cyan' : ''}`}
-            onClick={() => setAiDockOpen((v) => !v)}
-            title="MCP + Cloudflare 터널 / 임베드 Antigravity CLI"
-            aria-label="AI · MCP 패널 토글"
-            aria-expanded={aiDockOpen}
-          >
-            {aiDockOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
-            <span>AI · MCP</span>
-          </button>
-          <StudioModeBar
-            studioMode={studioMode}
-            onStudioModeChange={handleStudioModeChange}
-            editorLayout={editorLayout}
-            onEditorLayoutChange={(next) => setStudioPrefs((prev) => ({ ...prev, editorLayout: next }))}
-            prototypePreview={prototypePreview}
-            onPrototypePreviewChange={(next) => setStudioPrefs((prev) => ({ ...prev, prototypePreview: next }))}
-            onOpenLibraryBlockify={() => setLibraryBlockifyOpen(true)}
-          />
-        </div>
-      </header>
 
       {/* CDK-R80-03: studio switch notice — non-destructive warning about hidden/incompatible blocks */}
       {studioSwitchNotice && (
@@ -3937,44 +3840,111 @@ export const App: React.FC = () => {
       )}
 
       <div className="studio-body" data-studio-mode={studioMode} data-editor-layout={editorLayout} data-prototype-preview={prototypePreview ? 'on' : 'off'}>
-        <aside className="ide-activity-bar" aria-label="IDE 작업 표시줄">
+        <aside
+          className="ide-activity-bar codock-left-nav"
+          data-testid="codock-left-nav"
+          aria-label="IDE 작업 표시줄"
+        >
           <div className="ide-activity-group">
             <button
               type="button"
-              className={`ide-activity-btn ${mode === 'visual' ? 'active' : ''}`}
-              onClick={() => setMode('visual')}
-              title={`UI 설계 (${formatModShortcut('1', isMac)})`}
-              aria-label={`UI 설계 (${formatModShortcut('1', isMac)})`}
+              className="ide-activity-btn"
+              onClick={() => setScreen('home')}
+              title="홈 화면으로 돌아가기"
+              aria-label="홈 화면으로 돌아가기"
             >
-              <Layout size={18} />
+              <Home size={18} />
             </button>
             <button
               type="button"
-              className={`ide-activity-btn ${mode === 'blocks' ? 'active' : ''}`}
-              onClick={() => setMode('blocks')}
-              title={`블록 코딩 (${formatModShortcut('2', isMac)})`}
-              aria-label={`블록 코딩 (${formatModShortcut('2', isMac)})`}
+              className={`ide-activity-btn ${leftDrawerOpen ? 'active' : ''}`}
+              data-testid="codock-left-drawer-toggle"
+              onClick={() => setLeftDrawerOpen((v) => !v)}
+              title={leftDrawerOpen ? '좌측 프로젝트·화면 패널 접기' : '좌측 프로젝트·화면 패널 펼치기'}
+              aria-label={leftDrawerOpen ? '좌측 프로젝트·화면 패널 접기' : '좌측 프로젝트·화면 패널 펼치기'}
+              aria-expanded={leftDrawerOpen}
             >
-              <Blocks size={18} />
+              {leftDrawerOpen ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
             </button>
-            <button
-              type="button"
-              className={`ide-activity-btn ${mode === 'code' ? 'active' : ''}`}
-              onClick={() => setMode('code')}
-              title={`코드 에디터 (${formatModShortcut('3', isMac)})`}
-              aria-label={`코드 에디터 (${formatModShortcut('3', isMac)})`}
+            <nav
+              className="mode-tabs"
+              role="tablist"
+              aria-orientation="vertical"
+              aria-label="에디터 작업 모드"
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                const order: EditorMode[] = ['visual', 'blocks', 'code', 'split'];
+                const idx = order.indexOf(mode);
+                let nextIdx = -1;
+                if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+                  nextIdx = (idx + 1) % order.length;
+                } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+                  nextIdx = (idx - 1 + order.length) % order.length;
+                } else if (e.key === 'Home') {
+                  nextIdx = 0;
+                } else if (e.key === 'End') {
+                  nextIdx = order.length - 1;
+                }
+                if (nextIdx !== -1) {
+                  e.preventDefault();
+                  setMode(order[nextIdx]);
+                  e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIdx]?.focus();
+                }
+              }}
             >
-              <Code2 size={18} />
-            </button>
-            <button
-              type="button"
-              className={`ide-activity-btn ${mode === 'split' ? 'active' : ''}`}
-              onClick={() => setMode('split')}
-              title={`UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (${formatModShortcut('4', isMac)})`}
-              aria-label={`UI + 블록 코딩 분할 뷰 + 도킹 프리뷰 (${formatModShortcut('4', isMac)})`}
-            >
-              <Columns2 size={18} />
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'visual'}
+                tabIndex={mode === 'visual' ? 0 : -1}
+                className={`ide-activity-btn mode-tab ${mode === 'visual' ? 'active' : ''}`}
+                onClick={() => setMode('visual')}
+                title={`1. UI 설계 (${formatModShortcut('1', isMac)})`}
+                aria-label="1. UI 설계"
+              >
+                <Layout size={18} />
+                <span className="left-nav-tab-label">UI</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'blocks'}
+                tabIndex={mode === 'blocks' ? 0 : -1}
+                className={`ide-activity-btn mode-tab ${mode === 'blocks' ? 'active' : ''}`}
+                onClick={() => setMode('blocks')}
+                title={`2. 블록 코딩 (${formatModShortcut('2', isMac)})`}
+                aria-label="2. 블록 코딩"
+              >
+                <Blocks size={18} />
+                <span className="left-nav-tab-label">블록</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'code'}
+                tabIndex={mode === 'code' ? 0 : -1}
+                className={`ide-activity-btn mode-tab ${mode === 'code' ? 'active' : ''}`}
+                onClick={() => setMode('code')}
+                title={`3. TS 코드 (${formatModShortcut('3', isMac)})`}
+                aria-label="3. TS 코드"
+              >
+                <Code2 size={18} />
+                <span className="left-nav-tab-label">코드</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'split'}
+                tabIndex={mode === 'split' ? 0 : -1}
+                className={`ide-activity-btn mode-tab ${mode === 'split' ? 'active' : ''}`}
+                onClick={() => setMode('split')}
+                title={`분할 뷰 (${formatModShortcut('4', isMac)})`}
+                aria-label="분할 뷰"
+              >
+                <Columns2 size={18} />
+                <span className="left-nav-tab-label">분할</span>
+              </button>
+            </nav>
             <button
               type="button"
               className={`ide-activity-btn ${assetDrawerOpen ? 'active' : ''}`}
@@ -3985,8 +3955,37 @@ export const App: React.FC = () => {
             >
               <ImageIcon size={18} />
             </button>
+            <button
+              type="button"
+              className={`ide-activity-btn ${sdkStoreOpen ? 'active' : ''}`}
+              data-testid="codock-left-nav-sdk-store"
+              onClick={() => setSdkStoreOpen(true)}
+              title="SDK 스토어 (언어 SDK · 확장 SDK)"
+              aria-label="SDK 스토어"
+            >
+              <Package size={18} />
+            </button>
           </div>
           <div className="ide-activity-group">
+            <button
+              type="button"
+              className="ide-activity-btn"
+              onClick={() => void handleRunPopup()}
+              title="새 팝업 창으로 앱 실행"
+              aria-label="새 팝업 창으로 앱 실행"
+            >
+              <Play size={18} />
+            </button>
+            <button
+              type="button"
+              className="ide-activity-btn"
+              data-saved={justSaved ? 'true' : 'false'}
+              onClick={() => void handleSave()}
+              title={justSaved ? `저장됨 (${formatModShortcut('S', isMac)})` : `저장 (${formatModShortcut('S', isMac)})`}
+              aria-label="저장 (Ctrl+S)"
+            >
+              {justSaved ? <CheckCircle2 size={18} color="#16a34a" /> : <Save size={18} />}
+            </button>
             <button
               type="button"
               className="ide-activity-btn"
@@ -4007,7 +4006,7 @@ export const App: React.FC = () => {
               aria-label="AI · MCP 패널 토글 (⌘B)"
               aria-expanded={aiDockOpen}
             >
-              <Terminal size={18} />
+              {aiDockOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
             </button>
             <button
               type="button"
@@ -4022,13 +4021,239 @@ export const App: React.FC = () => {
               type="button"
               className="ide-activity-btn"
               onClick={() => setShowSettings(true)}
-              title="프로젝트 / 매니페스트 설정"
-              aria-label="프로젝트 / 매니페스트 설정"
+              title="Bo-dock 매니페스트 설정"
+              aria-label="Bo-dock 매니페스트 설정"
             >
               <Settings size={18} />
             </button>
           </div>
         </aside>
+
+        {leftDrawerOpen && (
+          <aside
+            className="codock-left-drawer"
+            data-testid="codock-left-drawer"
+            aria-label="프로젝트 · 화면 · 스튜디오 내비게이션"
+          >
+            <div className="brand-group codock-left-brand">
+              <div className="brand-logo">
+                <span className="brand-badge">CODOCK</span>
+                <span
+                  className="brand-kind-badge"
+                  title={kindLabel}
+                  style={{
+                    fontSize: 10.5,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    background: '#EFF6FF',
+                    border: '1px solid #BFDBFE',
+                    color: '#1D4ED8',
+                    fontWeight: 800,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {kindLabel}
+                </span>
+              </div>
+              <input
+                id="codock-project-name"
+                name="projectName"
+                type="text"
+                className="project-name-input"
+                value={project.meta.name}
+                onChange={(e) => {
+                  const nextName = e.target.value;
+                  setProject((p) => {
+                    const next = {
+                      ...p,
+                      meta: {
+                        ...p.meta,
+                        name: nextName,
+                      },
+                    };
+                    latestProjectRef.current = next;
+                    return next;
+                  });
+                }}
+                title="프로젝트 이름"
+                aria-label="프로젝트 이름"
+              />
+            </div>
+
+            <div className="codock-left-status-section">
+              {googleAuth ? (
+                <div className="codock-left-drive-row">
+                  <span
+                    data-testid="codock-storage-status-badge"
+                    className={`drive-status-pill ${
+                      driveSyncStatus === 'synced'
+                        ? 'synced'
+                        : driveSyncStatus === 'error'
+                        ? 'error'
+                        : ''
+                    }`}
+                    title={`${googleAuth.email} · ${syncStatusLabel}`}
+                  >
+                    <Cloud size={12} />
+                    <span>{googleAuth.email}</span>
+                    <span style={{ opacity: 0.75 }}>· {syncStatusLabel}</span>
+                  </span>
+                  <div className="codock-left-btn-row">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={driveBusy}
+                      onClick={() => void handleSyncToDrive()}
+                      aria-busy={driveBusy}
+                      title={driveBusy ? 'Google Drive 동기화 중...' : 'Google Drive (appDataFolder)에 현재 프로젝트 저장'}
+                      aria-label="Google Drive에 현재 프로젝트 저장"
+                    >
+                      <CloudUpload size={13} /> 동기화
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={handleGoogleLogout}
+                      title="Google 로그아웃"
+                      aria-label="Google 로그아웃"
+                    >
+                      <LogOut size={12} />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="codock-left-drive-row">
+                  <span
+                    data-testid="codock-storage-status-badge"
+                    className="drive-status-pill"
+                    title={
+                      isElectron
+                        ? '로컬 PC 저장 모드'
+                        : tunnelEmbed
+                          ? '내 PC 터널 세션 · 이 브라우저에 자동 저장됨'
+                          : `이 브라우저의 로컬 저장소에 자동 저장됨 (${autoSaveStatusLabel})`
+                    }
+                  >
+                    <span>{isElectron ? '로컬(PC)' : tunnelEmbed ? '내 PC 터널' : '로컬(브라우저)'}</span>
+                    {!isElectron && (
+                      <span
+                        data-testid="codock-autosave-status"
+                        style={{ opacity: 0.8, fontWeight: 600 }}
+                      >
+                        · {autoSaveStatusLabel}
+                      </span>
+                    )}
+                  </span>
+                  {tunnelEmbed && (
+                    <span
+                      data-testid="codock-tunnel-project-status"
+                      data-status={tunnelSyncStatus}
+                      className={`drive-status-pill ${tunnelSyncBadge.tone === 'success' ? 'synced' : tunnelSyncBadge.tone === 'error' ? 'error' : ''}`}
+                      title={tunnelSyncBadge.title}
+                      aria-live="polite"
+                    >
+                      <span>PC 파일</span>
+                      <span style={{ opacity: 0.8, fontWeight: 600 }}>· {tunnelSyncBadge.label}</span>
+                    </span>
+                  )}
+                  {!tunnelEmbed && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ background: '#EFF6FF', borderColor: '#BFDBFE', color: '#1D4ED8' }}
+                      disabled={driveBusy}
+                      aria-busy={driveBusy}
+                      onClick={() => void handleGoogleLogin()}
+                      title={driveBusy ? 'Google Drive 로그인 중...' : 'Google Drive 로그인'}
+                      aria-label="Google Drive 로그인"
+                    >
+                      <Cloud size={13} /> Drive 로그인
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <ScreenManagerPanel
+              surfaces={normalizedSurfaces}
+              activeSurfaceId={activeSurfaceId}
+              widgetEnabled={Boolean(project.meta.widgetEnabled)}
+              onSelectSurface={(sid) => setActiveSurfaceId(sid)}
+              onAddScreen={handleAddScreen}
+              onRenameScreen={handleRenameScreen}
+              onDuplicateScreen={handleDuplicateScreen}
+              onDeleteScreen={handleDeleteScreen}
+            />
+
+            <div className="codock-left-studio-section">
+              <StudioModeBar
+                studioMode={studioMode}
+                onStudioModeChange={handleStudioModeChange}
+                editorLayout={editorLayout}
+                onEditorLayoutChange={(next) => setStudioPrefs((prev) => ({ ...prev, editorLayout: next }))}
+                prototypePreview={prototypePreview}
+                onPrototypePreviewChange={(next) => setStudioPrefs((prev) => ({ ...prev, prototypePreview: next }))}
+                onOpenLibraryBlockify={() => setLibraryBlockifyOpen(true)}
+              />
+            </div>
+
+            <div className="codock-left-actions-grid">
+              <button
+                type="button"
+                className="btn btn-cyan btn-sm"
+                onClick={() => void handleRunPopup()}
+                title="새 팝업 창으로 앱 실행"
+              >
+                <Play size={13} /> 실행
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={openExportModal}
+                title="Export / BDM 패키징"
+              >
+                <Download size={13} /> Export
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void handleOpenFolder()}
+                title="폴더 열기"
+                aria-label="폴더 열기"
+              >
+                <FolderOpen size={13} /> 폴더
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="codock-duplicate-project-btn"
+                onClick={handleDuplicateCurrentProject}
+                title="현재 프로젝트의 사본을 만들어 「내 프로젝트 (로컬 사본)」에 보관"
+                aria-label="프로젝트 사본 만들기"
+              >
+                <Copy size={13} /> 사본
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setSdkStoreOpen(true)}
+                title="SDK 스토어 열기"
+              >
+                <Package size={13} /> SDK 스토어
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${aiDockOpen ? 'btn-cyan' : ''}`}
+                onClick={() => setAiDockOpen((v) => !v)}
+                title="MCP + Cloudflare 터널 / 임베드 Antigravity CLI"
+                aria-label="AI · MCP 패널 토글"
+                aria-expanded={aiDockOpen}
+              >
+                <Terminal size={13} /> AI · MCP
+              </button>
+            </div>
+          </aside>
+        )}
 
         {/* CDK-R80-02: Figma layout — left pane (레이어 트리). The real Craft layer/palette panel
             is portaled here while the canvas is mounted; other modes fall back to a layer list. */}
@@ -4109,6 +4334,7 @@ export const App: React.FC = () => {
                     key={projectSessionId}
                     docked
                     project={project}
+                    activeSurfaceId={activeSurfaceId}
                     restartSignal={previewRestartSignal}
                     stopSignal={previewStopSignal}
                   />
@@ -4126,15 +4352,18 @@ export const App: React.FC = () => {
                 <CraftCanvas
                   key={projectSessionId}
                   projectId={project.meta.id}
-                  uiJson={project.uiJson}
-                  widgetUiJson={project.widgetUiJson}
+                  uiJson={activeSurface.uiJson}
+                  widgetUiJson={normalizedSurfaces.widget?.uiJson ?? project.widgetUiJson}
+                  activeSurfaceId={activeSurfaceId}
+                  onSurfaceChange={setActiveSurfaceId}
+                  availableScreens={availableScreens}
                   projectKind={project.meta.projectKind || 'electron-app'}
                   assets={project.assets || []}
                   onChangeAssets={handleChangeAssets}
                   onNotify={notify}
                   requestedLeftTab={requestedCraftLeftTab}
                   onLeftTabRequestHandled={handleLeftTabRequestHandled}
-                  onChangeUiJson={handleChangeUiJson}
+                  onChangeUiJson={handleChangeActiveUiJson}
                   onChangeWidgetUiJson={handleChangeWidgetUiJson}
                   onJumpToCode={handleJumpToCode}
                   leftPanelPortalTarget={isFigmaLayout ? figmaLeftPortalTarget : null}
@@ -4215,7 +4444,7 @@ export const App: React.FC = () => {
                     compIds={compIds}
                     onChangeTs={handleChangeTs}
                     onChangeDart={handleChangeDart}
-                    onChangeUiJson={handleChangeUiJson}
+                    onChangeUiJson={handleChangeActiveUiJson}
                     onChangeHtml={handleChangeHtml}
                     onChangeCss={handleChangeCss}
                   />
@@ -4236,13 +4465,16 @@ export const App: React.FC = () => {
                       key={projectSessionId}
                       projectId={project.meta.id}
                       compact
-                      uiJson={project.uiJson}
-                      widgetUiJson={project.widgetUiJson}
+                      uiJson={activeSurface.uiJson}
+                      widgetUiJson={normalizedSurfaces.widget?.uiJson ?? project.widgetUiJson}
+                      activeSurfaceId={activeSurfaceId}
+                      onSurfaceChange={setActiveSurfaceId}
+                      availableScreens={availableScreens}
                       projectKind={project.meta.projectKind || 'electron-app'}
                       assets={project.assets || []}
                       onChangeAssets={handleChangeAssets}
                       onNotify={notify}
-                      onChangeUiJson={handleChangeUiJson}
+                      onChangeUiJson={handleChangeActiveUiJson}
                       onChangeWidgetUiJson={handleChangeWidgetUiJson}
                       onJumpToCode={handleJumpToCode}
                     />
@@ -4355,7 +4587,7 @@ export const App: React.FC = () => {
                           compIds={compIds}
                           onChangeTs={handleChangeTs}
                           onChangeDart={handleChangeDart}
-                          onChangeUiJson={handleChangeUiJson}
+                          onChangeUiJson={handleChangeActiveUiJson}
                           onChangeHtml={handleChangeHtml}
                           onChangeCss={handleChangeCss}
                         />
@@ -4370,6 +4602,7 @@ export const App: React.FC = () => {
                         key={projectSessionId}
                         docked
                         project={project}
+                        activeSurfaceId={activeSurfaceId}
                         restartSignal={previewRestartSignal}
                         stopSignal={previewStopSignal}
                       />
@@ -4769,6 +5002,43 @@ export const App: React.FC = () => {
         </div>
       </footer>
 
+        {oauthWaiting && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="codock-oauth-waiting-banner"
+            style={{
+              position: 'fixed',
+              bottom: 'calc(44px + var(--kb-offset, 0px))',
+              right: 16,
+              maxWidth: 'min(420px, calc(100vw - 32px))',
+              zIndex: 1185,
+              background: '#EFF6FF',
+              border: '1px solid #93C5FD',
+              color: '#1E3A8A',
+              borderRadius: 10,
+              padding: '8px 12px',
+              fontSize: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.14)',
+            }}
+          >
+            <span>Google 인증 창 대기 중… 창을 닫았거나 반응이 없으면 취소 후 다시 시도하세요.</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="codock-oauth-cancel-btn"
+              onClick={handleCancelGoogleLogin}
+              style={{ flexShrink: 0 }}
+            >
+              취소
+            </button>
+          </div>
+        )}
+
         {isOffline && (
           <div
             role="status"
@@ -5013,6 +5283,18 @@ export const App: React.FC = () => {
         )}
         {onboardingOverlay}
         {draftMigrationBanner}
+        <SdkStorePanel
+          open={sdkStoreOpen}
+          onClose={() => setSdkStoreOpen(false)}
+          packages={sdkStorePackages}
+          status={sdkStoreStatus}
+          stale={sdkStoreStale}
+          loading={sdkStoreLoading}
+          onRefresh={() => void loadSdkStorePackages(true)}
+          onSelectPackage={(item) => {
+            notify(`${item.name} (${item.id}@${item.version}) · ${item.boundaryLabel}`);
+          }}
+        />
         <DevicePickerModal />
         {toast && <div className="toast-bar" role="status" aria-live="polite">{toast}</div>}
       </div>

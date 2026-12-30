@@ -505,6 +505,15 @@ export function registerCodockBlocks(): void {
       tooltip: '확인 버튼이 있는 안내 팝업 창을 띄웁니다.',
     },
     {
+      type: 'codock_navigate_screen',
+      message0: '화면 이동하기 %1',
+      args0: [{ type: 'field_input', name: 'SCREEN_ID', text: 'screen_2' }],
+      previousStatement: null,
+      nextStatement: null,
+      colour: CODOCK_ENTRY_PALETTE.actions.primary,
+      tooltip: '멀티 화면 앱에서 지정한 화면 ID(예: main, screen_2)로 이동합니다.',
+    },
+    {
       type: 'codock_kv_set',
       message0: '기기 저장(저장소) 키 %1 에 값 %2 저장',
       args0: [
@@ -921,6 +930,8 @@ export function registerCodockBlocks(): void {
     `codock.toast(String(${g.valueToCode(b, 'MSG', Order.NONE) || "'알림'"}), ${JSON.stringify(b.getFieldValue('LEVEL') || 'info')});\n`;
   javascriptGenerator.forBlock['codock_alert'] = (b, g) =>
     `codock.alert(String(${g.valueToCode(b, 'MSG', Order.NONE) || "'안내'"}));\n`;
+  javascriptGenerator.forBlock['codock_navigate_screen'] = (b) =>
+    `codock.navigateScreen?.(${JSON.stringify(b.getFieldValue('SCREEN_ID') || 'main')});\n`;
   javascriptGenerator.forBlock['codock_kv_set'] = (b, g) =>
     `await codock.storage.set(${JSON.stringify(b.getFieldValue('KEY') || 'key')}, String(${g.valueToCode(b, 'VAL', Order.NONE) || "''"}));\n`;
   javascriptGenerator.forBlock['codock_kv_get'] = (b) => [
@@ -1453,6 +1464,7 @@ export function getCodockToolbox(
         contents: [
           { kind: 'block', type: 'codock_toast' },
           { kind: 'block', type: 'codock_alert' },
+          { kind: 'block', type: 'codock_navigate_screen' },
           { kind: 'block', type: 'codock_kv_set' },
           { kind: 'block', type: 'codock_kv_get' },
           { kind: 'block', type: 'codock_kv_remove' },

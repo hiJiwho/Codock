@@ -1183,3 +1183,35 @@
     min-height: 44px;
   }
 }
+
+/* ============================================================================
+ * Codock v2 W4: Enhanced selection outline, shortcut hint, & 1000~1280px 3-pane fit
+ * ============================================================================ */
+.fb-node-selected {
+  outline: 2px solid #2563eb !important;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.16);
+}
+
+.fb-shortcut-hint {
+  font-size: 11px;
+  color: var(--text-secondary, #64748b);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  white-space: nowrap;
+}
+
+@media (max-width: 1280px) {
+  .fb-root:not(.fb-root--compact) > .fb-left-panel {
+    width: 210px;
+    min-width: 196px;
+  }
+  .fb-root:not(.fb-root--compact) > .fb-inspector {
+    width: 236px;
+    min-width: 220px;
+  }
+  .fb-shortcut-hint {
+    display: none;
+  }
+}

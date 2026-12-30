@@ -202,6 +202,10 @@ export interface CodockRuntimeAPI {
   /** BDM용 함수와 Standalone용 함수(또는 'unsupported')를 2갈래로 분기 실행합니다. */
   dual<T = unknown>(handlers: CodockDualHandlers<T>): Promise<T | null>;
   toast(message: string, level?: 'info' | 'success' | 'warn' | 'error'): void;
+  /** Codock v2 W3: switch active screen in multi-screen apps */
+  navigateScreen?(screenId: string): boolean;
+  /** Codock v2 W3: return currently active screen id */
+  getCurrentScreen?(): string;
   alert(message: string): void;
   delay(ms: number): Promise<void>;
   now(format?: 'time' | 'date' | 'datetime' | 'iso'): string;

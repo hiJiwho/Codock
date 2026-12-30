@@ -24,6 +24,7 @@ import {
 import { getAssetUsageSummary, inlineAssetDataUris, type CodockAsset } from './asset-utils';
 import { injectWebTitlebar } from './titlebar-spec';
 import { buildWebBundleFilesAsync } from './ts-transpiler-browser';
+import { extractMainOnlyProject, extractWidgetOnlyProject, type CodockProjectSurfaces } from './surfaces';
 
 export const MAX_BROWSER_BUNDLE_BYTES = 50 * 1024 * 1024; // 50 MB
 
@@ -51,6 +52,7 @@ export interface WebBdmPackageProjectInput {
   };
   uiJson: string;
   widgetUiJson?: string;
+  surfaces?: CodockProjectSurfaces;
   customHtml?: string;
   customCss?: string;
   tsCode: string;
@@ -206,14 +208,17 @@ export async function buildBrowserWebBdmPackage(
   let html: string;
   let css: string;
   let js: string;
+  const hasSurfaces = Boolean(project.surfaces);
+  const mainProj = hasSurfaces ? extractMainOnlyProject(project) : project;
   try {
     const built = await buildWebBundleFilesAsync({
       id: project.meta.id,
       name: project.meta.name,
       projectKind: project.meta.projectKind ?? 'bodock-web',
-      uiJson: project.uiJson,
-      tsCode: project.tsCode,
+      uiJson: mainProj.uiJson,
+      tsCode: mainProj.tsCode,
       assets: project.assets,
+      screens: hasSurfaces ? mainProj.surfaces?.screens : undefined,
     });
     html = built.html;
     css = built.css;
@@ -277,14 +282,15 @@ export async function buildBrowserWebBdmPackage(
         message: '내보내기가 취소되었습니다.',
       };
     }
+    const widgetProj = hasSurfaces ? extractWidgetOnlyProject(project) : null;
     let widgetBundle: Awaited<ReturnType<typeof buildWebBundleFilesAsync>>;
     try {
       widgetBundle = await buildWebBundleFilesAsync({
         id: `${manifest.id}-widget`,
         name: `${manifest.name} Widget`,
         projectKind: 'bodock-web',
-        uiJson: project.widgetUiJson,
-        tsCode: project.tsCode,
+        uiJson: widgetProj ? widgetProj.uiJson : project.widgetUiJson,
+        tsCode: widgetProj ? widgetProj.tsCode : project.tsCode,
         assets: project.assets,
       });
     } catch (err) {
@@ -302,16 +308,20 @@ export async function buildBrowserWebBdmPackage(
         message: '내보내기가 취소되었습니다.',
       };
     }
+    const widgetJs = widgetProj ? widgetBundle.js : js;
     const widgetHtml = buildWebBdmWidgetHtml({
       moduleId: manifest.id,
       widgetBundleHtml: widgetBundle.html,
       widgetCss: widgetBundle.css,
-      mainJs: js,
+      mainJs: widgetJs,
       assets: project.assets,
     });
     const widgetCssInlined = inlineAssetDataUris(widgetBundle.css, project.assets);
     totalRawBytes += estimateUtf8Bytes(widgetHtml) + estimateUtf8Bytes(widgetCssInlined);
     zip.file('widget.html', widgetHtml);
+    if (widgetProj) {
+      zip.file('widget.js', widgetJs);
+    }
     zip.file('widget.css', widgetCssInlined);
   }
 
