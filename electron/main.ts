@@ -1,3 +1,10 @@
+import {
+  buildElectronOAuthPopupWindowOptions,
+  createLoopbackOAuthServer,
+  isAllowedOAuthNavigationUrl,
+  isAllowedOAuthPopupOpenUrl,
+  type LoopbackOAuthServerHandle,
+} from './oauthPopup';
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from 'electron';
 import crypto from 'crypto';
 import path from 'path';
@@ -42,6 +49,7 @@ import {
 } from './githubUpload';
 
 let mainWindow: BrowserWindow | null = null;
+let activeOAuthLoopback: LoopbackOAuthServerHandle | null = null;
 let previewWindow: BrowserWindow | null = null;
 let activePreviewDir: string | null = null;
 const pendingPreviewDirs = new Set<string>();
@@ -352,6 +360,12 @@ function createMainWindow(): void {
     }
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedOAuthPopupOpenUrl(url)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: buildElectronOAuthPopupWindowOptions(),
+      };
+    }
     if (isSafeExternalHttpUrl(url)) {
       url = new URL(url).href;
       void shell.openExternal(url).catch((err) => {
@@ -359,6 +373,30 @@ function createMainWindow(): void {
       });
     }
     return { action: 'deny' };
+  });
+  mainWindow.webContents.on('did-create-window', (childWindow) => {
+    childWindow.webContents.setWindowOpenHandler(({ url }) => {
+      if (isSafeExternalHttpUrl(url)) {
+        void shell.openExternal(new URL(url).href).catch(() => undefined);
+      }
+      return { action: 'deny' };
+    });
+    childWindow.webContents.on('will-navigate', (event, targetUrl) => {
+      if (!isAllowedOAuthNavigationUrl(targetUrl)) {
+        event.preventDefault();
+      }
+    });
+    childWindow.webContents.on('will-redirect', (details) => {
+      if (!isAllowedOAuthNavigationUrl(details.url)) {
+        details.preventDefault();
+      }
+    });
+    childWindow.webContents.on('will-frame-navigate', (details) => {
+      if (!details.isMainFrame && (details.url === 'about:blank' || details.url === 'about:srcdoc')) return;
+      if (!isAllowedOAuthNavigationUrl(details.url)) {
+        details.preventDefault();
+      }
+    });
   });
 
   attachMaximizedStateSync(mainWindow);
@@ -380,6 +418,8 @@ function createMainWindow(): void {
   mainWindow.on('closed', () => {
     devicePicker.cancelAll();
     githubUpload?.cancelDeviceFlow();
+    activeOAuthLoopback?.close();
+    activeOAuthLoopback = null;
     mainWindow = null;
     if (previewWindow && !previewWindow.isDestroyed()) {
       previewWindow.close();
@@ -1074,6 +1114,68 @@ function registerIpcHandlers(): void {
     requireMainSender(event, 'cli:detectTools');
     return cliBridge.detectTools();
   });
+
+  // S12: Google OAuth loopback callback server for packaged Electron (file:// origin)
+  ipcMain.handle('oauth:startLoopbackLogin', async (event, opts?: { scope?: string; expectedState?: string }) => {
+    requireMainSender(event, 'oauth:startLoopbackLogin');
+    activeOAuthLoopback?.close();
+    activeOAuthLoopback = null;
+    const scope = typeof opts?.scope === 'string' && opts.scope.trim() ? opts.scope.trim() : 'drive.appdata';
+    const expectedState =
+      typeof opts?.expectedState === 'string' && opts.expectedState.trim() ? opts.expectedState.trim() : undefined;
+    const handle = await createLoopbackOAuthServer({
+      scope,
+      expectedState,
+      target: 'desktop',
+    });
+    activeOAuthLoopback = handle;
+
+    const popupWin = new BrowserWindow(buildElectronOAuthPopupWindowOptions());
+    popupWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    popupWin.webContents.on('will-navigate', (navEvent, targetUrl) => {
+      if (targetUrl.startsWith(handle.redirectUrl)) return;
+      if (!isAllowedOAuthNavigationUrl(targetUrl)) {
+        navEvent.preventDefault();
+      }
+    });
+    popupWin.webContents.on('will-redirect', (details) => {
+      if (details.url.startsWith(handle.redirectUrl)) return;
+      if (!isAllowedOAuthNavigationUrl(details.url)) {
+        details.preventDefault();
+      }
+    });
+    popupWin.on('closed', () => {
+      if (activeOAuthLoopback === handle) {
+        handle.close();
+      }
+    });
+
+    void popupWin.loadURL(handle.loginUrl).catch((err) => {
+      console.error('[Codock] Failed to load OAuth popup URL:', err);
+      handle.close();
+    });
+
+    try {
+      return await handle.waitForResult();
+    } finally {
+      if (activeOAuthLoopback === handle) {
+        activeOAuthLoopback = null;
+      }
+      if (!popupWin.isDestroyed()) {
+        try {
+          popupWin.close();
+        } catch {
+          // ignore close error
+        }
+      }
+    }
+  });
+
+  ipcMain.handle('oauth:cancelLoopbackLogin', async (event) => {
+    requireMainSender(event, 'oauth:cancelLoopbackLogin');
+    activeOAuthLoopback?.close();
+    activeOAuthLoopback = null;
+  });
 }
 
 app.whenReady().then(() => {
@@ -1107,6 +1209,8 @@ app.on('before-quit', (event) => {
   exportCancelRegistry.cancelAll();
   devicePicker.cancelAll();
   githubUpload?.dispose();
+  activeOAuthLoopback?.close();
+  activeOAuthLoopback = null;
   cliBridge.killAll();
   let shutdownTimer: ReturnType<typeof setTimeout> | null = null;
   void Promise.race([

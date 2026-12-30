@@ -43,7 +43,13 @@ contextBridge.exposeInMainWorld('codockElectron', {
   },
   // Track 70 (CDK-R96-01): GitHub one-click upload bridge (Device Flow + safeStorage).
   // The renderer only receives sanitized state snapshots — the access token never crosses IPC.
-  github: {
+  // S12: Google OAuth loopback callback bridge for packaged Electron (file:// origin).
+  oauth: {
+    startLoopbackLogin: (opts?: { scope?: string; expectedState?: string }) =>
+      ipcRenderer.invoke('oauth:startLoopbackLogin', opts ?? {}),
+    cancelLoopbackLogin: () => ipcRenderer.invoke('oauth:cancelLoopbackLogin'),
+  },
+    github: {
     onState: (cb: (snapshot: unknown) => void) => {
       if (typeof cb !== 'function') return () => {};
       const listener = (_: unknown, snapshot: unknown) => cb(snapshot);
