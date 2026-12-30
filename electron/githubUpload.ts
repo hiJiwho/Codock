@@ -1125,8 +1125,6 @@ export function createGitHubUploadService(options: GitHubUploadServiceOptions = 
     result = null;
     error = null;
     const clientId = typeof options.clientId === 'string' ? options.clientId.trim() : '';
-    phase = 'awaiting_code';
-    emit();
     if (!isValidClientId(clientId)) {
       stopFlow();
       setError('config');
@@ -1134,6 +1132,8 @@ export function createGitHubUploadService(options: GitHubUploadServiceOptions = 
       emit();
       return snapshotNow();
     }
+    phase = 'awaiting_code';
+    emit();
     const fetchImpl = getFetch();
     if (!fetchImpl) {
       stopFlow();
