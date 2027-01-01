@@ -24,6 +24,15 @@ test('Defect 4: studio.css, figma-builder.css, and blockly-entry.css handle <=96
   assert.match(blocklyCss, /@media \(max-width: 720px\)[\s\S]*?\.codock-blockly-empty/);
 });
 
+test('mobile project drawer name input stays at a compact height', () => {
+  const studioCss = fs.readFileSync(path.join(ROOT, 'src/styles/studio.css'), 'utf-8');
+
+  assert.match(
+    studioCss,
+    /@media \(max-width: 720px\)[\s\S]*?\.codock-left-brand \.project-name-input\s*\{[^}]*flex:\s*0 0 30px;[^}]*height:\s*30px;/,
+  );
+});
+
 test('Defect 4: generated app primary buttons meet 44px touch target guideline', () => {
   const irCore = fs.readFileSync(path.join(ROOT, 'sdk/ir-core.ts'), 'utf-8');
   const components = fs.readFileSync(path.join(ROOT, 'src/builder/components/index.tsx'), 'utf-8');
