@@ -799,7 +799,7 @@
         <span>Ring 0~3 CLI 엔진 · 비대화형 자동화 설계</span>
       </div>
       <h1 class="reveal" style="--d:60ms">설정은 한 줄로 줄이고,<br><span>빌드는 어디서나</span> 재현됩니다.</h1>
-      <p class="hero-sub reveal" style="--d:120ms">패키지 설치부터 환경 진단(doctor), SDK 관리, AI Agent 자동화까지 하나의 일관된 명령 체계로 설계된 Codock CLI입니다.</p>
+      <p class="hero-sub reveal" style="--d:120ms">설치 없이 브라우저에서 여는 Codock Studio 웹 스튜디오, Windows·macOS·Linux 데스크톱 앱, 그리고 앱에 포함된 Codock CLI까지 한곳에서 안내합니다.</p>
       <div class="hero-actions reveal" style="--d:180ms">
         <a href="#install" class="btn btn-primary magnetic" data-cursor>설치 카드 열기</a>
         <a href="#simulator" class="btn btn-ghost magnetic" data-cursor>CLI 사용법 보기</a>
@@ -814,7 +814,7 @@
         </div>
         <div class="stage-grid">
           <div class="stage-cell"><div class="k">RING 0</div><div class="v">실행 커널</div><div class="s">결정론적 명령</div></div>
-          <div class="stage-cell"><div class="k">CHANNELS</div><div class="v">5개 설치 경로</div><div class="s">OS · Node · Agent</div></div>
+          <div class="stage-cell"><div class="k">CHANNELS</div><div class="v">5개 안내 경로</div><div class="s">웹 · Desktop · Agent</div></div>
           <div class="stage-cell"><div class="k">COMMANDS</div><div class="v">핵심 6종</div><div class="s">init ~ export</div></div>
           <div class="stage-cell"><div class="k">CI / AGENT</div><div class="v">비대화형 모드</div><div class="s">--yes --json</div></div>
         </div>
@@ -848,8 +848,8 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
         </div>
         <div class="value-metric"><span class="countup" data-target="5">5</span>채널</div>
-        <h3>크로스플랫폼 원라인 설치</h3>
-        <p>Winget/PS, Brew/sh, Node.js, 독립 Linux CLI, AI Agent 전용 설치 프롬프트까지 한 화면에 담았습니다.</p>
+        <h3>크로스플랫폼 설치 안내</h3>
+        <p>웹 스튜디오, Windows·macOS·Linux 데스크톱 앱, AI Agent 안내까지 한 화면에 담았습니다.</p>
       </div>
     </div>
   </section>
@@ -859,7 +859,7 @@
       <div class="install-card spotlight-card" id="installCard">
         <div class="install-top">
           <div class="install-title-group">
-            <div class="install-title-row"><h2>Codock CLI 설치 및 빠른 시작</h2></div>
+            <div class="install-title-row"><h2>Codock 설치 및 빠른 시작</h2></div>
             <p class="install-sub">스크롤로 중앙에 맞추면 카드가 크게 펼쳐집니다. 우측 버튼으로 언제든 확대·축소할 수 있습니다.</p>
           </div>
           <div class="install-controls">
@@ -870,23 +870,23 @@
 
         <div class="install-compact-preview">
           <button type="button" class="compact-chip" data-quick-tab="winget" data-cursor>
-            <div class="cc-label"><span>Winget / PS</span><span>→</span></div>
-            <div class="cc-desc">Windows winget · PowerShell 원라인</div>
+            <div class="cc-label"><span>Windows</span><span>→</span></div>
+            <div class="cc-desc">Setup .exe · GitHub Releases</div>
           </button>
           <button type="button" class="compact-chip" data-quick-tab="brew" data-cursor>
-            <div class="cc-label"><span>Brew / sh</span><span>→</span></div>
-            <div class="cc-desc">macOS·Linux Homebrew · Bash 원라인</div>
+            <div class="cc-label"><span>macOS</span><span>→</span></div>
+            <div class="cc-desc">.dmg (Intel · Apple Silicon)</div>
           </button>
           <button type="button" class="compact-chip" data-quick-tab="node" data-cursor>
-            <div class="cc-label"><span>Node.js</span><span>→</span></div>
-            <div class="cc-desc">npm 전역 · npx 즉시 실행 · LTS 확인</div>
+            <div class="cc-label"><span>웹 스튜디오</span><span>→</span></div>
+            <div class="cc-desc">설치 없이 브라우저에서 바로 사용</div>
           </button>
           <button type="button" class="compact-chip" data-quick-tab="linux" data-cursor>
-            <div class="cc-label"><span>Linux CLI</span><span>→</span></div>
-            <div class="cc-desc">단일 바이너리 · 비대화형 플래그</div>
+            <div class="cc-label"><span>Linux</span><span>→</span></div>
+            <div class="cc-desc">.AppImage · GitHub Releases</div>
           </button>
           <button type="button" class="compact-chip" data-quick-tab="agent" data-cursor>
-            <div class="cc-label"><span>AI Agent에 설치</span><span>→</span></div>
+            <div class="cc-label"><span>AI Agent</span><span>→</span></div>
             <div class="cc-desc">권한·토큰 가이드 · 에이전트 프롬프트</div>
           </button>
         </div>
@@ -900,19 +900,19 @@
             <div class="stepper-label">진행 단계 (1~4 상시 표시)</div>
             <button type="button" class="step-item is-active" data-step="1" data-cursor>
               <div class="step-num">1</div>
-              <div class="step-text"><strong>설치 채널 선택</strong><span>5개 설치 경로 중 선택</span></div>
+              <div class="step-text"><strong>사용 환경 선택</strong><span>5개 안내 경로 중 선택</span></div>
             </button>
             <button type="button" class="step-item" data-step="2" data-cursor>
               <div class="step-num">2</div>
-              <div class="step-text"><strong>패키지·바이너리 설치</strong><span>비대화형 플래그 지원</span></div>
+              <div class="step-text"><strong>내려받기 또는 바로 열기</strong><span>릴리스 파일 · 웹 스튜디오</span></div>
             </button>
             <button type="button" class="step-item" data-step="3" data-cursor>
               <div class="step-num">3</div>
-              <div class="step-text"><strong>환경 진단 (doctor)</strong><span>버전 · 경로 · 권한 점검</span></div>
+              <div class="step-text"><strong>앱 실행 · 첫 화면 확인</strong><span>데스크톱 앱 · 웹 스튜디오</span></div>
             </button>
             <button type="button" class="step-item" data-step="4" data-cursor>
               <div class="step-num">4</div>
-              <div class="step-text"><strong>SDK 추가 및 시작</strong><span>init · dev · build 즉시 실행</span></div>
+              <div class="step-text"><strong>프로젝트 시작</strong><span>새 프로젝트 · SDK 탐색</span></div>
             </button>
             <div class="stepper-foot"><span id="stepperStatusText">1단계: 원하는 설치 탭을 선택하세요.</span></div>
           </aside>
@@ -920,61 +920,54 @@
           <div class="install-pane">
             <div class="pill-tabs" id="installTabs" role="tablist" aria-label="설치 방식">
               <div class="pill-indicator"></div>
-              <button type="button" class="pill-tab is-active" data-tab="winget" role="tab" aria-selected="true" data-cursor>Winget / PS</button>
-              <button type="button" class="pill-tab" data-tab="brew" role="tab" aria-selected="false" data-cursor>Brew / sh</button>
-              <button type="button" class="pill-tab" data-tab="node" role="tab" aria-selected="false" data-cursor>Node.js</button>
-              <button type="button" class="pill-tab" data-tab="linux" role="tab" aria-selected="false" data-cursor>Linux CLI</button>
-              <button type="button" class="pill-tab" data-tab="agent" role="tab" aria-selected="false" data-cursor>AI Agent에 설치</button>
+              <button type="button" class="pill-tab is-active" data-tab="winget" role="tab" aria-selected="true" data-cursor>Windows</button>
+              <button type="button" class="pill-tab" data-tab="brew" role="tab" aria-selected="false" data-cursor>macOS</button>
+              <button type="button" class="pill-tab" data-tab="node" role="tab" aria-selected="false" data-cursor>웹 스튜디오</button>
+              <button type="button" class="pill-tab" data-tab="linux" role="tab" aria-selected="false" data-cursor>Linux</button>
+              <button type="button" class="pill-tab" data-tab="agent" role="tab" aria-selected="false" data-cursor>AI Agent</button>
             </div>
 
             <div class="tab-panel is-active" data-panel="winget">
-              <div class="callout"><strong>Windows 권장 설치:</strong> `winget` 패키지 관리자 또는 PowerShell `.ps1` 원라인 스크립트로 한 번에 설치합니다.</div>
-              <div class="toggle-row" id="wingetFlags">
-                <button type="button" class="flag-chip is-on" data-wf="--silent" data-cursor>--silent</button>
-                <button type="button" class="flag-chip is-on" data-wf="--accept-agreements" data-cursor>--accept-agreements</button>
-                <button type="button" class="flag-chip" data-wf="--no-path" data-cursor>--no-path</button>
-              </div>
-              <div class="code-box"><code id="cmdWinget">winget install Codock.CLI --silent --accept-agreements</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdWinget" data-cursor>복사</button></div>
-              <div class="code-box"><code id="cmdPs">irm https://get.codock.dev/install.ps1 | iex</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdPs" data-cursor>복사</button></div>
-              <div class="status-line">설치 확인: <code>codock --version &amp;&amp; codock doctor</code></div>
+              <div class="callout"><strong>Windows 설치:</strong> GitHub Releases의 최신 릴리스에서 <code>Codock.Studio.Setup.*.exe</code> 설치 파일을 내려받아 실행합니다. (winget 패키지는 아직 준비 중입니다.)</div>
+              <div class="code-box"><code id="cmdWinget">https://github.com/hiJiwho/Codock/releases/latest</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdWinget" data-cursor>복사</button></div>
+              <div class="code-box"><code id="cmdPs">Start-Process "https://github.com/hiJiwho/Codock/releases/latest"</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdPs" data-cursor>복사</button></div>
+              <div class="status-line">설치 없이 바로 쓰기: <a href="https://codock.753210.xyz/" target="_blank" rel="noopener">https://codock.753210.xyz/</a> (웹 스튜디오)</div>
             </div>
 
             <div class="tab-panel" data-panel="brew">
-              <div class="callout"><strong>macOS · Linux 권장 설치:</strong> Homebrew 탭으로 버전을 관리하거나 POSIX 호환 Bash `.sh` 원라인으로 즉시 배치합니다.</div>
-              <div class="code-box"><code id="cmdBrew">brew install codock-dev/tap/codock</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdBrew" data-cursor>복사</button></div>
-              <div class="code-box"><code id="cmdSh">curl -fsSL https://get.codock.dev/install.sh | sh -s -- --yes</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdSh" data-cursor>복사</button></div>
-              <div class="status-line">셸 자동 완성: <code>codock completion zsh &gt;&gt; ~/.zshrc</code></div>
+              <div class="callout"><strong>macOS 설치:</strong> 최신 릴리스에서 Apple Silicon(<code>-arm64.dmg</code>) 또는 Intel(<code>.dmg</code>) 설치 파일을 내려받습니다. (Homebrew tap은 아직 준비 중입니다.)</div>
+              <div class="code-box"><code id="cmdBrew">https://github.com/hiJiwho/Codock/releases/latest</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdBrew" data-cursor>복사</button></div>
+              <div class="code-box"><code id="cmdSh">open "https://github.com/hiJiwho/Codock/releases/latest"</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdSh" data-cursor>복사</button></div>
+              <div class="status-line">현재 최신 릴리스(v0.9.9) 자산: <code>Codock.Studio-0.9.8-arm64.dmg</code> · <code>Codock.Studio-0.9.8.dmg</code></div>
             </div>
 
             <div class="tab-panel" data-panel="node">
-              <div class="callout"><strong>Node.js (LTS 20+) 환경:</strong> 전역 설치 없이 `npx`로 바로 실행하거나 프로젝트 의존성으로 고정할 수 있습니다.</div>
-              <div class="code-box"><code id="cmdNpm">npm install -g @codock/cli</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdNpm" data-cursor>복사</button></div>
-              <div class="code-box"><code id="cmdNpx">npx --yes @codock/cli@latest doctor --json</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdNpx" data-cursor>복사</button></div>
-              <div class="status-line">버전 확인: <code>node -v &amp;&amp; codock --version</code> (권장: Node.js 20 LTS 이상)</div>
+              <div class="callout"><strong>웹 스튜디오 (설치 불필요):</strong> 브라우저에서 Codock Studio를 바로 엽니다. (npm 패키지는 아직 공개되어 있지 않습니다.)</div>
+              <div class="code-box"><code id="cmdNpm">https://codock.753210.xyz/</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdNpm" data-cursor>복사</button></div>
+              <div class="code-box"><code id="cmdNpx">https://github.com/hiJiwho/Codock/blob/main/cli/codock-cli.mjs</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdNpx" data-cursor>복사</button></div>
+              <div class="status-line">CLI는 데스크톱 앱에 포함되어 <code>resources/app.asar.unpacked/cli/codock-cli.mjs</code> 경로에서 실행합니다 (Node.js 22+ 권장).</div>
             </div>
 
             <div class="tab-panel" data-panel="linux">
-              <div class="callout"><strong>독립 Linux CLI 단일 바이너리:</strong> 의존성 없는 정적 바이너리로 컨테이너, 원격 서버, 자동화 워커에 적합합니다.</div>
-              <div class="code-pre" id="cmdLinux">curl -fsSLO https://releases.codock.dev/v7.1/codock-linux-x64.tar.gz
-curl -fsSLO https://releases.codock.dev/v7.1/SHA256SUMS
-sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf codock-linux-x64.tar.gz &amp;&amp; sudo mv codock /usr/local/bin/
-codock doctor --non-interactive --json</div>
+              <div class="callout"><strong>Linux 설치:</strong> GitHub Releases의 최신 <code>.AppImage</code>를 내려받아 실행합니다. (독립 Linux CLI 단일 바이너리는 아직 준비 중입니다.)</div>
+              <div class="code-pre" id="cmdLinux">curl -fsSLO https://github.com/hiJiwho/Codock/releases/download/v0.9.9/Codock.Studio-0.9.8.AppImage
+chmod +x Codock.Studio-0.9.8.AppImage
+./Codock.Studio-0.9.8.AppImage</div>
               <div class="row-actions">
                 <button type="button" class="btn btn-accent btn-sm magnetic" data-copy-target="cmdLinux" data-cursor>전체 스크립트 복사</button>
-                <span style="font-size:12px;color:var(--text-dim);">지원 아키텍처: x86_64 · arm64 (musl / glibc)</span>
+                <span style="font-size:12px;color:var(--text-dim);">지원 아키텍처: x86_64 AppImage (현재 최신 릴리스 v0.9.9 기준)</span>
               </div>
             </div>
 
             <div class="tab-panel" data-panel="agent">
-              <div class="callout callout-warn"><strong>권한 · 토큰 가이드:</strong> 에이전트에는 최소 권한 스코프(<code>sdk:read</code>, <code>build:run</code>)가 부여된 <code>CODOCK_TOKEN</code>만 환경 변수로 주입하세요.</div>
-              <div class="code-box"><code id="cmdAgent">curl -fsSL https://get.codock.dev/install.sh | sh -s -- --yes --non-interactive --no-telemetry</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdAgent" data-cursor>복사</button></div>
+              <div class="callout callout-warn"><strong>권한 · 토큰 가이드:</strong> 자동 설치 스크립트는 아직 준비 중입니다. 에이전트에는 공식 GitHub Releases 주소만 사용하도록 안내하고, 토큰·비밀값은 프롬프트나 로그에 출력하지 마세요.</div>
+              <div class="code-box"><code id="cmdAgent">https://github.com/hiJiwho/Codock/releases/latest</code><button type="button" class="btn btn-ghost btn-sm magnetic" data-copy-target="cmdAgent" data-cursor>복사</button></div>
               <div class="panel-card">
                 <h4>복사 가능한 AI Agent 지시 프롬프트</h4>
-                <div class="code-pre" id="agentPrompt">현재 Linux 환경에 Codock CLI를 비대화형(--yes --non-interactive)으로 설치해 줘.
-1) SHA-256 체크섬을 검증하고 /usr/local/bin/codock에 배치해.
-2) CODOCK_TOKEN 환경 변수로 인증 상태를 확인하되 토큰 값은 출력하지 마.
-3) `codock doctor --json` 결과를 요약하고, 기본 SDK가 없으면 `codock sdk install sdk-core --yes`를 실행해 줘.</div>
+                <div class="code-pre" id="agentPrompt">Codock을 설치해 줘. 아직 자동 설치 스크립트가 없으니 아래 공식 주소만 사용해.
+1) 공식 최신 릴리스(https://github.com/hiJiwho/Codock/releases/latest)에서 내 OS에 맞는 설치 파일을 확인하고 안내해 줘. (Windows: Setup .exe · macOS: .dmg · Linux: .AppImage)
+2) 설치 없이 쓰려면 웹 스튜디오(https://codock.753210.xyz/)를 브라우저에서 열어 줘.
+3) 토큰·비밀값은 화면이나 로그에 출력하지 마.</div>
                 <div class="row-actions"><button type="button" class="btn btn-primary btn-sm magnetic" data-copy-target="agentPrompt" data-cursor>프롬프트 복사</button></div>
               </div>
             </div>
@@ -1078,14 +1071,14 @@ codock doctor --non-interactive --json</div>
           <div class="section-kicker">Sequence</div>
           <h2>실행 흐름 시퀀스</h2>
         </div>
-        <p>채널별 설치부터 SDK 검증, 빌드 완료까지의 순서를 단계별로 재생해 확인할 수 있습니다.</p>
+        <p>설치 채널별 진행 흐름을 단계별로 재생해 확인할 수 있습니다.</p>
       </div>
       <div class="seq-card spotlight-card reveal">
         <div class="seq-toolbar">
           <div class="pill-tabs" id="seqTabs" role="tablist">
             <div class="pill-indicator"></div>
-            <button type="button" class="pill-tab is-active" data-seq="local" data-cursor>로컬 패키지</button>
-            <button type="button" class="pill-tab" data-seq="linux" data-cursor>Linux CLI</button>
+            <button type="button" class="pill-tab is-active" data-seq="local" data-cursor>데스크톱 앱</button>
+            <button type="button" class="pill-tab" data-seq="linux" data-cursor>Linux AppImage</button>
             <button type="button" class="pill-tab" data-seq="agent" data-cursor>AI Agent</button>
           </div>
           <div class="row-actions">
@@ -1107,7 +1100,7 @@ codock doctor --non-interactive --json</div>
           <div class="section-kicker">FAQ</div>
           <h2>자주 묻는 질문</h2>
         </div>
-        <p>비대화형 설치, SDK 관리, 권한·토큰 운영에 대한 핵심 답변을 정리했습니다.</p>
+        <p>설치 채널, 웹 스튜디오, 권한·토큰 운영에 대한 핵심 답변을 정리했습니다.</p>
       </div>
       <div class="faq-list reveal" id="faqList"></div>
     </div>
@@ -1439,16 +1432,6 @@ codock doctor --non-interactive --json</div>
     setStep(1, `1단계: ${tab.textContent.trim()} 채널 선택됨`);
   });
 
-  const wingetFlags = new Set(['--silent', '--accept-agreements']);
-  document.getElementById('wingetFlags').addEventListener('click', (e) => {
-    const chip = e.target.closest('[data-wf]');
-    if (!chip) return;
-    const f = chip.dataset.wf;
-    if (wingetFlags.has(f)) wingetFlags.delete(f); else wingetFlags.add(f);
-    chip.classList.toggle('is-on', wingetFlags.has(f));
-    document.getElementById('cmdWinget').textContent = ['winget install Codock.CLI', ...wingetFlags].join(' ');
-  });
-
   document.getElementById('resetInstallBtn').addEventListener('click', () => {
     manualOverride = null;
     setStep(1, '1단계: 원하는 설치 탭을 선택하세요.');
@@ -1581,9 +1564,9 @@ codock doctor --non-interactive --json</div>
 
   // Sequence
   const seqData = {
-    local: { actors: ['개발자', '패키지 관리자', 'Codock CLI', 'SDK 캐시'], steps: [['Winget / Brew / npm 실행', 'OS에 맞는 기본 채널로 CLI를 설치합니다.', '개발자 → 관리자'], ['환경 진단 (doctor)', '버전, 경로, 권한을 자동으로 점검합니다.', '개발자 → CLI'], ['SDK 설치 및 고정', '체크섬 검증 후 버전을 잠급니다.', 'CLI ↔ SDK 캐시'], ['init · dev · build 실행', '로컬에서 재현 가능한 빌드를 완료합니다.', '개발자 → CLI']] },
-    linux: { actors: ['운영 서버', '릴리스 아카이브', '체크섬 검증', 'Codock CLI'], steps: [['단일 바이너리 다운로드', '의존성 없는 linux-x64/arm64 패키지를 받습니다.', '서버 ← 아카이브'], ['SHA-256 무결성 확인', '실행 전 파일 해시를 엄격히 대조합니다.', '서버 → 검증'], ['PATH 배치 및 doctor', '비대화형 플래그로 상태를 요약 출력합니다.', '검증 → CLI'], ['CI 빌드 · export 수행', '구조화된 JSON 결과와 아티팩트를 생성합니다.', 'CLI → 서버']] },
-    agent: { actors: ['AI Agent', '토큰 가드', 'Codock CLI', '프로젝트'], steps: [['비대화형 원라인 설치', '--yes --non-interactive 옵션으로 즉시 배치합니다.', 'Agent → CLI'], ['최소 권한 토큰 주입', 'CODOCK_TOKEN 스코프(read/build)를 확인합니다.', 'Agent → 가드'], ['doctor --json 분석', '에이전트가 구조화 출력을 읽고 SDK를 보완합니다.', 'CLI → Agent'], ['build · export 자동 완료', '결정론적 결과를 검증하고 작업을 마칩니다.', 'Agent → 프로젝트']] }
+    local: { actors: ['개발자', 'GitHub Releases', 'Codock Studio', '프로젝트'], steps: [['릴리스 페이지에서 내려받기', 'OS에 맞는 설치 파일(.exe / .dmg / .AppImage)을 받습니다.', '개발자 ← 릴리스'], ['앱 실행 · 웹 스튜디오', '설치 없이 브라우저에서 바로 열 수도 있습니다.', '개발자 → Studio'], ['프로젝트 생성 · SDK 선택', '새 프로젝트를 만들고 필요한 SDK를 고릅니다.', 'Studio → 프로젝트'], ['빌드 · 패키징', '웹·Flutter·Electron 산출물로 내보냅니다.', 'Studio → 프로젝트']] },
+    linux: { actors: ['사용자', 'GitHub Releases', 'AppImage', 'Codock Studio'], steps: [['AppImage 내려받기', '최신 릴리스의 Linux용 AppImage를 받습니다.', '사용자 ← 릴리스'], ['실행 권한 부여', 'chmod +x로 실행 권한을 설정합니다.', '사용자 → 파일'], ['앱 실행', '데스크톱 환경에서 Codock Studio를 엽니다.', '사용자 → Studio'], ['빌드 · 패키징', '웹·Flutter·Electron 산출물로 내보냅니다.', 'Studio → 프로젝트']] },
+    agent: { actors: ['AI Agent', '공식 릴리스', '웹 스튜디오', '프로젝트'], steps: [['공식 릴리스 확인', '에이전트가 최신 릴리스 주소만 사용합니다.', 'Agent → 릴리스'], ['OS별 설치 파일 안내', '.exe · .dmg · .AppImage를 안내합니다.', 'Agent → 사용자'], ['대안: 웹 스튜디오', '설치 없이 브라우저에서 바로 엽니다.', 'Agent → 웹'], ['비밀값 비출력 원칙', '토큰·비밀값은 로그에 남기지 않습니다.', 'Agent → 프로젝트']] }
   };
   let curSeq = 'local', seqIdx = 0, seqTimer = null;
   function renderSeq() {
@@ -1603,11 +1586,11 @@ codock doctor --non-interactive --json</div>
 
   // FAQ
   const faqs = [
-    ['CI 환경에서 사용자 입력 없이 설치하고 실행할 수 있나요?', '네. 모든 설치 스크립트와 핵심 명령어가 --yes, --non-interactive, --json 플래그를 지원해 자동화 파이프라인에서 멈추지 않습니다.'],
-    ['Node.js 없이도 Linux 서버에서 단독으로 실행할 수 있나요?', '가능합니다. Linux CLI 탭의 단일 정적 바이너리(x86_64/arm64)는 별도 런타임 설치 없이 SHA-256 검증만으로 즉시 실행됩니다.'],
-    ['AI Agent에게 설치를 맡길 때 토큰 권한은 어떻게 관리해야 하나요?', 'read·build 범위만 허용된 최소 권한 CODOCK_TOKEN을 환경 변수로 주입하고, 로그에 토큰 값을 출력하지 않도록 지시 프롬프트를 사용하세요.'],
-    ['설치 직후 문제가 생기면 어떤 명령어로 먼저 확인하나요?', 'codock doctor --json 명령어로 실행 파일 경로, 권한, SDK 체크섬 정책, 토큰 스코프를 한 번에 진단할 수 있습니다.'],
-    ['SDK는 프로젝트마다 다른 버전으로 고정할 수 있나요?', '네. codock sdk install 명령어에 --pin 플래그를 붙이면 해당 프로젝트 설정 파일에 정확한 버전과 해시가 기록됩니다.'],
+    ['설치 없이 먼저 써 볼 수 있나요?', '네. 웹 스튜디오(https://codock.753210.xyz/)를 브라우저에서 열면 설치 없이 Codock Studio를 바로 사용할 수 있습니다.'],
+    ['Linux 서버에서 단독 CLI 바이너리로 실행할 수 있나요?', '현재 Linux용은 데스크톱 앱(.AppImage)만 GitHub Releases에 공개되어 있고, 독립 Linux CLI 단일 바이너리는 아직 준비 중입니다.'],
+    ['AI Agent에게 설치를 맡길 때 무엇을 주의해야 하나요?', '자동 설치 스크립트는 아직 없으므로 공식 GitHub Releases(https://github.com/hiJiwho/Codock/releases/latest) 주소만 사용하도록 안내하고, 토큰·비밀값은 프롬프트나 로그에 출력하지 않도록 지시하세요.'],
+    ['설치 파일은 어디서 내려받나요?', 'GitHub Releases 최신 페이지(https://github.com/hiJiwho/Codock/releases/latest)에서 Windows Setup .exe, macOS .dmg, Linux .AppImage를 내려받을 수 있습니다. winget·Homebrew·npm·원라인 설치 스크립트는 아직 준비 중입니다.'],
+    ['CLI는 어디에 포함되어 있나요?', '데스크톱 앱 설치 폴더의 resources/app.asar.unpacked/cli/codock-cli.mjs 경로에 포함되어 있으며, 소스는 GitHub 저장소의 cli/codock-cli.mjs에서 확인할 수 있습니다.'],
     ['시스템 라이트 모드를 켜도 색상이 바뀌지 않나요?', '네. Codock v7.1은 color-scheme: dark로 고정되어 있으며, 모든 OS 설정에서 깊은 블랙·차콜과 청록(Teal) 테마를 유지합니다.']
   ];
   const faqList = document.getElementById('faqList');
