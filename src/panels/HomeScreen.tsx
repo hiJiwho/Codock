@@ -1561,42 +1561,42 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <div className="field-group">
             <span className="panel-heading">🎮 코딩 방법 (AI 없이도 독립 동작 · 언제든 전환 가능)</span>
-            <div className="home-coding-mode-grid" role="group" aria-label="코딩 방법 선택" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 4 }}>
+            <div className="home-coding-mode-grid" role="group" aria-label="코딩 방법 선택">
               <button
                 type="button"
-                className={`btn ${coding === 'blocks' ? 'btn-primary' : ''}`}
-                style={{ padding: '9px 10px' }}
+                className={`btn home-coding-mode-btn ${coding === 'blocks' ? 'btn-primary' : ''}`}
                 onClick={() => setCoding('blocks')}
                 aria-pressed={coding === 'blocks'}
                 title="AI 없이 블록 코딩만으로 시작"
                 aria-label="블록 코딩 방식으로 시작"
                 data-testid="codock-home-coding-blocks"
               >
-                <Blocks size={15} aria-hidden="true" /> 블록 코딩
+                <Blocks size={15} aria-hidden="true" />
+                <span className="home-coding-mode-label">블록 코딩</span>
               </button>
               <button
                 type="button"
-                className={`btn ${coding === 'typescript' ? 'btn-primary' : ''}`}
-                style={{ padding: '9px 10px' }}
+                className={`btn home-coding-mode-btn ${coding === 'typescript' ? 'btn-primary' : ''}`}
                 onClick={() => setCoding('typescript')}
                 aria-pressed={coding === 'typescript'}
                 title="AI 없이 직접 타이핑 코드만으로 시작"
                 aria-label="TypeScript 코드 방식으로 시작"
                 data-testid="codock-home-coding-typescript"
               >
-                <Code2 size={15} aria-hidden="true" /> 직접 코드
+                <Code2 size={15} aria-hidden="true" />
+                <span className="home-coding-mode-label">직접 코드</span>
               </button>
               <button
                 type="button"
-                className={`btn ${coding === 'ai' ? 'btn-primary' : ''}`}
-                style={{ padding: '9px 10px' }}
+                className={`btn home-coding-mode-btn ${coding === 'ai' ? 'btn-primary' : ''}`}
                 onClick={() => setCoding('ai')}
                 aria-pressed={coding === 'ai'}
                 title="AI 바이브 코딩 패널과 함께 시작 (선택)"
                 aria-label="AI 바이브 코딩 방식으로 시작"
                 data-testid="codock-home-coding-ai"
               >
-                <Sparkles size={15} aria-hidden="true" /> 바이브 코딩(AI)
+                <Sparkles size={15} aria-hidden="true" />
+                <span className="home-coding-mode-label">바이브 코딩(AI)</span>
               </button>
             </div>
           </div>
