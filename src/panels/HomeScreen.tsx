@@ -1180,12 +1180,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   return (
     <div
+      className="home-screen-shell"
       style={{
         flex: 1,
         minHeight: 0,
         width: '100%',
         background:
-          'radial-gradient(circle at 14% 12%, rgba(59,130,246,0.14), transparent 42%), radial-gradient(circle at 86% 18%, rgba(16,185,129,0.12), transparent 38%), radial-gradient(circle at 75% 88%, rgba(139,92,246,0.12), transparent 40%), #F8FAFC',
+          'radial-gradient(circle at 10% 0%, rgba(59,130,246,0.14), transparent 38%), radial-gradient(circle at 92% 10%, rgba(16,185,129,0.11), transparent 34%), #F3F6FB',
         color: '#0F172A',
         display: 'flex',
         alignItems: 'flex-start',
@@ -1195,10 +1196,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       }}
     >
       <div
-        className="home-card"
+        className="home-card home-card--redesign"
         style={{
           width: '100%',
-          maxWidth: 980,
+          maxWidth: 1180,
           background: '#FFFFFF',
           border: '1px solid #E2E8F0',
           borderRadius: 26,
@@ -1208,31 +1209,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           boxShadow: '0 22px 60px rgba(15, 23, 42, 0.08)',
         }}
       >
-        {/* Top Brand + Real Google Drive Account Header */}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 12,
-          }}
-        >
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span className="brand-badge" style={{ fontSize: 13, padding: '4px 10px' }}>
-                CODOCK
-              </span>
-              <h1 style={{ fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em', color: '#0F172A' }}>
-                무엇을 만들어 볼까요?
-              </h1>
-            </div>
-            <p style={{ color: '#475569', marginTop: 6, fontSize: 13.5 }}>
-              아래 4개 큰 카드 중 하나를 톡 누르면 바로 <strong>화면 꾸미기 → 블록/코드 → 실행</strong>이 시작돼요!
-            </p>
+        {/* Brand and account actions stay visible without crowding the main launch area. */}
+        <div className="home-topbar">
+          <div className="home-brand-lockup">
+            <span className="brand-badge home-brand-badge">CODOCK</span>
+            <span className="home-brand-caption">STUDIO <span aria-hidden="true">/</span> VISUAL APP BUILDER</span>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="home-account-actions">
             {googleAuth ? (
               <>
                 <span className="drive-status-pill synced" title={googleAuth.email}>
@@ -1299,6 +1282,49 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
 
+        <section className="home-hero" aria-labelledby="codock-home-hero-title">
+          <div className="home-hero-copy">
+            <div className="home-hero-kicker"><Sparkles size={14} aria-hidden="true" /> 아이디어를 작동하는 앱으로</div>
+            <h1 id="codock-home-hero-title" className="home-hero-title">무엇을 만들어 볼까요?</h1>
+            <p className="home-hero-description">
+              아래 4개 시작 카드에서 고르면 <strong>화면 꾸미기 → 블록/코드 → 실행</strong>까지 한 흐름으로 이어집니다.
+            </p>
+            <div className="home-hero-flow" aria-hidden="true">
+              <span><b>01</b> 화면 설계</span>
+              <ArrowRight size={14} />
+              <span><b>02</b> 로직 연결</span>
+              <ArrowRight size={14} />
+              <span><b>03</b> 실행 · 내보내기</span>
+            </div>
+          </div>
+
+          <div className="home-hero-preview" data-testid="codock-home-hero-preview" aria-hidden="true">
+            <div className="home-preview-toolbar">
+              <span className="home-preview-dots"><i /><i /><i /></span>
+              <span className="home-preview-file"><Blocks size={12} /> my-first-app</span>
+              <span className="home-preview-live"><span /> LIVE</span>
+            </div>
+            <div className="home-preview-workspace">
+              <div className="home-preview-rail"><span className="is-active"><Blocks size={15} /></span><span><Layers size={15} /></span><span><Code2 size={15} /></span></div>
+              <div className="home-preview-canvas">
+                <div className="home-preview-phone">
+                  <span className="home-preview-phone-notch" />
+                  <span className="home-preview-label">MY FIRST APP</span>
+                  <span className="home-preview-title">반가워요!</span>
+                  <span className="home-preview-line" />
+                  <span className="home-preview-line home-preview-line--short" />
+                  <span className="home-preview-button">시작하기</span>
+                </div>
+                <div className="home-preview-code">
+                  <span className="home-preview-code-tag"><Code2 size={11} /> ACTION</span>
+                  <code><b>onClick</b>(<em>"btn_start"</em>)</code>
+                  <code>&nbsp;&nbsp;→ <strong>toast</strong>(<em>"시작!"</em>)</code>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         {/* CDK-R71-01: tunnel embed status / guidance banner (PC workspace sync) */}
         {tunnelMode && tunnelSyncNotice && (
           <div
@@ -1324,6 +1350,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* Restorable Local Browser Draft Resume Card (CDX-1 follow-up) */}
         {localDraft && onResumeDraft && (
           <div
+            className="home-draft-card"
             data-testid="codock-local-draft-card"
             style={{
               display: 'flex',
@@ -1409,6 +1436,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* CDK-R70-02: Local project copies ("내 프로젝트 (로컬 사본)") */}
         {(onDuplicateCurrentProject || (localProjects && localProjects.length > 0)) && (
           <div
+            className="home-data-panel home-local-projects"
             data-testid="codock-local-projects-section"
             style={{
               display: 'flex',
@@ -1533,7 +1561,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <div className="field-group">
             <span className="panel-heading">🎮 코딩 방법 (AI 없이도 독립 동작 · 언제든 전환 가능)</span>
-            <div role="group" aria-label="코딩 방법 선택" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 4 }}>
+            <div className="home-coding-mode-grid" role="group" aria-label="코딩 방법 선택" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 4 }}>
               <button
                 type="button"
                 className={`btn ${coding === 'blocks' ? 'btn-primary' : ''}`}
@@ -1620,8 +1648,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
 
         {/* 2x2 Playful Branching Cards (Web/Flutter x App/BDM) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="panel-heading" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="home-section home-create-section" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="panel-heading home-section-heading" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Globe size={14} color="#2563EB" /> 1-클릭 시작 · Web / Flutter × 독립 앱 / 보독 모듈 (2×2)
           </div>
 
@@ -1805,6 +1833,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* Saved Google Drive appDataFolder Projects (visible when signed in) */}
         {googleAuth && !tunnelMode && (
           <div
+            className="home-data-panel home-drive-panel"
             style={{
               display: 'flex',
               flexDirection: 'column',
@@ -1857,8 +1886,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         )}
 
         {/* Quick Start 1-Click Templates */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="panel-heading" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="home-section home-template-section" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="panel-heading home-section-heading" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Sparkles size={14} color="#0284C7" /> 바로 열어보는 인기 템플릿 (1-Click Templates)
           </div>
           <div className="home-card-grid-3" style={{ gap: 12 }}>
@@ -1927,6 +1956,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
         {/* CDK-R45-16: Codock Desktop Download & Web Editor Section */}
         <section
+          className="home-download-section"
           data-testid="codock-home-download-section"
           aria-label="Codock 데스크톱 다운로드 및 웹 에디터"
           style={{

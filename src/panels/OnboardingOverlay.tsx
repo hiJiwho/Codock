@@ -108,6 +108,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
     <div
       className="modal-backdrop"
       data-testid="codock-onboarding-modal"
+      data-onboarding-backdrop="true"
       style={{ zIndex: 1300 }}
       {...backdropProps}
     >
@@ -118,18 +119,10 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
         aria-labelledby="onboarding-dialog-title"
         tabIndex={-1}
         className="modal-card onboarding-modal-card"
-        style={{
-          maxWidth: 520,
-          width: '92vw',
-          borderRadius: 22,
-          gap: 18,
-          background: '#FFFFFF',
-          color: '#0F172A',
-          boxShadow: '0 28px 70px rgba(15, 23, 42, 0.28)',
-        }}
+        data-onboarding-redesign="true"
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div className="onboarding-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <span
               role="progressbar"
@@ -175,7 +168,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
         <div
           role="tablist"
           aria-label="온보딩 단계"
-          className="onboarding-tablist"
+          className="onboarding-tablist onboarding-step-nav"
           style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -264,6 +257,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
           aria-labelledby={`onboarding-step-tab-${current.id}`}
           aria-label={`온보딩 ${current.stepNumber}단계`}
           data-testid={`codock-onboarding-step-${current.stepNumber}`}
+          className="onboarding-step-panel"
           style={{
             padding: 20,
             borderRadius: 16,
@@ -276,6 +270,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <div
+              className="onboarding-step-icon"
               style={{
                 width: 52,
                 height: 52,
@@ -300,11 +295,12 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
             </div>
           </div>
 
-          <p style={{ fontSize: 13.5, color: '#334155', lineHeight: 1.6, margin: 0 }}>
+          <p className="onboarding-step-description" style={{ fontSize: 13.5, color: '#334155', lineHeight: 1.6, margin: 0 }}>
             {current.description}
           </p>
 
           <div
+            className="onboarding-tip"
             style={{
               padding: '10px 12px',
               borderRadius: 10,
@@ -317,10 +313,19 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
           >
             💡 <strong>팁:</strong> {current.tip}
           </div>
+
+          <div className="onboarding-step-ribbon" aria-hidden="true">
+            {ONBOARDING_STEPS.map((step, index) => (
+              <div className={`onboarding-ribbon-item${index === stepIndex ? ' is-current' : index < stepIndex ? ' is-done' : ''}`} key={step.id}>
+                <span className="onboarding-ribbon-mark">{index < stepIndex ? '✓' : String(index + 1).padStart(2, '0')}</span>
+                <span>{step.subtitle}</span>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* Footer Controls */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div className="onboarding-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
             type="button"
             data-testid="codock-onboarding-prev"
