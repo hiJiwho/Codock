@@ -117,7 +117,7 @@ export function buildStorePrCommand(
   options?: { isFlutterTarget?: boolean }
 ): string {
   if (isCodockSelfModule({ id: meta.id, name: meta.name })) {
-    throw new Error('Bo-dock 스토어에는 Codock 자체 모듈 PR 명령을 생성할 수 없습니다. Bo-dock과 Codock은 분리 운영됩니다.');
+    throw new Error('스토어에는 Codock 자체 모듈 PR 명령을 생성할 수 없습니다. 스토어와 Codock은 분리 운영됩니다.');
   }
   const isFlutter = options?.isFlutterTarget ?? meta.projectKind === 'bodock-flutter';
   const ext = isFlutter ? 'flutter.BDM' : 'web.BDM';

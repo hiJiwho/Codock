@@ -137,7 +137,7 @@ describe('Backlog #16: Classroom Starter Presets Expansion (8~10 presets)', () =
       {
         id: 'meal-notifier',
         name: '오늘의 급식 알리미',
-        badge: 'Bo-dock 웹 · NEIS + 위젯',
+        badge: '웹 · NEIS + 위젯',
         desc: 'codock.neis.getMeal',
         kind: 'bodock-web',
         coding: 'typescript',

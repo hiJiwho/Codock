@@ -728,14 +728,14 @@ const codock = (() => {
 
   function warnBodockOnly(apiName) {
     if (IS_STANDALONE && !hasBodock) {
-      showOverlayToast('[' + apiName + '] 일반 앱에서는 Bo-dock 전용 API를 사용할 수 없습니다.', 'warn');
+      showOverlayToast('[' + apiName + '] 일반 앱에서는 호스트 전용 API를 사용할 수 없습니다.', 'warn');
       return true;
     }
     return false;
   }
 
   function warnUnsupportedInBodock(apiName) {
-    const msg = '[' + apiName + '] 보독 컨테이너에서 지원되지 않음';
+    const msg = '[' + apiName + '] 호스트 컨테이너에서 지원되지 않음';
     console.warn('[Codock] ' + msg);
     if (hasBodock && window.BodockSDK.toast && typeof window.BodockSDK.toast.show === 'function') {
       void window.BodockSDK.toast.show(msg);
@@ -747,7 +747,7 @@ const codock = (() => {
   const getTodayTimetableImpl = async (options) => {
     emitPreviewLog('sdk', 'info', 'timetable.getToday', '호출 (' + PREVIEW_SCENARIO + ')');
     if (warnBodockOnly('timetable.getToday')) {
-      return { grade: 0, classNo: 0, weekday: 1, isWeekend: false, schoolName: '(Bo-dock 전용)', periods: [], origin: 'fallback' };
+      return { grade: 0, classNo: 0, weekday: 1, isWeekend: false, schoolName: '(호스트 전용)', periods: [], origin: 'fallback' };
     }
     if (hasBodock && window.BodockSDK.timetable?.getToday) return window.BodockSDK.timetable.getToday(options);
     if (IS_PREVIEW && (PREVIEW_SCENARIO === 'no-school-profile' || PREVIEW_SCENARIO === 'timetable-empty')) {
@@ -756,7 +756,7 @@ const codock = (() => {
         classNo: options?.classNo ?? (PREVIEW_SCENARIO === 'no-school-profile' ? 0 : 3),
         weekday: options?.weekday ?? Math.min(Math.max(new Date().getDay(), 1), 5),
         isWeekend: false,
-        schoolName: PREVIEW_SCENARIO === 'no-school-profile' ? '' : '보독샘플고등학교',
+        schoolName: PREVIEW_SCENARIO === 'no-school-profile' ? '' : '샘플고등학교',
         periods: [],
         origin: 'mock',
         updatedAt: Date.now(),
@@ -767,7 +767,7 @@ const codock = (() => {
       classNo: options?.classNo ?? 3,
       weekday: options?.weekday ?? Math.min(Math.max(new Date().getDay(), 1), 5),
       isWeekend: false,
-      schoolName: '보독샘플고등학교',
+      schoolName: '샘플고등학교',
       periods: [
         { period: 1, subject: '국어', teacher: '김교사' },
         { period: 2, subject: '수학', teacher: '이교사' },
@@ -782,7 +782,7 @@ const codock = (() => {
   const getMealImpl = async (options) => {
     emitPreviewLog('sdk', 'info', 'neis.getMeal', '호출 (' + PREVIEW_SCENARIO + ')');
     if (warnBodockOnly('neis.getMeal')) {
-      return { ymd: formatYmd(0), requestedYmd: formatYmd(0), isExactDate: true, dateLabel: formatYmd(0), offsetDays: 0, schoolName: '(Bo-dock 전용)', dishes: ['(Bo-dock 전용 기능)'], calories: '0 Kcal', origin: 'fallback' };
+      return { ymd: formatYmd(0), requestedYmd: formatYmd(0), isExactDate: true, dateLabel: formatYmd(0), offsetDays: 0, schoolName: '(호스트 전용)', dishes: ['(호스트 전용 기능)'], calories: '0 Kcal', origin: 'fallback' };
     }
     if (hasBodock && window.BodockSDK.neis?.getMeal) return window.BodockSDK.neis.getMeal(options);
     const offset = options?.offsetDays ?? 0;
@@ -799,7 +799,7 @@ const codock = (() => {
         isExactDate: true,
         dateLabel: ymd.slice(0, 4) + '-' + ymd.slice(4, 6) + '-' + ymd.slice(6, 8),
         offsetDays: offset,
-        schoolName: '보독샘플고등학교',
+        schoolName: '샘플고등학교',
         dishes: [],
         calories: '',
         message: '등록된 급식 정보가 없습니다.',
@@ -828,7 +828,7 @@ const codock = (() => {
       isExactDate: true,
       dateLabel: ymd.slice(0, 4) + '-' + ymd.slice(4, 6) + '-' + ymd.slice(6, 8),
       offsetDays: offset,
-      schoolName: '보독샘플고등학교',
+      schoolName: '샘플고등학교',
       dishes: ['친환경쌀밥', '미역국', '돈까스', '배추김치'],
       calories: '785.4 Kcal',
       origin: 'mock',
@@ -860,7 +860,7 @@ const codock = (() => {
 
   const showUnsupportedPopupImpl = (feature) => {
     const label = feature && String(feature).trim() ? String(feature).trim() + ' 기능은 ' : '이 기능은 ';
-    const msg = label + 'Bo-dock BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.';
+    const msg = label + 'BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.';
     emitPreviewLog('toast', 'warn', 'unsupported', msg);
     if (typeof document !== 'undefined' && document.body) {
       const existing = document.getElementById('codock-unsupported-dialog');
@@ -1238,7 +1238,7 @@ const codock = (() => {
               window.open(fb.toString(), '_blank', 'noopener,noreferrer');
             }
           } else if (!opened) {
-            codock.toast('Bo-dock 앱이 설치되지 않았거나 팝업이 차단되었습니다.', 'warn');
+            codock.toast('호스트 앱이 설치되지 않았거나 팝업이 차단되었습니다.', 'warn');
           }
         } catch {
           codock.toast('유효하지 않은 딥링크입니다.', 'warn');
@@ -1308,17 +1308,17 @@ const codock = (() => {
     school: {
       async getProfile() {
         emitPreviewLog('sdk', 'info', 'school.getProfile', '호출 (' + PREVIEW_SCENARIO + ')');
-        if (warnBodockOnly('school.getProfile')) return { schoolId: 'standalone', schoolName: '(Bo-dock 전용)', grade: 0, classNo: 0, mode: 'standalone' };
+        if (warnBodockOnly('school.getProfile')) return { schoolId: 'standalone', schoolName: '(호스트 전용)', grade: 0, classNo: 0, mode: 'standalone' };
         if (hasBodock && window.BodockSDK.school?.getProfile) return window.BodockSDK.school.getProfile();
         if (IS_PREVIEW && PREVIEW_SCENARIO === 'no-school-profile') return null;
-        return { schoolId: 'mock-school-01', schoolName: '보독샘플고등학교', grade: 2, classNo: 3, mode: 'classroom', role: 'teacher', schoolKind: '고등학교' };
+        return { schoolId: 'mock-school-01', schoolName: '샘플고등학교', grade: 2, classNo: 3, mode: 'classroom', role: 'teacher', schoolKind: '고등학교' };
       },
     },
     neis: {
       getMeal: getMealImpl,
       async getTodayMeals() {
         emitPreviewLog('sdk', 'info', 'neis.getTodayMeals', '호출 (' + PREVIEW_SCENARIO + ')');
-        if (warnBodockOnly('neis.getTodayMeals')) return ['(Bo-dock 전용 기능)'];
+        if (warnBodockOnly('neis.getTodayMeals')) return ['(호스트 전용 기능)'];
         if (hasBodock && window.BodockSDK.neis?.getMeal) {
           return (await window.BodockSDK.neis.getMeal({ offsetDays: 0 })).dishes;
         }
@@ -1333,13 +1333,13 @@ const codock = (() => {
       },
       async getSchedule(options) {
         emitPreviewLog('sdk', 'info', 'neis.getSchedule', '호출 (' + PREVIEW_SCENARIO + ')');
-        if (warnBodockOnly('neis.getSchedule')) return { year: new Date().getFullYear(), month: new Date().getMonth() + 1, schoolName: '(Bo-dock 전용)', events: [], origin: 'fallback' };
+        if (warnBodockOnly('neis.getSchedule')) return { year: new Date().getFullYear(), month: new Date().getMonth() + 1, schoolName: '(호스트 전용)', events: [], origin: 'fallback' };
         if (hasBodock && window.BodockSDK.neis?.getSchedule) return window.BodockSDK.neis.getSchedule(options);
         const now = new Date();
         return {
           year: options?.year ?? now.getFullYear(),
           month: options?.month ?? now.getMonth() + 1,
-          schoolName: IS_PREVIEW && PREVIEW_SCENARIO === 'no-school-profile' ? '' : '보독샘플고등학교',
+          schoolName: IS_PREVIEW && PREVIEW_SCENARIO === 'no-school-profile' ? '' : '샘플고등학교',
           events: IS_PREVIEW && PREVIEW_SCENARIO === 'no-school-profile' ? [] : [
             { ymd: formatYmd(0), title: '학급 자치회 (Mock)', isHoliday: false },
             { ymd: formatYmd(3), title: '수행평가 마감 (Mock)', isHoliday: false },
@@ -1350,7 +1350,7 @@ const codock = (() => {
       },
       async getTimetable() {
         emitPreviewLog('sdk', 'info', 'neis.getTimetable', '호출 (' + PREVIEW_SCENARIO + ')');
-        if (warnBodockOnly('neis.getTimetable')) return ['(Bo-dock 전용 기능)'];
+        if (warnBodockOnly('neis.getTimetable')) return ['(호스트 전용 기능)'];
         if (hasBodock && window.BodockSDK.timetable?.getToday) {
           return (await window.BodockSDK.timetable.getToday()).periods.map((p) => p.subject);
         }
@@ -2313,7 +2313,7 @@ ${widgetBodyDart};
     .filter((line) => line.trim() !== "import 'dart:convert';")
     .join('\n');
 
-  return `// Auto-generated by Codock Studio for Bo-dock dart_eval (.flutter.BDM)
+  return `// Auto-generated by Codock Studio for dart_eval (.flutter.BDM)
 // ignore_for_file: unused_element, unused_element_parameter, unused_field, dead_code, deprecated_member_use
 // F5 (Track 34 / Round 84): keep package:flutter/material.dart — flutter_eval 1.0.1 binds only this library for
 // .flutter.BDM (package:material_ui/material_ui.dart fails EVC compile) and material_ui requires Flutter >=3.47 for standalone apps.
@@ -2413,7 +2413,7 @@ export function buildFlutterStandaloneDartSource(input: TranspileInput): string 
 
   // Update Bo-dock dart_eval header comment to standalone app header
   source = source.replace(
-    /^\/\/ Auto-generated by Codock Studio for Bo-dock dart_eval \(\.flutter\.BDM\)\s*$/m,
+    /^\/\/ Auto-generated by Codock Studio for dart_eval \(\.flutter\.BDM\)\s*$/m,
     '// Auto-generated by Codock Studio for Standalone Flutter App'
   );
 

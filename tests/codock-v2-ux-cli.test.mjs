@@ -350,12 +350,12 @@ describe('Codock v2 W5 — Codock CLI (init / validate / build / pack / sdk list
     for (const l of langs) {
       assert.equal(l.badge, '공식 검증됨');
       assert.equal(l.requiresBodockSdk, false);
-      assert.equal(l.boundaryLabel, '독립 앱 · BodockSDK 미사용');
+      assert.equal(l.boundaryLabel, '독립 앱 · SDK 미사용');
     }
     for (const e of exts) {
       assert.equal(e.badge, '공식 검증됨');
       assert.equal(e.requiresBodockSdk, true);
-      assert.equal(e.boundaryLabel, '보독 모듈 · BodockSDK 사용');
+      assert.equal(e.boundaryLabel, '모듈 · SDK 사용');
     }
 
     // --lang filter
@@ -391,8 +391,8 @@ describe('Codock v2 W6 — SdkStorePanel App Wiring & Platform Boundary Invarian
 
     const { getSdkPlatformBoundaryInfo } = trustMod();
     assert.equal(getSdkPlatformBoundaryInfo('lang').requiresBodockSdk, false);
-    assert.equal(getSdkPlatformBoundaryInfo('lang').label, '독립 앱 · BodockSDK 미사용');
+    assert.equal(getSdkPlatformBoundaryInfo('lang').label, '독립 앱 · SDK 미사용');
     assert.equal(getSdkPlatformBoundaryInfo('ext').requiresBodockSdk, true);
-    assert.equal(getSdkPlatformBoundaryInfo('ext').label, '보독 모듈 · BodockSDK 사용');
+    assert.equal(getSdkPlatformBoundaryInfo('ext').label, '모듈 · SDK 사용');
   });
 });

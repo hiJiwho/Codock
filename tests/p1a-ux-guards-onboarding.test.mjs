@@ -119,7 +119,7 @@ describe('2) CDX-5: Hide Store PR forbidden API blocks in Bo-dock projects & exp
     }
   });
 
-  it('exposes forbidden API blocks in electron-app toolbox with "Bo-dock 스토어 제출 불가 API" tooltip', () => {
+  it('exposes forbidden API blocks in electron-app toolbox with "스토어 제출 불가 API" tooltip', () => {
     codockBlocks.registerCodockBlocks();
     const electronTypes = new Set(collectToolboxBlockTypes(codockBlocks.getCodockToolbox('electron-app')));
     const ws = new Blockly.Workspace();
@@ -133,8 +133,8 @@ describe('2) CDX-5: Hide Store PR forbidden API blocks in Bo-dock projects & exp
         const blk = ws.newBlock(blockType);
         const tooltip = String(blk.getTooltip());
         assert.ok(
-          tooltip.includes('Bo-dock 스토어 제출 불가 API'),
-          `Block "${blockType}" tooltip must include "Bo-dock 스토어 제출 불가 API", got: "${tooltip}"`
+          tooltip.includes('스토어 제출 불가 API'),
+          `Block "${blockType}" tooltip must include "스토어 제출 불가 API", got: "${tooltip}"`
         );
       }
     } finally {

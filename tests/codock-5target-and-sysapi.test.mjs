@@ -205,8 +205,8 @@ describe('Codock 2x2 Branching, Light Theme, Drive Sync & sysApi Domain Mapping'
     assert.ok(!homeSrc.includes('teacher@hanbit.hs.kr'));
     assert.ok(!appSrc.includes('teacher@hanbit.hs.kr'));
     assert.ok(homeSrc.includes('Web 독립 앱'));
-    assert.ok(homeSrc.includes('Web 보독 모듈 (.web.BDM)'));
+    assert.ok(homeSrc.includes('Web 모듈 (.web.BDM)'));
     assert.ok(homeSrc.includes('Flutter 독립 앱'));
-    assert.ok(homeSrc.includes('Flutter 보독 모듈 (.flutter.BDM)'));
+    assert.ok(homeSrc.includes('Flutter 모듈 (.flutter.BDM)'));
   });
 });

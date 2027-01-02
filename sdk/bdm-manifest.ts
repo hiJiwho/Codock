@@ -835,7 +835,7 @@ export function validateForStorePr(manifest: Partial<BodockModuleManifest>): Sto
 
   if (isCodockSelfModule({ id: manifest.id, name: manifest.name })) {
     errors.push(
-      `Bo-dock 스토어에는 Codock 자체 모듈("${manifest.id || manifest.name}")을 제출할 수 없습니다. Bo-dock과 Codock은 분리 운영됩니다.`
+      `스토어에는 Codock 자체 모듈("${manifest.id || manifest.name}")을 제출할 수 없습니다. 스토어와 Codock은 분리 운영됩니다.`
     );
   }
   if (typeof manifest.category === 'string' && manifest.category.trim()) {

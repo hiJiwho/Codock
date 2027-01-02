@@ -423,17 +423,17 @@ const MCP_TOOLS = [
   },
   {
     name: 'get_api_reference',
-    description: 'Codock UI API, Bo-dock SDK v2.0 API, Electron Node.js API 및 MCP 명세서를 반환합니다.',
+    description: 'Codock UI API, 호스트 SDK v2.0 API, Electron Node.js API 및 MCP 명세서를 반환합니다.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'validate_store_pr',
-    description: '현재 프로젝트가 Bo-dock Store PR 규칙(Schema v3, 권한 정책)을 통과하는지 사전 검증합니다.',
+    description: '현재 프로젝트가 Store PR 규칙(Schema v3, 권한 정책)을 통과하는지 사전 검증합니다.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'update_manifest',
-    description: 'Bo-dock 모듈 메타데이터(name, version, description, category, widgetEnabled 등)를 업데이트합니다.',
+    description: '모듈 메타데이터(name, version, description, category, widgetEnabled 등)를 업데이트합니다.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -448,7 +448,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'export_bdm',
-    description: '현재 프로젝트를 Bo-dock 모듈(.web.BDM 또는 .flutter.BDM)으로 패키징합니다.',
+    description: '현재 프로젝트를 모듈(.web.BDM 또는 .flutter.BDM)으로 패키징합니다.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1186,7 +1186,7 @@ export class CodockMcpServer {
         });
         const validation = validateForStorePr(manifest);
         if (!targetCheck.allowed) {
-          const reason = targetCheck.reason ?? '이 프로젝트 설정에서는 보독 스토어 PR 제출이 허용되지 않습니다.';
+          const reason = targetCheck.reason ?? '이 프로젝트 설정에서는 스토어 PR 제출이 허용되지 않습니다.';
           return wrap({
             permissions: manifest.permissions,
             ...validation,

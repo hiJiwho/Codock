@@ -535,9 +535,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const storePrBlockedReason = !webBdmCheck.allowed
-    ? (webBdmCheck.reason ?? 'Bo-dock Store PR 제출이 허용되지 않습니다.')
+    ? (webBdmCheck.reason ?? 'Store PR 제출이 허용되지 않습니다.')
     : !webCompat.compatible
-      ? (webCompat.reason ?? '웹/Bo-dock 스토어와 호환되지 않는 API가 포함되어 있습니다.')
+      ? (webCompat.reason ?? '웹/스토어와 호환되지 않는 API가 포함되어 있습니다.')
       : !storeValidation.result.valid
         ? (storeValidation.result.errors[0] ?? 'Store PR 사전 검증 오류를 먼저 해결해 주세요.')
         : dualRuntimeBlockedReason;
@@ -545,7 +545,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const resolveSafeStorePrCmd = (): string | null => {
     if (storePrBlockedReason) { onNotify(storePrBlockedReason); return null; }
     if (!isSignedIn && onRequireLogin) {
-      onNotify('Bo-dock Store PR 제출은 Google 로그인 후 이용할 수 있습니다.');
+      onNotify('Store PR 제출은 Google 로그인 후 이용할 수 있습니다.');
       onRequireLogin();
       return null;
     }
@@ -553,7 +553,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const cmd = buildStorePrCommand(project.meta, { isFlutterTarget });
       return cmd;
     } catch (err) {
-      onNotify(err instanceof Error ? sanitizeExportErrorText(err) : 'Bo-dock Store PR 명령어를 생성할 수 없습니다.');
+      onNotify(err instanceof Error ? sanitizeExportErrorText(err) : 'Store PR 명령어를 생성할 수 없습니다.');
       return null;
     }
   };
@@ -564,7 +564,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const copied = await copyTextToClipboard(cmd);
     if (!isMountedRef.current) return;
     if (copied) {
-      onNotify('Bo-dock Store PR 생성 명령어를 클립보드에 복사했습니다.');
+      onNotify('Store PR 생성 명령어를 클립보드에 복사했습니다.');
     } else {
       onNotify(`클립보드 복사에 실패했습니다. 아래 명령어를 직접 복사하세요: ${cmd}`);
     }
@@ -654,7 +654,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const runStorePrFolder = async () => {
     if (busyRef.current) return;
     if (!isSignedIn && onRequireLogin) {
-      onNotify('Bo-dock Store PR 제출은 Google 로그인 후 이용할 수 있습니다.');
+      onNotify('Store PR 제출은 Google 로그인 후 이용할 수 있습니다.');
       onRequireLogin();
       return;
     }
@@ -1275,7 +1275,7 @@ jobs:
           <div>
             <h2 id="export-modal-title" style={{ fontSize: 16, fontWeight: 800 }}>Codock 5-Target Export</h2>
             <p id="export-modal-desc" style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-              Craft.js + TypeScript 프로젝트에서 Bo-dock 모듈 및 멀티 OS 앱을 즉시 빌드합니다.
+              Craft.js + TypeScript 프로젝트에서 모듈 및 멀티 OS 앱을 즉시 빌드합니다.
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1477,7 +1477,7 @@ jobs:
               <Globe size={16} color="#0284C7" style={{ flexShrink: 0 }} />
               <div style={{ minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <strong>Bo-dock Web 모듈 (*.web.BDM)</strong>
+                  <strong>Web 모듈 (*.web.BDM)</strong>
                   {studioTargetPlatform === 'web-bdm' && (
                     <span
                       data-testid="codock-export-preferred-target-badge"
@@ -1506,8 +1506,8 @@ jobs:
               disabled={isWebBdmDisabled}
               aria-busy={busy}
               aria-describedby={webBdmBlockedReason ? 'codock-export-web-bdm-blocked-msg' : undefined}
-              title={webBdmBlockedReason || 'Bo-dock Web 모듈 (.web.BDM) 빌드'}
-              aria-label="Bo-dock Web 모듈 (.web.BDM) 빌드"
+              title={webBdmBlockedReason || 'Web 모듈 (.web.BDM) 빌드'}
+              aria-label="Web 모듈 (.web.BDM) 빌드"
               style={isWebBdmDisabled ? { cursor: 'not-allowed' } : undefined}
               onClick={runWebBdm}
             >
@@ -1597,7 +1597,7 @@ jobs:
               <Layers size={16} color={flutterBdmComingSoon ? '#94A3B8' : '#3B82F6'} style={{ flexShrink: 0 }} />
               <div style={{ minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <strong>Bo-dock Flutter 모듈 (*.flutter.BDM)</strong>
+                  <strong>Flutter 모듈 (*.flutter.BDM)</strong>
                   {studioTargetPlatform === 'flutter-bdm' && (
                     <span
                       data-testid="codock-export-preferred-target-badge-flutter"
@@ -1853,7 +1853,7 @@ jobs:
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' }}>
               <GitPullRequest size={16} color={storeValidation.result.valid ? '#10B981' : '#EF4444'} />
               <div>
-                <strong>Bo-dock Store PR 사전 검증 (Schema v3)</strong>
+                <strong>Store PR 사전 검증 (Schema v3)</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                   예상 심사: <strong>{formatReviewPolicyKo(storeValidation.result.reviewPolicy)}</strong> · 감지 권한:{' '}
                   {storeValidation.perms.length > 0 ? storeValidation.perms.join(', ') : '없음 (안전)'}
@@ -1896,7 +1896,7 @@ jobs:
               aria-busy={busy}
               aria-describedby={storePrBlockedReason ? 'codock-export-store-pr-blocked-msg' : undefined}
               onClick={() => void copyStorePrCmd()}
-              title={storePrBlockedReason || 'hiJiwho/Bodock-store PR 생성 명령어 복사'}
+              title={storePrBlockedReason || 'Store PR 생성 명령어 복사'}
               aria-label="Store PR 생성 명령어 복사"
             >
               <Copy size={12} /> Store PR 명령어

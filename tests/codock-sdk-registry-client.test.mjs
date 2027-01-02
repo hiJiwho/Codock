@@ -890,7 +890,7 @@ describe('S11 — Standalone App vs Bo-dock Module Boundary (No BodockSDK in lan
         `Expected E_BODOCK_SDK_FORBIDDEN_IN_STANDALONE_APP for ${sample.file}, got: ${res.errors.join(' | ')}`,
       );
       assert.equal(res.requiresBodockSdk, false);
-      assert.equal(res.boundaryLabel, '독립 앱 · BodockSDK 미사용');
+      assert.equal(res.boundaryLabel, '독립 앱 · SDK 미사용');
     }
   });
 
@@ -908,7 +908,7 @@ describe('S11 — Standalone App vs Bo-dock Module Boundary (No BodockSDK in lan
       const res = await v.verifySdkPackageZip(zipBytes, webBdm);
       assert.equal(res.ok, true, res.errors.join(' | '));
       assert.equal(res.requiresBodockSdk, true);
-      assert.equal(res.boundaryLabel, '보독 모듈 · BodockSDK 사용');
+      assert.equal(res.boundaryLabel, '모듈 · SDK 사용');
       assert.ok(res.files.has('build/vendor/bodock-sdk.js'));
     }
 
@@ -919,7 +919,7 @@ describe('S11 — Standalone App vs Bo-dock Module Boundary (No BodockSDK in lan
     const boundary = v.assertSdkPlatformBoundary('ext', extFiles);
     assert.equal(boundary.ok, true);
     assert.equal(boundary.requiresBodockSdk, true);
-    assert.equal(boundary.boundaryLabel, '보독 모듈 · BodockSDK 사용');
+    assert.equal(boundary.boundaryLabel, '모듈 · SDK 사용');
   });
 
   it('S11-03: verifies all 5 real Codock-lang-sdk starter packages pass standalone boundary check', async () => {
@@ -938,7 +938,7 @@ describe('S11 — Standalone App vs Bo-dock Module Boundary (No BodockSDK in lan
       });
       assert.equal(res.ok, true, `Expected real lang-sdk "${pkg.id}" to pass boundary check, got: ${res.errors.join(' | ')}`);
       assert.equal(res.requiresBodockSdk, false);
-      assert.equal(res.boundaryLabel, '독립 앱 · BodockSDK 미사용');
+      assert.equal(res.boundaryLabel, '독립 앱 · SDK 미사용');
     }
   });
 
@@ -952,7 +952,7 @@ describe('S11 — Standalone App vs Bo-dock Module Boundary (No BodockSDK in lan
     assert.equal(validLang.ok, true);
     for (const pkg of validLang.value.packages) {
       assert.equal(pkg.requiresBodockSdk, false);
-      assert.equal(pkg.trust.boundaryLabel, '독립 앱 · BodockSDK 미사용');
+      assert.equal(pkg.trust.boundaryLabel, '독립 앱 · SDK 미사용');
     }
 
     // Registry client rejects lang package with requiresBodockSdk: true
@@ -980,7 +980,7 @@ describe('S11 — Standalone App vs Bo-dock Module Boundary (No BodockSDK in lan
     });
     assert.equal(okLangNs.ok, true);
     assert.equal(okLangNs.registered.requiresBodockSdk, false);
-    assert.equal(okLangNs.registered.boundaryLabel, '독립 앱 · BodockSDK 미사용');
+    assert.equal(okLangNs.registered.boundaryLabel, '독립 앱 · SDK 미사용');
 
     const okExtNs = reg.registerPackage({
       id: 'good-module',
@@ -989,7 +989,7 @@ describe('S11 — Standalone App vs Bo-dock Module Boundary (No BodockSDK in lan
     });
     assert.equal(okExtNs.ok, true);
     assert.equal(okExtNs.registered.requiresBodockSdk, true);
-    assert.equal(okExtNs.registered.boundaryLabel, '보독 모듈 · BodockSDK 사용');
+    assert.equal(okExtNs.registered.boundaryLabel, '모듈 · SDK 사용');
 
     // UI store items & SdkStorePanel.tsx contract
     const storeItems = t.buildSdkStoreListItems([
@@ -997,9 +997,9 @@ describe('S11 — Standalone App vs Bo-dock Module Boundary (No BodockSDK in lan
       { id: 'web-bdm', name: 'Web BDM', version: '1.0.0', kind: 'ext', verified: true, badge: null },
     ]);
     assert.equal(storeItems[0].requiresBodockSdk, false);
-    assert.equal(storeItems[0].boundaryLabel, '독립 앱 · BodockSDK 미사용');
+    assert.equal(storeItems[0].boundaryLabel, '독립 앱 · SDK 미사용');
     assert.equal(storeItems[1].requiresBodockSdk, true);
-    assert.equal(storeItems[1].boundaryLabel, '보독 모듈 · BodockSDK 사용');
+    assert.equal(storeItems[1].boundaryLabel, '모듈 · SDK 사용');
 
     const panelSrc = fs.readFileSync(path.join(ROOT, 'src/panels/SdkStorePanel.tsx'), 'utf8');
     assert.ok(panelSrc.includes('item.boundaryLabel'));

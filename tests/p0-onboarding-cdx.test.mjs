@@ -92,7 +92,7 @@ describe('CDX-1: Web login gate relaxation & local browser guest editing', () =>
     const exportSrc = fs.readFileSync(path.join(ROOT, 'src/panels/ExportModal.tsx'), 'utf8');
     assert.match(exportSrc, /isSignedIn\?:/);
     assert.match(exportSrc, /onRequireLogin\?:/);
-    assert.match(exportSrc, /Bo-dock Store PR 제출은 Google 로그인 후 이용할 수 있습니다\./);
+    assert.match(exportSrc, /Store PR 제출은 Google 로그인 후 이용할 수 있습니다\./);
   });
 });
 
@@ -231,7 +231,7 @@ describe('CDX-3: Generated shim alignment with live BodockSDK v2.0.0', () => {
     assert.equal(calls.warnMessages.length, 5);
     assert.equal(calls.toastMessages.length, 5);
     for (const msg of [...calls.warnMessages, ...calls.toastMessages]) {
-      assert.match(msg, /보독 컨테이너에서 지원되지 않음/);
+      assert.match(msg, /호스트 컨테이너에서 지원되지 않음/);
     }
   });
 
@@ -255,7 +255,7 @@ describe('CDX-4: Blockly storage blocks use safe codock.storage permission', () 
     assert.match(blocksSrc, /forBlock\['codock_kv_set'\][\s\S]*?codock\.storage\.set/);
     assert.match(blocksSrc, /forBlock\['codock_kv_get'\][\s\S]*?codock\.storage\.get/);
     assert.match(blocksSrc, /forBlock\['codock_kv_remove'\][\s\S]*?codock\.storage\.remove/);
-    assert.match(blocksSrc, /type:\s*'codock_bodock_kv_set'[\s\S]*?\[보독 KV\]/);
+    assert.match(blocksSrc, /type:\s*'codock_bodock_kv_set'[\s\S]*?\[KV\]/);
   });
 
   it('infers safe storage permission (auto-merge) for codock.storage.* without triggering kv permission', () => {

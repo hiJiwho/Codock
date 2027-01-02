@@ -3168,7 +3168,7 @@ export function compileTsToFlutterDart(tsCode: string, uiSeed?: FlutterLogicUiSe
     helpers.push(
       `  void _showUnavailable([String? feature]) {\n` +
         `    final label = (feature != null && feature.trim().isNotEmpty) ? '\${feature.trim()} 기능은 ' : '이 기능은 ';\n` +
-        `    final msg = '\${label}Bo-dock BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.';\n` +
+        `    final msg = '\${label}BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.';\n` +
         `    if (!mounted) return;\n` +
         `    showDialog<void>(\n` +
         `      context: context,\n` +

@@ -353,7 +353,7 @@ describe('Codock Round 66 Deep Cross-Audit Regressions (CDK-R66-01..09)', () => 
     assert.match(src, /const redactExportResult = \(res: ExportResult\): ExportResult =>/);
     assert.match(src, /const safeRes = redactExportResult\(res\);/);
     assert.match(src, /setResults\(resList\.map\(redactExportResult\)\)/);
-    assert.match(src, /err instanceof Error \? sanitizeExportErrorText\(err\) : 'Bo-dock Store PR 명령어를 생성할 수 없습니다\.'/);
+    assert.match(src, /err instanceof Error \? sanitizeExportErrorText\(err\) : 'Store PR 명령어를 생성할 수 없습니다\.'/);
   });
 
   // ── CDK-R66-06: Popup Race, FreeCanvas IME, __safeStorage & Extended Scheme Denylist ──

@@ -48,7 +48,7 @@ export const CONVERSION_RULES_SUMMARY = [
     id: 'flutter-parity',
     allowed: true,
     label: '플러터 앱 ↔ 플러터 BDM 허용',
-    detail: 'Flutter 프로젝트는 Flutter 독립 앱(*-flutter-app.zip)과 Bo-dock Flutter 모듈(.flutter.BDM) 모두로 내보낼 수 있습니다.',
+    detail: 'Flutter 프로젝트는 Flutter 독립 앱(*-flutter-app.zip)과 Flutter 모듈(.flutter.BDM) 모두로 내보낼 수 있습니다.',
   },
   {
     id: 'web-to-flutter-blocked',

@@ -16,9 +16,9 @@ const SEMVER_RE = /^\d+\.\d+\.\d+(?:\.\d+)?$/;
 const clampSpan = (v: number) => (Number.isFinite(v) ? Math.max(1, Math.min(6, Math.round(v) || 1)) : 1);
 
 const PROJECT_KIND_OPTIONS: Array<{ value: ConversionProjectKind; label: string }> = [
-  { value: 'bodock-web', label: 'Bo-dock Web 모듈 (bodock-web)' },
+  { value: 'bodock-web', label: 'Web 모듈 (.web.BDM)' },
   { value: 'electron-app', label: 'Electron 독립 앱 (electron-app)' },
-  { value: 'bodock-flutter', label: 'Flutter 앱 / BDM (bodock-flutter)' },
+  { value: 'bodock-flutter', label: 'Flutter 앱 / BDM (.flutter.BDM)' },
 ];
 
 export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
@@ -127,7 +127,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div>
-            <h2 id="project-settings-title" style={{ fontSize: 16, fontWeight: 800 }}>Bo-dock v2.0 매니페스트 & 프로젝트 설정</h2>
+            <h2 id="project-settings-title" style={{ fontSize: 16, fontWeight: 800 }}>매니페스트 & 프로젝트 설정</h2>
             <p id="project-settings-desc" style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
               .web.BDM / .flutter.BDM 및 Electron 패키지 메타데이터에 그대로 반영됩니다.
             </p>
@@ -155,7 +155,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               aria-describedby={!idValid ? 'settings-module-id-hint' : undefined}
               value={meta.id}
               onChange={(e) => patch('id', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))}
-              placeholder="my-bodock-module"
+              placeholder="my-module"
               style={!idValid ? { borderColor: '#B45309' } : undefined}
             />
             {!idValid && (
@@ -253,7 +253,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
               <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>
                 {meta.useNodeJs
                   ? 'ON: Electron 독립 앱 전용입니다. 웹/모듈(.web.BDM) 내보내기가 비활성화됩니다.'
-                  : 'OFF: 웹 배포 · 보독 모듈(.web.BDM) · Electron 독립 앱 모두 내보내기 가능합니다.'}
+                  : 'OFF: 웹 배포 · 모듈(.web.BDM) · Electron 독립 앱 모두 내보내기 가능합니다.'}
               </div>
             </div>
           )}
@@ -267,12 +267,12 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
             className="field-input field-textarea"
             value={meta.description}
             onChange={(e) => patch('description', e.target.value)}
-            placeholder="Bo-dock 스토어 및 모듈 목록에 표시될 간단한 설명을 입력하세요."
+            placeholder="스토어 및 모듈 목록에 표시될 간단한 설명을 입력하세요."
           />
         </div>
 
         <div className="field-group">
-          <label htmlFor="settings-module-category" className="field-label">카테고리 (Bo-dock v2.0)</label>
+          <label htmlFor="settings-module-category" className="field-label">카테고리 (v2.0)</label>
           <select
             id="settings-module-category"
             className="field-select"
@@ -304,7 +304,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
                 onChange={(e) => patch('widgetEnabled', e.target.checked)}
               />
               <span>
-                Bo-dock 대시보드 위젯 지원 활성화
+                대시보드 위젯 지원 활성화
                 {!widgetAllowed && ' (Electron/Node.js 전용 프로젝트에서는 비활성)'}
               </span>
             </label>

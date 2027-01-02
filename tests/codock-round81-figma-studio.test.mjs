@@ -157,7 +157,7 @@ describe('Round 81 — CDK-R80-03 studio mode wiring (toolbox · Export target �
     assert.equal(flutterTypes.includes('codock_toast'), true);
     // Bo-dock project kinds keep their SDK category in both studios.
     const bodockFlutter = blocks.getCodockToolbox('bodock-flutter', [], 'flutter').contents.map((c) => c.name);
-    assert.equal(bodockFlutter.includes('Bo-dock SDK v2.0'), true);
+    assert.equal(bodockFlutter.includes('SDK v2.0'), true);
   });
 
   it('CDK-R81-02b: BlocklyWorkspace passes studioMode to getCodockToolbox and keeps the legacy 2-arg literals (R71/R79 contract)', () => {

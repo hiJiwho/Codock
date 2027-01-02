@@ -264,7 +264,7 @@ const CLASS_TIMER_WIDGET_JSON = JSON.stringify({
   },
 });
 
-const CLASS_TIMER_TS = `// 학급 타이머 위젯 (Bo-dock Flutter 모듈)
+const CLASS_TIMER_TS = `// 학급 타이머 위젯 (Flutter 모듈)
 let remainingSec = 300;
 let timerHandle: number | null = null;
 
@@ -644,7 +644,7 @@ const MONTHLY_MEAL_WIDGET_JSON = JSON.stringify({
   },
 });
 
-const MONTHLY_MEAL_TS = `// Boardest 스타일 월간 급식 & 법정 알레르기 19종 알리미 (Bo-dock Web 모듈 + 홈 위젯)
+const MONTHLY_MEAL_TS = `// Boardest 스타일 월간 급식 & 법정 알레르기 19종 알리미 (Web 모듈 + 홈 위젯)
 const ALLERGY_19: Record<number, string> = {
   1: '난류', 2: '우유', 3: '메밀', 4: '땅콩', 5: '대두', 6: '밀',
   7: '고등어', 8: '게', 9: '새우', 10: '돼지고기', 11: '복숭아', 12: '토마토',
@@ -809,7 +809,7 @@ const CLASS_NOTICE_WIDGET_JSON = JSON.stringify({
   },
 });
 
-const CLASS_NOTICE_TS = `// Boardest 스타일 교실 알림 & 급식 호출 보드 (Bo-dock Web 모듈 + 홈 위젯)
+const CLASS_NOTICE_TS = `// Boardest 스타일 교실 알림 & 급식 호출 보드 (Web 모듈 + 홈 위젯)
 const STORAGE_KEY = 'boardest_class_notice_v1';
 
 function renderNotice(text: string): void {
@@ -854,13 +854,13 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
   {
     id: 'meal-notifier',
     name: '오늘의 급식 알리미',
-    badge: 'Bo-dock 웹 · NEIS + 위젯',
+    badge: '웹 · NEIS + 위젯',
     desc: 'codock.neis.getMeal로 오늘 급식을 조회하고 홈 위젯에 표시합니다.',
     kind: 'bodock-web',
     coding: 'typescript',
     icon: <UtensilsCrossed size={20} color="#0284C7" />,
     meta: {
-      description: 'NEIS 급식 API와 홈 위젯을 사용하는 Bo-dock 웹 모듈',
+      description: 'NEIS 급식 API와 홈 위젯을 사용하는 웹 모듈',
       category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
@@ -874,13 +874,13 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
   {
     id: 'class-timer',
     name: '학급 타이머 위젯',
-    badge: 'Bo-dock 플러터 · Dart + 위젯',
+    badge: '플러터 · Dart + 위젯',
     desc: '5분 카운트다운 위젯과 Flutter/dart_eval 스타터 코드를 포함합니다.',
     kind: 'bodock-flutter',
     coding: 'typescript',
     icon: <Timer size={20} color="#3B82F6" />,
     meta: {
-      description: '수업 집중 타이머와 홈 위젯을 제공하는 Bo-dock 플러터 모듈',
+      description: '수업 집중 타이머와 홈 위젯을 제공하는 플러터 모듈',
       category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
@@ -916,13 +916,13 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
   {
     id: 'monthly-meal-allergy',
     name: '월간 급식 · 알레르기 19종',
-    badge: 'Bo-dock 프리셋 · NEIS + 위젯',
+    badge: '프리셋 · NEIS + 위젯',
     desc: '법정 알레르기 19종 자동 분석과 홈 위젯 프리셋을 포함한 급식 알리미입니다.',
     kind: 'bodock-web',
     coding: 'typescript',
     icon: <CalendarDays size={20} color="#F59E0B" />,
     meta: {
-      description: 'NEIS 급식 식단과 법정 알레르기 19종을 자동 분석하는 Bo-dock 웹 모듈',
+      description: 'NEIS 급식 식단과 법정 알레르기 19종을 자동 분석하는 웹 모듈',
       category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
@@ -936,13 +936,13 @@ export const STARTER_TEMPLATES: Array<StarterTemplate & { icon: React.ReactNode 
   {
     id: 'class-notice-board',
     name: '교실 알림 · 급식 호출 보드',
-    badge: 'Bo-dock 프리셋 · 공지 + 위젯',
+    badge: '프리셋 · 공지 + 위젯',
     desc: '교실 칠판 공지 게시, 급식 이동 호출 알림, 홈 위젯 동기화를 지원합니다.',
     kind: 'bodock-web',
     coding: 'typescript',
     icon: <BellRing size={20} color="#EC4899" />,
     meta: {
-      description: '학급 공지 게시와 급식 이동 호출 알림을 제공하는 Bo-dock 웹 모듈',
+      description: '학급 공지 게시와 급식 이동 호출 알림을 제공하는 웹 모듈',
       category: 'education',
       widgetEnabled: true,
       defaultSpanX: 3,
@@ -1021,11 +1021,11 @@ const BRANCH_CARDS: BranchCardSpec[] = [
     distributionMode: 'bodock-bdm',
     packagingMode: 'bdm',
     emoji: '🧩',
-    title: 'Web 보독 모듈 (.web.BDM)',
+    title: 'Web 모듈 (.web.BDM)',
     subtitle: '서드파티 웹 BDM',
     badge: 'WEB · .web.BDM',
-    desc: '보독 교실 화면과 홈 위젯에 쏙 끼워 쓰는 안전한 웹 블록을 만들어요!',
-    cta: 'Web 보독 모듈 만들기',
+    desc: '교실 화면과 홈 위젯에 쏙 끼워 쓰는 안전한 웹 블록을 만들어요!',
+    cta: 'Web 모듈 만들기',
     bg: 'linear-gradient(145deg, #ECFEFF 0%, #FFFFFF 100%)',
     border: '#67E8F9',
     badgeBg: '#CFFAFE',
@@ -1057,11 +1057,11 @@ const BRANCH_CARDS: BranchCardSpec[] = [
     distributionMode: 'bodock-bdm',
     packagingMode: 'bdm',
     emoji: '🚀',
-    title: 'Flutter 보독 모듈 (.flutter.BDM)',
+    title: 'Flutter 모듈 (.flutter.BDM)',
     subtitle: '세컨드/퍼스트 BDM',
     badge: 'FLUTTER · .flutter.BDM',
-    desc: '보독 안에서 번개처럼 빠르게 움직이는 네이티브 보독 모듈을 만들어요!',
-    cta: 'Flutter 보독 모듈 만들기',
+    desc: '호스트 안에서 번개처럼 빠르게 움직이는 네이티브 Flutter 모듈을 만들어요!',
+    cta: 'Flutter 모듈 만들기',
     bg: 'linear-gradient(145deg, #ECFDF5 0%, #FFFFFF 100%)',
     border: '#6EE7B7',
     badgeBg: '#D1FAE5',
@@ -1642,7 +1642,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             >
               {useNodeJs
                 ? 'Node.js API 사용이 켜져 있어 Electron 독립 앱 전용으로 생성됩니다. 웹/모듈(.web.BDM) 타깃은 비활성화됩니다. (Flutter는 코드 생성이 동일하며 내보내기 단계에서 모듈 vs 앱 빌드를 선택합니다.)'
-                : 'OFF 상태에서는 웹 배포 · 보독 모듈(.web.BDM) · Electron 독립 앱으로 모두 내보낼 수 있습니다. (Flutter는 내보내기 단계에서 모듈(.BDM/소스) vs 앱 빌드로 분기합니다.)'}
+                : 'OFF 상태에서는 웹 배포 · 모듈(.web.BDM) · Electron 독립 앱으로 모두 내보낼 수 있습니다. (Flutter는 내보내기 단계에서 모듈(.BDM/소스) vs 앱 빌드로 분기합니다.)'}
             </div>
           </div>
         </div>
@@ -1650,7 +1650,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* 2x2 Playful Branching Cards (Web/Flutter x App/BDM) */}
         <div className="home-section home-create-section" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="panel-heading home-section-heading" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Globe size={14} color="#2563EB" /> 1-클릭 시작 · Web / Flutter × 독립 앱 / 보독 모듈 (2×2)
+            <Globe size={14} color="#2563EB" /> 1-클릭 시작 · Web / Flutter × 독립 앱 / 모듈 (2×2)
           </div>
 
           <div className="home-branch-grid" style={{ gap: 14 }}>
@@ -1661,7 +1661,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               const disabledReason = isFlutterBdmUnavailable
                 ? flutterBdmAvailability.reason
                 : isNodeJsWebBdmDisabled
-                  ? 'Node.js 사용(Electron 전용)이 켜져 있어 보독 웹 모듈(.web.BDM)은 비활성화됩니다.'
+                  ? 'Node.js 사용(Electron 전용)이 켜져 있어 웹 모듈(.web.BDM)은 비활성화됩니다.'
                   : undefined;
               return (
                 <button

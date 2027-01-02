@@ -1,6 +1,6 @@
 /**
  * Ambient TypeScript definitions injected into Monaco Editor
- * so users get full autocomplete for `codock.*` and Bo-dock SDK v2.0 APIs.
+ * so users get full autocomplete for `codock.*` and the host SDK v2.0 APIs.
  */
 export const CODOCK_MONACO_DTS = `
 interface SchoolProfile {
@@ -67,7 +67,7 @@ interface BodockWidgetSize {
 }
 
 interface CodockDualHandlers<T = unknown> {
-  /** Bo-dock BDM 호스트 환경에서 실행할 함수 */
+  /** BDM 호스트 환경에서 실행할 함수 */
   bdm: () => T | Promise<T>;
   /** Standalone(독립 실행) 환경에서 실행할 대체/Node.js 함수 또는 'unsupported' 미지원 팝업 */
   standalone: (() => T | Promise<T>) | 'unsupported';
@@ -161,9 +161,9 @@ interface CodockRuntimeAPI {
     call<T = unknown>(action: string, payload?: Record<string, unknown>): Promise<T>;
   };
   sysApi: {
-    /** 외부 앱에서 Bo-dock sys-* 모듈 URL을 조회합니다. (예: 'neis', 'class-messaging', 'cloud-core', 'timetable', 'store') */
+    /** 외부 앱에서 호스트 sys-* 모듈 URL을 조회합니다. (예: 'neis', 'class-messaging', 'cloud-core', 'timetable', 'store') */
     getModuleUrl(sysModId: string): string;
-    /** 보독 내부(bodockCall) 또는 외부 앱(HTTPS)에서 sys-* 모듈 액션을 호출합니다. */
+    /** 호스트 내부(bodockCall) 또는 외부 앱(HTTPS)에서 sys-* 모듈 액션을 호출합니다. */
     call<T = unknown>(sysModId: string, action: string, payload?: Record<string, unknown>): Promise<T>;
   };
   /** 멀티 화면 프로젝트에서 지정한 화면(surface/screen ID)으로 전환합니다. */

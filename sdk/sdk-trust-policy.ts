@@ -19,8 +19,8 @@ export type SdkPackageKind = 'lang' | 'ext';
 export const OFFICIAL_VERIFIED_BADGE_LABEL = '공식 검증됨' as const;
 export const UNVERIFIED_BADGE_LABEL = '미검증' as const;
 export const OFFICIAL_STARTER_AUTHOR = 'hiJiwho' as const;
-export const STANDALONE_APP_BOUNDARY_LABEL = '독립 앱 · BodockSDK 미사용' as const;
-export const BODOCK_MODULE_BOUNDARY_LABEL = '보독 모듈 · BodockSDK 사용' as const;
+export const STANDALONE_APP_BOUNDARY_LABEL = '독립 앱 · SDK 미사용' as const;
+export const BODOCK_MODULE_BOUNDARY_LABEL = '모듈 · SDK 사용' as const;
 
 export interface SdkPlatformBoundaryInfo {
   kind: SdkPackageKind;

@@ -142,6 +142,6 @@ describe('CDX-7: Web Store PR bundle ZIP (third/<id>/manifest.json + index.html)
     assert.match(exportSrc, /Store PR 번들 \(\.zip\)/);
     assert.match(exportSrc, /third\/<id>\/manifest\.json \+ index\.html Store PR 번들 ZIP 다운로드/);
     // Login gate from CDX-1 must remain intact
-    assert.match(exportSrc, /Bo-dock Store PR 제출은 Google 로그인 후 이용할 수 있습니다\./);
+    assert.match(exportSrc, /Store PR 제출은 Google 로그인 후 이용할 수 있습니다\./);
   });
 });

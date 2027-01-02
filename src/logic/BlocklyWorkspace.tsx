@@ -741,11 +741,11 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
                 : 'codock-blockly-mode-badge--electron'
             }`}
           >
-            {isBodock ? 'Bo-dock SDK v2.0' : 'Electron · Node.js'}
+            {isBodock ? 'SDK v2.0' : 'Electron · Node.js'}
           </span>
           <span className="codock-blockly-mode-desc">
             {isBodock
-              ? 'Bo-dock 모듈 모드 — 학교 · 급식 · 시간표 · 테마 · 위젯 블록 활성화됨'
+              ? '모듈 모드 — 학교 · 급식 · 시간표 · 테마 · 위젯 블록 활성화됨'
               : '노트북 앱 모드 — Node.js 파일/셸 API & NPM 모듈 추가 블록 활성화됨'}
           </span>
         </div>
@@ -866,7 +866,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
                     className="codock-blockly-empty-tag-dot"
                     style={{ backgroundColor: CODOCK_ENTRY_PALETTE.system.primary }}
                   />
-                  {isBodock ? 'Bo-dock SDK' : 'Node.js · NPM'}
+                  {isBodock ? 'SDK' : 'Node.js · NPM'}
                 </span>
               </div>
             </div>
@@ -934,7 +934,7 @@ export const BlocklyWorkspace: React.FC<BlocklyWorkspaceProps> = React.memo(({
                   setExtUrlInput(e.target.value);
                   setExtError(null);
                 }}
-                placeholder="https://github.com/hiJiwho/bodock-sdk"
+                placeholder="https://github.com/hiJiwho/Codock-ext-sdk"
                 disabled={extLoading}
                 autoFocus
               />

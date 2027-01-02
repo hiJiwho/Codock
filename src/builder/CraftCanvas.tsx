@@ -355,7 +355,7 @@ const StageToolbar: React.FC<{
                 className={`fb-seg-btn ${surface === 'widget' ? 'active' : ''}`}
                 aria-pressed={surface === 'widget'}
                 onClick={() => onSurface('widget')}
-                title="Bo-dock 홈 위젯 별도 설계"
+                title="홈 위젯 별도 설계"
               >
                 <LayoutPanelTop size={12} /> 홈 위젯
               </button>
