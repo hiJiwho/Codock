@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './monacoSetup';
-import { registerCodockMonacoTypes, registerMonacoTsWorkerTranspiler } from './monacoSetup';
+import { addCodockMonacoExtraLib, registerCodockMonacoTypes, registerMonacoTsWorkerTranspiler } from './monacoSetup';
 import Editor, { loader, type Monaco, type OnMount } from '@monaco-editor/react';
 import { AlertCircle, RefreshCw, RotateCcw, X } from 'lucide-react';
 import {
@@ -8,13 +8,11 @@ import {
   buildLiveHtmlBodyFromUiJson,
   DEFAULT_CODOCK_PREVIEW_CSS,
 } from '../utils/liveTranspiler';
-import { CODOCK_MONACO_DTS } from './codockMonacoTypes';
 import { normalizeLineEndings } from '../logic/tsDivergenceGuard';
 import type { CodeLanguage, ProjectKind } from '../types/project';
 import type { UiComponentEntry } from '../utils/uiTreeUtils';
 
 export const MONACO_LOAD_TIMEOUT_MS = 18000;
-const CODOCK_SDK_DTS_URI = 'ts:filename/codock-sdk.d.ts';
 
 let codockExtraLibRegistered = false;
 let monacoPreviouslyLoaded = false;
@@ -590,14 +588,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
                 return;
               }
               if (codockExtraLibRegistered) return;
-              try {
-                monaco.languages?.typescript?.typescriptDefaults?.addExtraLib(
-                  CODOCK_MONACO_DTS,
-                  CODOCK_SDK_DTS_URI
-                );
+              // monaco-editor 0.58 has no `monaco.languages.typescript.typescriptDefaults`;
+              // addCodockMonacoExtraLib() resolves the real defaults module instead.
+              if (addCodockMonacoExtraLib(monaco)) {
                 codockExtraLibRegistered = true;
-              } catch {
-                // Ignore if TypeScript worker failed to initialize offline
               }
             }}
             onMount={(editor, monaco) => {

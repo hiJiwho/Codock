@@ -7,6 +7,15 @@ import 'monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching';
 import 'monaco-editor/editor/contrib/comment/browser/comment';
 import 'monaco-editor/editor/contrib/hover/browser/hoverContribution';
 import 'monaco-editor/language/typescript/monaco.contribution';
+// monaco-editor 0.58: the TypeScript language defaults moved out of `monaco.languages.typescript`
+// (now a deprecated stub) to this typed module namespace — see registerCodockMonacoTypes().
+import {
+  javascriptDefaults as monacoJsDefaults,
+  typescriptDefaults as monacoTsDefaults,
+  ScriptTarget as MonacoScriptTarget,
+  ModuleResolutionKind as MonacoModuleResolutionKind,
+  getTypeScriptWorker as getMonacoTypeScriptWorker,
+} from 'monaco-editor/languages/features/typescript/register';
 import 'monaco-editor/language/json/monaco.contribution';
 import 'monaco-editor/language/css/monaco.contribution';
 import 'monaco-editor/language/html/monaco.contribution';
@@ -56,6 +65,63 @@ export interface MonacoTsWorkerLike {
       >;
     };
   };
+}
+
+type MonacoGetTypeScriptWorker = NonNullable<
+  NonNullable<NonNullable<MonacoTsWorkerLike['languages']>['typescript']>['getTypeScriptWorker']
+>;
+
+interface MonacoTypeScriptLangDefaults {
+  ScriptTarget?: { ES2020?: number };
+  ModuleResolutionKind?: { NodeJs?: number };
+  typescriptDefaults?: {
+    setEagerModelSync?: (value: boolean) => void;
+    setCompilerOptions?: (options: Record<string, unknown>) => void;
+    getCompilerOptions?: () => Record<string, unknown>;
+    addExtraLib?: (content: string, filePath?: string) => unknown;
+  };
+  javascriptDefaults?: {
+    setEagerModelSync?: (value: boolean) => void;
+    addExtraLib?: (content: string, filePath?: string) => unknown;
+  };
+}
+
+/**
+ * Resolves the monaco-editor TypeScript language defaults.
+ * monaco-editor <= 0.4x exposed them at `monaco.languages.typescript.typescriptDefaults`;
+ * 0.58 removed that path (it is now `{ deprecated: true }`) and exports the defaults from
+ * `monaco-editor/languages/features/typescript/register` instead. Legacy shapes are still
+ * honoured first so existing unit-test doubles and older Monaco builds keep working.
+ */
+function resolveTypeScriptLangDefaults(
+  monacoApi?: { languages?: { typescript?: MonacoTypeScriptLangDefaults } } | null
+): MonacoTypeScriptLangDefaults {
+  const legacy = monacoApi?.languages?.typescript;
+  if (legacy?.typescriptDefaults && typeof legacy.typescriptDefaults.addExtraLib === 'function') {
+    return legacy;
+  }
+  return {
+    ScriptTarget: { ES2020: MonacoScriptTarget.ES2020 },
+    ModuleResolutionKind: { NodeJs: MonacoModuleResolutionKind.NodeJs },
+    typescriptDefaults: monacoTsDefaults as unknown as MonacoTypeScriptLangDefaults['typescriptDefaults'],
+    javascriptDefaults: monacoJsDefaults as unknown as MonacoTypeScriptLangDefaults['javascriptDefaults'],
+  };
+}
+
+/** Adds the ambient `codock` runtime declarations to Monaco's TypeScript/JavaScript defaults. */
+export function addCodockMonacoExtraLib(
+  monacoApi?: { languages?: { typescript?: MonacoTypeScriptLangDefaults } } | null
+): boolean {
+  try {
+    const tsLang = resolveTypeScriptLangDefaults(monacoApi);
+    const tsDefaults = tsLang.typescriptDefaults;
+    if (!tsDefaults || typeof tsDefaults.addExtraLib !== 'function') return false;
+    tsDefaults.addExtraLib(CODOCK_MONACO_DTS, CODOCK_SDK_DTS_URI);
+    tsLang.javascriptDefaults?.addExtraLib?.(CODOCK_MONACO_DTS, CODOCK_SDK_DTS_URI);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -149,8 +215,21 @@ export function registerMonacoTsWorkerTranspiler(
   monacoApi: MonacoTsWorkerLike = monaco as unknown as MonacoTsWorkerLike
 ): void {
   if (monacoTsWorkerTranspilerRegistered) return;
-  if (typeof monacoApi?.languages?.typescript?.getTypeScriptWorker !== 'function') return;
-  registerExternalTsTranspiler(createMonacoTsWorkerTranspiler(monacoApi));
+  const legacyGetWorker = monacoApi?.languages?.typescript?.getTypeScriptWorker;
+  const getTypeScriptWorker: MonacoGetTypeScriptWorker | undefined =
+    typeof legacyGetWorker === 'function'
+      ? legacyGetWorker
+      : (getMonacoTypeScriptWorker as unknown as MonacoGetTypeScriptWorker);
+  if (typeof getTypeScriptWorker !== 'function') return;
+  const api: MonacoTsWorkerLike =
+    typeof legacyGetWorker === 'function'
+      ? monacoApi
+      : {
+          Uri: monacoApi.Uri,
+          editor: monacoApi.editor,
+          languages: { typescript: { getTypeScriptWorker } },
+        };
+  registerExternalTsTranspiler(createMonacoTsWorkerTranspiler(api));
   monacoTsWorkerTranspilerRegistered = true;
 }
 
@@ -193,42 +272,16 @@ export function ensureLocalMonacoConfigured(): void {
 export function registerCodockMonacoTypes(
   monacoApi: {
     languages?: {
-      typescript?: {
-        ScriptTarget?: { ES2020?: number };
-        ModuleResolutionKind?: { NodeJs?: number };
-        typescriptDefaults?: {
-          setEagerModelSync?: (value: boolean) => void;
-          setCompilerOptions?: (options: Record<string, unknown>) => void;
-          getCompilerOptions?: () => Record<string, unknown>;
-          addExtraLib?: (content: string, filePath?: string) => unknown;
-        };
-        javascriptDefaults?: {
-          setEagerModelSync?: (value: boolean) => void;
-          addExtraLib?: (content: string, filePath?: string) => unknown;
-        };
-      };
+      typescript?: MonacoTypeScriptLangDefaults;
     };
   } = monaco as unknown as {
     languages?: {
-      typescript?: {
-        ScriptTarget?: { ES2020?: number };
-        ModuleResolutionKind?: { NodeJs?: number };
-        typescriptDefaults?: {
-          setEagerModelSync?: (value: boolean) => void;
-          setCompilerOptions?: (options: Record<string, unknown>) => void;
-          getCompilerOptions?: () => Record<string, unknown>;
-          addExtraLib?: (content: string, filePath?: string) => unknown;
-        };
-        javascriptDefaults?: {
-          setEagerModelSync?: (value: boolean) => void;
-          addExtraLib?: (content: string, filePath?: string) => unknown;
-        };
-      };
+      typescript?: MonacoTypeScriptLangDefaults;
     };
   },
 ): boolean {
   if (codockMonacoTypesRegistered) return true;
-  const tsLang = monacoApi?.languages?.typescript;
+  const tsLang = resolveTypeScriptLangDefaults(monacoApi);
   const tsDefaults = tsLang?.typescriptDefaults;
   if (!tsDefaults || typeof tsDefaults.addExtraLib !== 'function') return false;
   try {
