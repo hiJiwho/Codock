@@ -34,7 +34,7 @@ import { buildWebBundleFiles, inlineAssetDataUris } from './exporters/irTranspil
 import { injectWebTitlebar } from '../sdk/titlebar-spec';
 import { initAutoUpdaterScaffold } from './updater';
 import { extractAllowedArchiveExt, injectCspMetaSafe, isFileUrlWithinDir, isPathWithinAllowedRoots, isSafeExternalHttpUrl, validateCliArgs } from './securityGuards';
-import { installMainWindowHardwarePermissions } from './devicePermissions';
+import { installMainWindowHardwarePermissions, isAllowedHardwarePermission } from './devicePermissions';
 import {
   createDevicePickerService,
   describeDeviceCandidate,
@@ -335,9 +335,13 @@ function createMainWindow(): void {
     pickDevice: (request) => devicePicker.pickDevice(request),
     describeDevice: (device, context) => describeDeviceCandidate(device, context),
     onDecision: (decision) => {
-      if (!decision.allowed) {
-        console.warn(`[Codock] hardware permission denied (${decision.stage}/${decision.permission}): ${decision.reason}`);
-      }
+      if (decision.allowed) return;
+      // Chromium also runs permission *checks* for non-hardware permissions (media, geolocation,
+      // background-sync, ...) from the renderer or the shared OAuth popup session. Those are
+      // denied by design (fail-closed) and are not hardware-device denials, so do not emit the
+      // misleading "hardware permission denied" warning for them.
+      if (!isAllowedHardwarePermission(decision.permission)) return;
+      console.warn(`[Codock] hardware permission denied (${decision.stage}/${decision.permission}): ${decision.reason}`);
     },
   });
   mainWindow.webContents.on('will-attach-webview', (event) => {
