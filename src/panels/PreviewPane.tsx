@@ -508,7 +508,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
             className={`preview-ctrl-btn ${viewportPreset === 'widget' ? 'active' : ''}`}
             aria-label={`위젯 프리뷰 프레임 (${widgetSpanX}×${widgetSpanY} 그리드 비율)`}
             aria-pressed={viewportPreset === 'widget'}
-            title="보독 홈 위젯 비율 프레임 시뮬레이션 (호스트 위젯 런타임 미포함)"
+            title="홈 위젯 비율 프레임 시뮬레이션 (호스트 위젯 런타임 미포함)"
             onClick={() => setViewportPreset('widget')}
           >
             위젯 {widgetSpanX}×{widgetSpanY}
@@ -576,7 +576,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = React.memo(({
                       {widgetSpanX}×{widgetSpanY} 그리드 · 진입: <code>{widgetEntryLabel}</code> · 갱신 300s
                     </span>
                     <span className="preview-widget-frame-notice">
-                      비율 프레임 프리뷰 · 보독 호스트 위젯 런타임 미포함
+                      비율 프레임 프리뷰 · 호스트 위젯 런타임 미포함
                     </span>
                   </div>
                 )}

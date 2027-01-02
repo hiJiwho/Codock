@@ -177,10 +177,10 @@ export const MEAL_NOTIFIER_WIDGET_JSON = JSON.stringify({
   },
 });
 
-export const MEAL_NOTIFIER_TS = `// 오늘의 급식 알리미 (Bo-dock Web 모듈 + 홈 위젯)
+export const MEAL_NOTIFIER_TS = `// 오늘의 급식 알리미 (Web 모듈 + 홈 위젯)
 async function loadTodayMeal(): Promise<void> {
   try {
-    // 라이브 BodockSDK v2.0.0 시그니처: { offsetDays?: number, ymd?: string } (BDM / Standalone 2갈래 분기)
+    // 라이브 SDK v2.0.0 시그니처: { offsetDays?: number, ymd?: string } (BDM / Standalone 2갈래 분기)
     const meal = await codock.dual({
       feature: 'NEIS 급식 조회',
       bdm: () => codock.neis.getMeal({ offsetDays: 0 }),
@@ -188,7 +188,7 @@ async function loadTodayMeal(): Promise<void> {
         codock.showUnsupportedPopup('NEIS 급식 조회');
         return {
           schoolName: codock.ui.getValue('input_school').trim() || '독립 실행 모드',
-          dishes: ['Bo-dock BDM 환경에서만 실시간 급식이 조회됩니다.'],
+          dishes: ['BDM 환경에서만 실시간 급식이 조회됩니다.'],
         };
       },
     });
@@ -216,7 +216,7 @@ export function createMealNotifierProject(): StarterProjectInput {
       name: '오늘의 급식 알리미',
       version: '0.3.0.0',
       author: 'hiJiwho',
-      description: 'NEIS 급식 API와 홈 위젯을 사용하는 Bo-dock 웹 모듈',
+      description: 'NEIS 급식 API와 홈 위젯을 사용하는 웹 모듈',
       category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
@@ -420,7 +420,7 @@ export const GROUP_MAKER_WIDGET_JSON = JSON.stringify({
   },
 });
 
-export const GROUP_MAKER_TS = `// 모둠 편성기 (Bo-dock Web 모듈 + 홈 위젯 · 안전 권한 storage/toast)
+export const GROUP_MAKER_TS = `// 모둠 편성기 (Web 모듈 + 홈 위젯 · 안전 권한 storage/toast)
 const GROUP_STORAGE_KEY = 'classroom_group_maker_v1';
 const DEFAULT_ROSTER = '민준, 서연, 도윤, 하윤, 시우, 지우, 주원, 서현, 예준, 지민, 현우, 수빈';
 
@@ -722,7 +722,7 @@ export const SUPPLIES_CHECK_WIDGET_JSON = JSON.stringify({
   },
 });
 
-export const SUPPLIES_CHECK_TS = `// 준비물 체크리스트 (Bo-dock Web 모듈 + 홈 위젯 · 안전 권한 storage/toast)
+export const SUPPLIES_CHECK_TS = `// 준비물 체크리스트 (Web 모듈 + 홈 위젯 · 안전 권한 storage/toast)
 const SUPPLIES_STORAGE_KEY = 'classroom_supplies_check_v1';
 
 interface SupplyItem {
@@ -1054,7 +1054,7 @@ export const QUIZ_BUZZER_WIDGET_JSON = JSON.stringify({
   },
 });
 
-export const QUIZ_BUZZER_TS = `// 퀴즈 벌저 · 점수판 (Bo-dock Web 모듈 + 홈 위젯 · 안전 권한 storage/toast)
+export const QUIZ_BUZZER_TS = `// 퀴즈 벌저 · 점수판 (Web 모듈 + 홈 위젯 · 안전 권한 storage/toast)
 const QUIZ_STORAGE_KEY = 'classroom_quiz_buzzer_v1';
 
 interface QuizState {
@@ -1314,7 +1314,7 @@ export const CLASS_TIMETABLE_WIDGET_JSON = JSON.stringify({
   },
 });
 
-export const CLASS_TIMETABLE_TS = `// 오늘의 시간표 · 다음 교시 (Bo-dock Web 모듈 + 홈 위젯 · BodockSDK v2.0.0)
+export const CLASS_TIMETABLE_TS = `// 오늘의 시간표 · 다음 교시 (Web 모듈 + 홈 위젯 · SDK v2.0.0)
 async function loadTodayTimetable(): Promise<void> {
   try {
     const [profile, tt, theme] = await Promise.all([
@@ -1400,13 +1400,13 @@ export const CLASSROOM_EXTRA_PRESETS: StarterPresetDefinition[] = [
   {
     id: 'group-maker',
     name: '모둠 편성기',
-    badge: 'Bo-dock 교실 · 모둠 + 위젯',
+    badge: '교실 · 모둠 + 위젯',
     desc: '학생 명단을 원하는 모둠 수로 균등 랜덤 편성하고 결과를 저장·위젯에 표시합니다.',
     kind: 'bodock-web',
     coding: 'typescript',
     iconKey: 'users',
     meta: {
-      description: '학생 명단을 균등 랜덤 모둠으로 편성하고 홈 위젯에 표시하는 Bo-dock 웹 모듈',
+      description: '학생 명단을 균등 랜덤 모둠으로 편성하고 홈 위젯에 표시하는 웹 모듈',
       category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
@@ -1420,13 +1420,13 @@ export const CLASSROOM_EXTRA_PRESETS: StarterPresetDefinition[] = [
   {
     id: 'supplies-check',
     name: '준비물 체크리스트',
-    badge: 'Bo-dock 교실 · 준비물 + 위젯',
+    badge: '교실 · 준비물 + 위젯',
     desc: '수업 준비물을 추가·체크하고 완료율을 홈 위젯과 실시간 동기화합니다.',
     kind: 'bodock-web',
     coding: 'typescript',
     iconKey: 'clipboard-check',
     meta: {
-      description: '오늘의 수업 준비물을 점검하고 완료율을 홈 위젯에 표시하는 Bo-dock 웹 모듈',
+      description: '오늘의 수업 준비물을 점검하고 완료율을 홈 위젯에 표시하는 웹 모듈',
       category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,
@@ -1440,13 +1440,13 @@ export const CLASSROOM_EXTRA_PRESETS: StarterPresetDefinition[] = [
   {
     id: 'quiz-buzzer',
     name: '퀴즈 벌저 · 점수판',
-    badge: 'Bo-dock 교실 · 퀴즈 + 위젯',
+    badge: '교실 · 퀴즈 + 위젯',
     desc: 'A/B팀 선착순 벌저 잠금, 실시간 점수판, 다음 문제 잠금 해제를 지원합니다.',
     kind: 'bodock-web',
     coding: 'typescript',
     iconKey: 'zap',
     meta: {
-      description: '교실 퀴즈용 A/B팀 선착순 벌저와 점수판을 제공하는 Bo-dock 웹 모듈',
+      description: '교실 퀴즈용 A/B팀 선착순 벌저와 점수판을 제공하는 웹 모듈',
       category: 'education',
       widgetEnabled: true,
       defaultSpanX: 3,
@@ -1460,13 +1460,13 @@ export const CLASSROOM_EXTRA_PRESETS: StarterPresetDefinition[] = [
   {
     id: 'class-timetable',
     name: '오늘의 시간표 · 다음 교시',
-    badge: 'Bo-dock 교실 · 시간표 + 위젯',
+    badge: '교실 · 시간표 + 위젯',
     desc: 'codock.timetable.getToday와 학교 프로필로 오늘 수업과 다음 교시를 안내합니다.',
     kind: 'bodock-web',
     coding: 'typescript',
     iconKey: 'clock',
     meta: {
-      description: 'BodockSDK v2.0.0 시간표·학교 프로필 API로 오늘 수업을 안내하는 Bo-dock 웹 모듈',
+      description: 'SDK v2.0.0 시간표·학교 프로필 API로 오늘 수업을 안내하는 웹 모듈',
       category: 'education',
       widgetEnabled: true,
       defaultSpanX: 2,

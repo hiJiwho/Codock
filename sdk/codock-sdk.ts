@@ -1,9 +1,9 @@
 /**
  * Codock Unified Runtime SDK v2.0.0
- * Fully aligned with Bo-dock Third-Party Module SDK v2.0.0 (webview.sys.BDM).
+ * Fully aligned with the Third-Party Module SDK v2.0.0 (webview.sys.BDM).
  *
  * Works seamlessly across:
- *   1. Bo-dock .web.BDM (delegates to window.BodockSDK / webview.sys.BDM)
+ *   1. .web.BDM host (delegates to window.BodockSDK / webview.sys.BDM)
  *   2. Electron standalone apps (delegates to window.codockDesktop + Node.js bridge)
  *   3. Local browser preview (automatic localStorage & realistic classroom mock fallback)
  */
@@ -177,7 +177,7 @@ export interface NativeBodockSDK {
 }
 
 export interface CodockDualHandlers<T = unknown> {
-  /** Bo-dock BDM 호스트 환경에서 실행할 함수 */
+  /** BDM 호스트 환경에서 실행할 함수 */
   bdm: () => T | Promise<T>;
   /** Standalone(독립 실행) 환경에서 실행할 대체/Node.js 함수 또는 미지원 팝업('unsupported') */
   standalone: (() => T | Promise<T>) | 'unsupported';
@@ -197,7 +197,7 @@ export interface CodockRuntimeAPI {
     readonly capabilities: Record<string, boolean>;
     can(feature: string): boolean;
   };
-  /** Standalone 환경에서 Bo-dock 호스트 전용 기능을 호출했을 때 안내 팝업을 표시합니다. */
+  /** Standalone 환경에서 호스트 전용 기능을 호출했을 때 안내 팝업을 표시합니다. */
   showUnsupportedPopup(feature?: string): void;
   /** BDM용 함수와 Standalone용 함수(또는 'unsupported')를 2갈래로 분기 실행합니다. */
   dual<T = unknown>(handlers: CodockDualHandlers<T>): Promise<T | null>;
@@ -541,7 +541,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
       isExactDate: true,
       dateLabel: `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`,
       offsetDays: offset,
-      schoolName: '보독샘플고등학교',
+      schoolName: '샘플고등학교',
       dishes: ['친환경쌀밥', '소고기미역국', '수제등심돈까스', '배추김치', '샤인머스캣'],
       calories: '785.4 Kcal',
       origin: 'mock',
@@ -550,7 +550,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
   };
 
   const warnUnsupportedInBodock = (apiName: string): void => {
-    const msg = `[${apiName}] 보독 컨테이너에서 지원되지 않음`;
+    const msg = `[${apiName}] 호스트 컨테이너에서 지원되지 않음`;
     console.warn(`[Codock] ${msg}`);
     if (hasBodock && window.BodockSDK?.toast) {
       if (typeof window.BodockSDK.toast === 'function') {
@@ -563,7 +563,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
 
   const showUnsupportedPopupImpl = (feature?: string): void => {
     const label = feature && String(feature).trim() ? `${String(feature).trim()} 기능은 ` : '이 기능은 ';
-    const msg = `${label}Bo-dock BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.`;
+    const msg = `${label}BDM 환경 전용입니다. 독립 실행(Standalone) 앱에서는 지원되지 않습니다.`;
     if (typeof document !== 'undefined' && document.body) {
       const existing = document.getElementById('codock-unsupported-dialog');
       if (existing) existing.remove();
@@ -1084,7 +1084,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         if (hasBodock && window.BodockSDK?.school) return window.BodockSDK.school.getProfile();
         return {
           schoolId: 'mock-school-01',
-          schoolName: '보독샘플고등학교',
+          schoolName: '샘플고등학교',
           grade: 2,
           classNo: 3,
           mode: 'classroom',
@@ -1122,7 +1122,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
         return {
           year: options?.year ?? now.getFullYear(),
           month: options?.month ?? now.getMonth() + 1,
-          schoolName: '보독샘플고등학교',
+          schoolName: '샘플고등학교',
           events: [
             { ymd: formatYmd(0), title: '학급 자치회 (Mock)', isHoliday: false },
             { ymd: formatYmd(3), title: '수행평가 마감 (Mock)', isHoliday: false },
@@ -1142,7 +1142,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
           classNo: options?.classNo ?? 3,
           weekday: options?.weekday ?? Math.min(Math.max(new Date().getDay(), 1), 5),
           isWeekend: false,
-          schoolName: '보독샘플고등학교',
+          schoolName: '샘플고등학교',
           periods: [
             { period: 1, subject: '국어', teacher: '김교사' },
             { period: 2, subject: '수학', teacher: '이교사' },
@@ -1203,7 +1203,7 @@ export function createCodockSDK(): CodockRuntimeAPI {
     },
     sysApi: {
       /**
-       * 외부 독립 앱(Electron/Web)에서도 Bo-dock sys-* 모듈 API를 호출할 수 있는 표준 브리지.
+       * 외부 독립 앱(Electron/Web)에서도 호스트 sys-* 모듈 API를 호출할 수 있는 표준 브리지.
        * @param sysModId 예: 'neis' | 'auth' | 'class-messaging' | 'cloud-core' | 'sys-tbp' | 'timetable' | 'store'
        */
       getModuleUrl(sysModId: string): string {

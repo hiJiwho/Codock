@@ -121,8 +121,8 @@ export const EXTERNAL_IMPORT_PLATFORMS: readonly ExternalImportPlatform[] = [
 
 export const EXTERNAL_IMPORT_PLATFORM_LABELS_KO: Readonly<Record<ExternalImportPlatform, string>> = {
   'electron-app': 'Electron 독립 앱 (electron-app)',
-  'bodock-web': 'Bo-dock 웹 모듈 (bodock-web · .web.BDM)',
-  'bodock-flutter': 'Bo-dock Flutter 모듈 (bodock-flutter · .flutter.BDM)',
+  'bodock-web': '웹 모듈 (.web.BDM)',
+  'bodock-flutter': 'Flutter 모듈 (.flutter.BDM)',
 };
 
 export const EXTERNAL_IMPORT_PLATFORM_BOUNDARY_KO: Readonly<Record<ExternalImportPlatform, string>> = {
@@ -725,7 +725,7 @@ export function judgeExternalImportItemForPlatform(
       return {
         level: 'conditional',
         reasonKo:
-          '브라우저용 React UI는 허용 목록 + 단일 HTML 인라인 번들(esbuild) 범위에서 조건부로 사용할 수 있습니다. BodockSDK 전역·샌드박스 제약을 지켜야 합니다.',
+          '브라우저용 React UI는 허용 목록 + 단일 HTML 인라인 번들(esbuild) 범위에서 조건부로 사용할 수 있습니다. 호스트 SDK 전역·샌드박스 제약을 지켜야 합니다.',
       };
     }
     return {

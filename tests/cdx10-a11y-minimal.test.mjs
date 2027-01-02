@@ -126,7 +126,7 @@ describe('CDX-10: Minimal Accessibility (aria-label / title & :focus-visible rin
           'aria-label="Export / BDM 패키징"',
           'aria-label="저장 (Ctrl+S)"',
           'aria-label="폴더 열기"',
-          'aria-label="Bo-dock 매니페스트 설정"',
+          'aria-label="매니페스트 설정"',
           'aria-label="에셋 스튜디오 (이미지 / 효과음 / 프리셋)"',
           'aria-label="커맨드 팔레트 (⌘K)"',
           'aria-label="AI · MCP 패널 토글 (⌘B)"',
@@ -147,7 +147,7 @@ describe('CDX-10: Minimal Accessibility (aria-label / title & :focus-visible rin
         file: 'src/panels/ExportModal.tsx',
         required: [
           'aria-label="내보내기 모달 닫기"',
-          'aria-label="Bo-dock Web 모듈 (.web.BDM) 빌드"',
+          'aria-label="Web 모듈 (.web.BDM) 빌드"',
           'aria-label={flutterBdmComingSoon ?',
           'aria-label="Electron 멀티 OS 빌드"',
           'aria-label="Flutter 독립 앱 패키지 빌드"',

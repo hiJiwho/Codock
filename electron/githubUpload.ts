@@ -507,11 +507,11 @@ export function buildReadmeMarkdown(appName: string, appId: string): string {
   return [
     `# ${safeName}`,
     '',
-    'Codock Studio에서 만든 Bo-dock 웹 앱입니다.',
+    'Codock Studio에서 만든 웹 앱입니다.',
     '',
     `- 앱 ID: \`${safeId}\``,
     '- 진입 파일: `index.html`',
-    '- Bo-dock 매니페스트: `manifest.json`',
+    '- 앱 매니페스트: `manifest.json`',
     '',
     '## GitHub Pages',
     '',

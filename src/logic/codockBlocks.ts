@@ -24,11 +24,11 @@ const STOCK_PROCEDURES_CALLNORETURN = javascriptGenerator.forBlock['procedures_c
 
 /**
  * Tooltip label and block types that emit privileged APIs triggering
- * BODOCK_FORBIDDEN_PERMISSIONS (fs, net, os) in Bo-dock Store PR validation.
+ * BODOCK_FORBIDDEN_PERMISSIONS (fs, net, os) in Store PR validation.
  * Hidden from Blockly toolbox in bodock-web / bodock-flutter projects and
  * exposed only in Electron standalone projects.
  */
-export const BODOCK_FORBIDDEN_BLOCK_TOOLTIP = 'Bo-dock 스토어 제출 불가 API';
+export const BODOCK_FORBIDDEN_BLOCK_TOOLTIP = '스토어 제출 불가 API';
 
 export const BODOCK_STORE_FORBIDDEN_BLOCK_TYPES: readonly string[] = [
   'codock_clipboard_set',
@@ -633,19 +633,19 @@ export function registerCodockBlocks(): void {
       tooltip: `${BODOCK_FORBIDDEN_BLOCK_TOOLTIP} — JSON 문자열에서 지정한 키(경로)의 값을 추출합니다.`,
     },
 
-    /* --- 5. Bo-dock 전용 SDK (Bo-dock 웹/플러터 모드 전용) --- */
+    /* --- 5. 호스트 SDK 전용 (웹/플러터 모듈 모드 전용) --- */
     {
       type: 'codock_open_module',
-      message0: '[Bo-dock] 다른 모듈 실행 ID %1',
+      message0: '다른 모듈 실행 ID %1',
       args0: [{ type: 'field_input', name: 'MOD_ID', text: 'meals' }],
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: 'Bo-dock 런처에서 다른 모듈을 ID로 실행합니다.',
+      tooltip: '런처에서 다른 모듈을 ID로 실행합니다.',
     },
     {
       type: 'codock_emit_event',
-      message0: '[Bo-dock] 이벤트 버스 발행 토픽 %1 데이터 %2',
+      message0: '이벤트 버스 발행 토픽 %1 데이터 %2',
       args0: [
         { type: 'field_input', name: 'TOPIC', text: 'notice.updated' },
         { type: 'input_value', name: 'PAYLOAD' },
@@ -653,44 +653,44 @@ export function registerCodockBlocks(): void {
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: '다른 Bo-dock 모듈에 토픽과 데이터를 이벤트 버스로 전송합니다.',
+      tooltip: '다른 모듈에 토픽과 데이터를 이벤트 버스로 전송합니다.',
     },
     {
       type: 'codock_on_event',
-      message0: '[Bo-dock] 이벤트 %1 수신했을 때 %2 %3',
+      message0: '이벤트 %1 수신했을 때 %2 %3',
       args0: [
         { type: 'field_input', name: 'TOPIC', text: 'notice.updated' },
         { type: 'input_dummy' },
         { type: 'input_statement', name: 'DO' },
       ],
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: '지정한 토픽의 Bo-dock 이벤트가 도착했을 때 안쪽 블록을 실행합니다.',
+      tooltip: '지정한 토픽의 이벤트가 도착했을 때 안쪽 블록을 실행합니다.',
     },
     {
       type: 'codock_neis_meals',
-      message0: '[Bo-dock NEIS] 오늘의 급식 메뉴 가져오기',
+      message0: '[NEIS] 오늘의 급식 메뉴 가져오기',
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.system.primary,
       tooltip: 'NEIS API로 오늘의 학교 급식 메뉴 목록을 가져옵니다.',
     },
     {
       type: 'codock_neis_timetable',
-      message0: '[Bo-dock NEIS] 오늘의 시간표 가져오기',
+      message0: '[NEIS] 오늘의 시간표 가져오기',
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.system.primary,
       tooltip: 'NEIS API로 오늘의 학급 시간표를 가져옵니다.',
     },
-    /* --- 6. Bo-dock SDK v2.0 확장 --- */
+    /* --- 6. 호스트 SDK v2.0 확장 --- */
     {
       type: 'codock_bodock_school_profile',
-      message0: '[Bo-dock] 학교/학급 프로필 가져오기',
+      message0: '학교/학급 프로필 가져오기',
       output: null,
       colour: CODOCK_ENTRY_PALETTE.system.primary,
       tooltip: '현재 설정된 학교명, 학년, 반 프로필 정보를 가져옵니다.',
     },
     {
       type: 'codock_bodock_meal_offset',
-      message0: '[Bo-dock NEIS] 급식 조회 (기준일 %1)',
+      message0: '[NEIS] 급식 조회 (기준일 %1)',
       args0: [
         {
           type: 'field_dropdown',
@@ -708,36 +708,36 @@ export function registerCodockBlocks(): void {
     },
     {
       type: 'codock_bodock_schedule',
-      message0: '[Bo-dock NEIS] 이번 달 학사일정 가져오기',
+      message0: '[NEIS] 이번 달 학사일정 가져오기',
       output: null,
       colour: CODOCK_ENTRY_PALETTE.system.primary,
       tooltip: '이번 달의 학교 학사일정 목록을 가져옵니다.',
     },
     {
       type: 'codock_bodock_theme_mode',
-      message0: '[Bo-dock] 현재 테마 모드 (dark/light)',
+      message0: '현재 테마 모드 (dark/light)',
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: 'Bo-dock 호스트의 현재 테마 모드(dark 또는 light)를 반환합니다.',
+      tooltip: '호스트의 현재 테마 모드(dark 또는 light)를 반환합니다.',
     },
     {
       type: 'codock_bodock_widget_size',
-      message0: '[Bo-dock 위젯] 현재 크기 클래스 (micro~large)',
+      message0: '[위젯] 현재 크기 클래스 (micro~large)',
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.system.primary,
       tooltip: '대시보드 위젯의 현재 크기 클래스(micro~large)를 가져옵니다.',
     },
     {
       type: 'codock_bodock_widget_open_app',
-      message0: '[Bo-dock 위젯] 메인 앱 열기',
+      message0: '[위젯] 메인 앱 열기',
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: '위젯에서 전체 Bo-dock 모듈 화면을 엽니다.',
+      tooltip: '위젯에서 전체 모듈 화면을 엽니다.',
     },
     {
       type: 'codock_bodock_widget_refresh',
-      message0: '[Bo-dock 위젯] 새로고침 요청',
+      message0: '[위젯] 새로고침 요청',
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.system.primary,
@@ -745,7 +745,7 @@ export function registerCodockBlocks(): void {
     },
     {
       type: 'codock_bodock_kv_set',
-      message0: '[보독 KV] 키 %1 에 값 %2 저장',
+      message0: '[KV] 키 %1 에 값 %2 저장',
       args0: [
         { type: 'field_input', name: 'KEY', text: 'shared_key' },
         { type: 'input_value', name: 'VAL' },
@@ -753,24 +753,24 @@ export function registerCodockBlocks(): void {
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: 'Bo-dock 공개 API 권한(kv)을 사용해 샌드박스 KV 저장소에 값을 저장합니다.',
+      tooltip: '공개 API 권한(kv)을 사용해 샌드박스 KV 저장소에 값을 저장합니다.',
     },
     {
       type: 'codock_bodock_kv_get',
-      message0: '[보독 KV] 키 %1 불러오기',
+      message0: '[KV] 키 %1 불러오기',
       args0: [{ type: 'field_input', name: 'KEY', text: 'shared_key' }],
       output: 'String',
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: 'Bo-dock 공개 API 권한(kv)을 사용해 샌드박스 KV 저장소에서 값을 불러옵니다.',
+      tooltip: '공개 API 권한(kv)을 사용해 샌드박스 KV 저장소에서 값을 불러옵니다.',
     },
     {
       type: 'codock_bodock_kv_remove',
-      message0: '[보독 KV] 키 %1 삭제하기',
+      message0: '[KV] 키 %1 삭제하기',
       args0: [{ type: 'field_input', name: 'KEY', text: 'shared_key' }],
       previousStatement: null,
       nextStatement: null,
       colour: CODOCK_ENTRY_PALETTE.system.primary,
-      tooltip: 'Bo-dock 공개 API 권한(kv)을 사용해 샌드박스 KV 저장소에서 키를 삭제합니다.',
+      tooltip: '공개 API 권한(kv)을 사용해 샌드박스 KV 저장소에서 키를 삭제합니다.',
     },
     /* --- 7. Electron 전용 Node.js & NPM 모듈 --- */
     {
@@ -1495,7 +1495,7 @@ export function getCodockToolbox(
         ? [
             {
               kind: 'category',
-              name: 'Bo-dock SDK v2.0',
+              name: 'SDK v2.0',
               colour: CODOCK_ENTRY_PALETTE.system.primary,
               cssconfig: makeCategoryCssConfig('system'),
               contents: [

@@ -224,7 +224,7 @@ import {
 } from '../sdk/studio-mode';
 import type { CodockProject, CodockProjectMeta, EditorMode } from './types/project';
 
-const STARTER_TS_CODE = `// Codock TypeScript — 일반 앱 / Bo-dock 공용 로직 (안전 권한: storage, toast)
+const STARTER_TS_CODE = `// Codock TypeScript — 일반 앱 / 공용 로직 (안전 권한: storage, toast)
 let saveCount = 0;
 
 async function initApp(): Promise<void> {
@@ -272,9 +272,9 @@ function formatProjectBranchLabel(meta: CodockProjectMeta, activeStudioMode?: St
 
   if (runtime === 'web' && meta.useNodeJs) return 'Electron 전용 앱 (Node.js)';
   if (runtime === 'web' && packaging === 'app') return 'Web 독립 앱';
-  if (runtime === 'web' && packaging === 'bdm') return 'Web 보독 모듈 (.web.BDM)';
+  if (runtime === 'web' && packaging === 'bdm') return 'Web 모듈 (.web.BDM)';
   if (runtime === 'flutter' && packaging === 'app') return 'Flutter 독립 앱';
-  return 'Flutter 보독 모듈 (.flutter.BDM)';
+  return 'Flutter 모듈 (.flutter.BDM)';
 }
 
 const INITIAL_PROJECT: CodockProject = {
@@ -4021,8 +4021,8 @@ export const App: React.FC = () => {
               type="button"
               className="ide-activity-btn"
               onClick={() => setShowSettings(true)}
-              title="Bo-dock 매니페스트 설정"
-              aria-label="Bo-dock 매니페스트 설정"
+              title="매니페스트 설정"
+              aria-label="매니페스트 설정"
             >
               <Settings size={18} />
             </button>

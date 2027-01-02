@@ -145,7 +145,7 @@ export const HOST_ONLY_API_LABELS_KO: Record<DualRuntimeApiCategory, string> = {
   timetable: '시간표(timetable)',
   cloud: '클라우드(cloud)',
   tbp: 'TBP/시스템 API(tbp/sysApi)',
-  widget: '보독 위젯(widget)',
+  widget: '호스트 위젯(widget)',
   module: '모듈 열기(module.open)',
   'dart-host': 'Flutter 호스트 브릿지(bodockCall)',
   node: 'Node.js 전용(codock.node)',
@@ -970,7 +970,7 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
         api: hm.api,
         category: hm.category,
         kind: 'host-api-in-standalone',
-        message: `Bo-dock 호스트 전용 API(${hm.api})가 Standalone 분기 내부에 있습니다. BDM 분기로 옮기고 Standalone 분기에는 대체/Node.js 코드 또는 'unsupported' 팝업을 지정하세요.`,
+        message: `호스트 전용 API(${hm.api})가 Standalone 분기 내부에 있습니다. BDM 분기로 옮기고 Standalone 분기에는 대체/Node.js 코드 또는 'unsupported' 팝업을 지정하세요.`,
       });
     }
   }
@@ -982,7 +982,7 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
         api: nm.api,
         category: nm.category,
         kind: 'unbranched-node-api',
-        message: `Node.js 전용 API(${nm.api})는 Bo-dock BDM에서 실행할 수 없습니다. 공통 BDM/Standalone 코드에서는 codock.dual({ bdm: ..., standalone: ... })의 standalone 분기 안에 작성하세요.`,
+        message: `Node.js 전용 API(${nm.api})는 BDM에서 실행할 수 없습니다. 공통 BDM/Standalone 코드에서는 codock.dual({ bdm: ..., standalone: ... })의 standalone 분기 안에 작성하세요.`,
       });
     } else if (span.role === 'bdm') {
       violations.push({
@@ -1003,7 +1003,7 @@ export function analyzeDualRuntimeCompliance(rawCode: string): DualRuntimeReport
 
   let summaryKo: string;
   if (mode === 'unified-common') {
-    summaryKo = '단일 공통 코드 — Bo-dock BDM과 Standalone 앱 양쪽 모두에서 그대로 실행됩니다.';
+    summaryKo = '단일 공통 코드 — BDM과 Standalone 앱 양쪽 모두에서 그대로 실행됩니다.';
   } else if (mode === 'dual-branched') {
     summaryKo = `2갈래 분기 준수 (${dualBlockCount}개 분기) — 호스트/Node API가 BDM용·Standalone용으로 안전하게 분리되어 양쪽 모두 실행됩니다.`;
   } else {
@@ -1033,7 +1033,7 @@ export function buildDualBranchTemplateSnippet(featureLabel = '학교 정보 조
     `const result = await codock.dual({`,
     `  feature: ${JSON.stringify(featureLabel)},`,
     `  bdm: async () => {`,
-    `    // Bo-dock BDM 호스트 API 사용`,
+    `    // BDM 호스트 API 사용`,
     `    return await codock.school.getProfile();`,
     `  },`,
     `  standalone: 'unsupported', // 또는 async () => { /* 대체 API / codock.node.* */ }`,

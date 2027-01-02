@@ -382,14 +382,14 @@ export function validateBdmArchiveForStore(
     if (!storeResult.valid) {
       addCheck(
         'manifest:store-policy',
-        'Bodock-store PR 정책',
+        'Store PR 정책',
         'fail',
         `Store PR 검증 실패: ${storeResult.errors.join(' / ')}`
       );
     } else {
       addCheck(
         'manifest:store-policy',
-        'Bodock-store PR 정책',
+        'Store PR 정책',
         'pass',
         `심사 예상: ${formatReviewPolicyKo(storeResult.reviewPolicy)}${
           storeResult.warnings.length ? ` — ${storeResult.warnings.join(' / ')}` : ''
@@ -401,7 +401,7 @@ export function validateBdmArchiveForStore(
     }
   } else {
     addCheck('manifest:schema', '매니페스트 스키마 v3', 'fail', 'manifest.json이 없어 스키마를 검증할 수 없습니다.');
-    addCheck('manifest:store-policy', 'Bodock-store PR 정책', 'fail', 'manifest.json이 없어 Store PR 정책을 검증할 수 없습니다.');
+    addCheck('manifest:store-policy', 'Store PR 정책', 'fail', 'manifest.json이 없어 Store PR 정책을 검증할 수 없습니다.');
   }
 
   const metaString = (value: unknown): string | null =>

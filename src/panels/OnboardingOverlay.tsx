@@ -48,7 +48,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepSpec[] = [
     title: '3. 실행/내보내기',
     subtitle: '라이브 실행 · .BDM / 웹 배포',
     description:
-      '상단의 실행(▶) 버튼으로 새 창에서 앱을 바로 테스트하고, Export 버튼으로 Bo-dock 모듈(.web.BDM)이나 배포 번들을 생성하세요.',
+      '상단의 실행(▶) 버튼으로 새 창에서 앱을 바로 테스트하고, Export 버튼으로 모듈(.web.BDM)이나 배포 번들을 생성하세요.',
     tip: '브라우저에서는 작업 내용이 자동으로 로컬 저장되며, 원할 때 Google Drive로 백업할 수 있습니다.',
     accent: '#047857',
     badgeBg: '#D1FAE5',

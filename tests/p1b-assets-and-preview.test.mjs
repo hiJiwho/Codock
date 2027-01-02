@@ -357,7 +357,7 @@ describe('CDX-9: Docked Preview + Scenario Switcher + Execution Logs + F5/Shift+
       const meal = await mockWindow.__c.neis.getMeal({ offsetDays: 0 });
       assert.ok(meal.dishes.length > 0);
       const profile = await mockWindow.__c.school.getProfile();
-      assert.equal(profile.schoolName, '보독샘플고등학교');
+      assert.equal(profile.schoolName, '샘플고등학교');
       mockWindow.__c.toast('테스트 토스트', 'success');
 
       assert.ok(messages.some((m) => m.kind === 'sdk' && m.source === 'neis.getMeal'));
@@ -1023,7 +1023,7 @@ describe('P1b Integration Selftest: ⌘3 Code Edit -> ⌘4 Docked Preview + Asse
       const meal = await mockWindow.__c.neis.getMeal({ offsetDays: 0 });
       const tt = await mockWindow.__c.timetable.getToday();
       const sched = await mockWindow.__c.neis.getSchedule();
-      assert.equal(profile.schoolName, '보독샘플고등학교');
+      assert.equal(profile.schoolName, '샘플고등학교');
       assert.ok(meal.dishes.length > 0);
       assert.ok(tt.periods.length > 0);
       assert.ok(sched.events.length > 0);
@@ -1040,7 +1040,7 @@ describe('P1b Integration Selftest: ⌘3 Code Edit -> ⌘4 Docked Preview + Asse
       const profile = await mockWindow.__c.school.getProfile();
       const meal = await mockWindow.__c.neis.getMeal({ offsetDays: 0 });
       const tt = await mockWindow.__c.timetable.getToday();
-      assert.equal(profile.schoolName, '보독샘플고등학교');
+      assert.equal(profile.schoolName, '샘플고등학교');
       assert.deepEqual(Array.from(meal.dishes), []);
       assert.ok(tt.periods.length > 0);
     }
@@ -1085,9 +1085,9 @@ describe('P1b Integration Selftest: ⌘3 Code Edit -> ⌘4 Docked Preview + Asse
       const ttToday = await mockWindow.__c.timetable.getToday();
       const ttWeek = await mockWindow.__c.timetable.getWeek();
       const neisTt = await mockWindow.__c.neis.getTimetable();
-      assert.equal(profile.schoolName, '보독샘플고등학교');
+      assert.equal(profile.schoolName, '샘플고등학교');
       assert.ok(meal.dishes.length > 0);
-      assert.equal(ttToday.schoolName, '보독샘플고등학교');
+      assert.equal(ttToday.schoolName, '샘플고등학교');
       assert.deepEqual(Array.from(ttToday.periods), []);
       assert.equal(ttWeek.days.length, 5);
       assert.ok(ttWeek.days.every((d) => d.length === 0));

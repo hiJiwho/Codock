@@ -223,7 +223,7 @@ describe('Round 103 — CDK-R103-01: the Codock toolbox exposes the 7 previously
       const tb = toolboxFor(kind, 'web');
       assert.deepEqual(
         tb.contents.map((c) => c.name),
-        ['UI 이벤트', 'UI 조작', '앱 기본 · 저장소 · OS', 'Bo-dock SDK v2.0', '제어 · 반복 · 예외', '논리 · 수학', '텍스트 · 리스트', '변수', '함수'],
+        ['UI 이벤트', 'UI 조작', '앱 기본 · 저장소 · OS', 'SDK v2.0', '제어 · 반복 · 예외', '논리 · 수학', '텍스트 · 리스트', '변수', '함수'],
       );
       assert.equal(flatItems(tb).length, 65, `${kind} web: 57 baseline + 7 R103 + 1 W3 navigate_screen`);
       assert.equal(flatItems(toolboxFor(kind, 'flutter')).length, 65, `${kind} flutter: 57 baseline + 7 R103 + 1 W3 navigate_screen`);

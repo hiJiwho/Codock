@@ -291,7 +291,7 @@ function createMainWindow(): void {
     height: 920,
     minWidth: 1024,
     minHeight: 680,
-    title: 'Codock Studio — Bo-dock SDK & Builder',
+    title: 'Codock Studio — SDK & Builder',
     backgroundColor: '#F8FAFC',
     autoHideMenuBar: true,
     ...(isMac

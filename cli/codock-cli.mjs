@@ -66,7 +66,7 @@ function ensureBuilt() {
 }
 
 function printHelp() {
-  console.log(`Codock CLI v2 (Bo-dock Official Unified SDK)
+  console.log(`Codock CLI v2 (Official Unified SDK)
 
 사용법:
   codock init [dir] [--json]

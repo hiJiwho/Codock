@@ -269,7 +269,7 @@ describe('Dual-Runtime SDK & Web Shim Behavior', () => {
         standalone: 'unsupported',
       });
       assert.equal(unsupportedRes, null);
-      assert.ok(alerts.some((m) => String(m).includes('시간표 조회') && String(m).includes('Bo-dock')));
+      assert.ok(alerts.some((m) => String(m).includes('시간표 조회') && String(m).includes('BDM 환경 전용')));
 
       // 2) Standalone kernel injecting lightweight BodockSDK with hostMode: 'standalone'
       const injectedKvStore = new Map();
