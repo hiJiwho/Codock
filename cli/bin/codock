@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Codock Linux CLI launcher.
+# Checks Node.js 22+ and runs cli/codock-cli.mjs from the same checkout or
+# from an installed Codock Studio tree.
+#
+# Environment:
+#   CODOCK_NODE     Node.js 22+ executable to use (default: node from PATH)
+#   CODOCK_CLI_JS   Path to cli/codock-cli.mjs (default: resolved automatically)
+set -u
+
+REQUIRED_NODE_MAJOR=22
+
+die() {
+  printf '[codock] %s\n' "$*" >&2
+  exit 1
+}
+
+SELF_PATH="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+  RESOLVED="$(readlink -f "$SELF_PATH" 2>/dev/null || true)"
+else
+  RESOLVED=""
+fi
+if [ -z "$RESOLVED" ]; then
+  RESOLVED="$SELF_PATH"
+fi
+SCRIPT_DIR="$(cd "$(dirname "$RESOLVED")" && pwd)"
+SIBLING_CLI="$SCRIPT_DIR/../codock-cli.mjs"
+PACKAGE_JSON="$SCRIPT_DIR/../../package.json"
+
+print_help() {
+  cat <<'EOF'
+Codock CLI — Linux launcher
+
+Usage:
+  codock <command> [options]
+  codock help | --help | -h
+  codock version | --version | -v
+
+Project commands:
+  codock init [dir] [--json]
+      Initialize a Codock project (codock.project.json, schemaVersion 3, surfaces)
+  codock validate [dir] [--json]
+      Validate project structure, surfaces (main/widget/screens) and manifest
+  codock build [dir] [--out <dir>] [--json]
+      Build separated static bundles for the main surface and home widget
+  codock pack [dir] --target <web-bdm|flutter-bdm|electron|web-deploy> [--out <dir>] [options]
+      Package the project for the selected target
+      options: [--platforms <list>] [--allow-unbranched-host-api] [--no-enforce-dual-runtime] [--json]
+  codock sdk list [--lang|--ext] [--offline] [--json]
+      List the official SDK registry entries
+      options: [--lang-registry-file <file>] [--ext-registry-file <file>]
+
+Compatibility commands (delegated to sdk/codock-cli.mjs):
+  codock pack-web [dir] [outDir]
+  codock pack-web-deploy [dir] [outDir]
+  codock pack-flutter [dir] [outDir]
+  codock pack-electron [dir] [--platforms <list>] [outDir]
+  codock mcp [dir] [--tunnel] [--port <n>]
+  codock edit [dir] [--tunnel] [--port <n>]
+
+Environment:
+  CODOCK_NODE     Node.js 22+ executable to use (default: node from PATH)
+  CODOCK_CLI_JS   Path to cli/codock-cli.mjs (default: resolved next to this launcher)
+
+Exit codes:
+  0  success
+  1  usage or runtime error
+  2  validation failed (project/surface/manifest)
+  3  SDK registry or network failure
+
+Docs: cli/LINUX_CLI.md · Tests: bash cli/test_linux_cli.sh
+EOF
+}
+
+print_version() {
+  local version="unknown"
+  if [ -f "$PACKAGE_JSON" ]; then
+    version="$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$PACKAGE_JSON" | head -n 1)"
+    if [ -z "$version" ]; then
+      version="unknown"
+    fi
+  fi
+  printf 'codock %s\n' "$version"
+}
+
+find_node() {
+  local cand=""
+  if [ -n "${CODOCK_NODE:-}" ]; then
+    if [ -x "$CODOCK_NODE" ]; then
+      printf '%s\n' "$CODOCK_NODE"
+      return 0
+    fi
+    die "CODOCK_NODE is set but not executable: $CODOCK_NODE"
+  fi
+  cand="$(command -v node 2>/dev/null || true)"
+  if [ -n "$cand" ] && [ -x "$cand" ]; then
+    printf '%s\n' "$cand"
+    return 0
+  fi
+  for cand in /usr/local/bin/node /usr/bin/node "$HOME/.local/bin/node"; do
+    if [ -n "$cand" ] && [ -x "$cand" ]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_cli() {
+  local dir=""
+  local depth=0
+  local cand=""
+  if [ -n "${CODOCK_CLI_JS:-}" ]; then
+    if [ -f "$CODOCK_CLI_JS" ]; then
+      printf '%s\n' "$CODOCK_CLI_JS"
+      return 0
+    fi
+    die "CODOCK_CLI_JS is set but file not found: $CODOCK_CLI_JS"
+  fi
+  if [ -f "$SIBLING_CLI" ]; then
+    printf '%s\n' "$SIBLING_CLI"
+    return 0
+  fi
+  dir="$PWD"
+  while [ -n "$dir" ] && [ "$depth" -lt 8 ]; do
+    if [ -f "$dir/cli/codock-cli.mjs" ]; then
+      printf '%s\n' "$dir/cli/codock-cli.mjs"
+      return 0
+    fi
+    if [ "$dir" = "/" ]; then
+      break
+    fi
+    dir="$(dirname "$dir")"
+    depth=$((depth + 1))
+  done
+  for cand in "$HOME/.codock/cli/codock-cli.mjs"; do
+    if [ -f "$cand" ]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+CMD="${1:-help}"
+case "$CMD" in
+  help|--help|-h)
+    print_help
+    exit 0
+    ;;
+  version|--version|-v)
+    print_version
+    exit 0
+    ;;
+esac
+
+NODE_BIN="$(find_node || true)"
+if [ -z "$NODE_BIN" ]; then
+  printf '[codock] Node.js %s+ is required, but `node` was not found.\n' "$REQUIRED_NODE_MAJOR" >&2
+  printf '[codock] Install Node.js %s LTS or newer (https://nodejs.org) or set CODOCK_NODE to a Node.js binary.\n' "$REQUIRED_NODE_MAJOR" >&2
+  exit 1
+fi
+
+NODE_VERSION="$("$NODE_BIN" --version 2>/dev/null || true)"
+NODE_MAJOR="$(printf '%s' "$NODE_VERSION" | sed -nE 's/^v?([0-9]+).*/\1/p')"
+case "$NODE_MAJOR" in
+  ''|*[!0-9]*)
+    die "Could not read the Node.js version from $NODE_BIN (got: '${NODE_VERSION:-empty}'). Node.js ${REQUIRED_NODE_MAJOR}+ is required."
+    ;;
+esac
+if [ "$NODE_MAJOR" -lt "$REQUIRED_NODE_MAJOR" ]; then
+  die "Node.js ${REQUIRED_NODE_MAJOR}+ is required, but $NODE_BIN is $NODE_VERSION. Install Node.js ${REQUIRED_NODE_MAJOR} LTS or newer (or set CODOCK_NODE) and retry."
+fi
+
+CLI_JS="$(find_cli || true)"
+if [ -z "$CLI_JS" ]; then
+  printf '[codock] Could not find cli/codock-cli.mjs.\n' >&2
+  printf '[codock] Run this launcher from a Codock checkout, or set CODOCK_CLI_JS to the path of cli/codock-cli.mjs.\n' >&2
+  exit 1
+fi
+
+exec "$NODE_BIN" "$CLI_JS" "$@"
